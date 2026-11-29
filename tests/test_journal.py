@@ -51,6 +51,15 @@ class JournalTest(unittest.TestCase):
                 j.write(j.event("b", ts=2), j.event("core.rejected", ts=2))
         self.assertEqual(open(self.path, "rb").read(), before)
 
+    def test_a_whole_record_stays_when_only_the_note_of_where_it_ended_fails(self):
+        """The note for same-process readers (core/hold.py) comes after fsync: its failure cut a written fact back."""
+        from unittest import mock
+        j = journal.Journal(self.path)
+        j.append("a", ts=1)
+        with mock.patch.object(journal.os, "fstat", side_effect=OSError(5, "Input/output error")):
+            j.append("b", ts=2)
+        self.assertEqual([e["type"] for e in journal.read(self.path)], ["a", "b"])
+
     def test_repair_keeps_what_it_cuts(self):
         """A corrupt line in the middle cut off all events after it, with no copy kept."""
         j = journal.Journal(self.path)

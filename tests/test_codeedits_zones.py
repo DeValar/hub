@@ -14,7 +14,7 @@ PLAIN = {
     "core/__init__.py", "core/askexpired.py", "core/backbone.py", "core/board.py", "core/budget.py",
     "core/buscards.py", "core/buscli.py", "core/busflow.py", "core/catalog.py", "core/chain.py",
     "core/claudeauth.py", "core/clihelp.py", "core/codexcli.py", "core/codexmodel.py", "core/coretext.py", "core/delegations.py", "core/deputycli.py",
-    "core/dev.py", "core/engineplugins.py", "core/executors.py", "core/flow.py", "core/forms.py", "core/gitaccess.py", "core/history.py",
+    "core/dev.py", "core/engineplugins.py", "core/executors.py", "core/flow.py", "core/forms.py", "core/gitaccess.py", "core/history.py", "core/hold.py",
     "core/httpd.py", "core/hubhelp.txt", "core/hubmod.py", "core/i18n.py", "core/identity.py", "core/instance.py", "core/instancecli.py", "core/instancejob.py", "core/kit.py", "core/kitcli.py", "core/langdata.py", "core/layout.py",
     "core/lessons.py", "core/limitresume.py", "core/lock.py", "core/mcpwatch.py", "core/migrate.py", "core/mine.py",
     "core/modclaims.py", "core/modcli.py", "core/modelcall.py", "core/modelrule.py", "core/modlaunch.py", "core/modpages.py",
@@ -27,7 +27,7 @@ PLAIN = {
     "hosts/codex_set.py", "hosts/tmux.py", "hosts/worktree.py", "modules/files/__init__.py",
     "modules/files/paths.py", "modules/web/__init__.py", "modules/web/attach.py", "modules/web/busweb.py", "modules/web/instancesweb.py",
     "modules/web/modinfo.py", "modules/web/modmodel.py", "modules/web/modproxy.py", "modules/web/pagecache.py",
-    "modules/web/preload.py", "modules/web/push.py", "modules/web/server.py", "modules/web/settings.py",
+    "modules/web/preload.py", "modules/web/push.py", "modules/web/refusallog.py", "modules/web/server.py", "modules/web/settings.py",
     "modules/web/stream_delta.py", "modules/web/stream_feed.py",
     "platforms/__init__.py", "platforms/posix.py", "platforms/windows.py",
 }

@@ -16,6 +16,7 @@ MAX_MEDIA = 50
 MAX_COLUMNS = 20   # a table's columns
 MAX_BLOCKS = 500   # list items and table rows count one each, nested blocks too
 PHOTO_MAX = 10 * 1024 * 1024   # bigger: Telegram does not take it as a photo, it goes as a document
+UPLOAD_MAX = 50 * 1024 * 1024   # the Bot API takes no bigger upload from a bot: the owner gets only a line with the path
 
 PHOTOS = (".png", ".jpg", ".jpeg", ".webp")
 VIDEOS = (".mp4", ".mov", ".m4v", ".webm")

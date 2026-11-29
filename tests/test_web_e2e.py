@@ -22981,6 +22981,56 @@ class PageInChrome(test_web.WebTest):
                 "const b = JSON.parse(o.body); if (b.op === 'history') return Promise.resolve(new Response(JSON.stringify("
                 "{rows: window.__rows}), {status: 200})); } return of(u, o); }; })()" % json.dumps(rows))
 
+    def hub_chat_paged(self, n, respects=True):
+        """A linked hub with n rows of talk; the server answers the last `most` of them with `more`, like busweb.history
+        (respects=False: an older server that knows no `most` — always the last 200, no `more`). window.__asked — the `most` of each request."""
+        init = self.hub_chat_stand(n)
+        return init.replace("{rows: window.__rows}", (
+            "(window.__asked.push(b.most), %s)" % ("{rows: window.__rows.slice(-(b.most || 200)), more: window.__rows.length > (b.most || 200)}"
+                                                   if respects else "{rows: window.__rows.slice(-200)}"))).replace(
+            "window.__rows = ", "window.__asked = []; window.__rows = ", 1)
+
+    def test_show_earlier_in_a_linked_hub_feed_loads_the_next_portion_and_keeps_the_place(self):
+        init = self.hub_chat_paged(460)
+        first = "document.querySelector('.bus-feed .row.older .btn')"
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/hub/maps", "init": init},
+                        {"until": "document.querySelectorAll('.bus-bub').length === 200", "ms": 10000}, {"sleep": 500},
+                        {"eval": "(() => { const f = document.querySelector('main > .feed'); f.scrollTop = 0; return 1; })()"}, {"sleep": 300},
+                        {"eval": "document.querySelectorAll('.bus-feed .row.older').length"},
+                        {"eval": "(() => { const f = document.querySelector('main > .feed'); const a = f.querySelector('.bus-bub'); "
+                                 "window.__a = a.dataset.id; return a.getBoundingClientRect().top - f.getBoundingClientRect().top; })()"},
+                        {"eval": f"{first}.click(), 1"},
+                        {"until": "document.querySelectorAll('.bus-bub').length === 400", "ms": 10000}, {"sleep": 500},
+                        {"eval": "(() => { const f = document.querySelector('main > .feed'); const a = f.querySelector('.bus-bub[data-id=' + window.__a + ']'); "
+                                 "return a.getBoundingClientRect().top - f.getBoundingClientRect().top; })()"},
+                        {"eval": "document.querySelectorAll('.bus-feed .row.older').length"},
+                        {"eval": "document.activeElement === document.querySelector('.bus-feed .row.older .btn')"},
+                        {"eval": f"{first}.click(), 1"},
+                        {"until": "document.querySelectorAll('.bus-bub').length === 460", "ms": 10000}, {"sleep": 500},
+                        {"eval": "document.querySelectorAll('.bus-feed .row.older').length"},
+                        {"eval": "window.__asked"},
+                        {"eval": "document.querySelectorAll('main > .jumpnew').length"})
+        self.assertTrue(got[2]["until"], got)
+        self.assertEqual(got[6]["eval"], 1)                          # the button above the first portion
+        self.assertTrue(got[9]["until"], got)
+        self.assertLess(abs(got[11]["eval"] - got[7]["eval"]), 4, got)  # the row the owner looked at stays where it was
+        self.assertEqual(got[12]["eval"], 1)                         # 60 more are older: the button stays
+        self.assertTrue(got[13]["eval"], got)                        # and the keyboard stays on it
+        self.assertTrue(got[15]["until"], got)
+        self.assertEqual(got[17]["eval"], 0)                         # nothing older: the button is gone
+        self.assertEqual(got[18]["eval"][0], 200)                    # the first portion is as many as the page's step
+        self.assertEqual(got[18]["eval"][-1], 600)                   # the second press asked for the next one
+        self.assertEqual(got[19]["eval"], 0)                         # the older rows are not new: no «To the latest» for them
+
+    def test_show_earlier_is_not_offered_by_an_older_page_server(self):
+        # the page files come from the disk before `hub restart web`: a server that ignores `most` says no `more` — no button
+        init = self.hub_chat_paged(260, respects=False)
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/hub/maps", "init": init},
+                        {"until": "document.querySelectorAll('.bus-bub').length === 200", "ms": 10000}, {"sleep": 500},
+                        {"eval": "document.querySelectorAll('.bus-feed .row.older').length"})
+        self.assertTrue(got[2]["until"], got)
+        self.assertEqual(got[4]["eval"], 0)
+
     HUB_FEED = ("(() => { const f = document.querySelector('main > .feed'); if (!f) return null; "
                 "const b = document.querySelector('main > .jumpnew'); return {gap: f.scrollHeight - f.scrollTop - f.clientHeight, "
                 "top: f.scrollTop, over: f.scrollHeight > f.clientHeight, "

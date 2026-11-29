@@ -136,6 +136,7 @@ AFTER_RELEASE = "after release"   # end_tree of a leaving process: its tree — 
 KIT_ASK = "kit-"   # request id of get_context_usage for the set (core/kit.py): kit-<pid>-<ns>
 RELEASED = "_released"            # the inbox item of the exit (not a claude line): poll gives it as host.done release
 LOGIN_TIMEOUT = 15   # s: `claude auth status` before a spawn (signed_in) — longer is «unknown», the spawn goes
+LOGIN_ID_TIMEOUT = 10  # s: the same question for the login a process without a pool account is on (login_of, its reader thread) — longer is «not known»
 
 
 class NoLogin(RuntimeError):
@@ -214,6 +215,10 @@ class StreamProcess:
         self.tree = None      # the session's process tree: claude and its background commands (platforms.session_tree)
         self.context = None   # tokens in the context of the last model call: the conversation length
         self.account = None   # the Claude account whose sign-in it was started with (modules/accounts); None is the default sign-in
+        self.login = None     # without an account: the hash of the machine's login it was started on (login_of); None — not known
+        self.login_from = None   # (env, cwd) its reader thread asks the login with before its first line; None — not asked
+        self.login_told = False  # its first init gave the core the login (session.info login)
+        self.login_at = None     # when its `claude auth status` was asked: of two first inits, the later asked is the current login
         self.input_mods = []  # modules that changed the text of this process's messages (prompt.input, core/modprompt.py)
         self.gateway = None   # fingerprint of the account gateway it was started through (modules/gateway); None is direct
         self.session_id = None  # the conversation it runs: a spawn of the same one waits while this process is leaving
@@ -635,7 +640,7 @@ class StreamHost(Trees):
         self.inbox = queue.Queue()
         self.lock = threading.Lock()   # an output line and the time it was read go into the queue together (stamped)
         self.clock = time.time         # the time of lines and polling; tests replace it
-        self.limits = {}    # (account, gen) -> the last recorded limits (without a pool, one: (None, None))
+        self.limits = {}    # (account, gen, login) -> the last recorded limits (without a pool: (None, None, login))
         self.bg_uses = {}   # call id -> (tool, input): Bash/Agent with run_in_background, waiting for the launch answer
         self.mcp_uses = {}  # id of an mcp__<server>__... tool call -> server: its error is a reason to ask for the MCP status
         self.mcp_asks = {}  # control request id -> None (mcp_status) or a server (mcp_reconnect)
@@ -839,7 +844,14 @@ class StreamHost(Trees):
             # the core already knows the status from init (session.info): the poll compares with it, otherwise a server that
             # failed at init and came up by itself would stay failed for the core
             self.mcp_seen[name] = self._mcp_key(name, {s.get("name"): s.get("status") for s in msg.get("mcp_servers") or []})
+            # the login a new process is on, once, with when it was asked: the core takes the latest answer as the
+            # machine's current login (reducer._current_login), not the latest first turn's
+            proc = self.procs.get(name)
+            login = getattr(proc, "login", None) if proc is not None and not proc.login_told else None
+            if login:
+                proc.login_told = True
             facts.append(("session.info", name, {**({"problem": problem} if problem else {}),
+                **({"login": login, **({"login_at": proc.login_at} if proc.login_at is not None else {})} if login else {}),
                 "model": msg.get("model"), "mode": msg.get("permissionMode"), "cwd": msg.get("cwd"),
                 "effort": getattr(self.procs.get(name), "effort", None),
                 "version": msg.get("claude_code_version"),
@@ -861,15 +873,19 @@ class StreamHost(Trees):
             # an account's limits are shared by all its sessions; a fact only when the numbers changed (owner decision 2026-09-30); with
             # an account pool, with the name of the process's account: after a switch the old ones still send theirs; gen is a token
             # of the same account taken anew (an account by command): the old token's limits are not about the new one
+            # without a pool, the login the process was started on (icons8/hub issue #2: sessions started before the
+            # machine's sign-in was switched keep their token, and two logins' readings would overwrite each other)
             account, gen = msg.get("_account") or (getattr(self.procs.get(name), "account", None),
                                                     getattr(self.procs.get(name), "account_gen", None))
+            login = None if account else msg.get("_login", getattr(self.procs.get(name), "login", None))
             limits = _limits(msg.get("rate_limit_info") or {})
             if getattr(self.procs.get(name), "gateway", None):
                 pass   # the process is on the account gateway: the gateway sees the headers of every answer and the request's account, the limits come from it
-            elif limits != self.limits.get((account, gen)):
-                self.limits[(account, gen)] = limits
+            elif limits != self.limits.get((account, gen, login)):
+                self.limits[(account, gen, login)] = limits
                 facts.append(("account.limits", None, {**limits, **({"account": account} if account else {}),
-                                                       **({"gen": gen} if account and gen else {})}))
+                                                       **({"gen": gen} if account and gen else {}),
+                                                       **({"login": login} if login else {})}))
         elif kind == "result":
             # the turn result is for assignments (the answer to the owner, REPLIED/STOPPED); not duplicated on the page
             usage = msg.get("usage") or {}
@@ -908,7 +924,24 @@ class StreamHost(Trees):
         account, gen = getattr(proc, "account", None), getattr(proc, "account_gen", None)
 
         def read():
-            for line in popen.stdout:
+            # the login before the first line, here and not in the spawn: `claude auth status` holds no tick of hubd
+            if getattr(proc, "login_from", None):
+                try:
+                    asked = round(self.clock(), 3)   # the machine's sign-in as of this moment (a journal time's precision)
+                    proc.login = self.login_of(*proc.login_from)
+                    proc.login_at = asked
+                except Exception as e:  # noqa: BLE001 — «not known», never a reader that reads nothing
+                    print(f"streamjson: {name}: its login is not known — {e!r}"[:300], file=sys.stderr, flush=True)
+            login = getattr(proc, "login", None)
+
+            def lines():
+                try:
+                    yield from popen.stdout
+                except (ValueError, OSError):
+                    if not getattr(popen.stdout, "closed", False):
+                        raise
+                    # released (while it asked its login, or between two lines): its channels are closed, nothing more to read
+            for line in lines():
                 try:
                     msg = json.loads(line)
                 except ValueError:
@@ -920,6 +953,7 @@ class StreamHost(Trees):
                     continue   # the hooks of every tool call (--include-hook-events): nothing for the core
                 if msg.get("type") in ("rate_limit_event", "result"):   # the result is a sign-in refusal of the account whose process it is
                     msg["_account"] = (account, gen)
+                    msg["_login"] = login
                 if msg.get("type") in ("control_request", "control_response", "result", "assistant", "user", "system",
                                        "rate_limit_event"):
                     with self.lock:   # time and queue together: the poll (stamped) will not separate them
@@ -1234,6 +1268,17 @@ class StreamHost(Trees):
         self.login_seen = True
         return True
 
+    def login_of(self, env, cwd):
+        """The hash of the login a process without a pool account is on (core/claudeauth.login_id, salted by this hub):
+        its readings of the limits carry it, and its first init tells the core, which takes the latest as the machine's
+        current login. A pool account, the account gateway or a cloud provider — None (the readings carry the account,
+        come from the gateway, or are none); no answer from `claude auth status` — None, its readings count as before."""
+        from core import claudeauth, modlaunch, profiles
+        if env.get("HUB_ACCOUNT") or profiles.on_gateway(env) or modlaunch.provider(env):
+            return None
+        got = claudeauth.status(self.claude, env=env, cwd=cwd, timeout=LOGIN_ID_TIMEOUT)
+        return claudeauth.login_id(got, env, claudeauth.login_salt(self.state_dir)) if got else None
+
     def own_profiles(self):
         """The sessions' sign-in (core/profiles.py): from hubd or its own, with this host's modules and hub.json from disk."""
         if self.profiles is None:
@@ -1360,6 +1405,7 @@ class StreamHost(Trees):
         self.procs[name].effort = efforts[-1] if efforts else None
         self.procs[name].account = account if env.get("HUB_ACCOUNT") else None
         self.procs[name].account_gen = account_gen if env.get("HUB_ACCOUNT") else None
+        self.procs[name].login_from = (env, cwd)   # the reader thread asks its login (login_of)
         from core import profiles
         self.procs[name].gateway = gateway if profiles.on_gateway(env) else None
         threading.Thread(target=self.reader(name, popen), daemon=True).start()

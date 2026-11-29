@@ -112,10 +112,14 @@ class BusWeb:
             self.said_at = (got.st_ino, pos + cut)
             return self._said   # read with get only; new words are added under the lock
 
-    def history(self, st, name):
-        """A contact's feed; the words of ours the state no longer keeps and the journal's tail has not — once from the
-        archives (core/journal.events_at: the owner's request, or the session's message a liaison's send named)."""
-        rows = busflow.chat_rows(st, name, said=self.said())
+    def history(self, st, name, most=busflow.CHAT_ROWS):
+        """A contact's feed: the last `most` rows (the page asks for more with «Show earlier», up to what the state keeps)
+        and whether there are older ones; the words of ours the state no longer keeps and the journal's tail has not —
+        once from the archives (core/journal.events_at: the owner's request, or the session's message a liaison's send
+        named)."""
+        rows = busflow.chat_rows(st, name, most=most + 1, said=self.said())
+        more = len(rows) > most and most < busflow.CHAT_ROWS_MAX   # at the cap a press would bring nothing
+        rows = rows[-most:]
         lost = [r for r in rows if r["way"] == "out" and r.get("text") is None]
         want = set()
         for r in lost:
@@ -136,7 +140,7 @@ class BusWeb:
         for r in rows:
             r.pop("of", None)
             r.pop("basis", None)
-        return rows
+        return rows, more
 
     def t(self, key, **params):
         return self.web.t(key, **params)
@@ -171,7 +175,10 @@ class BusWeb:
         if op == "history":
             if name not in names:
                 return 404, {"error": busflow.why("no_contact")}
-            return 200, {"rows": self.history(st, name)}
+            most = body.get("most")   # a number between the first portion and the cap; anything else — the first portion
+            most = min(most, busflow.CHAT_ROWS_MAX) if type(most) is int and most > busflow.CHAT_ROWS else busflow.CHAT_ROWS
+            rows, more = self.history(st, name, most)
+            return 200, {"rows": rows, "more": more}
         flow = self.flow()
         if op == "link_text":   # the text of our open link again (the page was reloaded): the core's file 0600
             lid = body.get("id")

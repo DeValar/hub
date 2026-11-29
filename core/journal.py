@@ -126,6 +126,15 @@ class Journal:
         _write(self.path, "".join(_line(e) for e in events).encode("utf-8"))
 
 
+# journal file (identity) -> where this process's last write to it ended: a reader in the same process knows that
+# record is whole (core/hold.py) - tests, where the hub and its readers share a process; live readers never write it
+_WROTE = {}
+
+
+def wrote_to(ino):
+    return _WROTE.get(ino)
+
+
 def _write(path, data):
     """Append the lines or nothing: a failed write is cut back, and a fragment the previous one could not cut is cut
     before this one (otherwise the event sticks to it and readers stop at that line)."""
@@ -146,8 +155,23 @@ def _write(path, data):
             except OSError:
                 pass   # the next write or the repair at start will cut it
             raise
+        _note_write(fd)   # after the record is whole: a failure here must not cut it back
     finally:
         os.close(fd)
+
+
+def _note_write(fd):
+    try:
+        ino, end = os.fstat(fd).st_ino, os.lseek(fd, 0, os.SEEK_CUR)
+    except OSError:
+        return   # only the same-process readers' hint: without it they wait for the held line (core/hold.py)
+    try:
+        _WROTE.pop(ino, None)   # the file written last stays the newest
+        _WROTE[ino] = end
+        while len(_WROTE) > 64:   # one journal at a time, a new file per rotation
+            del _WROTE[next(iter(_WROTE))]
+    except (KeyError, RuntimeError):
+        pass   # another thread of the process trimmed the table at the same moment
 
 
 def _last_byte(fd, end):

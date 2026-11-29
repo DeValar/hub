@@ -11,7 +11,7 @@ import re
 import tempfile
 import unittest
 
-from core import forms, langdata, reducer, spool
+from core import forms, journal, langdata, reducer, spool
 from modules.watch import watch
 
 # the owner's short status question in Russian — the first form of the data's first alternative ("what are you doing")
@@ -126,15 +126,16 @@ class Core(unittest.TestCase):
 class Watcher(unittest.TestCase):
     def test_asks_the_model_once_per_queued_message_of_a_busy_session(self):
         state = tempfile.mkdtemp(prefix="inject-")
-        with open(os.path.join(state, "journal.jsonl"), "w") as f:
-            for i, (t, e, d) in enumerate([
-                    ("session.requested", "a", {"cwd": "/w", "session_id": "s", **OWNER}),
-                    ("session.started", "a", {}),
-                    ("turn.started", "a", {"marker": None, "prompt_head": "fixing the rollout"}),
-                    ("message.received", None, {"to": "a", "text": "stop, the rollout is cancelled", **OWNER}),
-                    ("message.received", None, {"to": "a", "text": "look at the README later", **OWNER})], 1):
-                f.write(json.dumps({"seq": i, "ts": 100 + i, "type": t, "entity": e, "data": d}, ensure_ascii=False)
-                        + "\n")
+        lines = []   # one record, as hubd writes it: the watcher in this process reads it whole at once (core/hold.py)
+        for i, (t, e, d) in enumerate([
+                ("session.requested", "a", {"cwd": "/w", "session_id": "s", **OWNER}),
+                ("session.started", "a", {}),
+                ("turn.started", "a", {"marker": None, "prompt_head": "fixing the rollout"}),
+                ("message.received", None, {"to": "a", "text": "stop, the rollout is cancelled", **OWNER}),
+                ("message.received", None, {"to": "a", "text": "look at the README later", **OWNER})], 1):
+            lines.append(json.dumps({"seq": i, "ts": 100 + i, "type": t, "entity": e, "data": d},
+                                    ensure_ascii=False) + "\n")
+        journal._write(os.path.join(state, "journal.jsonl"), "".join(lines).encode("utf-8"))
         asked = []
         w = watch.Watcher(state, {}, ask=lambda t: {"trouble": False, "kind": "ok"}, needs=None,
                           urgent=lambda text: asked.append(text) or (0.9 if "stop" in text else 0.1),
@@ -149,13 +150,14 @@ class Watcher(unittest.TestCase):
     def test_service_notes_get_no_urgency_badge(self):
         # "urgency 0%" was shown in the queue on a core service message ("While you were busy..."); that is a rule, not an estimate
         state = tempfile.mkdtemp(prefix="inject-")
-        with open(os.path.join(state, "journal.jsonl"), "w") as f:
-            for i, (t, e, d) in enumerate([
-                    ("session.requested", "a", {"cwd": "/w", "session_id": "s", **OWNER}),
-                    ("session.started", "a", {}),
-                    ("turn.started", "a", {"marker": None, "prompt_head": "fixing the rollout"})], 1):
-                f.write(json.dumps({"seq": i, "ts": 100 + i, "type": t, "entity": e, "data": d}, ensure_ascii=False)
-                        + "\n")
+        lines = []   # one record, as hubd writes it: the watcher in this process reads it whole at once (core/hold.py)
+        for i, (t, e, d) in enumerate([
+                ("session.requested", "a", {"cwd": "/w", "session_id": "s", **OWNER}),
+                ("session.started", "a", {}),
+                ("turn.started", "a", {"marker": None, "prompt_head": "fixing the rollout"})], 1):
+            lines.append(json.dumps({"seq": i, "ts": 100 + i, "type": t, "entity": e, "data": d},
+                                    ensure_ascii=False) + "\n")
+        journal._write(os.path.join(state, "journal.jsonl"), "".join(lines).encode("utf-8"))
         asked = []
         w = watch.Watcher(state, {}, ask=lambda t: {"trouble": False, "kind": "ok"}, needs=None,
                           urgent=lambda text: asked.append(text) or 0.1, recap=lambda text: "")

@@ -6,7 +6,7 @@ import unittest
 
 from tests import test_hubbus_s1 as base
 from tests.test_hubbus import need_lib, need_ssh
-from core import busstate, liaison, views
+from core import busflow, busstate, liaison, views
 
 
 def asked(why=None):
@@ -28,7 +28,7 @@ class DeclineGoesBack(unittest.TestCase):
     def test_the_sender_gets_the_refusal_in_the_same_thread(self):
         a, b, wire, name_at_b, bid, _ = asked("we do not send tokens and secrets over the bus")
         sent = b.bus["inbox"][bid]
-        (out,) = [o for o in b.bus["out"].values() if o.get("kind") == "message"]   # a delivered one keeps no text
+        (out,) = [o for o in b.bus["out"].values() if o.get("kind") == "message"]
         text = "Hub Hub B declined the request: we do not send tokens and secrets over the bus"
         self.assertEqual((out["thread"], out["contact"]), (sent["thread"], name_at_b))
         answers = {k: x for k, x in a.bus["inbox"].items() if x["text"] == text}
@@ -40,6 +40,13 @@ class DeclineGoesBack(unittest.TestCase):
         got = [m for m in a.messages_to("api") if m.get("channel") == "hubbus" and text in m["text"]]
         self.assertEqual(len(got), 1)
         self.assertEqual((sent["outcome"], out["status"]), ("declined", "delivered"))
+
+    def test_the_delivered_refusal_keeps_its_text_on_the_contacts_page(self):
+        # the core made the words (no journal event holds them): the page showed "(the text is in the journal archive)"
+        _, b, _, name_at_b, _, _ = asked("we do not send tokens and secrets over the bus")
+        (row,) = [r for r in busflow.chat_rows(b.st, name_at_b) if r["way"] == "out"]
+        self.assertEqual((row["status"], row["text"]), ("delivered", "Hub Hub B declined the request: we do not send "
+                                                                      "tokens and secrets over the bus"))
 
     def test_without_a_reason_it_says_so(self):
         a, b, _, _, _, _ = asked()

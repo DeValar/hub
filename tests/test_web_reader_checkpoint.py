@@ -60,9 +60,9 @@ class ReaderCheckpoint(unittest.TestCase):
         second = Tail(self.path, checkpoint=True)
         original, counts = views.Reader.feed_all, []
 
-        def feed(reader, events):
+        def feed(reader, events, last=None):
             counts.append(len(events))
-            return original(reader, events)
+            return original(reader, events, last)
         with mock.patch.object(views.Reader, "feed_all", feed):
             second.poll()
         self.assertEqual(counts, [1])
@@ -96,6 +96,9 @@ class ReaderCheckpoint(unittest.TestCase):
         with open(self.path, "ab") as f:
             f.write(b'"entity":"a","data":{"channel":"web","owner":true}}\n')
         second.poll()
+        self.assertEqual(second.reader.state["seq"], 2)   # another process's last line waits one read (core/hold.py)
+        with mock.patch("core.hold.HOLD_MIN", 0):
+            second.poll()
         self.assertEqual(second.reader.state["seq"], 3)
 
     def test_checkpoint_is_opt_in(self):

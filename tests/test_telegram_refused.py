@@ -35,8 +35,18 @@ class Refused(unittest.TestCase):
         self.assertEqual(self.texts(), [])
 
     def test_nor_before_the_core_has_written_its_refusal(self):
-        # the last journal line: hubd writes core.rejected right after, and the bot may read in between
-        self.session_notify()
+        # hubd writes the fact and its core.rejected in one record, and the bot may read it half-written: the fact's
+        # line waits for the next read (core/hold.py), which brings the refusal
+        ev = self.j.event("owner.notify", None, {"text": "roll it out", "urgent": True, "channel": "session",
+                                                 "owner": False, "sender": "maps"})
+        rej = self.j.event("core.rejected", None, {"of": ev["seq"], "type": ev["type"], "reason": "refused"})
+        with open(self.j.path, "ab") as f:   # another process's write: hubd
+            f.write(journal._line(ev).encode())
+        self.bot.tick()
+        self.assertEqual(self.texts(), [])
+        self.assertEqual(self.bot.outbox, [])
+        with open(self.j.path, "ab") as f:
+            f.write(journal._line(rej).encode())
         self.bot.tick()
         self.assertEqual(self.texts(), [])
         self.assertEqual(self.bot.outbox, [])

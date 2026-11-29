@@ -5,6 +5,10 @@ machine they came from (`/Users/x` and `C:\\Users\\x`), joined by the rules of t
 import ntpath
 import posixpath
 
+# the shell's operators, never part of an unquoted path word of a command: sh's; on Windows only cmd's (a file name
+# may hold parentheses and ";", PowerShell's backtick is its escape)
+OPERATORS = {False: ";&|<>()`", True: "&|<>"}
+
 
 def flavor(windows):
     return ntpath if windows else posixpath
@@ -71,9 +75,9 @@ class Table:
         -> (command, changed)."""
         if not isinstance(command, str) or not command:
             return command, False
-        out, changed, i, n = [], False, 0, len(command)
+        out, changed, i, n, ops = [], False, 0, len(command), OPERATORS[bool(self.src)]
         while i < n:
-            if command[i].isspace():
+            if command[i].isspace() or command[i] in ops:
                 out.append(command[i])
                 i += 1
                 continue
@@ -82,8 +86,8 @@ class Table:
                 k = command.find(quote, i + 1)
                 j, close = (n, "") if k < 0 else (k + 1, quote)
                 inner = command[i + 1:(k if k >= 0 else n)]
-            else:
-                while j < n and not command[j].isspace():
+            else:   # a word ends at a shell operator glued to it ("cd /Users/x/a; make"): the path alone moves
+                while j < n and not command[j].isspace() and command[j] not in ops:
                     j += 1
                 inner = command[i:j]
             moved = self.move(inner)

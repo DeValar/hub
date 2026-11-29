@@ -244,12 +244,13 @@ def _unchanged(state, new):
     return state
 
 
-def verdicts(events):
+def verdicts(events, last=None):
     """(event, known): hubd writes core.rejected on the line after a rejected event, so the outcome is known for all
-    but the last event; the last one gets None (fold with a copy)."""
+    but the last event; the last one gets last — None (fold with a copy) unless the reader knows it: a journal reader
+    holds the last line back for one read (core/hold.py), and what it hands on is settled ("accepted")."""
     for i, e in enumerate(events):
         if i + 1 == len(events):
-            yield e, None
+            yield e, last
         else:
             nxt = events[i + 1]
             rejected = nxt["type"] == "core.rejected" and (nxt.get("data") or {}).get("of") == e.get("seq")
@@ -1439,6 +1440,9 @@ def _apply(st, ev, actions):
             sess["kit"] = {**data, "at": ev["ts"]}
         return
     if kind == "session.info":
+        if isinstance(data.get("login"), str) and data["login"]:
+            # a new process's login (hosts/streamjson.login_of): the machine's current one, unless a later asked one told its own
+            _current_login(st, data["login"], data.get("login_at"), ev["ts"])
         sess = st["sessions"].get(ev.get("entity"))
         if sess:
             refusals.info(sess, data, ev["ts"])   # after a return from Opus's fallback: is it on the asked model
@@ -1846,10 +1850,20 @@ def _apply(st, ev, actions):
         name = data.get("account")
         if name and (data.get("gen") or 0) < ((acc.get("refreshed") or {}).get(name) or 0):
             return   # a process with the old token of an account that took a fresh one (accounts: refresh), not about the new one
-        # the default login (no pool) goes under the key "" (an account name is never empty): when we return to it, its numbers apply
+        # the default login (no pool) goes under the key "" (an account name is never empty): when we return to it, its numbers apply.
+        # Without an account, the machine's login the process was started on (hosts/streamjson.login_of): each has its
+        # row, and a login other than the current one (_current_login) moves neither the limits line nor the mode
+        login = None if name or not isinstance(data.get("login"), str) else data["login"] or None
+        other = bool(login) and acc.get("login") not in (None, login)
         was = ((acc.get("seen") or {}).get(name) or {}) if name else {}
-        data = _held_windows((acc.get("seen") or {}).get(name or ""), data, ev["ts"], (acc.get("refreshed") or {}).get(name))
+        before = (acc.get("logins") or {}).get(login) if other else (acc.get("seen") or {}).get(name or "")
+        data = _held_windows(before, data, ev["ts"], (acc.get("refreshed") or {}).get(name))
         seen = {**{k: data.get(k) for k in ("status", "type", "windows")}, "ts": ev["ts"]}
+        if login or not name and acc.get("login"):
+            _login_row(st, login or acc["login"], seen)   # an unnamed reading is counted as the current login's
+        if other:
+            _overage_notice(st, ev, ctx, "", data.get("overage") is True, data.get("windows"), key=":" + login)
+            return
         held = ((was.get("windows") or {}).get("suspended") or {}).get("resets") or 0
         if was.get("type") == "suspended" and held > ev["ts"] and data.get("status") != "rejected":
             # a model suspension holds until its term whatever another model answers (a probe asks a small one): the
@@ -1863,7 +1877,10 @@ def _apply(st, ev, actions):
             # the first reading of the account's current token this core has: accounts.decide tells a token used up at its
             # limit (it had reserve then) from one handed out spent
             st["account"].setdefault("first_seen", {})[name] = {**seen, "gen": gen}
-        _overage_notice(st, ev, ctx, name or "", data.get("overage") is True, data.get("windows"))
+        # the current login's episode, an unnamed reading's too (counted as the current login's): one notice
+        mine = None if name else login or acc.get("login")
+        _overage_notice(st, ev, ctx, name or "", data.get("overage") is True, data.get("windows"),
+                        key=":" + mine if mine else None)
         if name and data.get("status") in ("allowed", "allowed_warning") and name in (acc.get("refused") or {}):
             # the token answered (a probe, "Refresh", a session's request): its login refusal was a one-off — the block
             # it set goes and a later refusal is a first one again (_refuse_login); the active one's block is lifted by
@@ -2958,10 +2975,12 @@ def _session_event(st, ev, data, actions):
         away = st["owner"]["state"] == "away" and not owner.urgent(texts) and not _hub_on_his_word(st, sess, ts)
         # non-working hours (hub.json quiet_review): the card is on the page, Telegram and push get it in the working morning
         hold = owner.review_hold(st, ts, texts, [name])
+        hubs = deputyroute.bus_from(st, sess)   # asked on the words of other hubs: whose request it may be
         sess.setdefault("asks", []).append({"id": qid, "request_id": data.get("request_id"), "tool": data.get("tool"),
                                             "input": data.get("input") or {}, "interactive": True, "since": ts,
                                             **({"delegation": did} if did else {}), **({"away": True} if away else {}),
                                             **({"held_until": hold} if hold else {}),
+                                            **({"bus_from": hubs} if hubs else {}),
                                             # the economy card: removed when the budget gate is switched off
                                             **({"budget_card": True} if budget.card_of(st, sess) else {})})
         if liaison.is_liaison(st, name):   # its form on one incoming item: that item waits for the owner (no 30-min mark)
@@ -5504,8 +5523,11 @@ ASK_DETACHED = T("core.msg.ask_detached",
 ASK_AWAY = T("core.msg.ask_away",
              "{away}. Question {qid} is saved as a card — they will see it when they are back; the answer will come as an "
              "ordinary message, the owner's answer to question {qid}. Do not hold the turn on it. Decide what is reversible "
-             "yourself and record it: hub decided \"<what> · why · how to roll back\" — and withdraw the question: hub "
-             "question withdraw {qid} \"decided\"; put the owner's decision off and go on with other work.")
+             "yourself and record it: hub decided \"<what> · why · how to roll back\" — and only a question you have just "
+             "decided this way withdraw: hub question withdraw {qid} \"decided\". A card that needs the owner's own hands "
+             "(a captcha, a code, Touch ID, a password) or is their decision (money, access, whom to give work to, how people "
+             "and agents work — a decision that changes no file is still theirs) stays and waits for them: do not "
+             "withdraw it and do not do what it asks to allow, put it off and go on with other work.")
 # to a session, not the hub itself: what it leaves the hub may answer for the owner (spec d2549241)
 ASK_AWAY_HUB = T("core.msg.ask_away_hub",
                  " What you leave for them, the hub looks at after your turn and may answer for them unless it is their "
@@ -5588,15 +5610,16 @@ def _answer_ask(st, ev, data, sess):
 # thinks (OWNERS_OWN), and the hub's answer is never his word: no from_owner, answers_question, re or on_behalf.
 AWAY_RULE = T("core.msg.away_rule",
               "Theirs: money and paid plans; prod, releases and publishing; clients and people (a message to a person, "
-              "how people and agents work); anything irreversible (deleting data, force-push, sending outside); a gate "
-              "of a repo or a skill (merge, MR approval, \"code only after ok\", spec acceptance); access, keys and "
-              "secrets; a choice they kept for themselves (\"only on my word\"). Their own rules (your CLAUDE.md, the "
-              "session's repo rules, hub decided list) say what is theirs: a step those rules let agents take without "
-              "their yes (a stage rollout, a routine work message on their task, an agent's own local merge) is not "
-              "theirs. Theirs is not yours in either direction — no \"no\", \"not yet\" or \"only look\" for them: "
-              "leave the card, it already is their question (no form, no message to them). A card with one such "
-              "question among others — leave it whole. Unsure — leave it. Otherwise choose as they would: the "
-              "recommended option unless their past decisions say otherwise. Turn result «—».")
+              "whom to give work to, how people and agents work — also when no file changes); anything irreversible "
+              "(deleting data, force-push, sending outside); a gate of a repo or a skill (merge, MR approval, \"code "
+              "only after ok\", spec acceptance); access, keys and secrets; a choice they kept for themselves (\"only "
+              "on my word\"). Their own rules (your CLAUDE.md, the session's repo rules, hub decided list) say what is "
+              "theirs: a step those rules let agents take without their yes (a stage rollout, a routine work message on "
+              "their task, an agent's own local merge) is not theirs, but giving out work to agents is. Theirs is not "
+              "yours in either direction — no \"no\", \"not yet\" or \"only look\" for them: leave the card, it "
+              "already is their question (no form, no message to them). A card with one such question among others — "
+              "leave it whole. Unsure — leave it. Otherwise choose as they would: the recommended option unless their "
+              "past decisions say otherwise. Turn result «—».")
 AWAY_CARD = T("core.msg.away_card",
               "The owner is away. Card {qid} from {name}{task}: {questions}. Answer it for the owner unless it is their "
               "own decision: hub answer {name} --card {qid} \"<answer>\" --why \"<why · how to roll back>\" (one answer "
@@ -6788,6 +6811,52 @@ def _account(st, ev, data, ctx):
                (say("core.account.tail_rest", lazy=lazy) if rest else "."), fyi=True)
 
 
+LOGINS_KEPT = 8   # rows of the machine's logins without a pool (_login_row): the latest read, the current one always
+
+
+def _login_row(st, login, seen):
+    """The latest reading of a login of the machine (no account, icons8/hub issue #2), for when it is the current one
+    again; the rows of logins long unread go, the current one's stays."""
+    rows = st.setdefault("account", {}).setdefault("logins", {})
+    rows[login] = seen
+    cur = st["account"].get("login")
+    for old in sorted((n for n in rows if n != cur), key=lambda n: rows[n].get("ts") or 0)[:max(0, len(rows) - LOGINS_KEPT)]:
+        del rows[old]
+
+
+def _current_login(st, login, at, now):
+    """A new process without a pool account is on this login of the machine (its first session.info, login): new
+    processes start on it, so the limits line and the limit economy without a pool are its row (the default login's,
+    seen[""]); the readings of processes still on another login are kept for that one (account.limits). The first
+    named login takes the row as it is, as its own (readings of the earlier core's processes name no login); a login
+    not read yet has no row until its first reading. With a pool the line is the active account's: only the default
+    login's row changes. at — when its login was asked: an answer older than the one that told the current login (its
+    first turn came later) does not take it back; a kept time ahead of now (the event's: a clock set back, a journal
+    from another machine) orders nothing."""
+    acc = st.setdefault("account", {})
+    if isinstance(at, (int, float)) and not isinstance(at, bool):
+        kept = acc.get("login_at") or 0
+        if at < kept and not kept > now:   # older than the current one's answer, and that one's time is not ahead
+            return
+        acc["login_at"] = at
+    was, acc["login"] = acc.get("login"), login
+    if was is None and (acc.get("seen") or {}).get("") and login not in (acc.get("logins") or {}):
+        _login_row(st, login, dict(acc["seen"][""]))
+    episodes = acc.get("overage") or {}
+    if was is None and "" in episodes:   # and its overage episode: not told again
+        old = episodes.pop("")
+        episodes.setdefault(":" + login, old)
+    if was in (None, login):
+        return
+    row = (acc.get("logins") or {}).get(login)
+    if row:
+        acc.setdefault("seen", {})[""] = dict(row)
+    else:
+        (acc.get("seen") or {}).pop("", None)
+    if acc.get("active") is None and not _codex_whole(st):
+        st["limits"] = {**row, "login": login} if row else {}
+
+
 def _held_windows(was, data, ts, refreshed):
     """account.limits with each usage window kept from falling inside its own window. Readings of one token come from the
     processes of many sessions, each with the headers of its own last request, so they arrive out of order (95, 94, 95 within
@@ -6819,18 +6888,20 @@ OVERAGE_OFF = 600   # readings without the overage flag for this long (seconds) 
 
 
 
-def _overage_notice(st, ev, ctx, name, on, windows):
+def _overage_notice(st, ev, ctx, name, on, windows, key=None):
     """An account starts to be billed as overage (account.limits overage false -> true): the hub is told once and tells the
     owner. The episode is kept per account outside its reading (a fresh token drops the reading, not the episode). Readings
     come out of order (a late process writes its old headers), so a reading without the flag does not end it: it ends when
     such readings go on for OVERAGE_OFF with no flagged one between, or when the windows that were used up at its start have
     reset (none used up: when its windows reset). A fresh token or a process of an old token (gen) does not start one. A hub whose sessions all run on Codex has
-    nobody to tell (as _account)."""
+    nobody to tell (as _account). key — the episode's own key when it is not the account's: a login of the machine
+    without a pool (":<login>", never an account name), whose readings must not end another login's episode."""
     episodes = st["account"].get("overage") or {}
     now = ev["ts"]
-    episode = episodes.get(name)
+    key = key or name
+    episode = episodes.get(key)
     if episode and episode.get("until") and now >= episode["until"]:
-        del episodes[name]
+        del episodes[key]
         episode = None
     if episode:
         if on:
@@ -6838,7 +6909,7 @@ def _overage_notice(st, ev, ctx, name, on, windows):
         elif "off" not in episode:
             episode["off"] = now
         elif now - episode["off"] >= OVERAGE_OFF:
-            del episodes[name]
+            del episodes[key]
     elif on:
         ahead = [w for w in (windows or {}).values() if isinstance(w, dict) and isinstance(w.get("resets"), (int, float))
                  and w["resets"] > now]
@@ -6846,7 +6917,7 @@ def _overage_notice(st, ev, ctx, name, on, windows):
         # none used up: the latest reset of its windows, else a week — an account not read again (the pool moved off it)
         # would keep the episode for good and its next overage would go untold
         until = max(full) if full else max((w["resets"] for w in ahead), default=now + 7 * 86400)
-        st["account"].setdefault("overage", episodes)[name] = {"at": now, "until": until}
+        st["account"].setdefault("overage", episodes)[key] = {"at": now, "until": until}
         if not _codex_whole(st):
             from core import i18n
             lang = i18n.state_lang(st)

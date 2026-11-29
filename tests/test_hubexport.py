@@ -3,6 +3,7 @@ another (another home folder), with the paths, the repos, the Claude memory, the
 in a temp folder: the old machine's home, state, settings and Claude folders, the new machine's, a bare repository for
 the remote; the hub is "stopped" and "started" by stubs. All values are made up."""
 import tests  # noqa: F401 — keep the machine's settings out
+import hashlib
 import io
 import json
 import os
@@ -351,6 +352,33 @@ class Import(Machines):
         got = self.run_import(path, replace=True)
         self.assertTrue(os.path.isdir(got["aside"]))
 
+    def test_a_hub_just_installed_from_a_package_is_fresh(self):
+        """The one-line install, the .deb and the app write hub.json with the sandbox project (tools/package/first_run):
+        that is the install's, not the person's work — `hub import` right after the install goes without --replace.
+        A sandbox of another folder, or any other project, is still the person's."""
+        from tools.package import first_run
+        path = self.export()["path"]
+        self.use(self.new)
+        cfg = first_run.config(self.new["state"])
+        self.write(os.path.join(self.new["conf"], "hub.json"), json.dumps(cfg))
+        self.assertEqual(hubexport.fresh(self.new["state"], self.new["conf"]), [])
+        for projects in ({"sandbox": {"path": os.path.join(self.new["home"], "play")}},
+                         {**cfg["projects"], "maps": {"path": os.path.join(self.new["home"], "maps")}}):
+            self.write(os.path.join(self.new["conf"], "hub.json"), json.dumps({**cfg, "projects": projects}))
+            self.assertEqual(hubexport.fresh(self.new["state"], self.new["conf"]), [("settings", "projects")])
+        tried = os.path.join(self.new["state"], "sandbox", "notes.txt")   # the person worked in it: theirs
+        self.write(tried, "x")
+        self.write(os.path.join(self.new["conf"], "hub.json"), json.dumps(cfg))
+        self.assertEqual(hubexport.fresh(self.new["state"], self.new["conf"]), [("settings", "projects")])
+        os.remove(tried)
+        own = {**cfg["projects"]["sandbox"], "sets": ["core:x"]}
+        self.write(os.path.join(self.new["conf"], "hub.json"), json.dumps({**cfg, "projects": {"sandbox": own}}))
+        self.assertEqual(hubexport.fresh(self.new["state"], self.new["conf"]), [("settings", "projects")])
+        self.write(os.path.join(self.new["conf"], "hub.json"), json.dumps(cfg))
+        self.run_import(path)
+        self.assertEqual((self.stops, self.starts), ([1], [1]))
+        self.assertTrue(os.path.isdir(os.path.join(self.new["state"], "sandbox")))   # the sandbox project's folder
+
     def test_damaged_and_foreign_archives(self):
         path = self.export()["path"]
         members = self.members(path)
@@ -523,6 +551,71 @@ class Import(Machines):
                 self.run_import(broken)
             self.assertEqual(e.exception.key, "cli.import.bad_member", name)
 
+    def test_the_installs_own_entries_stay(self):
+        """What the one-line install, the app and a second instance keep in the state folder is this machine's: the
+        environment's pointer, the launcher and the Windows commands, the downloads, an instance's own Claude and Codex
+        sign-ins, the stop mark. An import put them aside, and the hub was left with no Python to start (or, stopped,
+        came up through the scheduler's repeat); an export with --full carried the sign-ins in the open."""
+        from core import appcode, restart
+        own = {"app.json": "{}", "hub-up.cmd": "@echo off", restart.HELD: "", "cmd/hub-work2.cmd": "@echo off",
+               "runtime/chrome.json": "{}", "downloads/claude-2.1.1-linux-x64": "x", "claude/.credentials.json": "{}",
+               "codex-home/auth.json": "{}", "app-move/record.json": "{}", "support/bundle.zip": "x",
+               "cloudflared/2025.1.0/cloudflared": "x"}
+        for m in (self.old, self.new):
+            for rel, data in own.items():
+                self.write(os.path.join(m["state"], *rel.split("/")), data + m["home"])
+        env = os.path.join(self.dir, "envs", "1")
+        self.write(os.path.join(env, "runtime", "python", "python3"), "#!")
+        appcode.point(os.path.join(self.new["state"], "app"), os.path.dirname(env), os.path.basename(env))
+        made = self.export(full=True)
+        names = set(self.members(made["path"]))
+        tops = {r.split("/")[0] for r in own}
+        self.assertEqual(sorted(n for n in names if n.startswith("state/") and n.split("/")[1] in tops), [])
+        self.assertEqual([u["name"] for u in made["manifest"]["signins"]], ["claude", "codex-home"])
+        self.assertTrue(any("claude" in x and "codex-home" in x for x in hubexport.export_lines(made)))
+        self.run_import(self.export()["path"])
+        for rel, data in own.items():
+            with open(os.path.join(self.new["state"], *rel.split("/"))) as f:
+                self.assertEqual(f.read(), data + self.new["home"], rel)
+        self.assertTrue(os.path.isfile(os.path.join(self.new["state"], "app", "runtime", "python", "python3")))
+
+    def test_an_archive_with_the_installs_entries_still_imports(self):
+        """An archive of the code before (its --full took a second instance's sign-ins and the downloads as unknown
+        folders): those members are left out, the rest comes in; this machine's own stay."""
+        path = self.export()["path"]
+        members = self.members(path)
+        manifest = json.loads(members[hubexport.MANIFEST])
+        extra = {"state/claude/.credentials.json": b"{}", "state/downloads/claude-2.1.1-linux-x64": b"x"}
+        for name, data in extra.items():
+            members[name] = data
+            manifest["files"][name] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        members[hubexport.MANIFEST] = json.dumps(manifest).encode()
+        old = os.path.join(self.dir, "old.tar.gz")
+        with tarfile.open(old, "w:gz") as tar:
+            for n, data in members.items():
+                info = tarfile.TarInfo(n)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        mine = os.path.join(self.new["state"], "claude", ".credentials.json")
+        self.write(mine, "mine")
+        self.run_import(old)
+        with open(mine) as f:
+            self.assertEqual(f.read(), "mine")
+        self.assertFalse(os.path.exists(os.path.join(self.new["state"], "downloads")))
+        self.assertTrue(os.path.isfile(os.path.join(self.new["state"], "journal.jsonl")))
+
+    @unittest.skipIf(os.name == "nt", "no run bit on Windows")
+    def test_a_plugins_hook_still_runs(self):
+        """The run bit comes along (the members were all 0600: a plugin's hook and a skill's script failed with
+        "Permission denied" after an import); the rest stays the owner's alone."""
+        hook = os.path.join(self.old["state"], "plugins", "p", "1", "hooks", "check.sh")
+        self.write(hook, "#!/bin/sh\n")
+        os.chmod(hook, 0o755)
+        self.run_import(self.export()["path"])
+        new = os.path.join(self.new["state"], "plugins", "p", "1", "hooks", "check.sh")
+        self.assertEqual(os.stat(new).st_mode & 0o777, 0o700)
+        self.assertEqual(os.stat(os.path.join(self.new["state"], "journal.jsonl")).st_mode & 0o777, 0o600)
+
     def test_no_clone_lists_the_repos(self):
         got = self.run_import(self.export()["path"], no_clone=True)
         self.assertEqual([c["outcome"] for c in got["clones"]], ["listed"])
@@ -602,6 +695,21 @@ class Paths(unittest.TestCase):
         self.assertIsNone(t.move("/Volumes/Data/maps"))
         self.assertEqual(t.words('cd /Users/x/a && "/Users/x/b c" --x=/Users/x/q'),
                          ('cd /home/x/a && "/home/x/b c" --x=/Users/x/q', True))
+
+    def test_a_shell_operator_next_to_a_path_stays_an_operator(self):
+        """A path with ";", ")" or "|" glued to it: the path moves, the operator stays outside it (it went into quotes
+        with the path: `cd "/home/x/a;" make`)."""
+        t = pathmap.Table([["/Users/x", "/home/x"]])
+        self.assertEqual(t.words("cd /Users/x/a; make"), ("cd /home/x/a; make", True))
+        self.assertEqual(t.words("echo $(cat /Users/x/f)|wc -l>/Users/x/n"),
+                         ("echo $(cat /home/x/f)|wc -l>/home/x/n", True))
+        self.assertEqual(t.words("(cd /Users/x/a&&make)&"), ("(cd /home/x/a&&make)&", True))
+        s = pathmap.Table([["/Users/x", "/home/x/My Hub"]])
+        self.assertEqual(s.words("cd /Users/x/a; make"), ('cd "/home/x/My Hub/a"; make', True))
+        w = pathmap.Table([["C:\\Users\\x", "/home/x"]], True, False)   # Windows: parentheses are a name's;
+        # on the new machine sh takes them for operators: the moved path is quoted
+        self.assertEqual(w.words("C:\\Users\\x(old)\\run.bat & C:\\Users\\x\\Backup(1)\\a.bat|more"),
+                         ('C:\\Users\\x(old)\\run.bat & "/home/x/Backup(1)/a.bat"|more', True))
 
     def test_between_systems(self):
         w = pathmap.Table([["/home/x", "C:\\Users\\x"]], False, True)

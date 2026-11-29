@@ -488,9 +488,12 @@ class MachineMemory(unittest.TestCase):
         os.makedirs(seen)
         claude = os.path.join(work, "claude_argv.py")
         with open(claude, "w", encoding="utf-8") as f:
+            # the host also asks this claude `auth status` with the session's environment (login_of, after the start):
+            # only the session's own start is recorded, that question does not overwrite it
             f.write("import json, os, runpy, sys\n"
-                    f"with open(os.path.join({seen!r}, os.environ['HUB_SESSION'] + '.json'), 'w', encoding='utf-8') as f:\n"
-                    "    json.dump(sys.argv[1:], f)\n"
+                    "if sys.argv[1:2] != ['auth']:\n"
+                    f"    with open(os.path.join({seen!r}, os.environ['HUB_SESSION'] + '.json'), 'w', encoding='utf-8') as f:\n"
+                    "        json.dump(sys.argv[1:], f)\n"
                     f"sys.argv[0] = {FAKE!r}\n"
                     f"runpy.run_path({FAKE!r}, run_name='__main__')\n")
         case = {**own_case(), "timeout": 60, "settle": 1, "config": {"timezone": "UTC"},

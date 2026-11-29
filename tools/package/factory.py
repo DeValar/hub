@@ -11,9 +11,10 @@ publishing: this only builds, checks and prints; tools/package/upload.py sends, 
 
 A tag (vX.Y.Z):
 - each platform of --platforms (all six by default) is built here by build.py, with one Python compiling the code, so
-  the six carry the same layer. The one part only a Mac makes — our ffmpeg for mac-arm64 and mac-x64, built from
-  source with Apple's tools — comes from `factory.py mac-parts --out DIR` run on a Mac of the same tag, its DIR copied
-  here; --mac-parts DIR puts them into this machine's cache, each checked by its sha256, its folder and its programs'
+  the six carry the same layer. The parts only a Mac makes — our ffmpeg for mac-arm64 and mac-x64, built from source
+  with Apple's tools, and the bus's cryptography for mac-x64, built from its sdist (its makers ship no x86_64 macOS
+  wheel) and smoke-run under Rosetta — come from `factory.py mac-parts --out DIR` run on an arm Mac of the same tag,
+  its DIR copied here; --mac-parts DIR puts them into this machine's cache, each checked by its sha256, its folder and its programs'
   headers; a part of another versions.json is left out. No key goes to the Mac;
 - with --deliver-url, every environment carries the team build's deliver.json (build.py: the address, the build key —
   it only reads releases — and with --report-dsn the Sentry DSN failed installs report to), the same in all six;
@@ -78,8 +79,7 @@ def read_sheet(path):
 
 def wanted_parts(versions):
     """{cache name: (platform, part)} of what a Mac makes for this versions.json (build.made_here)."""
-    return {build.ffmpeg_key(versions[key]["build"][plat]): (plat, key)
-            for plat in MAC for key in build.made_here(versions, plat)}
+    return {build.made_key(versions, key, plat): (plat, key) for plat in MAC for key in build.made_here(versions, plat)}
 
 
 def mac_parts(out, versions=None, cache=None):
@@ -90,8 +90,11 @@ def mac_parts(out, versions=None, cache=None):
     told = {}
     for name, (plat, key) in sorted(wanted_parts(versions).items()):
         scratch = os.path.join(out, name + ".check")
-        try:
-            build.ffmpeg_mac(versions[key]["build"][plat], cache, scratch)   # builds once, checks the arch every time
+        try:   # builds once (a wheel: smoke-run before it is kept), checks the arch every time
+            if versions[key].get("wheel"):
+                build.built_wheel(versions, key, plat, cache)
+            else:
+                build.ffmpeg_mac(versions[key]["build"][plat], cache, scratch)
         except build.Refused as e:
             raise Refused(f"{plat}: {e}") from None
         finally:

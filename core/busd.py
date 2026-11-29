@@ -953,7 +953,8 @@ def heal_lib(hub):
     downloaded by their sha256 and size (core/fetch), unpacked into <state>/pylib — once per start, in a thread; then
     the check at start again (core.bus_enabled), or core.bus_key_failed with the reason. No pip, no index: nothing but
     the pinned bytes. A hub from git is not touched (its Python is the owner's: `hub bus on --install`), nor a platform
-    with no pinned wheel (Windows on ARM)."""
+    with no pinned wheel (Windows on ARM). An Intel Mac, whose package carries the release's own build of cryptography,
+    gets its "heal" pin, the last upstream wheel."""
     job = hub.__dict__.get("bus_heal")
     if job is None:
         if not _broken(hub.state.get("bus") or {}):

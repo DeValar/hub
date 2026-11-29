@@ -167,9 +167,10 @@ class Reader:
         # refusing — a rejected message waits for its core.rejected (the reason is in it)
         self.refused, self.refusing = {}, {}
 
-    def feed_all(self, events):
-        """A batch of journal events: the outcome of each but the last is known — without a state copy (reducer.verdicts)."""
-        for e, known in reducer.verdicts(events):
+    def feed_all(self, events, last=None):
+        """A batch of journal events: the outcome of each but the last is known — without a state copy (reducer.verdicts);
+        last — the last one's, when the reader knows it (core/hold.py)."""
+        for e, known in reducer.verdicts(events, last):
             self.feed(e, known)
 
     def touch(self, name, item=None):

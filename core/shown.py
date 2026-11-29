@@ -33,6 +33,7 @@ ABS = re.compile(r"(?:~|/|[A-Za-z]:[\\/])")
 IMAGE = re.compile(r"(?:~|/|\b[A-Za-z]:[\\/])[^\s\"'`<>()\[\]{}|,;]*\.(?:png|jpe?g|gif|webp)(?!\w)", re.I)
 TYPES = ("owner.file", "turn.tool", "turn.tool_result", "session.said")
 SIDE = ".shown.json"
+KINDS = {k: k for k in ("file", "image")}   # one string per kind too, not one per entry of a parse
 VERSION = 2
 # a journal line where the rule can find anything: everything note finds contains one of these
 _HIT = re.compile(rb'owner\.file|\.(?:png|jpe?g|gif|webp)', re.I)
@@ -260,14 +261,18 @@ class Index:
         self.background = background
         self.lock, self.build_lock = threading.Lock(), threading.RLock()
         self.parts = {}         # an archive (or a journal read before rotation) -> its shown set; no eviction
+        self.paths = {}         # a path -> its one string, shared by the parts (_merge)
         self.listed = None      # mtime of the archive folder at the last full listing
         self.failed = {}        # an archive -> when its parse failed: retry no earlier than RETRY
         self.building = None
         self.live, self.ino, self.offset, self.seen = {}, None, 0, -1   # the current journal: its shown set, offset read
 
     def _merge(self, name, got):
+        """One string per path for all the parts: rotation carries events over, so a path shown once is in the parse of
+        every later archive (a hub with 586 archives: 1.48 million entries of 78 thousand paths, 246 MB of copies)."""
         with self.lock:
-            self.parts.setdefault(name, got)
+            if name not in self.parts:
+                self.parts[name] = {self.paths.setdefault(k, k): KINDS.get(v, v) for k, v in got.items()}
 
     def _archives(self):
         """New archives: a ready parse at once, unparsed ones in the background (or here if the background is off)."""

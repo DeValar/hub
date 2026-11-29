@@ -19,7 +19,9 @@ import time
 import uuid
 
 if sys.argv[1:3] == ["auth", "status"]:   # a new hub asks it before a spawn (hosts/streamjson signed_in)
-    print(json.dumps({"loggedIn": True, "authMethod": "claude.ai"}))
+    # FAKE_AUTH_EMAIL: the signed-in email it names (the host notes the login of a spawn without a pool account by it)
+    print(json.dumps({"loggedIn": True, "authMethod": "claude.ai",
+                      **({"email": os.environ["FAKE_AUTH_EMAIL"]} if os.environ.get("FAKE_AUTH_EMAIL") else {})}))
     sys.exit(0)
 
 if os.environ.get("FAKE_LINGER_TERM"):

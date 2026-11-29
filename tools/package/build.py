@@ -5,8 +5,10 @@
         [--publisher NAME]
 
 Platforms: linux-x64, linux-arm64, mac-arm64, mac-x64, windows-x64, windows-arm64. Any platform is assembled on any
-machine (the parts are archives of ready builds), except ffmpeg for a Mac — it is built from the pinned source with
-Apple's toolchain, so mac-arm64 and mac-x64 are built on a Mac (arm64; the x86_64 one cross-compiled there).
+machine (the parts are archives of ready builds), except what is built from the pinned source on an arm Mac: ffmpeg for
+a Mac (Apple's toolchain; the x86_64 one cross-compiled there) and the bus's cryptography for an Intel Mac (its makers
+ship no x86_64 macOS wheel since 49.0: cross-built there as they built their universal2 wheels, smoke-run under
+Rosetta by cryptosmoke.py) — a Mac's build is brought to another machine's cache (factory.py mac-parts).
 Result:
 
   <out>/agents-hub-<tag>-<platform>/
@@ -245,9 +247,15 @@ def check_programs(top, plat):
 
 
 def made_here(versions, plat):
-    """Parts built from the source for this platform (ffmpeg on a Mac)."""
+    """Parts built from the source for this platform (ffmpeg on a Mac, the bus's cryptography for an Intel Mac)."""
     return [k for k, item in versions.items() if isinstance(item, dict)
             and ((item.get("build") or {}).get(plat)) and not (item.get("files") or {}).get(plat)]
+
+
+def made_key(versions, key, plat):
+    """The name of a part built from source in the cache (the same on the Mac that builds it and here)."""
+    spec = versions[key]["build"][plat]
+    return wheel_key(versions, key, plat) if versions[key].get("wheel") else ffmpeg_key(spec)
 
 
 def download_of(repo):
@@ -408,8 +416,7 @@ def ffmpeg_mac(spec, cache, dest):
         if sys.platform != "darwin":
             raise Refused("ffmpeg for a Mac is built from source only on a Mac: there `factory.py mac-parts --out "
                           "DIR`, its DIR copied here, then `factory.py … --mac-parts DIR`")
-        part = {"key": "ffmpeg-src", "url": src["url"], "sha256": src["sha256"], "size": src["size"],
-                "name": os.path.basename(src["url"])}
+        part = pin_part(src, "ffmpeg-src")
         work = tempfile.mkdtemp(prefix="hub-ffmpeg-")
         try:
             unpack(get(part, cache), os.path.join(work, "src"))
@@ -434,6 +441,157 @@ def ffmpeg_mac(spec, cache, dest):
     for name in ("ffmpeg", "ffprobe"):   # a cached build too: it may predate the check
         check_arch(os.path.join(built, "bin", name), spec["configure"])
     shutil.copytree(built, dest, symlinks=True)
+
+
+# a wheel part built from its pinned sdist (versions.json "build" of a "wheel" part: cryptography for an Intel Mac, whose
+# makers ship no x86_64 macOS wheel since 49.0): cross-built on an arm Mac as they built their universal2 wheels — the
+# pinned Rust with the target's std, OpenSSL static from its pinned source with pyca/infra's flags, the build's Python
+# with its tools from pinned files only (no index), Cargo.lock of the sdist (its checksums) for the crates
+# what of the builder's environment the build still sees: the network (cargo fetches the crates) and the Apple toolchain
+# chosen; nothing that changes the compiler's flags
+BUILD_KEEP = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
+              "SSL_CERT_FILE", "SSL_CERT_DIR", "DEVELOPER_DIR", "SDKROOT")
+WHEEL_OPENSSL = "openssl"     # the OpenSSL license beside the wheel in the cache (licenses/<part>/openssl/)
+SMOKE = os.path.join(HERE, "cryptosmoke.py")
+
+
+def wheel_key(versions, key, plat):
+    """The cache name of a built wheel: its spec and the pins of the build's Python and tools ("with")."""
+    spec = versions[key]["build"][plat]
+    host = [p["sha256"] for p in fetch.parts(versions, spec["host"]) if p["key"] in ("python", *spec.get("with", ()))]
+    return f"{key}-{plat}-" + hashlib.sha256(json.dumps([spec, sorted(host)], sort_keys=True).encode()).hexdigest()[:12]
+
+
+def pin_part(pin, name=None):
+    """A pin of versions.json ({url, sha256, size}) as a part to fetch, named in the cache as fetch.parts names it."""
+    return {"key": name or "build", "url": pin["url"], "sha256": pin["sha256"], "size": pin["size"],
+            "name": fetch.name_of(pin["url"])}
+
+
+def the_wheel(built, key, plat, versions):
+    """The one wheel of a built folder, checked as every time it is taken: its name fits the platform and the Python,
+    each program in it is the platform's processor alone (a cross build without its target gives the build machine's
+    quietly)."""
+    names = [n for n in os.listdir(built) if n.endswith(".whl")] if os.path.isdir(built) else []
+    if len(names) != 1:
+        raise Refused(f"{key} for {plat}: {len(names)} wheels in {built}")
+    path = os.path.join(built, names[0])
+    why = wheels.fits(names[0], plat, python_minor(versions))
+    if why:
+        raise Refused(why)
+    form, want = ARCH[plat]
+    with zipfile.ZipFile(path) as z, tempfile.TemporaryDirectory(prefix="hub-wheel-") as tmp:
+        for info in z.infolist():
+            if info.filename.endswith((".so", ".dylib")):
+                got = arch_of(z.extract(info, tmp))
+                if got != (form, {want}):
+                    raise Refused(f"{key} for {plat}: {info.filename} is built for "
+                                  f"{' '.join(sorted(got[1])) if got else '?'}, and the platform needs {want}")
+    return path
+
+
+def wheel_env(versions, plat, cache, wheel, work):
+    """The platform's own Python with the platform's pinned wheels and this one in its site-packages: where the smoke
+    run of a built wheel happens before the build counts (on an arm Mac the x86_64 Python runs under Rosetta)."""
+    part = next(p for p in fetch.parts(versions, plat) if p["key"] == "python")
+    place = os.path.join(work, "smoke-python")
+    unpack(get(part, cache), place)
+    site = os.path.join(place, *SITE[kind(plat)].format(minor=python_minor(versions)).split("/")[2:])
+    name = os.path.basename(wheel).split("-")[0]
+    for p in fetch.parts(versions, plat):
+        if versions[p["key"]].get("wheel") and p["key"] != name:
+            install_wheel(get(p, cache), site, wheel_version(versions, p["key"], plat))
+    install_wheel(wheel, site, wheel_version(versions, name, plat))
+    return os.path.join(place, PATHS[kind(plat)]["python"].split("/", 2)[2])
+
+
+def crypto_smoke(python, versions, key, plat):
+    """The deep smoke run (cryptosmoke.py) of a cryptography this release built, in the given Python: known answers,
+    forgeries refused, the bus's self-check — on the platform's processor."""
+    spec = versions[key]["build"][plat]
+    return run([python, "-I", SMOKE, REPO, wheel_version(versions, key, plat), spec["openssl"]["version"],
+                PLATFORMS[plat][1]], timeout=300)
+
+
+def built_wheel(versions, key, plat, cache):
+    """The wheel of a "build" wheel part, built once per its spec into the cache (a folder: the wheel and the OpenSSL
+    license) and smoke-run before it is kept; a cached one — the one a Mac made and the factory brought (factory.py
+    mac-parts) — is checked by its name and its programs' processor every time. Built only on the spec's host (an arm
+    Mac) that runs the platform's programs (Rosetta): a build that cannot be smoke-run is not made. -> the wheel's path."""
+    spec = versions[key]["build"][plat]
+    built = os.path.join(cache, wheel_key(versions, key, plat))
+    if not os.path.isdir(built):
+        if host() != spec["host"] or not runs_here(plat):
+            raise Refused(f"{key} for {plat} is built from source only on {spec['host']} that runs {plat}'s programs: "
+                          f"there `factory.py mac-parts --out DIR`, its DIR copied here, then `factory.py … --mac-parts DIR`")
+        work = tempfile.mkdtemp(prefix=f"hub-{key}-")
+        try:
+            made = os.path.join(work, "out")
+            os.makedirs(made)
+            wheel = wheel_from_source(versions, key, plat, spec, cache, work, made)
+            the_wheel(made, key, plat, versions)
+            crypto_smoke(wheel_env(versions, plat, cache, wheel, work), versions, key, plat)
+            shutil.rmtree(built, ignore_errors=True)
+            os.replace(made, built)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+    return the_wheel(built, key, plat, versions)
+
+
+def wheel_from_source(versions, key, plat, spec, cache, work, out):
+    """The build itself (built_wheel): the Rust toolchain, OpenSSL, the build's Python, `pip wheel` of the sdist."""
+    rust = os.path.join(work, "rust")
+    for pin in spec["rust"]["files"]:   # each component laid out as its install.sh does, without running it
+        comp = os.path.join(work, "rust-part")
+        unpack(get(pin_part(pin), cache), comp)
+        with open(os.path.join(comp, "components")) as f:
+            for name in f.read().split():
+                shutil.copytree(os.path.join(comp, name), rust, dirs_exist_ok=True,
+                                ignore=lambda d, names: [n for n in names if n == "manifest.in"])
+        shutil.rmtree(comp)
+    if not os.path.isdir(os.path.join(rust, "lib", "rustlib", spec["rust"]["target"], "lib")):
+        raise Refused(f"{key} for {plat}: the pinned Rust has no std for {spec['rust']['target']}")
+    # rust-objcopy (cargo strips the release's debug info with it) looks for libLLVM.dylib beside itself, in
+    # rustlib/<host>/lib, and the rustc component puts it into lib/ only: without it the wheel keeps its debug info
+    tools_lib = os.path.join(rust, "lib", "rustlib", spec["rust"]["host"], "lib")
+    for name in fnmatch.filter(os.listdir(os.path.join(rust, "lib")), "libLLVM*.dylib"):
+        if not os.path.lexists(os.path.join(tools_lib, name)):
+            os.makedirs(tools_lib, exist_ok=True)
+            os.symlink(os.path.join("..", "..", "..", name), os.path.join(tools_lib, name))
+    # the build sees only what it is given: a CFLAGS, LDFLAGS or CC of the Mac's shell (Homebrew's arm64 headers) would
+    # change what goes into the wheel under the same cache name
+    clean = {"PATH": os.pathsep.join(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]), "HOME": os.environ.get("HOME") or work,
+             "TMPDIR": os.environ.get("TMPDIR") or tempfile.gettempdir(), "LANG": "C",
+             **{k: v for k, v in os.environ.items() if k in BUILD_KEEP}}
+    ssl = spec["openssl"]
+    src, ossl = os.path.join(work, "openssl-src"), os.path.join(work, "openssl")
+    unpack(get(pin_part(ssl["source"]), cache), src)
+    run(["/usr/bin/perl", "./Configure", f"--prefix={ossl}", "--libdir=lib", *ssl["configure"]], cwd=src, env=clean)
+    run(["make", f"-j{os.cpu_count() or 4}"], cwd=src, env=clean, timeout=3600)
+    run(["make", "install_sw"], cwd=src, env=clean)
+    lic = os.path.join(out, WHEEL_OPENSSL)
+    os.makedirs(lic)
+    for name in os.listdir(src):
+        if name.startswith(("LICENSE", "NOTICE")):
+            shutil.copy2(os.path.join(src, name), os.path.join(lic, name))
+    venv = os.path.join(work, "venv")
+    run([tool(versions, "python", cache), "-m", "venv", venv], env=clean)
+    python = os.path.join(venv, "bin", "python")
+    tools = [get(pin_part(p), cache) for p in spec["requires"]] + [
+        get(p, cache) for p in fetch.parts(versions, spec["host"]) if p["key"] in spec.get("with", ())]
+    run([python, "-m", "pip", "install", "--no-index", "--no-deps", "--disable-pip-version-check", *tools], env=clean)
+    env = {**clean, "PATH": os.pathsep.join([os.path.join(rust, "bin"), os.path.join(venv, "bin"), clean["PATH"]]),
+           "CARGO_HOME": os.path.join(cache, "cargo-home"), "RUSTC": os.path.join(rust, "bin", "rustc"),
+           "OPENSSL_DIR": ossl, "OPENSSL_STATIC": "1", "MATURIN_PEP517_ARGS": " ".join(spec["maturin"]),
+           "PIP_DISABLE_PIP_VERSION_CHECK": "1", **spec["env"]}
+    wheelhouse = os.path.join(work, "wheelhouse")
+    run([python, "-m", "pip", "wheel", "--no-build-isolation", "--no-deps", "--no-index", "-w", wheelhouse,
+         get(pin_part(spec["source"]), cache)], cwd=work, env=env, timeout=3600)
+    names = os.listdir(wheelhouse)
+    if len(names) != 1:
+        raise Refused(f"{key} for {plat}: pip made {names}")
+    shutil.copy2(os.path.join(wheelhouse, names[0]), os.path.join(out, names[0]))
+    return os.path.join(out, names[0])
 
 
 def mcp(dest, node, cache, windows):
@@ -489,11 +647,12 @@ def source(repo, tag, work):
     return local
 
 
-def licenses(top, versions, plat, used, skipped, code, dist=None):
+def licenses(top, versions, plat, used, skipped, code, dist=None, built=None):
     """licenses/: the license files of every part and VERSIONS.json — what went in and where its sources are.
     dist — {part: its .dist-info folder}: a wheel's license files are there (licenses/<part>/…), its version may be the
-    pin's."""
-    dist = dist or {}
+    pin's; built — {part: its wheel built from source}: the sources it was built from and the OpenSSL license beside it
+    (licenses/<part>/openssl/)."""
+    dist, built = dist or {}, built or {}
     lic = os.path.join(top, "licenses")
     os.makedirs(lic)
     parts = {}
@@ -506,7 +665,13 @@ def licenses(top, versions, plat, used, skipped, code, dist=None):
             about["version"] = wheel_version(versions, key, plat)
         if pin:
             about.update(url=pin["url"], sha256=pin["sha256"], size=pin["size"])
-        if build:   # built here: what came out, so that a later build can be compared with this one
+        if key in built:   # a wheel built from its sdist: what it was built from, and the wheel that came out
+            about.update(source=build["source"], openssl=build["openssl"], rust=build["rust"], requires=build["requires"],
+                         built={os.path.basename(built[key]): fetch.sha256(built[key])})
+            ssl = os.path.join(os.path.dirname(built[key]), WHEEL_OPENSSL)
+            if os.path.isdir(ssl):
+                shutil.copytree(ssl, os.path.join(lic, key, WHEEL_OPENSSL))
+        elif build:   # built here: what came out, so that a later build can be compared with this one
             about.update(source=build["source"], configure=build["configure"], built={
                 rel: fetch.sha256(os.path.join(top, "runtime", key, rel)) for rel in sorted(
                     os.path.relpath(os.path.join(d, n), os.path.join(top, "runtime", key)).replace(os.sep, "/")
@@ -690,17 +855,22 @@ def build(plat, out, repo=None, tag=None, origin=None, issues=None, download=Non
                          for_platform(item.get("drop"), plat), for_platform(item.get("msys"), plat))
             msys.update({f"runtime/{p['key']}/{name}": target for name, target in got.items()})
             used.append(p["key"])
+        built = {}   # wheel parts built from source: {part: its wheel in the cache}
         for key in made_here(versions, plat):
             if key in skip:
+                continue
+            if versions[key].get("wheel"):
+                built[key] = built_wheel(versions, key, plat, cache)
                 continue
             ffmpeg_mac(versions[key]["build"][plat], cache, os.path.join(rt, key))
             used.append(key)
         site = os.path.join(top, *SITE[kind(plat)].format(minor=python_minor(versions)).split("/"))
-        for p in wheel_parts:   # after the Python they go into; the hub imports them as its own (core/bus.py)
+        # after the Python they go into; the hub imports them as its own (core/bus.py)
+        for key, wheel in [(p["key"], files[p["key"]]) for p in wheel_parts] + list(built.items()):
             if not os.path.isdir(site):
-                raise Refused(f"{p['name']}: the environment's Python has no {os.path.relpath(site, top)}")
-            installed[p["key"]] = install_wheel(files[p["key"]], site, wheel_version(versions, p["key"], plat))
-            used.append(p["key"])
+                raise Refused(f"{os.path.basename(wheel)}: the environment's Python has no {os.path.relpath(site, top)}")
+            installed[key] = install_wheel(wheel, site, wheel_version(versions, key, plat))
+            used.append(key)
         paths = {k: v for k, v in PATHS[kind(plat)].items() if os.path.exists(os.path.join(top, v))}
         if "mcp" not in skip and "chrome-devtools-mcp" in versions:
             paths["mcp"] = mcp(os.path.join(rt, "mcp"), node or os.path.join(top, paths["node"]), cache, windows)
@@ -713,6 +883,8 @@ def build(plat, out, repo=None, tag=None, origin=None, issues=None, download=Non
         arch = check_programs(top, plat)   # before running any: a foreign program says what it is, not "cannot start"
         if runs_here(plat):
             smoke(top, paths, bus="cryptography" in installed)
+            if "cryptography" in built:   # ours, not upstream's: the deep run in the environment as it goes out
+                crypto_smoke(os.path.join(top, paths["python"]), versions, "cryptography", plat)
         code = None
         if not runtime_only:
             if python is None:
@@ -761,7 +933,8 @@ def build(plat, out, repo=None, tag=None, origin=None, issues=None, download=Non
         skipped = sorted(skip)
         with open(os.path.join(top, "paths.json"), "w") as f:   # the shell's own map of its programs (S5–S7)
             json.dump(paths, f, indent=1)
-        licenses(top, versions, plat, used, skipped, code, {k: os.path.join(site, d) for k, (_, _, d) in installed.items()})
+        licenses(top, versions, plat, used, skipped, code, {k: os.path.join(site, d) for k, (_, _, d) in installed.items()},
+                 built)
         sheet = {"platform": plat, "tag": tag, "code": code, "runtime": versions["runtime"], "parts": {}, "arch": arch}
         for key in used:
             disk, count = installed[key][:2] if key in installed else tree(os.path.join(rt, key))

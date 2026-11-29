@@ -34,7 +34,7 @@ from modules.scheduler.clock import read_status  # noqa: E402
 from core.daemon import default_state_dir  # noqa: E402
 from modules.tailnet import access  # noqa: E402
 from modules.web import attach  # noqa: E402
-from modules.web import pagecache, preload, stream_feed  # noqa: E402
+from modules.web import pagecache, preload, refusallog, stream_feed  # noqa: E402
 from modules.web import stream_delta  # noqa: E402
 from modules.web.settings import reactions_on  # noqa: E402
 
@@ -523,7 +523,7 @@ class Web:
             return 409, {"ok": False, "receipt": "refused", "error": str(self.said(why)), **({"code": code} if code else {}),
                          "seq": seq, **tag}
         mid = self.tail.peek(lambda r: f"m{seq}" if f"m{seq}" in r.state["messages"] else None, self.READ_WAIT,
-                             poll=True)
+                             poll=True, settled=seq)
         return 202, {"ok": True, "receipt": "accepted", "seq": seq, "id": None if mid is Tail.BUSY else mid, **tag}
 
     def remember_box(self, name, cid, box):
@@ -2869,6 +2869,11 @@ class Web:
 
             def log_message(self, *_):
                 pass
+
+            def log_request(self, code="-", size="-"):
+                # every answer passes here (send_response): a refusal leaves a line in the hub's log, not the access log
+                if not getattr(self, "relayed", False):
+                    refusallog.note(self, code)
 
             def end_headers(self):
                 # only the page itself may embed the page (plugin files under /ext/ live on it) — a foreign site cannot

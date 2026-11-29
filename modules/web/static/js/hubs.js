@@ -27,7 +27,8 @@ const DAY = 24 * 3600;   // seconds: a word a hub sent on its own is in "Now" th
 const V = { view: null, asked: 0, loading: false, job: null, jobAt: 0, texts: new Map(), open: new Set(), adopted: "", consent: false, paste: "",
   preview: null, previewFor: "", goneJob: "", personFor: null, err: "", fails: new Map(), nameDraft: null, inviteName: null,
   people: null, dismissed: "", seenIds: new Set(), n0: null, shown: "", nameEdit: false, made: null, invitePerson: { pick: "", fresh: "" }, joinPerson: { pick: "", fresh: "" }, pickPerson: { pick: "", fresh: "" } };
-const chats = new Map();      // contact -> {rows, at, loading, draft, confirm, sending, error}
+const chats = new Map();      // contact -> {rows, more, most, at, loading, draft, confirm, sending, error}
+const CHAT_STEP = 200;        // what «Show earlier» adds to the portion the server is asked for (its first one is as many)
 // 503 — the page server reads the hub's journal anew (a restart, a loaded machine): not a refusal, the same request
 // goes again in a moment and the tab says «Loading…», never a red line
 const AGAIN = 2000;
@@ -1062,6 +1063,8 @@ function buildView(name) {
   const dock = el("div", "dock bus-dock"), dockIn = el("div", "dock-inner");
   const st = chats.get(name) || { rows: null, at: 0 };
   chats.set(name, st);
+  st.name = name;
+  st.feed = feed;
   const label = () => (S.snap?.bus?.contacts || []).find((x) => x.name === name)?.label || name;
   const composer = buildComposer({
     key: "hub:" + name, files: false, cls: "bus-composer",
@@ -1171,10 +1174,36 @@ async function history(name, force = false) {
   }
   st.loading = true;
   st.at = Date.now();
-  const r = await act("history", { name });
+  const r = await act("history", { name, most: st.most || CHAT_STEP });
   st.loading = false;
-  if (!r.error) { st.rows = r.data.rows || []; st.error = ""; } else st.error = r.error;
+  const keep = st.keep;
+  st.keep = null;
+  // an older server ignores `most` and says nothing of «more»: the button is not shown, the feed is as it was
+  if (!r.error) {
+    const rows = r.data.rows || [];
+    if (keep != null && st.seen && st.rows?.length) {   // the older rows «Show earlier» put above are not new: no «To the latest» for them
+      const had = new Set(st.rows.map((x) => x.id));
+      for (const x of rows) { if (had.has(x.id)) break; st.seen.add(x.id); }
+    }
+    st.rows = rows; st.more = r.data.more === true; st.error = "";
+  } else st.error = r.error;
+  if (r.error && keep != null) st.most = Math.max(CHAT_STEP, (st.most || CHAT_STEP) - CHAT_STEP);   // the portion did not come: the same press again
   st.redraw?.();
+  if (keep != null && !r.error && st.feed) {   // «Show earlier» put rows above: the place the owner looks at stays where it was
+    st.feed.scrollTop = st.feed.scrollHeight - keep;
+    const b = st.feed.querySelector(".row.older .btn");
+    if (b && (!document.activeElement || document.activeElement === document.body)) b.focus({ preventScroll: true });   // the press redrew the button: the keyboard stays on it
+  }
+  if (st.earlierNext) { st.earlierNext = false; if (st.more) earlier(st); }
+}
+
+// «Show earlier»: the next portion; pressed while a refresh is on its way — right after it, if the page is still open
+function earlier(st) {
+  if (!st.feed?.isConnected) return;   // the owner has left the hub's page meanwhile
+  if (st.loading) { if (st.keep == null) st.earlierNext = true; return; }   // a second press while its own portion comes does nothing
+  st.most = (st.most || CHAT_STEP) + CHAT_STEP;
+  st.keep = st.feed.scrollHeight - st.feed.scrollTop;
+  history(st.name, true);
 }
 
 const STATUS = () => ({ queued: ["⏳", t("web.bus.st_queued")], sent: ["↗", t("web.bus.st_sent")],
@@ -1237,7 +1266,7 @@ function blocks(rows) {
 
 function draw(inner, st, c) {
   const open = st.open || (st.open = new Set());
-  const sig = JSON.stringify(st.rows) + st.error + [...open].join();
+  const sig = JSON.stringify(st.rows) + st.error + [...open].join() + (st.more ? "+" : "");
   if (inner.dataset.sig === sig) return;
   inner.dataset.sig = sig;
   const f = inner.parentNode;
@@ -1247,6 +1276,13 @@ function draw(inner, st, c) {
     const e = el("div", "bus-empty");
     e.append(el("h3", "", t("web.bus.empty_title")), el("p", "hint", t("web.bus.empty_how", { label: c.label })));
     out.push(e);
+  }
+  if (st.more && st.rows?.length) {   // the server has older rows than these: the next portion on a press
+    const top = el("div", "row older muted"), b = el("button", "btn quiet small", t("web.main.show_earlier"));
+    b.type = "button";
+    b.addEventListener("click", () => earlier(st));
+    top.append(b);
+    out.push(top);
   }
   let day = "";
   const statuses = STATUS(), outcomes = OUTCOME();

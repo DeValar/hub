@@ -512,7 +512,8 @@ class Drop(unittest.TestCase):
         self.actions.clear()
         self.h.record("session.wake_requested", "maps-x", {**OWNER})
         self.assertTrue(self.bring_back(self.spawn_of("maps-x")))
-        self.assertEqual(git(path, "rev-parse", "--show-toplevel"), path)
+        same = lambda p: os.path.normcase(os.path.normpath(p))   # noqa: E731 — git on Windows answers with "/"
+        self.assertEqual(same(git(path, "rev-parse", "--show-toplevel")), same(path))
 
     def test_a_shell_with_files_left_is_not_started_in_and_not_erased(self):
         x = self.raise_("maps-x")

@@ -338,6 +338,11 @@ def windows(items, paid, now, account=None, engine=None):
     else:
         points = [f for f in items if f["type"] == "account.limits" and f.get("engine") != CODEX
                   and f.get("account") == active and (f.get("gen") or 0) >= fresh]
+        # without a pool, the series of the machine's current login (reducer._current_login) with the unnamed readings
+        # (an earlier core's, a process whose login is not known: the fold counts them as its); another login's is not
+        login = account.get("login")
+        if login:
+            points = [f for f in points if f.get("login") in (None, login)]
     if not points:
         return [], None
     latest = points[-1]

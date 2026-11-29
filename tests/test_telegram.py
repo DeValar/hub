@@ -18,7 +18,7 @@ from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote
 
-from core import i18n, journal, spool
+from core import i18n, journal, reducer, spool
 
 VOICE = f"🎤 {i18n.t('telegram.voice_head')}: "   # the head the bot writes, in its language
 MISSING = i18n.t("telegram.preview_missing", path="").split("`")[0].strip()   # "picture unavailable", in the bot's language
@@ -1239,7 +1239,11 @@ class TelegramTest(unittest.TestCase):
         self.j.append("session.stop_requested", "ex-a", {"channel": "cli", "owner": True})   # stopped from elsewhere first
         self.bot.tick()
         self.fake.calls.clear()
-        self.j.append(ev["type"], ev["entity"], ev["data"], src=ev["src"])   # the core rejects the second one: it sleeps
+        # the core rejects the second one: it sleeps — the fact and its rejection in one record, as hubd writes them
+        fact = self.j.event(ev["type"], ev["entity"], ev["data"], src=ev["src"])
+        why = reducer.reduce(reducer.replay(journal.read(self.j.path)), fact)[2]
+        self.j.write(fact, self.j.event("core.rejected", fact["entity"], {"of": fact["seq"], "type": fact["type"],
+                                                                         "reason": str(why)}))
         self.bot.tick()
         (line,) = self.fake.sent()
         self.assertEqual(line["text"], "Not stopped <code>ex-a</code>: the session is already asleep — nothing to stop; to "

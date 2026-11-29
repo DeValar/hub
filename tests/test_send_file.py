@@ -280,6 +280,51 @@ class SentFileIsKept(unittest.TestCase):
         self.assertFalse(os.path.isdir(attach.root(self.state)) and os.listdir(attach.root(self.state)))
         self.assertIn("do not delete it", r.stdout + r.stderr)
 
+    def big(self, name, size):
+        path = os.path.join(self.src_dir, name)
+        with open(path, "wb") as f:
+            f.truncate(size)   # sparse: the size without the bytes
+        return path
+
+    def telegram(self, cfg):
+        self.env["HUB_TELEGRAM_CONFIG"] = tg = os.path.join(self.state, "telegram.json")
+        if cfg is not None:
+            with open(tg, "w", encoding="utf-8") as f:
+                json.dump(cfg, f)
+        with open(self.cfg, "w", encoding="utf-8") as f:
+            json.dump({"web": {"upload_max_mb": 1}}, f)   # no copy of a big file into attachments
+
+    def sent(self, *paths):
+        r = subprocess.run([sys.executable, HUB, "send-file", *paths], env=self.env, capture_output=True,
+                           text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        evs = [ev for p, ev in spool.take(os.path.join(self.state, "spool")) if not os.unlink(p)]
+        self.assertEqual([ev["data"].get("source", ev["data"]["path"]) for ev in evs], list(paths))   # the events and the page as before
+        return r.stdout + r.stderr
+
+    def test_a_file_telegram_will_not_take_is_named_to_the_session(self):
+        # 25.11: a 117 MB video went to the page, Telegram gave the owner only a line with the path, and the session
+        # took the video for delivered. The session hears it at once: the owner has it on the page, Telegram only a line
+        from modules.telegram import rich
+        self.telegram({"token": "t", "owners": [1]})
+        over, edge = self.big("cut.mp4", rich.UPLOAD_MAX + 1), self.big("edge.pdf", rich.UPLOAD_MAX)
+        out = self.sent(edge, over)   # several files: each is weighed, exactly 50 MB still goes to Telegram
+        self.assertIn("cut.mp4 is over 50 MB", out)
+        self.assertIn("the owner has it on the page", out)
+        self.assertNotIn("edge.pdf is over", out)
+        self.assertNotIn("ffmpeg", out)   # not every file is a video
+        self.assertNotIn("Telegram", self.sent(self.file("small.mp4")))
+        self.telegram({"token": "t", "group": {"id": -100, "title": "g"}})   # a bound group is a way to the owner too
+        self.assertIn("cut.mp4 is over 50 MB", self.sent(over))
+
+    def test_a_hub_without_telegram_says_nothing_about_it(self):
+        # the page is the only way: the owner already has the file, there is nothing to compress and resend
+        from modules.telegram import rich
+        over = self.big("cut.mp4", rich.UPLOAD_MAX + 1)
+        for cfg in (None, {"token": "t"}, {"owners": [1]}):   # no bot, a token without the owner, the owner without a token
+            self.telegram(cfg)
+            self.assertNotIn("Telegram", self.sent(over), cfg)
+
     def test_a_screen_capture_from_another_tool_is_marked_as_a_screenshot(self):
         # a screen capture made by a browser tool or a simulator, not by hub shot: the file itself says nothing, so the
         # sender says it — a file index then sorts it with the other screenshots, not with generated pictures

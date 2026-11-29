@@ -260,6 +260,10 @@ We list these so you can decide with open eyes. They are known and accepted for 
   and sessions run with `bypassPermissions`: a skill that tells the model to run a command or send a file out is obeyed
   like a request. The agent developer reads a skill before giving it; that catches the plain cases, not every one. You
   see each grant in the session's feed and take it back with `hub tools revoke`.
+- **On Intel Macs the encryption library of the bus and the vault is the release's own build.** Its makers no longer
+  publish or test `cryptography` for Intel Macs, so the release builds it from the pinned source the way they built
+  theirs and checks it under Rosetta before it goes into the app (their build's known answers, forged messages
+  refused); no one but this project vouches for that build.
 
 ## How to run it more safely
 

@@ -275,7 +275,9 @@ class SpawnWaitsForLogin(unittest.TestCase):
                                                   "owner": True, "role": "agent"})
         self.assertIn("notes", [e["entity"] for e in journal.read(hub.journal.path) if e["type"] == "host.done"
                                 and e["data"].get("result") == "spawned"])
-        self.assertEqual(len(self.asked()), asked)
+        # no question holds the spawn; the process itself asks once which login it is on, after its spawn
+        # (hosts/streamjson.login_of: its limits are that login's)
+        self.assertLessEqual(len(self.asked()) - asked, 1)
 
     def test_restart_of_the_whole_hub_does_not_wait_for_sessions_that_wait_for_the_sign_in(self):
         self.request()

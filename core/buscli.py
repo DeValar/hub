@@ -897,7 +897,7 @@ class Cli:
         if name not in (b.get("contacts") or {}):
             print(i18n.t("cli.bus.refused", reason=_why("no_contact", name)))
             return 1
-        # a delivered message keeps no text in the state: it is the owner's request in the journal (its tail here)
+        # a delivered message keeps no text in the state (but the core's own words): it is the owner's request in the journal
         said = _said(os.path.join(self.state_dir, "journal.jsonl"))
         rows = [(r["ts"], "→" if r["way"] == "out" else "←",
                  (f"{r['agent']}: " if r["way"] == "in" and r.get("agent") else "")

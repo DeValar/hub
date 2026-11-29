@@ -3170,7 +3170,7 @@ class Hub:
         budget.mode (the fold does not depend on clocks and settings). No mini-hubs left — back to normal."""
         have = (self.state.get("budget") or {}).get("mode") or "normal"
         if budget.mode(self.state) is None:
-            if have != "normal":
+            if have != "normal" or (self.state.get("budget") or {}).get("released"):   # released: held for the hub
                 self.record("budget.mode", None, coretext.put({"mode": "normal", "channel": "core"}, "why",
                                                               budget.WHY_NO_MINIHUBS))
             return
@@ -3192,9 +3192,9 @@ class Hub:
         # page and in the queue do not go stale, while the share, changing every turn, does not clutter the journal
         now_b = self.state.get("budget") or {}
         moved = abs((want.get("until") or 0) - (now_b.get("until") or 0)) > 60   # jitter of the reset stamp is not a change
-        if want["mode"] == have and (have == "normal" or not moved and all(want.get(k) == now_b.get(k)
-                                                                         for k in ("window", "account"))):
-            return
+        if want["mode"] == have and (bool(want.get("released")) == bool(now_b.get("released")) if have == "normal" else
+                                     not moved and all(want.get(k) == now_b.get(k) for k in ("window", "account"))):
+            return   # normal: a fact when a release (budget.decide: released) ends, the hub is told the economy is over
         if want["mode"] != have and want["mode"] != "normal" and want.get("window"):   # the forecast is only for the login card
             want["eta"] = budget.forecast(self.state_dir, st.get("account"), want.get("account"),
                                           want["window"], now, (self.state.get("limits") or {}).get("engine"))

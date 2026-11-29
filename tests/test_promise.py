@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 
-from core import forms, machines, reducer, spool
+from core import forms, journal, machines, reducer, spool
 from modules.watch import watch
 from tests.fakes import lang
 
@@ -29,10 +29,10 @@ PROMISE = ("Checked the feed: the page freezes on a long session, the cause is t
 
 
 def write(state, events):
-    with open(os.path.join(state, "journal.jsonl"), "a") as f:
-        for seq, ts, type, entity, data in events:
-            f.write(json.dumps({"seq": seq, "ts": ts, "type": type, "entity": entity, "data": data, "src": "t"},
-                               ensure_ascii=False) + "\n")
+    """The lines as hubd writes them (one record): the watcher in this process reads them whole at once (core/hold.py)."""
+    journal._write(os.path.join(state, "journal.jsonl"), "".join(
+        json.dumps({"seq": seq, "ts": ts, "type": type, "entity": entity, "data": data, "src": "t"},
+                   ensure_ascii=False) + "\n" for seq, ts, type, entity, data in events).encode("utf-8"))
 
 
 class Gate(unittest.TestCase):

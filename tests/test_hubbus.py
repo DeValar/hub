@@ -24,7 +24,7 @@ import unittest
 from unittest import mock
 
 import platforms
-from core import bus, busd, busstate, reducer
+from core import bus, busd, busstate, cryptolib, reducer
 from tests import winsafe
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -885,6 +885,18 @@ class WithoutTheLibrary(unittest.TestCase):
         self.assertIn("--upgrade", cmd)
         self.assertIn("--target", cmd)
 
+    def test_the_install_command_takes_the_newest_release_that_has_a_wheel(self):
+        # a machine the newest release has no wheel for (Intel Mac) must get an older wheel, not build the sdist with Rust
+        state = tempfile.mkdtemp(prefix="bus-ic-")
+        with mock.patch.object(cryptolib, "_has_pip", return_value=True):
+            cmd = cryptolib.install_command(state, python="/x/python")
+        self.assertIn("--prefer-binary", cmd)
+        with mock.patch.object(cryptolib, "_has_pip", return_value=False), \
+                mock.patch.object(cryptolib.shutil, "which", return_value="/x/uv"):
+            cmd = cryptolib.install_command(state, python="/x/python")
+        self.assertEqual(cmd[:3], ["/x/uv", "pip", "install"])
+        self.assertEqual(cmd[cmd.index("--only-binary") + 1], "cryptography")   # uv has no --prefer-binary
+
     def test_a_card_without_the_library_in_the_terminal_says_how_to_get_it(self):
         from core import buscli
         import contextlib
@@ -1110,6 +1122,24 @@ class HealOnTheAppEnvironment(unittest.TestCase):
         with open(path, "w") as f:
             json.dump(v, f)
         self.assertEqual(wheels.pinned(path, "linux-x64", minor), [])      # not cryptography without cffi
+        v["cffi"]["files"]["linux-x64"] = pin(f"cffi-2.1.1-{tag}-{tag}-manylinux2014_x86_64.whl")
+        del v["cryptography"]["files"]["linux-x64"]                          # built by the release, nothing to fetch
+        with open(path, "w") as f:
+            json.dump(v, f)
+        self.assertEqual(wheels.pinned(path, "linux-x64", minor), [])      # nor cffi without cryptography
+
+    def test_an_intel_mac_without_the_library_gets_the_last_upstream_wheel_whole(self):
+        # its package carries the release's own build (versions.json "build"), which has no download: an Intel Mac app
+        # whose environment came without the library gets the "heal" pin with cffi and pycparser, not cffi alone
+        from core import wheels
+        path = os.path.join(REPO, "tools", "package", "versions.json")
+        with open(path, encoding="utf-8") as f:
+            v = json.load(f)
+        got = wheels.pinned(path, "mac-x64", ".".join(v["python"]["version"].split(".")[:2]))   # the environment's
+        self.assertEqual({p["key"] for p in got}, {"cryptography", "cffi", "pycparser"})
+        c = next(p for p in got if p["key"] == "cryptography")
+        heal = v["cryptography"]["heal"]["mac-x64"]
+        self.assertEqual((c["sha256"], c["version"]), (heal["sha256"], heal["version"]))
 
     def test_only_a_missing_or_old_library_is_put_in(self):
         h = self.hub()

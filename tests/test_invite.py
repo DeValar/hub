@@ -332,8 +332,18 @@ class OnClaude(unittest.TestCase):
 
     def test_an_owner_who_has_not_come_is_not_greeted_and_one_who_comes_is(self):
         self.stop()
-        platforms.current.rmtree(self.state)
-        os.makedirs(self.state)
+        # Windows: the login question asked right after the spawn (StreamHost.login_of, cwd — the state folder) may hold
+        # the folder a moment longer: removed and made again once it lets go
+        end = time.time() + 15
+        while True:
+            platforms.current.rmtree(self.state)
+            try:
+                os.makedirs(self.state)
+                break
+            except FileExistsError:
+                if time.time() > end:
+                    raise
+                time.sleep(0.2)
         with open(self.cfg, "w") as f:   # no language of the hub's own: the page's one decides
             json.dump({"update": {"enabled": False}, "hub": {"enabled": True, "name": "hub", "cwd": self.state}}, f)
         self.hub = self.new_hub()

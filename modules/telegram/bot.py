@@ -42,6 +42,7 @@ import urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from core import busstate, catalog, chain, coretext, delegations, forms, i18n, identity, minihub, net, news, owner, reducer, shown, specmode, spool, tools, views  # noqa: E402
 from core.daemon import default_state_dir  # noqa: E402
+from core.hold import Hold  # noqa: E402
 from modules.jira import links as jira  # noqa: E402
 from modules.tailnet import access  # noqa: E402
 from modules.telegram import business, digest, fmt, hubs, mermaid, rich  # noqa: E402
@@ -330,6 +331,11 @@ def group_of(cfg):
     return g if isinstance(g, dict) and isinstance(g.get("id"), int) and not isinstance(g.get("id"), bool) else None
 
 
+def configured(cfg):
+    """The bot can write to the owner: a token and a paired owner or a bound group."""
+    return isinstance(cfg, dict) and bool(cfg.get("token")) and bool(cfg.get("owners") or group_of(cfg))
+
+
 def display_name(user):
     """How a person is named in Telegram — safe for a terminal (without control characters)."""
     name = " ".join(x for x in (user.get("first_name"), user.get("last_name")) if x)
@@ -395,6 +401,7 @@ class Bot:
         self.reader = views.Reader()
         self.journal = os.path.join(state_dir, "journal.jsonl")
         self.pos = 0
+        self.hold = Hold()
         self.cfg = load_config()
         self._quiet = (float("-inf"), False)   # (when hub.json was read, whether "quiet" is on)
         self._digest = (float("-inf"), False, 0)   # (when hub.json was read, telegram.digest, telegram.digest_minutes)
@@ -613,7 +620,7 @@ class Bot:
     def send_file_once(self, path, caption):
         if not os.path.isfile(path) or self.chat() is None:
             return
-        if os.path.getsize(path) > 50 * 1024 * 1024:
+        if os.path.getsize(path) > rich.UPLOAD_MAX:
             self.send(i18n.t("telegram.file_too_big", path=path))
             return
         video = path.lower().endswith((".mp4", ".mov", ".m4v"))
@@ -2206,16 +2213,9 @@ class Bot:
                 chunk = f.read()
         except FileNotFoundError:
             return out
-        end = chunk.rfind(b"\n")
-        if end < 0:
-            return out
-        self.pos += end + 1
-        for line in chunk[:end].split(b"\n"):
-            try:
-                out.append(json.loads(line))
-            except ValueError:
-                pass
-        return out
+        events, took = self.hold.take(chunk, ino, self.pos)   # the last line waits one read for its verdict
+        self.pos += took
+        return out + events
 
     def catch_up(self):
         """First start — from the end of the journal (do not send history to the owner); restart — from where we stopped."""
@@ -2225,8 +2225,9 @@ class Bot:
         for ev, why in self.verdicts(events):
             if start is not None and ev["seq"] > start:
                 self.queue(ev, why)
-        if events and start is None:
-            self.st["seq"] = events[-1]["seq"]
+        last = self.hold.event or (events[-1] if events else None)   # the line held back is history too (core/hold.py)
+        if last and start is None:
+            self.st["seq"] = last["seq"]
         for m in list(self.st["transcribe"].values()):   # were in progress at the last start — anew; on_message will record again
             del self.st["transcribe"][f"{m['chat']['id']}:{m['message_id']}"]
             try:
@@ -2281,17 +2282,14 @@ class Bot:
         return ref
 
     def verdicts(self, events):
-        """Journal events — for the reader → (event, why the core rejected it, or None). hubd writes core.rejected
-        as a line right after, so the last line may not have a verdict yet: the fold gives the same one on the same state
-        (on a copy, before feed)."""
-        for i, (ev, known) in enumerate(reducer.verdicts(events)):
+        """Journal events (read_journal) — for the reader → (event, why the core rejected it, or None). hubd writes
+        core.rejected as a line right after; the last line waits one read for it (core/hold.py), so every event read
+        has its verdict and none is folded on a copy of the state."""
+        for i, (ev, known) in enumerate(reducer.verdicts(events, "accepted")):
             why = None
             if known == "rejected":
                 rej = events[i + 1].get("data") or {}   # the reason and its code (core/forms.py)
                 why = coretext.why_of(rej, i18n.t("telegram.rejected"))
-            elif known is None and ev["type"] not in ("core.snapshot", "core.rejected"):
-                why = reducer.reduce(self.reader.state, ev)[2]
-                known = "rejected" if why else "accepted"
             self.reader.feed(ev, known)
             if ev["type"] == "core.snapshot" and (ev.get("data") or {}).get("why") == "rotate":
                 self.reader.drop_removed()   # the reader survives rotation (read_journal): do not accumulate feeds of removed ones
@@ -2330,12 +2328,7 @@ class Bot:
 
     def tick(self):
         self.follow_chat()
-        for ev, why in self.verdicts(self.read_journal()):
-            if self.st["seq"] is not None and ev["seq"] <= self.st["seq"]:
-                continue  # already sent (a new journal repeats the recent tail of the old one)
-            if self.st["seq"] is None:
-                self.st["seq"] = ev["seq"]
-            self.queue(ev, why)
+        self.read_on()
         self.say_group()
         self.flush()
         self.hubs.tick()
@@ -2345,6 +2338,15 @@ class Bot:
         self.sweep_asks()
         self.watch_failed()
         self.save()
+
+    def read_on(self):
+        """The journal's new events into the send queue (queue sends at once)."""
+        for ev, why in self.verdicts(self.read_journal()):
+            if self.st["seq"] is not None and ev["seq"] <= self.st["seq"]:
+                continue  # already sent (a new journal repeats the recent tail of the old one)
+            if self.st["seq"] is None:
+                self.st["seq"] = ev["seq"]
+            self.queue(ev, why)
 
     def digest_settings(self):
         """(on, minutes) of the task digest: telegram.digest (off by default) and telegram.digest_minutes (5-1440, 30). hub.json is
@@ -3373,6 +3375,10 @@ def serve():
         bot.poll(timeout=2)
         bot.drain_voice()
         bot.tick()
+        if bot.hold.at is not None:   # the journal's last line waits one read for its verdict: that read soon, not after a long poll
+            time.sleep(0.3)
+            bot.read_on()
+            bot.save()
 
 
 def pair(code, yes=False):

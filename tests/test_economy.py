@@ -109,6 +109,43 @@ class Mode(unittest.TestCase):
         out = budget.decide(st, ["a", "conduit"], 0.95, 1000, renewable={"conduit"})
         self.assertEqual((out["mode"], out["account"]), ("economy", "a"))
 
+    def test_in_economy_a_known_reading_of_the_gateway_counts_at_its_share(self):
+        # held by the known accounts: a reading of the gateway's current token keeps the exit hysteresis at its share;
+        # a fresh token not read yet is still no share (the release raises the queue to read it), but for the hub the
+        # mode is the one it was released from
+        rows = ["a", "conduit"]
+        st = state({"a": seen(week=0.97), "conduit": seen(week=0.82)}, mode="owner")
+        st["account"].update(active="conduit", first_seen={"conduit": {"gen": 7}}, refreshed={"conduit": 7})
+        for share, mode in ((0.82, "economy"), (0.91, "economy"), (0.96, "owner"), (0.4, "normal")):
+            st["account"]["seen"]["conduit"] = seen(week=share)
+            out = budget.decide(st, rows, 0.95, 1000, renewable={"conduit"})
+            self.assertEqual((out["mode"], out.get("released")), (mode, None), share)
+        st["account"]["refreshed"]["conduit"] = 8                           # a fresh token, not read yet
+        st["account"]["seen"]["conduit"] = seen(week=0.96)
+        self.assertEqual(budget.decide(st, rows, 0.95, 1000, renewable={"conduit"})["mode"], "normal")
+        st["account"]["released"] = {"until": 5000}                         # its hold ended unread (accounts)
+        out = budget.decide(st, rows, 0.95, 1000, renewable={"conduit"})
+        self.assertEqual((out["mode"], out.get("released")), ("normal", True))
+        st["budget"] = {"mode": "normal", "released": "owner"}              # written: still held for the next tick
+        self.assertTrue(budget.decide(st, rows, 0.95, 1000, renewable={"conduit"}).get("released"))
+        st["account"]["seen"]["b"] = seen(week=0.3)                         # another account's known reserve: really over
+        self.assertIsNone(budget.decide(st, rows + ["b"], 0.95, 1000, renewable={"conduit"}).get("released"))
+        # out of economy the gateway is not a reserve, as before: it does not turn economy on
+        st = state({"a": seen(week=0.97), "conduit": seen(week=0.9)})
+        st["account"].update(first_seen={"conduit": {"gen": 0}})
+        self.assertEqual(budget.decide(st, rows, 0.95, 1000, renewable={"conduit"})["mode"], "normal")
+
+    def test_a_release_read_after_its_reset_ends_on_a_reading_with_reserve(self):
+        # review: the release's hold ran out (accounts keeps account.released past its until), then the gateway's current
+        # token is read with reserve - the economy is over, not one more released
+        rows = ["a", "conduit"]
+        st = state({"a": seen(week=0.97), "conduit": seen(week=0.3)})
+        st["budget"] = {"mode": "normal", "released": "owner"}
+        st["account"].update(active="conduit", released={"until": 500}, first_seen={"conduit": {"gen": 8}},
+                             refreshed={"conduit": 8})
+        out = budget.decide(st, rows, 0.95, 1000, renewable={"conduit"})
+        self.assertEqual((out["mode"], out.get("released")), ("normal", None))
+
     def test_until_is_when_the_reserve_frees(self):
         st = state({"a": seen(five=0.9, five_at=5000, week=0.2), "b": seen(five=0.88, five_at=7000)})
         out = budget.decide(st, ["a", "b"], 0.95, 1000)
@@ -736,6 +773,21 @@ class Daemon(unittest.TestCase):
         self.h.record("session.solo_set", "notes", {"on": True, **OWNER})
         self.h.budget_mode()
         self.assertEqual(self.modes(), ["economy", "normal"])
+
+    def test_the_last_minihub_gone_during_a_release_still_ends_it(self):
+        # review: during a release the mode is normal; the last mini-hub going away still tells the hub to withdraw the
+        # card and drops the stale "released", so a later mini-hub does not start from it
+        self.h.record("session.requested", "hub", {"cwd": "/h", "session_id": "s-hub", "kind": "hub", **OWNER})
+        self.h.record("session.folder", "notes", {"git": "ok", "dirty": 0, "channel": "core"})
+        self.h.record("budget.mode", None, {"mode": "owner", "why": "pool", "channel": "core"})
+        self.h.record("budget.mode", None, {"mode": "normal", "why": "gateway", "released": True, "channel": "core"})
+        self.assertEqual(self.h.state["budget"].get("released"), "owner")
+        self.h.record("session.solo_set", "notes", {"on": True, **OWNER})
+        self.h.budget_mode()
+        self.assertEqual(self.modes(), ["owner", "normal", "normal"])
+        self.assertNotIn("released", self.h.state["budget"])
+        self.assertTrue(any("withdraw it" in m["text"] for m in self.h.state["messages"].values()
+                            if m["session"] == "hub"))
 
     def test_a_gateway_account_brings_no_economy(self):
         # "pool reserve 85% (5 h window of account conduit), forecast — runs out at 12:24" is the share of one gateway

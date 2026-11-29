@@ -2565,11 +2565,17 @@ def main(argv):
                             media[pic] = kept_pic
                 except OSError:
                     pass   # unreadable: the bot sends it as a file
+        from modules.telegram import bot, rich
+        telegram = bot.configured(bot.load_config())   # no bot: the page is the only way, nothing to say about Telegram
         for i, path in enumerate(files):
             kept = attach.keep(STATE, path, limit)
             if kept is None:
                 print(f"no copy kept (over {limit >> 20} MB or the copy failed): the owner gets a link to {path} — "
                       f"do not delete it")
+            if telegram and os.path.getsize(path) > rich.UPLOAD_MAX:   # the bot sends the owner only a line with the path (25.11: a video taken for delivered)
+                print(f"{os.path.basename(path)} is over {rich.UPLOAD_MAX >> 20} MB: the owner has it on the page, "
+                      f"Telegram gets only a line with its path; make it smaller and send again only if the owner "
+                      f"wants it in Telegram")
             seq = put("owner.file", None, {"path": kept or path, "caption": caption if i == len(files) - 1 else None,
                                            **({"source": path} if kept and kept != path else {}),
                                            **({"rich": True, "title": rich_title, **({"media": media} if media else {})} if cmd == "send-rich" else {}),

@@ -18,7 +18,7 @@ card) and their own request (--own, marked to them and in his summary); never a 
 answer is the bus's gate, his alone). What stays his whatever the mark — his personal data, his correspondence, a text
 in his name, what needs his hands — the core cannot read in a card: the session that routes it judges, told so (ASK_ALL,
 HUB_ALL), and the deputy and the session acting on the answer hear it again (OUT_ALL, REPLY_ALL)."""
-from core import busstate, deputies, forms, liaison, tools
+from core import busstate, chain, deputies, forms, liaison, owner, tools
 from core.coretext import T
 
 ASKED, ANSWERED, RETURNED, DECIDED = "asked", "answered", "returned", "decided"
@@ -218,6 +218,23 @@ def bus_gate(st, sess, ask):
     return busstate.is_card(ask)
 
 
+def bus_from(st, sess):
+    """The other hubs whose request the session's turn now is on (sorted contacts): those whose words it took, an answer
+    in the thread of a card sent to a deputy aside; none in a turn of the owner's too (his words, inserted ones
+    included, his task, an answer to his request: busstate.owner_turn), or out of a turn (the head of a finished one
+    stays on the session). Kept on a card asked in that turn — a card on the words of the deputy's own hub alone is
+    about their own request (route)."""
+    if sess.get("state") not in chain.BUSY or sess.get("turn_his") or busstate.owner_turn(st, sess["name"]):
+        return []
+    r = _reducer()
+    msgs = st.get("messages") or {}
+    took = [msgs.get(i) or {} for i in r._took(sess)]
+    if r._his_words(took):
+        return []
+    return sorted({m["hubbus"]["contact"] for m in took if m.get("channel") == "hubbus"
+                   and isinstance(m.get("hubbus"), dict) and m["hubbus"].get("contact") and not m["hubbus"].get("route")})
+
+
 def this_away(st, ask):
     """The deputy the card was at in this away (its one deputy: ROUTE_OTHER), or None."""
     dep = (ask or {}).get("deputy") or {}
@@ -286,7 +303,10 @@ def route(st, ev, data, actions):
     if own and (not rec.get("all") or bus_gate(st, sess, ask)):
         raise tools.Rejected(ROUTE_THEIRS.format(qid=ask["id"], why=r.OWNERS_OWN["bus"] if busstate.is_card(ask)
                                                  else own))
-    theirs = data.get("own") is True   # the card is about the deputy's own request (the session says so: --own)
+    # the card is about the deputy's own request: the session says so (--own), or it was asked in a turn on the words
+    # of their hub alone (bus_from)
+    theirs = data.get("own") is True or (rec["channel"]["kind"] == "bus"
+                                         and ask.get("bus_from") == [rec["channel"]["contact"]])
     if theirs and not rec.get("all"):
         raise tools.Rejected(ROUTE_OWN.format(qid=ask["id"], name=rec["person"]["name"]))
     if dep.get("state") in AT:
@@ -587,14 +607,15 @@ def decided(st, ev, data):
 
 def _keep_word(st, ev, sess, ask, dep):
     """The decision of a deputy who decides everything on card ask, for `--for qN` of a gate of the core: the card's
-    questions and their words — what names a tool, as the owner's card and his answer do (not the session's decision:
-    the session would name the tool itself); kept a day."""
+    questions and their words (the label they chose, or their own text) — what names a tool, as the owner's answer to
+    the card does (not the session's decision: the session would name the tool itself); never the descriptions of its
+    options, chosen or not, which his answer does not carry either (reducer._ask_answer_text); kept a day."""
     words = st.setdefault("deputy_words", {})
     for k in [k for k, w in words.items() if ev["ts"] - w["ts"] > tools.OWNER_WORD_TTL]:
         del words[k]
     words[ask["id"]] = {"pid": dep["pid"], "name": dep["name"], "appt": dep["appt"], "session": sess["name"],
                         "away": (st.get("owner") or {}).get("away_since"), "ts": dep.get("answered") or ev["ts"],
-                        "text": " ".join(f"{_reducer()._card_text(ask, 1500)} — {dep['name']}: "
+                        "text": " ".join(f"«{owner.question_text(ask)[:1500]}» — {dep['name']}: "
                                          f"«{' / '.join(dep.get('words') or [])[:1000]}»".split())}
 
 

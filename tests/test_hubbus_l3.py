@@ -18,6 +18,7 @@ import unittest
 import unittest.mock
 
 from tests.test_hubbus import need_lib, need_ssh
+import platforms
 from core import bus, busflow, busrelay, spool
 
 STAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bus_stand.py")
@@ -374,12 +375,42 @@ class Views(unittest.TestCase):
         seen = []
         real = journal.events_at
         with unittest.mock.patch.object(journal, "events_at", lambda d, s, **k: seen.append(set(s)) or real(d, s, **k)):
-            rows = page.history(st, "maps")
-            again = page.history(st, "maps")
+            rows, _ = page.history(st, "maps")
+            again, _ = page.history(st, "maps")
         self.assertEqual([r["text"] for r in rows], ["older", "from a session"])
         self.assertEqual(again, rows)
         self.assertEqual(seen, [{7, 8, 9}])   # read once; the second request takes them from memory
         self.assertNotIn("of", rows[0])
+
+    def test_the_history_gives_the_last_portion_and_older_ones_on_the_ask_up_to_the_cap(self):
+        """«Show earlier»: `most` asks for more of the last rows; `more` says whether older ones remain; anything but a
+        number above the first portion is the first portion, and a number past the cap is the cap."""
+        from modules.web.busweb import BusWeb
+        inbox = {"b%03d" % i: {"contact": "maps", "text": "word %d" % i, "ts": 100 + i, "status": "ok", "for": "owner"}
+                 for i in range(450)}
+        st = {"bus": {"contacts": {"maps": {}}, "inbox": inbox}}
+        page = BusWeb(type("W", (), {"state_dir": tempfile.mkdtemp(prefix="hub-l3m-"), "t": lambda self, k, **_: k})())
+        self.addCleanup(platforms.current.rmtree, page.web.state_dir)
+
+        def ask(**more):
+            with unittest.mock.patch.object(BusWeb, "state", return_value=st):
+                code, got = page.act({"op": "history", "name": "maps", **more})
+            self.assertEqual(code, 200)
+            return got
+        first = ask()
+        self.assertEqual((len(first["rows"]), first["more"]), (busflow.CHAT_ROWS, True))
+        self.assertEqual(first["rows"][-1]["text"], "word 449")          # the newest are the ones
+        self.assertEqual(first["rows"][0]["text"], "word 250")
+        for odd in ("400", None, True, -5, 7, 2.5, [400]):
+            self.assertEqual(len(ask(most=odd)["rows"]), busflow.CHAT_ROWS, odd)
+        two = ask(most=400)
+        self.assertEqual((len(two["rows"]), two["more"], two["rows"][0]["text"]), (400, True, "word 50"))
+        all_ = ask(most=600)
+        self.assertEqual((len(all_["rows"]), all_["more"], all_["rows"][0]["text"]), (450, False, "word 0"))
+        self.assertEqual((len(ask(most=450)["rows"]), ask(most=450)["more"]), (450, False))
+        with unittest.mock.patch.object(busflow, "CHAT_ROWS_MAX", 300):   # the cap: no more than that, and no button that brings nothing
+            capped = ask(most=10 ** 9)
+        self.assertEqual((len(capped["rows"]), capped["more"]), (300, False))
 
 
 class WhileTheJournalIsRead(unittest.TestCase):

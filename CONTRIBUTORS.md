@@ -5,9 +5,9 @@ Created by Pavel Malai ([@flagman](https://github.com/flagman))
 With the pull requests, bug reports and ideas of, most first (a pull request counts once, however many
 changes thank it):
 
-- [@visualpharm](https://github.com/visualpharm): 184 pull requests, 1 report or idea
+- [@visualpharm](https://github.com/visualpharm): 187 pull requests, 2 reports and ideas
 - [@kalimullin](https://github.com/kalimullin): 87 pull requests, 4 reports and ideas
-- [@Eugenius-S](https://github.com/Eugenius-S): 72 pull requests
+- [@Eugenius-S](https://github.com/Eugenius-S): 74 pull requests
 - [@ManyLattice](https://github.com/ManyLattice): 58 pull requests, 5 reports and ideas
 - [@Serjiios](https://github.com/Serjiios): 45 pull requests, 3 reports and ideas
 - [@eniwito](https://github.com/eniwito): 34 pull requests, 1 report or idea
@@ -24,5 +24,7 @@ changes thank it):
 - [@gevvos](https://github.com/gevvos): 3 pull requests, 1 report or idea
 - [@bogfront](https://github.com/bogfront): 1 pull request
 - [@x6y9kax](https://github.com/x6y9kax): 1 pull request
+- [@adinwe](https://github.com/adinwe): 1 report or idea
+- [@ujjwalD16](https://github.com/ujjwalD16): 1 report or idea
 
 Built from the thanks of the changelog at every release by `tools/contributors.py`; not edited by hand.

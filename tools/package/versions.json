@@ -39,7 +39,7 @@
   },
   "cryptography": {
     "version": "50.0.2",
-    "note": "the hub bus (core/bus.py: HPKE needs >= 47), a wheel into the environment's Python; mac-x64 — 48.0.1, the last with an x86_64 macOS wheel (49.0 dropped them); windows-arm64 — none: no win_arm64 wheel since 46.0.4, the bus says no_lib there",
+    "note": "the hub bus (core/bus.py: HPKE needs >= 47), a wheel into the environment's Python; mac-x64 — the same version built by the release from the pinned sdist (49.0 dropped x86_64 macOS wheels): cross-built on the arm Mac bridge as its makers built their universal2 wheels — OpenSSL with pyca/infra's flags for x86_64, maturin and setuptools of the sdist's own build requirements, the crates by the sdist's Cargo.lock — and smoke-run under Rosetta (tools/package/cryptosmoke.py); its heal pin — what the core puts into <state>/pylib of an Intel Mac app whose environment came without the library (core/busd.heal_lib: a download, and the release's own build has none) — the last upstream wheel, 48.0.1, as before; windows-arm64 — none: no win_arm64 wheel since 46.0.4, the bus says no_lib there",
     "license": "Apache-2.0 OR BSD-3-Clause (cryptography/LICENSE*; its wheels link OpenSSL statically — Apache-2.0)",
     "wheel": true,
     "files": {
@@ -58,16 +58,82 @@
         "sha256": "fa8f5efb344d6908a1ce62f4a24e2e5780f825d6f53f5f50ec5ffacac72936cb",
         "size": 3914904
       },
+      "windows-x64": {
+        "url": "https://files.pythonhosted.org/packages/9a/4f/adfc442765721292fff86d314ce385d3249d22db42295c0dd057727b60f3/cryptography-50.0.2-cp311-abi3-win_amd64.whl",
+        "sha256": "7afa5a6602a9f29af1f3a2965f831bae7c9d5d597b7cbb716d41ab3b7d89879c",
+        "size": 3824692
+      }
+    },
+    "heal": {
       "mac-x64": {
         "url": "https://files.pythonhosted.org/packages/1b/bc/ee4137cbbe105652c0ee4252792b78fc8e7afa4b8e61d9d5dc05a7f45731/cryptography-48.0.1-cp311-abi3-macosx_10_9_universal2.whl",
         "sha256": "3e4a1a3232eef2e6c732827d5722db29a0cc8b27af2a4d865b094cf954be9ca1",
         "size": 8008324,
         "version": "48.0.1"
-      },
-      "windows-x64": {
-        "url": "https://files.pythonhosted.org/packages/9a/4f/adfc442765721292fff86d314ce385d3249d22db42295c0dd057727b60f3/cryptography-50.0.2-cp311-abi3-win_amd64.whl",
-        "sha256": "7afa5a6602a9f29af1f3a2965f831bae7c9d5d597b7cbb716d41ab3b7d89879c",
-        "size": 3824692
+      }
+    },
+    "build": {
+      "mac-x64": {
+        "host": "mac-arm64",
+        "source": {
+          "url": "https://files.pythonhosted.org/packages/9d/af/182eb91b0df3fe75c4d9f26fe70684569566745f6ba7e5c9c73a862c5252/cryptography-50.0.2.tar.gz",
+          "sha256": "7b46165bb56eb4704e2eaaf86f3c940d19154535d9b0ca7d6d590b04060e00d5",
+          "size": 880623
+        },
+        "openssl": {
+          "version": "4.0.3",
+          "source": {
+            "url": "https://github.com/openssl/openssl/releases/download/openssl-4.0.3/openssl-4.0.3.tar.gz",
+            "sha256": "325b5c806167c13b40b1ffeadfe0248197c00eccc4cf123ec1e28d2d2fd216d9",
+            "size": 55235667
+          },
+          "configure": ["--openssldir=/usr/local/etc/openssl@3", "darwin64-x86_64-cc", "no-zlib", "no-shared", "no-module",
+                        "no-comp", "no-apps", "no-docs", "no-sm2-precomp", "no-atexit", "enable-ec_nistp_64_gcc_128",
+                        "-mmacosx-version-min=10.12", "-march=core2"]
+        },
+        "rust": {
+          "version": "1.100.1",
+          "host": "aarch64-apple-darwin",
+          "target": "x86_64-apple-darwin",
+          "files": [
+            {
+              "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-aarch64-apple-darwin.tar.xz",
+              "sha256": "48a4996564c1abca4cc127fb6c4a074fa3f30a5a4e28541352410507dd994201",
+              "size": 51397900
+            },
+            {
+              "url": "https://static.rust-lang.org/dist/2026-11-27/cargo-1.100.1-aarch64-apple-darwin.tar.xz",
+              "sha256": "cac3f5071773bce283547d7077c6503762d416f30eaf6cfdb0fca7664bd1887f",
+              "size": 8912408
+            },
+            {
+              "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-aarch64-apple-darwin.tar.xz",
+              "sha256": "8095a1b29a4ea8cc9233515a47aacc7708c2ff79a5b9b914242ce4dff1627b84",
+              "size": 30476744
+            },
+            {
+              "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-apple-darwin.tar.xz",
+              "sha256": "c3e882195d02fc6af0444a67e2929431f041d867ca1018a853acb61052108c4c",
+              "size": 30370904
+            }
+          ]
+        },
+        "requires": [
+          {
+            "url": "https://files.pythonhosted.org/packages/fe/83/294bca639b0e052f1e2f65199b3db258780c7d4e31408b934c9c974a1379/maturin-1.14.1-py3-none-macosx_10_12_x86_64.macosx_11_0_arm64.macosx_10_12_universal2.whl",
+            "sha256": "ffe5ad71f21d1e6603c4dd75f7fee34adf5ed5ebcebb692886549888ebb329ed",
+            "size": 19680113
+          },
+          {
+            "url": "https://files.pythonhosted.org/packages/9d/76/f789f7a86709c6b087c5a2f52f911838cad707cc613162401badc665acfe/setuptools-82.0.1-py3-none-any.whl",
+            "sha256": "a59e362652f08dcd477c78bb6e7bd9d80a7995bc73ce773050228a348ce2e5bb",
+            "size": 1006223
+          }
+        ],
+        "with": ["cffi", "pycparser"],
+        "env": {"MACOSX_DEPLOYMENT_TARGET": "10.13", "ARCHFLAGS": "-arch x86_64",
+                "_PYTHON_HOST_PLATFORM": "macosx-10.13-x86_64"},
+        "maturin": ["--target", "x86_64-apple-darwin", "--features", "pyo3/abi3-py311", "--locked"]
       }
     }
   },

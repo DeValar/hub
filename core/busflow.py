@@ -787,7 +787,8 @@ def doctor_rows(state_dir, st, config_dir=None, now=None):
 # an outgoing message's state in the core, as the owner reads it under his words (spec §8)
 OUT_SHOWN = {"requested": "queued", "signed": "queued", "held": "held", "handed": "sent", "delivered": "delivered",
              "expired": "expired", "refused": "refused"}
-CHAT_ROWS = 200   # the last rows of one contact's feed on the page
+CHAT_ROWS = 200   # the last rows of one contact's feed on the page; «Show earlier» adds this many more
+CHAT_ROWS_MAX = 5000   # the most the page can ask for: the state keeps 14 days, a feed longer than that is not the page's
 
 
 def page_view(st, now=None):
@@ -894,7 +895,8 @@ def chat_rows(st, name, journal_path=None, most=CHAT_ROWS, said=None):
     """One contact's feed (spec §8): the owner's words to the hub and its answers (a bubble each, ours with the state:
     queued, sent, delivered, out of time, refused), and the liaison's threads with this hub — what came from it, what the
     liaison did with it (passed, declined, waits for a card), what our sessions asked it to send, by thread.
-    A delivered message keeps no text in the state: its text is the owner's request in the journal."""
+    A delivered message keeps no text in the state (its text is the owner's request in the journal), but for the words
+    the core made itself: a deputy's card and a decline (busstate._delivered)."""
     b = (st or {}).get("bus") or {}
     if said is None:
         said = said_in_journal(journal_path) if journal_path else {}
@@ -915,7 +917,7 @@ def chat_rows(st, name, journal_path=None, most=CHAT_ROWS, said=None):
                      # the core chose the thread for a session's words (not the liaison, not the session): the start of
                      # its first line says which matter they went into
                      "auto": auto, **({"head": head_of(o["thread"])} if auto else {}),
-                     # None: the words are only in an older journal (the state keeps no text of a delivered one)
+                     # None: the words are only in an older journal (the state keeps no text of a delivered one but the core's own)
                      "text": o.get("text") or said.get(o.get("of")), "status": OUT_SHOWN.get(o.get("status"),
                                                                                                  o.get("status")),
                      "code": o.get("code"), "source": None if owner else o.get("source"),

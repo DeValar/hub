@@ -49,8 +49,8 @@ import os, subprocess, sys, time
 sys.path.insert(0, @REPO@)
 quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 sleeper = [sys.executable, "-c", "import time; time.sleep(120)"]
-if "--help" in sys.argv:   # StreamHost.fresh_prompt asks --help: no command, no pid file
-    sys.exit()
+if "--help" in sys.argv or sys.argv[-2:] == ["auth", "status"]:   # StreamHost.fresh_prompt asks --help, login_of the
+    sys.exit()   # login right after the start (outside the session's job): no command, no pid file of theirs
 if "--bash" in sys.argv:
     out = os.path.join(os.path.dirname(sys.argv[1]), "winpid")
     subprocess.Popen([os.environ["TEST_GIT_BASH"], "-c",

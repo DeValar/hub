@@ -50,6 +50,24 @@ class Index(unittest.TestCase):
         journal.rotate(self.state, reducer.replay(journal.read(self.j.path)), keep=1, per_session=1)
         self.j = journal.Journal(os.path.join(self.state, "journal.jsonl"))
 
+    def test_a_path_of_many_archives_is_kept_as_one_string(self):
+        """Rotation carries events into the next journal, so every archive's parse repeats the earlier paths: the index
+        keeps one string per path and per kind, not one per archive."""
+        paths = [self.file(f"{i}.png") for i in range(5)]
+        folder = os.path.join(self.state, journal.ARCHIVE)
+        os.makedirs(folder, exist_ok=True)
+        for n in range(4):
+            archive = os.path.join(folder, f"journal-1-{n + 1}.jsonl")
+            with open(archive, "w", encoding="utf-8"):
+                pass
+            shown.write_side(archive, {shown.key(p): "image" for p in paths})
+        idx = shown.Index(self.state, background=False)
+        self.assertEqual(idx.servable(paths[0]), paths[0])
+        parts = [d for k, d in idx.parts.items() if not k.startswith("journal@")]
+        self.assertEqual(len(parts), 4, list(idx.parts))
+        self.assertEqual(len({id(k) for d in parts for k in d}), 5)   # 20 entries, 5 strings
+        self.assertEqual(len({id(v) for d in parts for v in d.values()}), 1)
+
     def test_the_byte_scan_takes_what_the_rule_takes_and_skips_what_the_core_refused(self):
         pdf, png, refused = (self.file(n) for n in ("report «1».pdf", "a b.png", "no.pdf"))
         quoted = os.path.join(self.state, "files", 'x"y.webp')   # path only: on Windows a quote in a name is forbidden

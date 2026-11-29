@@ -36,10 +36,13 @@ def install_command(state_dir=None, python=None, minimum=(47, 0)):
     python = python or sys.executable
     target = pylib(state_dir)
     spec = f"cryptography>={minimum[0]}"
-    # --upgrade: an old or half-installed copy already in pylib is replaced, not skipped with a warning and exit 0
+    # --upgrade: an old or half-installed copy already in pylib is replaced, not skipped with a warning and exit 0.
+    # A wheel over a newer source release: a machine the newest release has no wheel for (Intel Mac) gets the last one
+    # that has it, instead of building the source with Rust. uv has no --prefer-binary: --only-binary does the same.
     if _has_pip(python) or not shutil.which("uv"):
-        return [python, "-m", "pip", "install", "--upgrade", "--target", target, spec]
-    return [shutil.which("uv"), "pip", "install", "--upgrade", "--python", python, "--target", target, spec]
+        return [python, "-m", "pip", "install", "--upgrade", "--prefer-binary", "--target", target, spec]
+    return [shutil.which("uv"), "pip", "install", "--upgrade", "--only-binary", "cryptography", "--python", python,
+            "--target", target, spec]
 
 
 def _has_pip(python):

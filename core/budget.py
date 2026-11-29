@@ -231,23 +231,28 @@ def _resets(seen, window):
 def decide(st, names, switch_at, now, economy_at=None, renewable=()):
     """The mode now: {mode, why, until, window, account, used, resets} (resets - the reset of window). names - the pool's
     accounts in order (the pool is on), None - the single login (the active one's limits, st["limits"]); renewable -
-    accounts with a token from a command (a gateway): their share does not count."""
+    accounts with a token from a command (a gateway): their share does not count, except in economy a known reading of
+    its current token (it keeps the exit hysteresis). released - normal only by a gateway's fresh token nobody has read
+    (st["account"]["released"]): the hub is not told the economy is over (apply)."""
     e, s = thresholds(economy_at, switch_at)
     acc = st.get("account") or {}
     if names:
         rows = [(n, (acc.get("seen") or {}).get(n), (acc.get("blocked") or {}).get(n) or 0) for n in names]
     else:
         rows = [(None, st.get("limits") or None, 0)]
+    b = st.get("budget") or {}
+    was = b.get("released") or b.get("mode") or "normal"   # released: still the mode it was released from
+    held = was in ("economy", "owner")
     free = []
     for name, seen, blocked in rows:
         if blocked > now:
             continue
-        if name in renewable:   # gateway: the share is of one of its subscriptions, at the limit a fresh token is taken
+        if name in renewable and not (held and _read(acc, name)):
+            # gateway: the share is of one of its subscriptions, at the limit a fresh token is taken
             free.append((0, name, None, None))
             continue
         used, window = fill(seen, now)
         free.append((used, name, window, seen))
-    was = (st.get("budget") or {}).get("mode") or "normal"
     lowest = min(free, key=lambda x: x[0]) if free else None
     if lowest is None or lowest[0] >= s:
         # when at least one frees up: a busy one - by its deadline, the others - by the reset of windows above the switch threshold
@@ -263,7 +268,7 @@ def decide(st, names, switch_at, now, economy_at=None, renewable=()):
                 "account": lowest[1] if lowest else None, "used": lowest[0] if lowest else None,
                 "resets": _resets(lowest[3], lowest[2]) if lowest else None}
     used, name, window, seen = lowest
-    level = e - EXIT_GAP if was in ("economy", "owner") else e
+    level = e - EXIT_GAP if held else e
     if used >= level:
         until = min([u for u in (_free_at(sn, e - EXIT_GAP, now) for _, _, _, sn in free) if u], default=None)
         pct, win = round(used * 100), _window_text(window)
@@ -274,8 +279,18 @@ def decide(st, names, switch_at, now, economy_at=None, renewable=()):
                 "resets": _resets(seen, window)}
     why = (WHY_GATEWAY.format(name=name) if name in renewable else
            WHY_RESERVE.format(pct=round(used * 100)) if seen else WHY_UNKNOWN)
-    return {"mode": "normal", "why": why,
-            "until": None, "window": window, "account": name, "used": used, "resets": _resets(seen, window)}
+    # the hold of the gateway's fresh token ended unread (modules/accounts): the queue comes up to read it, and its
+    # reading at the limit is the same episode - the economy is not over while no other account has the reserve
+    released = held and name == acc.get("active") and acc.get("released") and name in renewable and \
+        not _read(acc, name) and not any(u < level for u, n, _, _ in free if n != name)
+    return {"mode": "normal", "why": why, "until": None, "window": window, "account": name, "used": used,
+            "resets": _resets(seen, window), **({"released": True} if released else {})}
+
+
+def _read(acc, name):
+    """The core has a reading of the account's current token (its generation, accounts: refresh)."""
+    first = (acc.get("first_seen") or {}).get(name)
+    return bool(first) and first.get("gen") == ((acc.get("refreshed") or {}).get(name) or 0)
 
 
 def forecast(state_dir, account_state, name, window, now, engine=None):
@@ -288,7 +303,8 @@ def forecast(state_dir, account_state, name, window, now, engine=None):
         points = [f for f in usage._read(os.path.join(state_dir, "journal.jsonl")) if f["type"] == "account.limits"]
     except OSError:
         return None
-    acc = {"active": name, "refreshed": (account_state or {}).get("refreshed") or {}}
+    acc = {"active": name, "refreshed": (account_state or {}).get("refreshed") or {},
+           "login": (account_state or {}).get("login")}
     engine = usage.CODEX if engine == usage.CODEX and not name else None
     for w in usage.windows(points, [], now, acc, engine)[0]:
         if w["name"] == window:
@@ -406,15 +422,22 @@ def apply(st, ev, data, ctx):
     from core.tools import Rejected
     if data.get("channel") != "core" or data.get("mode") not in MODES:
         raise Rejected(T("core.budget.core_writes", "the budget mode is written by the core: normal | economy | owner"))
-    was = (st.get("budget") or {}).get("mode") or "normal"
-    card_msg = (st.get("budget") or {}).get("card")
+    b = st.get("budget") or {}
+    # released (decide): normal only for the queue to read a gateway's fresh token - for the hub still the mode it was
+    # released from: no "economy is over", and back at the limit in the same episode no new card (2026-11-27: a card and
+    # its withdrawal every half hour)
+    was = b.get("released") or b.get("mode") or "normal"
+    card_msg = b.get("card")
     st["budget"] = {k: data.get(k) for k in ("mode", "why", "until", "window", "account", "used")}
     if isinstance(data.get("why"), str):   # the reason's marks: the owner reads it in his language (why_of)
         coretext.put(st["budget"], "why", why_of(data))
-    if card_msg and data["mode"] != "normal":
+    released = data["mode"] == "normal" and data.get("released") and was != "normal"
+    if released:
+        st["budget"]["released"] = was
+    if card_msg and (data["mode"] != "normal" or released):
         st["budget"]["card"] = card_msg
     to = data["mode"]
-    if to == was:
+    if to == was or released:
         return
     if to != "normal" and mode(st) is None:   # without mini-hubs there is no economy rule - and no card either
         return

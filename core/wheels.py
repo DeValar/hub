@@ -100,8 +100,9 @@ def install(path, dest, version):
 
 def pinned(versions_path, plat, minor):
     """[{key, url, sha256, size, name, version}] — the wheel parts versions.json pins for the platform, each fitting
-    CPython <minor>; [] — none (Windows on ARM: no cryptography wheel), another Python, no readable file, or a pin that
-    is malformed or does not fit: the set goes whole or not at all (cryptography without cffi does not load)."""
+    CPython <minor>; [] — none (Windows on ARM: no cryptography wheel), another Python, no readable file, a wheel part
+    with neither a pin nor a "heal" pin for the platform, or a pin that is malformed or does not fit: the set goes whole
+    or not at all (cryptography without cffi does not load, cffi without cryptography is no bus)."""
     try:
         with open(versions_path, encoding="utf-8") as f:
             versions = json.load(f)
@@ -114,9 +115,12 @@ def pinned(versions_path, plat, minor):
     for key, item in versions.items():
         if not isinstance(item, dict) or not item.get("wheel"):
             continue
-        pin = (item.get("files") or {}).get(plat)
+        # "heal": a platform whose package carries a wheel the release builds (nothing to download) names the one the
+        # core puts in instead (an Intel Mac: the last upstream wheel)
+        files = item.get("files") or {}
+        pin = files[plat] if plat in files else (item.get("heal") or {}).get(plat)
         if not isinstance(pin, dict):
-            continue
+            return []
         name = os.path.basename(str(pin.get("url", "")).split("?")[0])
         if not (str(pin.get("url", "")).startswith("https://") and re.fullmatch(r"[0-9a-f]{64}", str(pin.get("sha256")))
                 and type(pin.get("size")) is int and pin["size"] > 0) or fits(name, plat, minor):

@@ -1338,6 +1338,60 @@ class DeputyGatesAfterReview(DeputyGates):
         self.assertFalse(liaison.closes_form(["decided", "--card", "q5", "-"]))
 
 
+class DeputyWordIsTheirAnswer(DeputyGates):
+    """A deputy's decision counts what the owner's own answer to the card counts: the card's questions and the words
+    they answered with (the label they chose) — never the descriptions of its options, chosen or not (an answer with
+    the label "Connect" made every option's description "the owner's word", and the session passed a tool named only
+    in an option nobody chose)."""
+
+    def label_decided(self, question, options, words):
+        self.mark()
+        q = self.ask("maps", "r5", {"questions": [{"question": question, "options": [
+            {"label": label, "description": text} for label, text in options]}]})
+        self.assertIsNone(self.route(q))
+        self.assertIsNone(self.answer(q, words=words))
+        self.assertIsNone(self.ev("owner.decided", None, text="as they chose · Boris, deputy · —", card=q,
+                                  sender="maps", **SAY))
+        return q
+
+    def test_a_tool_named_only_in_an_option_they_did_not_choose_is_refused(self):
+        q = self.label_decided("Go on with the legend fix?", [("Fix it (Recommended)", "edit the legend only"),
+                                                              ("Bigger", "connect tiles@geo to maps")],
+                               "Fix it (Recommended)")
+        self.assertIn("do not name tiles@geo", self.grant("tiles@geo", q) or "")
+        self.assertNotIn("tiles@geo", self.st["sessions"]["maps"].get("tools") or [])
+
+    def test_a_tool_named_only_in_the_description_of_their_option_is_refused_as_his_answer_would_be(self):
+        q = self.label_decided("Go on with the legend fix?", [("Connect (Recommended)", "connect tiles@geo to maps"),
+                                                              ("No", "nothing")], "Connect (Recommended)")
+        self.assertIn("do not name tiles@geo", self.grant("tiles@geo", q) or "")
+
+    def test_a_tool_the_question_names_is_granted_on_their_label(self):
+        q = self.label_decided("Connect tiles@geo to maps for the legend fix?",
+                               [("Connect (Recommended)", "the legend reads the tiles"), ("No", "nothing changes")],
+                               "Connect (Recommended)")
+        self.assertIsNone(self.grant("tiles@geo", q))
+        self.assertIn("tiles@geo", self.st["sessions"]["maps"]["tools"])
+
+    def test_a_tool_their_chosen_label_names_is_granted(self):
+        q = self.label_decided("How do we fix the legend?", [("Connect tiles@geo", "the legend reads the tiles"),
+                                                             ("Edit by hand", "connect atlas too")],
+                               "Connect tiles@geo")
+        self.assertIsNone(self.grant("tiles@geo", q))
+        self.assertIn("tiles@geo", self.st["sessions"]["maps"]["tools"])
+
+    def test_the_owners_own_answer_with_the_same_label_counts_the_same(self):
+        """The rule the deputy's word follows: on the same card the owner's answer "Fix it" does not name a tool only
+        an option's description names."""
+        self.mark()
+        q = self.ask("maps", "r5", {"questions": [{"question": "Go on with the legend fix?", "options": [
+            {"label": "Fix it", "description": "edit the legend only"},
+            {"label": "Bigger", "description": "connect tiles@geo to maps"}]}]})
+        self.assertIsNone(self.ev("permission.answered", "maps", request_id="r5", behavior="allow",
+                                  answers={"Go on with the legend fix?": "Fix it"}, **WEB))
+        self.assertIn("do not name tiles@geo", self.grant("tiles@geo", q) or "")
+
+
 class DeputyLiaison(DecidesAll):
     """Slice 2: a card of the liaison (its form "Send" / "Don't send" on words of a session to another hub) goes to a
     deputy who decides everything — the hub sends it, the liaison hears their word and closes the card itself; a core

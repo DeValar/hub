@@ -35,6 +35,11 @@ def sha256(path):
     return h.hexdigest()
 
 
+def name_of(url):
+    """The file name of a pin's URL in the cache (percent-escapes undone, no query)."""
+    return urllib.parse.unquote(os.path.basename(urllib.parse.urlparse(url).path))
+
+
 def parts(versions, platform, bundled=True, tools=False):
     """[{key, url, sha256, size, name}] of the platform: one file per part that has a pin for it. Build tools ("tool":
     true — Inno Setup) only with tools=True, and then only they."""
@@ -44,8 +49,8 @@ def parts(versions, platform, bundled=True, tools=False):
             continue
         pin = (item.get("files") or {}).get(platform)
         if pin:
-            name = urllib.parse.unquote(os.path.basename(urllib.parse.urlparse(pin["url"]).path))
-            out.append({"key": key, "url": pin["url"], "sha256": pin["sha256"], "size": pin["size"], "name": name})
+            out.append({"key": key, "url": pin["url"], "sha256": pin["sha256"], "size": pin["size"],
+                        "name": name_of(pin["url"])})
     return out
 
 

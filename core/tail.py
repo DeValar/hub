@@ -7,6 +7,7 @@ import time
 
 import platforms
 from core import i18n, journal, views
+from core.hold import Hold
 
 
 ADOPT_EVERY = 300.0   # seconds between the comparisons of the page's state with the core's (adopt_core_state)
@@ -36,6 +37,7 @@ class Tail:
         self.lang_state = i18n.saved_state(os.path.dirname(path) or ".") if lang else None
         self.on_rotate = on_rotate   # called (no arguments) when the journal is started anew: the archive is already there
         self.offset = 0
+        self.hold = Hold()   # the journal's last line waits one read for its verdict
         self.changed = threading.Condition()
         self.snapshot = self.reader.snapshot() if page else None
         self.feed_posts = {}   # detached plugin posts from the latest completed publication; read-only
@@ -108,21 +110,22 @@ class Tail:
 
     BUSY = object()
 
-    def peek(self, fn, wait, poll=False):
+    def peek(self, fn, wait, poll=False, settled=None):
         """fn(reader) under the read lock (poll - first read the journal tail, without rereading from the start). If the lock
         was not obtained within wait seconds - it is held by a reread of the journal from the start (startup, rotation of the wrong
         file, a language change: tens of seconds on a big one) - Tail.BUSY. The first pass over the journal (not ready) holds
-        the lock to the end - BUSY at once, without waiting: the request does not hold a thread and a connection."""
+        the lock to the end - BUSY at once, without waiting: the request does not hold a thread and a connection. settled -
+        the number of a fact the caller knows the core accepted: the read does not hold it back (Hold)."""
         if not self.ready or not self.reading.acquire(timeout=wait):
             return self.BUSY
         try:
             if poll:
-                self._poll(light=True)
+                self._poll(light=True, settled=settled)
             return fn(self.reader)
         finally:
             self.reading.release()
 
-    def _poll(self, light=False):
+    def _poll(self, light=False, settled=None):
         """light - only read the tail (from a page request): rereading the journal from the start (the first read, rotation
         of the wrong file, a language change) is the job of its own thread (run), not of a request."""
         restored = False
@@ -162,23 +165,19 @@ class Tail:
             self.fresh = self.fresh and self.had   # there is no journal and there was none - nothing to read
             return self._publish(went_on)
         end = chunk.rfind(b"\n")
-        if end >= 0 or not (chunk or self.offset or self.had):   # a whole line, or the empty journal of a new hub
-            self.fresh, self.had = False, True
         if end < 0:
+            if not (chunk or self.offset or self.had):   # the empty journal of a new hub
+                self.fresh, self.had = False, True
             if restored:
                 self.adopt_core_state()
             return self._publish(went_on)
-        events = []
-        for line in chunk[:end].split(b"\n"):
-            if line.strip():
-                try:
-                    events.append(json.loads(line))
-                except ValueError:
-                    pass
+        events, took = self.hold.take(chunk, ino, self.offset, settled)
+        if took:   # a whole line taken - not its only line held back: the reader has a journal
+            self.fresh, self.had = False, True
         first = self.offset == 0
-        self.reader.feed_all(events)
+        self.reader.feed_all(events, last="accepted")
         fed = bool(events)
-        self.offset += end + 1
+        self.offset += took
         if (first and fed) or restored:
             self.adopt_core_state()
         return self._publish(fed or went_on)

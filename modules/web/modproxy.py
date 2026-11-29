@@ -293,7 +293,11 @@ class Proxy:
                 size = int(v.strip())
         if any(k.lower() == "transfer-encoding" for k, _ in headers):
             size = None
-        h.send_response(code)
+        h.relayed = True   # the module's own answer, not the page's refusal (modules/web/refusallog.py)
+        try:
+            h.send_response(code)
+        finally:
+            h.relayed = False
         for k, v in headers:
             low = k.lower()
             if low in HOP - {"transfer-encoding"} or low in ANSWER_DROPPED:

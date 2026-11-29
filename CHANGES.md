@@ -5,6 +5,56 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
+## 2026-11-29
+- The app for Intel Macs now carries the same `cryptography` library as the other platforms (50.0.2 with OpenSSL
+  4.0.3) instead of 48.0.1, which has known advisories (in parts the hub does not call: PKCS#7 decryption and X.509
+  certificate checks). Its makers stopped publishing Intel Mac builds after 48.0.1, so the release builds it from the
+  pinned source the way they built theirs and checks it under Rosetta before it goes into the app: the answers their
+  own build gives, forged messages refused, the hub bus's self-check. It comes with a new download of the Intel Mac
+  app; an installed one keeps 48.0.1 until it gets a new environment — thanks: @ujjwalD16 (icons8/hub issue #3)
+- `hub import` into a hub installed by the one-line command or the app keeps that install's own files in place: the
+  environment the hub runs from, its launcher and commands on Windows, the downloads, a second instance's own Claude and
+  Codex sign-ins, and the mark of a stopped hub. Before, the import put them aside with the rest, and the hub could not
+  start afterwards. And it no longer takes the sandbox project such a hub starts with for the person's own work: an import
+  right after the install asked for `--replace`. Also: `hub export --full` no longer carries those sign-in folders in the open part of the archive
+  (the report names them: sign in again on the new machine); a plugin's hooks and a skill's scripts keep their run
+  permission; a scheduled command like `cd <folder>; make` gets the new folder without the `;` drawn into its quotes
+- A hub installed from git no longer stops its update on a red self-check test
+  (`test_the_session_under_test_gets_none_of_the_machines_claude_md`): the test's stand-in for Claude Code now records
+  the session's own start, not the `claude auth status` the hub asks with the same session's environment right after
+  it. A test-only change, no restart needed — thanks: @visualpharm
+
+### For sessions
+- In a hub whose language is not English or Russian, the rules about the owner's approval points and the note for the
+  time the owner is away keep their meaning: an approval point is no longer translated as a "gateway", and a rollout to
+  stage as a "phased rollout" (Ukrainian, German, Spanish, French, Portuguese, Turkish, Hindi, Korean, Chinese, Arabic,
+  Japanese). Needs `hub restart`
+
+## 2026-11-28
+- A hub without an account pool whose sessions run on more than one Claude login (sessions started before the machine's
+  sign-in was switched keep their old one): the limits line and limit economy now follow the login new sessions start
+  on, and another login's readings no longer move them. Before, the two logins' numbers overwrote each other, and the
+  economy mode flipped on and off within seconds, each time with a message to the hub. Each session process notes its
+  login when it starts (`claude auth status`; the journal keeps only a short hash, never the email). A hub with a
+  pool is unchanged. Needs `hub restart` — thanks: @adinwe (icons8/hub issue #2)
+- The page server writes a line to the hub's log (`logs/hub-up.log`) for each refusal it gives a browser or an app:
+  401, 403, 429 and 503 on any path (sign-in, a wrong password, access, a request not from the page, busy, a module
+  starting) and any error the page itself answers on a module's path. The line has the time, code, method, path without
+  the query, Host, the connection's address (a public one cut to its network, 203.0.113.x) and whether it came through a
+  proxy, so a refusal a phone got can be found afterwards. The same refusal is written at most once in 10 minutes with a
+  count of repeats, and at most 20 lines in 10 minutes in all. It starts after the hub restarts — thanks: @visualpharm
+- While the owner is away, the note a session gets with its card now also says that deciding whom to give work to, or
+  how people and agents work, is the owner's, even when it changes no file: the session leaves such a card, does not
+  withdraw it and does not hand the work out itself. Before, a session could read "nothing is edited" as "reversible",
+  send the tasks to other agents and withdraw the card seconds after asking. Needs `hub restart`
+- While the owner is away, the hub's note about the cards sessions left for them (and the one sent when they leave) now
+  names giving out work to agents among what stays theirs, also when no file changes, and says a routine work message
+  allowed by their rules does not cover it. Before, the hub could answer a card like "give out these items to these
+  agents?" itself. Needs `hub restart`
+- A hub from git on an Intel Mac installs the last `cryptography` that has a wheel for it (the hub bus, the Secrets
+  vault) instead of trying to build the newest one from source, which failed without Rust. If that install failed before,
+  run it again: `hub bus on --install`, or "Install" on the Secrets tab
+
 ## 2026-11-27
 - Voice: when a recording ends, the field goes straight to "recognizing". Before, the idle microphone flashed for a moment
   in between, and a press that landed in that moment started a new recording. And a voice message recorded in a field
@@ -13,6 +63,44 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Pull requests to the public repository are now accepted and reviewed. CONTRIBUTING.md says how to send one: an issue
   first for anything larger than a small fix, one change per pull request, a test that fails without a bug fix,
   `tools/test.py` green. Nothing to do on your hub
+- `hub send-file` with a file over 50 MB now tells the session, on a hub with Telegram set up, that the owner has the
+  file on the page and Telegram gets only a line with its path: the session makes it smaller and sends it again only if
+  the owner wants it in Telegram. Before, the command said nothing and a session took a big video for delivered. A hub
+  without Telegram hears nothing new. Nothing to do: it comes with the update — thanks: @Eugenius-S
+- Deputies who decide everything: their answer to a card now counts exactly as the owner's own answer would — the
+  card's question and the option they chose (or their words), not the descriptions of its options. Before, choosing one
+  option let a session be granted a tool named only in the description of another option. Needs `hub restart`
+- While the owner is away, the note a session gets with its card no longer reads as "withdraw the card" for every
+  question. A session withdraws only a question it has just decided itself (a reversible choice, recorded with
+  `hub decided`); a card that needs the owner's own hands (a captcha, a code, Touch ID, a password) or is their
+  decision stays and waits for them. Before, a session could withdraw such a card seconds after asking, and the owner
+  never saw it. Needs `hub restart`
+- A hub's page (Hubs → the hub): a card sent to a deputy through their hub and the liaison's refusal of a request now
+  keep their text after delivery. Before, both showed "(the text is in the journal archive)", though the journal had
+  no copy of these words. Messages sent before the update stay so. Needs `hub restart`
+- While the owner is away, a card a session asks on the words of a deputy's own hub (and of no other hub) goes to that
+  deputy marked as their own request, whether or not the session said so: the deputy reads "It is about your own
+  request", and the owner's summary shows it. Before, a deputy got their hub's request back with no word why. A deputy
+  who does not decide everything in their area is not sent such a card at all: it waits for the owner, as the rule
+  sessions are told already says. Needs `hub restart`
+- Limit economy no longer sends the owner a card and asks to withdraw it every half hour when the pool has an account
+  whose token comes from a command (a gateway). When the gateway's fresh token is released for the queue to read, the
+  queue still comes up, but the hub is no longer told "economy is over"; a reading at the limit in the same episode keeps
+  the open card instead of sending a new one. The hub hears "economy is over" once, when a known reserve appears. While
+  in economy, a reading of the gateway's current token counts at its share, so 82% keeps the economy rather than ending
+  it. Needs `hub restart` — thanks: @Eugenius-S
+- The page, Telegram and the core use less memory on a hub with a long history: the index of files shown to the owner
+  kept its own copy of every path for every archived journal, and rotation carries events over, so the same path came
+  again with each archive. Now each path is kept once: on a hub with 526 archives the index went from 12.6 MB to 4.2 MB
+  in each process that holds it, and the saving grows with the history. What the index answers is unchanged. Nothing
+  to do: it applies with the update and `hub restart` — thanks: @visualpharm
+- A hub's page (Hubs in the session list → a hub) shows only the last 200 messages of the talk, so an older part of it
+  looked lost. At the top of the history there is now a "Show earlier" button: each press brings 200 more and the
+  place you were reading stays where it was, up to everything the hub keeps (14 days). The button is not there when
+  nothing is older. Needs `hub restart web`; reload the page (⌘R / Ctrl+R) after the update
+- Less memory and CPU on a busy hub: the page, the schedule clock, Telegram and the watchdog no longer copy the whole
+  hub state for each new journal event (tens of MB and a fifth of a second each on a large hub, in each of the four).
+  A new event shows up a fraction of a second later than before. Needs `hub restart` — thanks: @visualpharm (issue #791)
 
 ## 2026-11-26
 - Clean: the Hub's own mark no longer has a blue plate under it (the mark is an opaque square, the plate belonged to the

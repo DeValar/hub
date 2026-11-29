@@ -55,6 +55,17 @@ RULES = ("CLAUDE.md", "ONBOARDING.md")
 # this machine's: never archived, never put aside by an import
 MACHINE = ("code", "layers", "bin", "pylib", "claude-code", "browsers", "logs", "update", "npx-empty", "modules",
            "instance.json", HOME)
+# the install's own entries, as this machine's: the environment's pointer and the app's mark, the Windows launcher and
+# commands, the downloads (Chrome, voice models, cloudflared, Claude Code's installer), a move's record, the stop mark
+# (core/restart.HELD). An import put them aside, and the hub had no Python to start
+INSTALL = ("app", "app.json", "hub-up.cmd", "cmd", "runtime", "downloads", "cloudflared", "app-move", "support",
+           "stopped")
+# this machine's sign-ins with the person's own files around them (an instance's own Claude folder, Codex's home):
+# they stay, never archived (with --full they went in the open), and the export's report names them as not taken
+SIGN_INS = ("claude", "codex-home")
+# an archive's member under one of these (one the code before made, its --full took them as unknown folders) is left out
+LOCAL = INSTALL + SIGN_INS
+SANDBOX = "sandbox"   # the folder of the project a hub from a package starts with; an import makes it again, empty
 # the core's own folders that are not needed elsewhere (caches, queues, runs, the archive of the journal…)
 NOT_NEEDED = ("cache", "sessions", "spool", "backup", "journal-archive", "sandbox", "market", "workspaces", "secrets",
               "bus", "telegram", "net", "net-inbox", "modrun", "jobs", "locks", "gateway", "mcp-login", "page-local",
@@ -245,6 +256,7 @@ class Plan:
         self.files = []      # (arcname, path)
         self.skipped = []    # {"path", "bytes", "why"}
         self.unknown = []    # {"name", "bytes"}
+        self.signins = []    # {"name", "bytes"}: SIGN_INS, never taken
         self.changing = []   # paths that kept changing while read
 
     def walk(self, folder, arc, cap=None, keep=lambda rel: False, skip=lambda rel: False):
@@ -290,10 +302,13 @@ def plan_state(state, full=False):
         p.walk(attach, "state/attachments")
     elif os.path.isdir(attach):
         p.skipped.append({"path": "state/attachments", "bytes": _size(attach), "why": "full"})
-    known = set(TAKEN) | set(MACHINE) | set(NOT_NEEDED)
+    known = set(TAKEN) | set(MACHINE) | set(NOT_NEEDED) | set(INSTALL)
     for name in sorted(os.listdir(state)) if os.path.isdir(state) else []:
         path = os.path.join(state, name)
         if name in known or not os.path.isdir(path) or os.path.islink(path):
+            continue
+        if name in SIGN_INS:
+            p.signins.append({"name": name, "bytes": _size(path)})
             continue
         if full:
             p.walk(path, f"state/{name}")
@@ -664,28 +679,28 @@ def _export(state, conf, out, full, password, now_ts, home, catalog):
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz", compresslevel=6) as tar:
-            def add_bytes(arc, data, mtime=None):
+            def add_bytes(arc, data, mtime=None, mode=0o600):
                 nonlocal total
                 info = tarfile.TarInfo(arc)
-                info.size, info.mode, info.mtime = len(data), 0o600, int(mtime or now_ts)
+                info.size, info.mode, info.mtime = len(data), mode, int(mtime or now_ts)
                 tar.addfile(info, io.BytesIO(data))
                 files[arc] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
                 total += len(data)
 
             def add_file(arc, path):
                 try:
-                    size = os.path.getsize(path)
-                    mtime = os.path.getmtime(path)
+                    st = os.stat(path)
                 except OSError:
                     return
+                size, mtime, mode = st.st_size, st.st_mtime, _MODES[bool(st.st_mode & 0o100)]
                 if size <= STREAM:
                     data = _read_stable(path)
                     if data is None:
                         changing.append(arc)
                         return
-                    add_bytes(arc, data, mtime)
+                    add_bytes(arc, data, mtime, mode)
                     return
-                _add_stream(tar, arc, path, size, mtime, files, changing)
+                _add_stream(tar, arc, path, size, mtime, files, changing, mode)
 
             add_bytes("state/journal.jsonl", journal)
             masked, cuts = cut_settings(cfg)
@@ -714,7 +729,8 @@ def _export(state, conf, out, full, password, now_ts, home, catalog):
                          "config": os.path.abspath(conf), "claude": os.path.abspath(claude_dir())},
                 "journal": {"first": first, "last": last, "bytes": len(journal)},
                 "counts": _counts(st, state, conf),
-                "files": files, "skipped": p.skipped + cp.skipped, "unknown": p.unknown, "changing": changing,
+                "files": files, "skipped": p.skipped + cp.skipped, "unknown": p.unknown, "signins": p.signins,
+                "changing": changing,
                 "repos": found, "copies": copies, "sessions": sessions, "cuts": cuts,
                 "had": {"telegram": os.path.isfile(os.path.join(conf, "telegram.json")),
                         "accounts": os.path.isfile(os.path.join(conf, "accounts.json")),
@@ -751,7 +767,11 @@ def _stale_tmps(out):
             and re.fullmatch(r"\d+", n[len(base) + 1:-4])]
 
 
-def _add_stream(tar, arc, path, size, mtime, files, changing):
+# a member's mode: the owner's alone, the run bit kept (a plugin's hook, a skill's script) — [no run bit, run bit]
+_MODES = (0o600, 0o700)
+
+
+def _add_stream(tar, arc, path, size, mtime, files, changing, mode=0o600):
     """A big file (--full) copied as a stream of the size it had; it changed meanwhile — named in the report."""
     h = hashlib.sha256()
 
@@ -768,7 +788,7 @@ def _add_stream(tar, arc, path, size, mtime, files, changing):
             h.update(data)
             return data
     info = tarfile.TarInfo(arc)
-    info.size, info.mode, info.mtime = size, 0o600, int(mtime)
+    info.size, info.mode, info.mtime = size, mode, int(mtime)
     with open(path, "rb") as f:
         tar.addfile(info, Hashing(f))
     files[arc] = {"size": size, "sha256": h.hexdigest()}
@@ -827,6 +847,11 @@ def _member_ok(name):
     return name in (MANIFEST, SECRETS) or parts[0] in ("state", "config", "claude") and len(parts) > 1
 
 
+def _local(name):
+    parts = name.split("/")
+    return parts[0] == "state" and len(parts) > 1 and parts[1] in LOCAL
+
+
 def unpack(path, staging):
     """The archive into a fresh staging folder, every member checked (a name inside the staging, a plain file) and
     hashed -> (manifest, {name: sha256}). Refused: not an archive, a member outside, a member that is not a file."""
@@ -845,10 +870,15 @@ def unpack(path, staging):
                 dest = os.path.join(staging, *m.name.split("/"))
                 if not _inside(dest, staging):
                     raise Refused("cli.import.bad_member", name=m.name)
-                os.makedirs(os.path.dirname(dest), exist_ok=True)
                 h = hashlib.sha256()
                 src = tar.extractfile(m)
-                fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                if _local(m.name):   # hashed (the manifest lists it), not unpacked: this machine keeps its own
+                    while chunk := src.read(1 << 20):
+                        h.update(chunk)
+                    hashes[m.name] = h.hexdigest()
+                    continue
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _MODES[bool(m.mode & 0o100)])
                 with os.fdopen(fd, "wb") as f:
                     while True:
                         chunk = src.read(1 << 20)
@@ -962,9 +992,29 @@ def fresh(state, conf):
         if os.path.isfile(os.path.join(conf, name)):
             made.append(("sign_ins", name))
     for key in ("projects", "mcp", "rules", "extensions"):
-        if cfg.get(key):
+        value = cfg.get(key)
+        if key == "projects" and isinstance(value, dict):   # the install's own sandbox (tools/package/first_run)
+            value = {n: p for n, p in value.items() if not _install_sandbox(state, n, p)}
+        if value:
             made.append(("settings", key))
     return made
+
+
+def _install_sandbox(state, name, project):
+    """The project a new hub from a package or the one-line install starts with, untouched: "sandbox" in an empty
+    <state>/sandbox, with nothing but its path and words (tools/package/first_run). Files in it, or settings of the
+    person's on it, are the person's work."""
+    folder = os.path.join(state, SANDBOX)
+    path = project.get("path") if isinstance(project, dict) else None
+    if name != SANDBOX or not isinstance(path, str) or set(project) - {"path", "about"} or \
+            os.path.normcase(os.path.realpath(path)) != os.path.normcase(os.path.realpath(folder)):
+        return False
+    try:
+        return not os.listdir(folder)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
 
 
 class Steps:
@@ -1109,7 +1159,7 @@ def undo_steps(steps, state, conf, undone):
     was put aside comes back; the key store as it was. A step is marked once undone: a second `hub import --undo` after
     a failure goes on from where it stopped."""
     if not steps.data.get("cleared"):   # once: a second run would take away what the first one already put back
-        _clear(state, [n for n in sorted(os.listdir(state)) if n not in MACHINE and not n.endswith(".lock")]
+        _clear(state, [n for n in sorted(os.listdir(state)) if n not in MACHINE + LOCAL and not n.endswith(".lock")]
                if os.path.isdir(state) else [], os.path.join(undone, "state"))
         managed = {os.path.basename(s["from"]) for s in steps.data["steps"]
                    if s["do"] == "aside" and s.get("kind") == "config"} | \
@@ -1409,7 +1459,7 @@ def _swap(state, conf, staging, aside, steps, secret):
     """What this hub had goes aside, the archive's state and settings come in."""
     os.makedirs(state, exist_ok=True)
     for name in sorted(os.listdir(state)):
-        if name in MACHINE or name.endswith(".lock"):
+        if name in MACHINE + LOCAL or name.endswith(".lock"):
             continue
         step = steps.add(do="aside", **{"from": os.path.join(state, name)}, to=os.path.join(aside, "state", name),
                          root=state, kind="state")
@@ -1432,6 +1482,7 @@ def _swap(state, conf, staging, aside, steps, secret):
             step = steps.add(do="placed", to=dest, root=state, kind="state")
             _move(os.path.join(root, f), dest)
             steps.done(step)
+    os.makedirs(os.path.join(state, SANDBOX), exist_ok=True)   # as the install makes it: the sandbox project's folder
     names = list(CONFIG_FILES) + list(CONFIG_DIRS)
     if secret:
         names += list(SECRET_CONFIG) + list(SECRET_CONFIG_DIRS)
@@ -1595,6 +1646,8 @@ def export_lines(got):
         lines.append(_t("cli.export.unknown", list=", ".join(f"{u['name']} {size_text(u['bytes'])}" for u in unknown)))
     elif any(u.get("taken") for u in m["unknown"]):
         lines.append(_t("cli.export.unknown_taken", list=", ".join(u["name"] for u in m["unknown"])))
+    if m.get("signins"):
+        lines.append(_t("cli.export.signins", list=", ".join(f"{u['name']} {size_text(u['bytes'])}" for u in m["signins"])))
     if m["changing"]:
         lines.append(_t("cli.export.changing", list=", ".join(m["changing"][:5])))
     lost = []

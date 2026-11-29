@@ -26,6 +26,7 @@ from core import machines  # noqa: E402
 from core.coretext import T  # noqa: E402
 from core.daemon import SLEPT_MIN  # noqa: E402
 from core.machines import COMMAND_CONFIRM_SECONDS  # noqa: E402
+from core.hold import Hold  # noqa: E402
 # the v1.4.0 page server imports this file during the update's self-check with its own core.machines in memory (no
 # SLEEP): without the fallback every snapshot failed, "No connection" for the whole check (tests/test_old_page_server)
 SLEEP = getattr(machines, "SLEEP", ("asleep", "parked", "retired"))
@@ -760,6 +761,7 @@ class Watcher:
         self.bugs = []      # core failure deviations not yet reported
         self.path = os.path.join(state_dir, "journal.jsonl")
         self.offset = 0
+        self.hold = Hold()
         self.state = reducer.empty()
         self.steps = {}     # session -> the last WINDOW steps
         self.counted = {}   # session -> how many steps in total (the steps window does not grow on a long turn)
@@ -767,6 +769,7 @@ class Watcher:
         self.fresh = {}     # session -> {"n": new lines, "since": when the first one came}
         self.checked = {}   # session -> when it was last asked about silence (or a line came)
         self.started = False
+        self.past = 0       # the last line the first read held back (core/hold.py): the past too, read a step later
         self.cut = {}       # session -> when its turn or background work was cut off together with the process
         self.yielded = []   # (session, owner's message): a surrender without a check, not yet sent
         self.seen_at = None  # the time of the last journal line read: the core uses it to tell a stale fact
@@ -793,19 +796,13 @@ class Watcher:
                 chunk = f.read()
         except FileNotFoundError:
             return out
-        end = chunk.rfind(b"\n")
-        if end < 0:
-            return out
-        self.offset += end + 1
-        for line in chunk[:end].split(b"\n"):
-            try:
-                out.append(json.loads(line))
-            except ValueError:
-                pass
-        return out
+        events, took = self.hold.take(chunk, ino, self.offset)   # the last line waits one read for its verdict
+        self.offset += took
+        return out + events
 
     def feed(self, e, now, known=None):
         self.seen_at = e.get("ts", self.seen_at)
+        live = self.started and e.get("seq", 0) > self.past   # not the past read at startup
         if e["type"] == "core.snapshot" and (e.get("data") or {}).get("state"):
             self.state = reducer.restore(e)
             POOL["active"] = (self.state.get("account") or {}).get("active")
@@ -831,7 +828,7 @@ class Watcher:
             from core import tools
             if tools.from_owner(e.get("data") or {}):
                 self.undismiss(name, e["ts"])                 # or answered its card
-        if self.started and e["type"] == "core.rejected" and forms.is_reason(
+        if live and e["type"] == "core.rejected" and forms.is_reason(
                 forms.CORE_FAILURE, (e.get("data") or {}).get("code"), (e.get("data") or {}).get("reason")):
             self.bugs.append(e)
         if e["type"] == "session.renamed":
@@ -857,10 +854,10 @@ class Watcher:
         elif e["type"] == "turn.tool" and checked([e.get("data") or {}]):
             self.verified[name] = True
         text = (e.get("data") or {}).get("text") or ""
-        if self.started and e["type"] == "turn.result" and not e["data"].get("is_error") and len(text) >= NEEDS_MIN \
+        if live and e["type"] == "turn.result" and not e["data"].get("is_error") and len(text) >= NEEDS_MIN \
                 and not minihub.boss(self.state, self.state["sessions"][name]):   # bus: the result goes to the mini-hub, not to the owner
             self.results[name] = {"text": text, "after": e["ts"]}
-        if self.started and e["type"] == "turn.result" and not e["data"].get("is_error"):
+        if live and e["type"] == "turn.result" and not e["data"].get("is_error"):
             self.surrendered(name, text)
             if len(text) >= NEEDS_MIN and self.own.get(name):   # the watcher did not see the start of the turn — do not check
                 self.promises[name] = {"of": e.get("seq"), "turn": self.state["sessions"][name].get("turn_seq"),
@@ -869,7 +866,7 @@ class Watcher:
         if e["type"] in ("turn.tool", "turn.started", "session.said"):
             self.counted[name] = self.counted.get(name, 0) + 1
         self.checked[name] = e["ts"]
-        if self.started:  # we do not check the past at startup
+        if live:  # we do not check the past at startup
             f = self.fresh.setdefault(name, {"n": 0, "since": e["ts"]})
             f["n"] += 1
 
@@ -924,8 +921,10 @@ class Watcher:
         """Read the journal to the end. Before a model call and before a fact: a pass with model questions takes seconds and minutes, and
         in that time a session starts a turn, a message arrives by itself (420 core refusals on such facts)."""
         started = self.started
-        for e, known in reducer.verdicts(self.read()):
+        for e, known in reducer.verdicts(self.read(), "accepted"):   # read holds back a last line with no verdict yet
             self.feed(e, now, known)
+        if not self.started:   # a read of the past (the start, a re-read from the start): the line it held back is the past too
+            self.past = max(self.past, (self.hold.event or {}).get("seq", 0))
         if started:   # rotation in the middle of a pass: the repeated tail is the past, and what is read further is already new
             self.started = True
 

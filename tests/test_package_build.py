@@ -6,6 +6,7 @@ licenses — and packs it with a sheet of sizes; upload.py attaches files to a r
 Downloads here are file:// archives built by the test: no network."""
 import tests  # noqa: F401 - keeps the machine's settings out
 import calendar
+import contextlib
 import fnmatch
 import hashlib
 import importlib.util
@@ -120,7 +121,106 @@ class Versions(unittest.TestCase):
                     self.assertTrue(item.get("license"))
                     if p["key"] == "cryptography":
                         self.assertGreaterEqual(self.build.wheels.version_of(version), bus.MIN_LIB)
+        # what the core puts into an Intel Mac app without the library (no download of the release's own build): the
+        # release does not fetch it, so its pin is checked here
+        for plat, pin in self.v["cryptography"].get("heal", {}).items():
+            with self.subTest(heal=plat):
+                self.assertNotIn(plat, self.v["cryptography"]["files"])
+                self.assertIn(plat, self.v["cryptography"]["build"])
+                self.assertTrue(pin["url"].startswith("https://"), pin)
+                self.assertRegex(pin["sha256"], r"^[0-9a-f]{64}$")
+                self.assertGreater(pin["size"], 0)
+                name = os.path.basename(pin["url"])
+                self.assertIsNone(self.build.wheels.fits(name, plat, minor))
+                self.assertTrue(name.startswith(f"cryptography-{pin['version']}-"), name)
+                self.assertGreaterEqual(self.build.wheels.version_of(pin["version"]), bus.MIN_LIB)
         self.assertGreaterEqual(self.v["runtime"], 2)   # the environment that carries it is a new one
+
+    def test_every_platform_with_the_bus_carries_the_same_cryptography(self):
+        # icons8/hub #3: an Intel Mac carried 48.0.1 (the last with an x86_64 macOS wheel) and its advisories; its
+        # cryptography is now built from the pinned sdist of the version every other platform downloads
+        fetch = load("fetch")
+        item = self.v["cryptography"]
+        for plat in self.build.PLATFORMS:
+            with self.subTest(platform=plat):
+                if plat == "windows-arm64":
+                    self.assertNotIn(plat, item.get("files", {}))
+                    continue
+                self.assertEqual(self.build.wheel_version(self.v, "cryptography", plat), item["version"])
+                ways = ["download"] * any(p["key"] == "cryptography" for p in fetch.parts(self.v, plat)) + \
+                    ["build"] * ("cryptography" in self.build.made_here(self.v, plat))
+                self.assertEqual(ways, ["build"] if plat == "mac-x64" else ["download"])
+        source = item["build"]["mac-x64"]["source"]
+        self.assertTrue(source["url"].endswith(f"/cryptography-{item['version']}.tar.gz"), source["url"])
+
+    def test_the_intel_mac_cryptography_is_built_from_pins_alone_as_its_makers_built_it(self):
+        spec = self.v["cryptography"]["build"]["mac-x64"]
+        pins = [spec["source"], spec["openssl"]["source"], *spec["rust"]["files"], *spec["requires"]]
+        for pin in pins:
+            with self.subTest(pin.get("url")):
+                self.assertTrue(pin["url"].startswith("https://"), pin)
+                self.assertRegex(pin["sha256"], r"^[0-9a-f]{64}$")
+                self.assertIsInstance(pin["size"], int)
+                self.assertGreater(pin["size"], 0)
+        # built on an arm Mac (the bridge) for x86_64; the build's Python and cffi/pycparser are the host's own pins
+        self.assertEqual(spec["host"], "mac-arm64")
+        fetch = load("fetch")
+        self.assertEqual({p["key"] for p in fetch.parts(self.v, "mac-arm64")} & {"python", *spec["with"]},
+                         {"python", *spec["with"]})
+        self.assertEqual((spec["rust"]["host"], spec["rust"]["target"]), ("aarch64-apple-darwin", "x86_64-apple-darwin"))
+        names = [os.path.basename(p["url"]) for p in spec["rust"]["files"]]
+        version = spec["rust"]["version"]
+        self.assertEqual(sorted(names), sorted([f"rustc-{version}-aarch64-apple-darwin.tar.xz",
+                                                f"cargo-{version}-aarch64-apple-darwin.tar.xz",
+                                                f"rust-std-{version}-aarch64-apple-darwin.tar.xz",
+                                                f"rust-std-{version}-x86_64-apple-darwin.tar.xz"]))
+        self.assertGreaterEqual(tuple(map(int, version.split("."))), (1, 83))   # the sdist's rust-version
+        # OpenSSL: static, pyca/infra's flags and x86_64 CFLAGS (build-macos-openssl.yml); its version is the one in the
+        # wheel the smoke run reads back
+        ssl = spec["openssl"]
+        self.assertTrue(ssl["source"]["url"].endswith(f"/openssl-{ssl['version']}.tar.gz"))
+        self.assertIn("darwin64-x86_64-cc", ssl["configure"])
+        for flag in ("no-shared", "no-module", "no-apps", "no-docs", "no-zlib", "no-comp", "no-atexit", "-march=core2"):
+            self.assertIn(flag, ssl["configure"])
+        # the wheel: for x86_64 and the stable ABI the environment's Python loads
+        self.assertEqual(spec["maturin"][spec["maturin"].index("--target") + 1], spec["rust"]["target"])
+        self.assertIn("pyo3/abi3-py311", spec["maturin"])
+        self.assertEqual(spec["env"]["ARCHFLAGS"], "-arch x86_64")
+        self.assertTrue(spec["env"]["_PYTHON_HOST_PLATFORM"].endswith("-x86_64"))
+        tag = "macosx_" + spec["env"]["MACOSX_DEPLOYMENT_TARGET"].replace(".", "_") + "_x86_64"
+        self.assertIsNone(self.build.wheels.fits(f"cryptography-50.0.2-cp311-abi3-{tag}.whl", "mac-x64",
+                                                 self.build.python_minor(self.v)))
+        self.assertEqual({os.path.basename(p["url"]).split("-")[0] for p in spec["requires"]}, {"maturin", "setuptools"})
+
+    def test_the_deep_smoke_run_passes_the_upstream_wheel_and_fails_another_answer(self):
+        # tools/package/cryptosmoke.py: what the Intel Mac's own build must answer before it goes into a package; its
+        # known answers come from the upstream wheel of the pinned version, here in .pylib (tests/test_hubbus.py)
+        lib = os.environ.get("HUB_TEST_PYLIB") or os.path.join(REPO, ".pylib")
+        meta = [n for n in (os.listdir(lib) if os.path.isdir(lib) else []) if n.startswith("cryptography-")]
+        want = self.v["cryptography"]["version"]
+        if meta != [f"cryptography-{want}.dist-info"]:
+            self.skipTest(f"no cryptography {want} in {lib}")
+        smoke = os.path.join(PKG, "cryptosmoke.py")
+        machine = __import__("platform").machine()
+        ssl = self.v["cryptography"]["build"]["mac-x64"]["openssl"]["version"]
+
+        def run(*args, known=None):
+            code = (f"import sys; sys.path[:0] = [{lib!r}, {PKG!r}]; import cryptosmoke as c; "
+                    f"c.KNOWN.update({known or {}!r}); sys.exit(c.main({list(args)!r}))")
+            return subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=120)
+        got = run(REPO, want, ssl, machine)
+        if "openssl: " in got.stdout:   # the wheel in .pylib is of another OpenSSL than the pin (another platform's)
+            self.skipTest(got.stdout)
+        self.assertEqual((got.returncode, got.stdout.strip()), (0, f"smoke ok: cryptography {want}, OpenSSL {ssl}, "
+                                                                   f"{machine}"), got.stderr)
+        for args, known, said in (((REPO, "49.0.0", ssl, machine), None, "version: " + want),
+                                  ((REPO, want, ssl, "riscv64"), None, "processor: "),
+                                  ((REPO, want, ssl, machine), {"aesgcm": "00"}, "aesgcm: "),
+                                  ((REPO, want, ssl, machine), {"hpke": "00" * 64}, "InvalidTag")):
+            with self.subTest(said):
+                got = run(*args, known=known)
+                self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
+                self.assertIn(said, got.stdout)
 
     def test_the_environment_number_covers_what_the_code_needs(self):
         from core import version
@@ -779,6 +879,178 @@ class Factory(unittest.TestCase):
         self.assertEqual(told["built"], {f"bin/{n}": hashlib.sha256(EXE + f"# {n}\n".encode()).hexdigest()
                                          for n in ("ffmpeg", "ffprobe")})
 
+    def built(self, plat="mac-x64", v=None):
+        """versions of plat whose cryptography is built from its sdist (an Intel Mac's), and the wheel such a build
+        leaves: its Rust part a program of plat's processor."""
+        v = self.with_wheel(plat, tag="cp311-abi3-macosx_10_13_x86_64", v=v,
+                            extra={"cryptography/hazmat/bindings/_rust.abi3.so": (X64_MACHO, 0o755)})
+        wheel = v["cryptography"].pop("files")[plat]["url"][len("file://"):]
+        v["cryptography"]["build"] = {plat: {
+            "host": "mac-arm64", "source": self.pin("py.tar.gz"),
+            "openssl": {"version": "4.0.3", "source": self.pin("py.tar.gz"), "configure": ["darwin64-x86_64-cc"]},
+            "rust": {"version": "1.100.1", "host": "aarch64-apple-darwin", "target": "x86_64-apple-darwin",
+                     "files": [self.pin("node.tar.xz")]},
+            "requires": [self.pin("py.tar.gz")], "with": [], "env": {"ARCHFLAGS": "-arch x86_64"},
+            "maturin": ["--target", "x86_64-apple-darwin"]}}
+        return v, wheel
+
+    def on_an_arm_mac(self, wheel, smoke=None):
+        """build.py as on the arm Mac bridge with Rosetta: the build itself leaves `wheel` (and the OpenSSL license),
+        the deep smoke run is `smoke` (None: passes); -> the calls of each."""
+        calls = {"built": [], "smoke": []}
+
+        def made(versions, key, plat, spec, cache, work, out):
+            calls["built"].append(key)
+            os.makedirs(os.path.join(out, "openssl"))
+            with open(os.path.join(out, "openssl", "LICENSE.txt"), "w") as f:
+                f.write("Apache")
+            return shutil.copy2(wheel, out)
+
+        def ran(python, versions, key, plat):
+            calls["smoke"].append(python)
+            if smoke:
+                raise self.build.Refused(smoke)
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.object(self.build, "host", return_value="mac-arm64"))
+        stack.enter_context(mock.patch.object(self.build, "runs_here", return_value=True))
+        stack.enter_context(mock.patch.object(self.build, "wheel_from_source", made))
+        stack.enter_context(mock.patch.object(self.build, "crypto_smoke", ran))
+        return stack, calls
+
+    def test_the_intel_mac_cryptography_is_built_only_on_an_arm_mac_that_runs_its_programs(self):
+        v, wheel = self.built()
+        if sys.platform != "darwin":
+            with self.assertRaisesRegex(self.build.Refused, "cryptography for mac-x64 is built from source only on "
+                                                            "mac-arm64 .*mac-parts"):
+                self.run_build("mac-x64", versions=v)
+        with mock.patch.object(self.build, "host", return_value="mac-arm64"), \
+                mock.patch.object(self.build, "runs_here", return_value=False):   # an arm Mac without Rosetta
+            with self.assertRaisesRegex(self.build.Refused, "that runs mac-x64's programs"):
+                self.run_build("mac-x64", versions=v)
+        self.assertFalse(os.listdir(self.out) if os.path.isdir(self.out) else [])
+
+    def test_a_built_wheel_is_kept_only_after_its_smoke_run_and_goes_into_the_environment(self):
+        v, wheel = self.built()
+        kept = os.path.join(self.cache, self.build.wheel_key(v, "cryptography", "mac-x64"))
+        stack, calls = self.on_an_arm_mac(wheel, smoke="smoke failed (x86_64): aesgcm: 00")
+        with stack, self.assertRaisesRegex(self.build.Refused, "aesgcm"):
+            self.run_build("mac-x64", versions=v)
+        self.assertFalse(os.path.exists(kept))                       # a wheel that failed is not taken next time
+        self.assertEqual(len(calls["smoke"]), 1)                      # in the platform's own Python, before the cache
+        self.assertTrue(calls["smoke"][0].endswith(os.path.join("smoke-python", "bin", "python3")), calls)
+        stack, calls = self.on_an_arm_mac(wheel)
+        with stack:
+            sheet = self.run_build("mac-x64", versions=v)
+        self.assertTrue(os.path.isdir(kept))
+        top = os.path.join(self.out, "agents-hub-v1.2.3-mac-x64")
+        # the deep run again in the environment as it goes out, after the build's own
+        self.assertEqual([c.endswith(os.path.join("agents-hub-v1.2.3-mac-x64", "runtime", "python", "bin", "python3"))
+                          for c in calls["smoke"]], [False, True])
+        site = os.path.join(top, "runtime", "python", "lib", "python%d.%d" % sys.version_info[:2], "site-packages")
+        self.assertTrue(os.path.isfile(os.path.join(site, "cryptography-50.0.2.dist-info", "METADATA")))
+        self.assertEqual((sheet["parts"]["cryptography"]["version"], sheet["parts"]["cryptography"]["download"]),
+                         ("50.0.2", None))
+        with open(os.path.join(top, "licenses", "VERSIONS.json")) as f:
+            told = json.load(f)["parts"]["cryptography"]
+        spec = v["cryptography"]["build"]["mac-x64"]
+        self.assertEqual((told["source"], told["openssl"], told["rust"]), (spec["source"], spec["openssl"], spec["rust"]))
+        self.assertEqual(told["built"], {os.path.basename(wheel): sha(wheel)})
+        self.assertTrue(os.path.isfile(os.path.join(top, "licenses", "cryptography", "openssl", "LICENSE.txt")))
+        self.assertTrue(os.path.isfile(os.path.join(top, "licenses", "cryptography", "licenses", "LICENSE.APACHE")))
+        # any machine takes the build already in its cache (one a Mac made and the factory brought), not built again
+        platforms.current.rmtree(self.out)
+        with mock.patch.object(self.build, "wheel_from_source", side_effect=AssertionError("built again")):
+            self.run_build("mac-x64", versions=v)
+
+    def test_a_built_wheel_of_another_processor_is_refused_made_or_brought(self):
+        v, _ = self.built()
+        arm = self.with_wheel("mac-x64", tag="cp311-abi3-macosx_10_13_x86_64",
+                              extra={"cryptography/hazmat/bindings/_rust.abi3.so": (ARM_MACHO, 0o755)})
+        wheel = arm["cryptography"]["files"]["mac-x64"]["url"][len("file://"):]
+        kept = os.path.join(self.cache, self.build.wheel_key(v, "cryptography", "mac-x64"))
+        stack, calls = self.on_an_arm_mac(wheel)   # a cross build without its target: the build machine's processor
+        with stack, self.assertRaisesRegex(self.build.Refused, "_rust.abi3.so is built for arm64, and the platform "
+                                                               "needs x86_64"):
+            self.run_build("mac-x64", versions=v)
+        self.assertEqual(calls["smoke"], [])
+        self.assertFalse(os.path.exists(kept))
+        os.makedirs(kept)                          # the same wheel in the cache, as a Mac's part brought here
+        shutil.copy2(wheel, kept)
+        with self.assertRaisesRegex(self.build.Refused, "is built for arm64"):
+            self.run_build("mac-x64", versions=v)
+
+    def test_the_build_lays_out_rust_and_builds_openssl_and_the_wheel_from_pins_in_a_clean_environment(self):
+        v, wheel = self.built()
+        spec = v["cryptography"]["build"]["mac-x64"]
+        tgz(os.path.join(self.src, "rustc.tar.xz"), {
+            "rustc-x/components": (b"rustc\n", 0o644), "rustc-x/rustc/manifest.in": (b"file:bin/rustc\n", 0o644),
+            "rustc-x/rustc/bin/rustc": (EXE, 0o755), "rustc-x/rustc/lib/libLLVM-23-rust.dylib": (ARM_MACHO, 0o644),
+            "rustc-x/rustc/lib/rustlib/aarch64-apple-darwin/bin/rust-objcopy": (ARM_MACHO, 0o755)}, "w:xz")
+        tgz(os.path.join(self.src, "std.tar.xz"), {
+            "std-x/components": (b"rust-std-x86_64-apple-darwin\n", 0o644),
+            "std-x/rust-std-x86_64-apple-darwin/lib/rustlib/x86_64-apple-darwin/lib/libstd.rlib": (b"rlib", 0o644)},
+            "w:xz")
+        tgz(os.path.join(self.src, "openssl.tar.gz"), {"openssl-x/Configure": (b"#!/usr/bin/perl\n", 0o755),
+                                                       "openssl-x/LICENSE.txt": (b"Apache", 0o644)})
+        spec["rust"]["files"] = [self.pin("rustc.tar.xz"), self.pin("std.tar.xz")]
+        spec["openssl"]["source"] = self.pin("openssl.tar.gz")
+        spec["maturin"] = ["--target", "x86_64-apple-darwin", "--locked"]
+        seen = []
+
+        def run(cmd, cwd=None, env=None, timeout=None):
+            seen.append((cmd, env))
+            if cmd[1:4] == ["-m", "pip", "wheel"]:                                # what pip leaves
+                os.makedirs(cmd[cmd.index("-w") + 1], exist_ok=True)
+                shutil.copy2(wheel, cmd[cmd.index("-w") + 1])
+            return ""
+        work, out = os.path.join(self.root, "work"), os.path.join(self.root, "made")
+        os.makedirs(work)
+        os.makedirs(out)
+        shell = {"CFLAGS": "-I/opt/homebrew/include", "LDFLAGS": "-L/opt/homebrew/lib", "HTTPS_PROXY": "http://203.0.113.5:3128"}
+        with mock.patch.object(self.build, "run", run), mock.patch.object(self.build, "tool", return_value=sys.executable), \
+                mock.patch.dict(os.environ, shell):
+            got = self.build.wheel_from_source(v, "cryptography", "mac-x64", spec, self.cache, work, out)
+        self.assertEqual(got, os.path.join(out, os.path.basename(wheel)))
+        self.assertTrue(os.path.isfile(os.path.join(out, "openssl", "LICENSE.txt")))
+        rust = os.path.join(work, "rust")
+        self.assertTrue(os.path.isfile(os.path.join(rust, "bin", "rustc")))
+        self.assertFalse(os.path.exists(os.path.join(rust, "manifest.in")))       # install.sh's list, not a file of it
+        llvm = os.path.join(rust, "lib", "rustlib", "aarch64-apple-darwin", "lib", "libLLVM-23-rust.dylib")
+        self.assertEqual(os.path.realpath(llvm), os.path.realpath(os.path.join(rust, "lib", "libLLVM-23-rust.dylib")))
+        configure = next((c, e) for c, e in seen if c[1:2] == ["./Configure"])
+        self.assertEqual(configure[0][2:], [f"--prefix={os.path.join(work, 'openssl')}", "--libdir=lib",
+                                            *spec["openssl"]["configure"]])
+        wheel_run = next((c, e) for c, e in seen if c[1:4] == ["-m", "pip", "wheel"])
+        for cmd, env in seen:                         # none of the shell's compiler flags reaches any step
+            with self.subTest(cmd[:2]):
+                self.assertIsNotNone(env)
+                self.assertFalse({"CFLAGS", "LDFLAGS"} & set(env), env)
+                self.assertEqual(env["HTTPS_PROXY"], shell["HTTPS_PROXY"])       # the network as the builder has it
+        cmd, env = wheel_run
+        self.assertIn("--no-index", cmd)
+        self.assertIn("--no-build-isolation", cmd)
+        self.assertEqual(env["MATURIN_PEP517_ARGS"], "--target x86_64-apple-darwin --locked")
+        self.assertEqual((env["OPENSSL_DIR"], env["OPENSSL_STATIC"], env["ARCHFLAGS"]),
+                         (os.path.join(work, "openssl"), "1", "-arch x86_64"))
+        spec["rust"]["files"] = [self.pin("rustc.tar.xz")]   # no std of the target: refused before any compiler runs
+        platforms.current.rmtree(work)
+        os.makedirs(work)
+        seen.clear()
+        with mock.patch.object(self.build, "run", run), self.assertRaisesRegex(self.build.Refused, "no std for x86_64"):
+            self.build.wheel_from_source(v, "cryptography", "mac-x64", spec, self.cache, work, out)
+        self.assertEqual(seen, [])
+
+    def test_the_name_of_a_built_wheel_follows_its_recipe_and_the_build_s_own_pins(self):
+        v, _ = self.built()
+        base = self.build.wheel_key(v, "cryptography", "mac-x64")
+        self.assertTrue(base.startswith("cryptography-mac-x64-"))
+        v["cryptography"]["build"]["mac-x64"]["openssl"]["configure"].append("no-asm")
+        self.assertNotEqual(self.build.wheel_key(v, "cryptography", "mac-x64"), base)
+        v, _ = self.built()
+        v["python"]["files"]["mac-arm64"] = {**v["python"]["files"]["mac-x64"], "sha256": "b" * 64}   # the host's
+        self.assertNotEqual(self.build.wheel_key(v, "cryptography", "mac-x64"), base)
+        self.assertEqual(self.build.made_key(v, "cryptography", "mac-x64"), self.build.wheel_key(v, "cryptography", "mac-x64"))
+
 
 HEADER = {"linux-x64": X64_ELF, "linux-arm64": ARM_ELF, "mac-arm64": ARM_MACHO, "mac-x64": X64_MACHO,
           "windows-x64": X64_PE, "windows-arm64": ARM_PE}
@@ -790,6 +1062,7 @@ class Release(unittest.TestCase):
     only a Mac makes, its ffmpeg, brought from the Mac's `mac-parts`), deliver.json of the team build sealed into each,
     one layer, the sheets checked, the plan."""
     setUp, shared_repo, pin, versions = Factory.setUp, Factory.shared_repo, Factory.pin, Factory.versions
+    with_wheel, built = Factory.with_wheel, Factory.built
 
     def all_versions(self, plats):
         """One versions.json for every platform: each one's parts under its own names, its ffmpeg library a program of
@@ -955,6 +1228,31 @@ class Release(unittest.TestCase):
             json.dump(told, f)
         with self.assertRaisesRegex(self.factory.Refused, "mac-x64: ffmpeg is built for arm64, and the platform needs x86_64"):
             self.release(platforms=("mac-x64",), parts=self.parts)
+
+    def test_the_intel_mac_cryptography_comes_from_a_mac_s_parts_into_its_environment(self):
+        # the wheel a Mac built (and smoke-ran) for mac-x64: in its cache, packed by mac-parts, brought here by its sum
+        self.v, wheel = self.built(v=self.v)
+        mac_cache = os.path.join(self.root, "mac-cache")
+        name = self.build.wheel_key(self.v, "cryptography", "mac-x64")
+        os.makedirs(os.path.join(mac_cache, name, "openssl"))
+        shutil.copy2(wheel, os.path.join(mac_cache, name))
+        with open(os.path.join(mac_cache, name, "openssl", "LICENSE.txt"), "w") as f:
+            f.write("Apache")
+        told = self.factory.mac_parts(self.parts, versions=self.v, cache=mac_cache)
+        self.assertEqual(told[name]["platform"], "mac-x64")
+        self.assertEqual(told[name]["part"], "cryptography")
+        if sys.platform != "darwin":   # no part in this cache and no Mac to build it: the refusal says what to do
+            with self.assertRaisesRegex(self.factory.Refused, "mac-x64: cryptography .* only on mac-arm64 .*mac-parts"):
+                self.release(platforms=("mac-x64",))
+        with mock.patch.object(self.factory.build, "runs_here", lambda plat: False):   # the parts here are headers
+            self.release(platforms=("mac-x64",), parts=self.parts)
+        top = "agents-hub-v1.2.3-mac-x64"
+        site = f"{top}/runtime/python/lib/python%d.%d/site-packages" % sys.version_info[:2]
+        with tarfile.open(os.path.join(self.out, f"{top}.tar.gz")) as t:
+            names = t.getnames()
+            self.assertEqual(t.extractfile(f"{site}/cryptography/hazmat/bindings/_rust.abi3.so").read(), X64_MACHO)
+        self.assertIn(f"{site}/cryptography-50.0.2.dist-info/METADATA", names)
+        self.assertIn(f"{top}/licenses/cryptography/openssl/LICENSE.txt", names)
 
     def test_sheets_of_another_tag_another_layer_or_other_bytes_stop_the_release(self):
         self.release(platforms=("linux-x64", "mac-x64"), keep_folders=True)

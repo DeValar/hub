@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from core import forms, reducer, spool, views
+from core import journal as core_journal
 from modules.watch import watch
 from tests.fakes import lang
 
@@ -17,10 +18,11 @@ OWNER = {"channel": "cli", "owner": True}
 
 
 def journal(state, events):
-    with open(os.path.join(state, "journal.jsonl"), "a") as f:
-        for seq, ts, type, entity, data in events:
-            f.write(json.dumps({"seq": seq, "ts": ts, "type": type, "entity": entity, "data": data, "src": "t"},
-                               ensure_ascii=False) + "\n")
+    """The lines as hubd writes them (one record): the watcher in this process reads the record whole at once
+    (core/hold.py)."""
+    core_journal._write(os.path.join(state, "journal.jsonl"), "".join(
+        json.dumps({"seq": seq, "ts": ts, "type": type, "entity": entity, "data": data, "src": "t"},
+                   ensure_ascii=False) + "\n" for seq, ts, type, entity, data in events).encode("utf-8"))
 
 
 def base():

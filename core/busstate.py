@@ -2315,7 +2315,8 @@ def _delivered(st, ev, data):
         return None
     o.update(status="delivered", done=ev["ts"])
     o.pop("envelope", None)
-    o.pop("text", None)   # the text is in the journal (the basis message); the state keeps no body after delivery
+    if not (o.get("route") or o.get("decline")):   # words the core made itself (a deputy's card, a decline) are in no
+        o.pop("text", None)   # event: kept; any other text is in the journal (the basis message), the state keeps no body
     c = bus["contacts"].get(o.get("contact") or "")
     if c is not None:
         c["delivered"] = True
@@ -2538,7 +2539,10 @@ def _deliver(st, ev, bid, item, to, note, direct=False, owned=False):
     msg = reducer.new_message(st, f"m{ev['seq']}", to, frame, ev["ts"],
                               origin=ORIGIN, channel="hubbus",
                               hubbus={"inbox": bid, "contact": item["contact"], "passed": True,
-                                      **({"in_owner_turn": True} if asked else {})}, **_chain(item))
+                                      **({"in_owner_turn": True} if asked else {}),
+                                      # words in the thread of a card sent to a deputy: about that card, not a request
+                                      # of their hub (deputyroute.bus_from)
+                                      **({"route": item["route"]} if item.get("route") else {})}, **_chain(item))
     item.setdefault("passed_to", []).append(to)
     item.update(outcome="passed", done=ev["ts"], **({"direct": True} if direct else {}))
     return msg

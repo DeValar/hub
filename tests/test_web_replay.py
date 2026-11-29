@@ -28,11 +28,11 @@ class Gate:
         self.open, self.inside, self.orig = threading.Event(), threading.Event(), views.Reader.feed_all
         gate = self
 
-        def feed_all(reader, events):
+        def feed_all(reader, events, last=None):
             if events and not gate.open.is_set():
                 gate.inside.set()
                 gate.open.wait(30)
-            return gate.orig(reader, events)
+            return gate.orig(reader, events, last)
         self.patch = mock.patch.object(views.Reader, "feed_all", feed_all)
 
     def close(self):
@@ -155,6 +155,8 @@ class ResetReader(unittest.TestCase):
             t.poll()
         self.assertIs(t.peek(lambda r: sorted(r.state["sessions"]), 1), Tail.BUSY)
         t.poll()
+        with mock.patch("core.hold.HOLD_MIN", 0):
+            t.poll()   # the copy is not this process's write: its last line waits one read for its verdict (core/hold.py)
         self.assertEqual(t.peek(lambda r: sorted(r.state["sessions"]), 1), ["a"])
 
     def test_a_reset_reader_without_a_whole_line_yet_is_still_busy(self):

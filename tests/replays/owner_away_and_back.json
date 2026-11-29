@@ -219,7 +219,7 @@
     "request_id": "r1",
     "response": {
      "behavior": "deny",
-     "message": "The owner is away until 12:00. Question q9 is saved as a card — they will see it when they are back; the answer will come as an ordinary message, the owner's answer to question q9. Do not hold the turn on it. Decide what is reversible yourself and record it: hub decided \"<what> · why · how to roll back\" — and withdraw the question: hub question withdraw q9 \"decided\"; put the owner's decision off and go on with other work. What you leave for them, the hub looks at after your turn and may answer for them unless it is their own decision; either answer comes as an ordinary message on q9."
+     "message": "The owner is away until 12:00. Question q9 is saved as a card — they will see it when they are back; the answer will come as an ordinary message, the owner's answer to question q9. Do not hold the turn on it. Decide what is reversible yourself and record it: hub decided \"<what> · why · how to roll back\" — and only a question you have just decided this way withdraw: hub question withdraw q9 \"decided\". A card that needs the owner's own hands (a captcha, a code, Touch ID, a password) or is their decision (money, access, whom to give work to, how people and agents work — a decision that changes no file is still theirs) stays and waits for them: do not withdraw it and do not do what it asks to allow, put it off and go on with other work. What you leave for them, the hub looks at after your turn and may answer for them unless it is their own decision; either answer comes as an ordinary message on q9."
     }
    },
    {
