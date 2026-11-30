@@ -128,6 +128,7 @@ class Pair(Base):
         self.assertEqual(got["sha"], git("rev-parse", "HEAD", cwd=self.repo))
         self.assertEqual(got["url"], self.core)
         self.assertEqual(got["pub"], self.log(self.core)[0])
+        self.assertIs(got["open"], True)   # an open snapshot: tools/oss_open.py takes it as it is
         self.assertEqual(got["embed_url"], self.embed)
         self.assertEqual(got["embed_pub"], self.log(self.embed)[0])
         for bare in (self.core, self.embed):   # a snapshot: "Sync <day>" by the publisher, no local message

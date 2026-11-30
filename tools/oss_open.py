@@ -7,9 +7,11 @@ the repository public with its install site. Without --go it only checks and pri
         [--private] [--anew] [--go]
 
 - the snapshot: the commit published to the working repository (published.json "pub", fetched from its "url" when this
-  clone lacks it; --ref names another), cut as the open flavor (tools/package/layer.py open_tree: OPEN_CUT and its tests,
-  the allow lines of forbidden strings, CHANGES.md from appcode.OPEN_CHANGES_FROM), as one commit on top of the public
-  repository's main (the first one has no parent: the public history starts here);
+  clone lacks it; --ref names another), cut as the open flavor (tools/package/layer.py open_tree: OPEN_CUT and its
+  tests, the allow lines of forbidden strings, CHANGES.md from appcode.OPEN_CHANGES_FROM), as one commit on top of the
+  public repository's main (the first one has no parent: the public history starts here); after a pair
+  (tools/publish_pair.py, its record "open") "pub" is the open repository's own snapshot at its main, and it goes as
+  it is (source);
 - the checks, all of them before any step: the open guard against .open-deny of the main copy, .publish-deny and the
   shared forms (tools/publish_allow.py, as publish.sh), gitleaks, no Cyrillic outside the language catalogs, LICENSE and
   NOTICE, the opening day set (appcode.OPEN_CHANGES_FROM), and the whole suite on the tree (--no-suite skips it, said);
@@ -88,15 +90,45 @@ def pages_url(slug):
 
 
 def published():
-    """(sha, url) of the snapshot published to the working repository: published.json of the state folder publish.sh
-    writes it in (tools/release.py state_dir)."""
+    """The record of the last publication of main: published.json of the state folder publish.sh and
+    tools/publish_pair.py write it in (tools/release.py state_dir)."""
     with open(os.path.join(release.state_dir(), "published.json"), encoding="utf-8") as f:
         got = json.load(f)
-    return got["pub"], got["url"]
+    if not isinstance(got, dict):
+        raise ValueError("published.json is not a record")
+    return got
 
 
 def have(repo, sha):
     return run(["git", "-C", repo, "cat-file", "-e", f"{sha}^{{commit}}"], check=False).returncode == 0
+
+
+def source(ref, tree, forbid):
+    """The open tree into tree (must not exist) -> the commit of the working repository it comes from. ref — that
+    commit, cut as the open flavor; none — the last publication: a full tree's snapshot (publish.sh) is cut the same
+    way; an open one (tools/publish_pair.py records it "open") is the open repository's own snapshot and goes as it is
+    — cut a second time, its contributors would be counted from the open CHANGES.md alone and its pinned Claude Code
+    would go back to the working copy's. It must still be main's head there: an older one on top would revert the
+    newer."""
+    if ref:
+        return layer.open_tree(ROOT, ref, tree, forbid)
+    got = published()
+    if not got.get("open"):
+        if not have(ROOT, got["pub"]):
+            run(["git", "-C", ROOT, "fetch", "-q", got["url"], "main"])
+        return layer.open_tree(ROOT, got["pub"], tree, forbid)
+    fetched = tree + ".fetch"
+    try:
+        run(["git", "init", "-q", "--bare", fetched])
+        run(["git", "fetch", "-q", "--depth=1", got["url"], "refs/heads/main"], cwd=fetched, env=GH_GIT)
+        head = run(["git", "rev-parse", "FETCH_HEAD"], cwd=fetched).stdout.strip()
+        if head != got["pub"]:
+            raise Failed(f"main of {got['url']} is at {head[:12]}, not at the last publication {got['pub'][:12]} of "
+                         "published.json: publish the pair again (tools/publish_pair.py)")
+        layer.open_tree(fetched, head, tree, cut=False)
+    finally:
+        appcode.remove_tree(fetched)   # its packs are read-only: Windows refuses a plain rmtree
+    return got["sha"]
 
 
 def check_tree(tree, forbid):
@@ -548,7 +580,7 @@ def steps(a, tree, commit, pages, catalog=None):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="oss_open.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--repo-slug", default=SLUG)
-    ap.add_argument("--ref", help="the commit to open (default: published.json pub)")
+    ap.add_argument("--ref", help="the commit to open (default: the last publication, published.json pub)")
     ap.add_argument("--pages", help="the install site, built (install scripts, v1/releases.json, layers)")
     ap.add_argument("--assets", help="a folder of the environment archives for the release assets")
     ap.add_argument("--tag", help="the release tag the assets go to (vX.Y.Z)")
@@ -580,15 +612,9 @@ def main(argv=None):
     a.work = a.work or tempfile.mkdtemp(prefix="hub-oss-open-")
     a.pushed = None
     try:
-        if a.ref:
-            ref = a.ref
-        else:
-            ref, source = published()
-            if not have(ROOT, ref):
-                run(["git", "-C", ROOT, "fetch", "-q", source, "main"])
         forbid = layer.deny_of()
         tree = os.path.join(a.work, "open")
-        commit = layer.open_tree(ROOT, ref, tree, forbid)
+        commit = source(a.ref, tree, forbid)
         print(f"open tree of {commit[:12]}: {tree}")
         bad = check_tree(tree, forbid)
         if a.pages:

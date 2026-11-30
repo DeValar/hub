@@ -259,17 +259,19 @@ def deny_of(repo=None, missing_ok=False):
     return got
 
 
-def open_tree(repo, ref, out, forbid=()):
+def open_tree(repo, ref, out, forbid=(), cut=True):
     """The open flavor's tree WITH its tests, for the factory's run of the whole suite (§3.2) and the open repository:
     the commit as published (without appcode.UNPUBLISHED), without OPEN_CUT (the embeds with their tests), as a git
     repository of one commit (tests that read git see the cut tree as a clone would); forbid — the forbidden strings
-    (cut_open). out must not exist. -> the commit."""
+    (cut_open). cut=False: the commit is an open snapshot already (the open repository's own), it is taken as it is — a
+    second cut would count the contributors from its open CHANGES.md alone. out must not exist. -> the commit."""
     commit = git(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
     os.makedirs(out)
     with tarfile.open(fileobj=io.BytesIO(git(repo, "archive", "--format=tar", commit, data=True))) as t:
         t.extractall(out, filter="data")
-    leave_out(out, appcode.UNPUBLISHED)
-    cut_open(out, tests=True, forbid=forbid)
+    if cut:
+        leave_out(out, appcode.UNPUBLISHED)
+        cut_open(out, tests=True, forbid=forbid)
     for args in (("init", "-q", "-b", "main"), ("add", "-A"),
                  ("-c", "user.name=factory", "-c", "user.email=factory@example.test", "commit", "-q", "--no-verify",
                   "-m", f"open flavor of {commit[:12]}")):

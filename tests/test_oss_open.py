@@ -421,6 +421,41 @@ class Steps(unittest.TestCase):
                 self.assertEqual(bool(self.mod.still_private(a)), refused, answer)
         self.assertEqual(self.mod.still_private(self.a), [])   # a stand-in: no tags, nothing else to ask
 
+    def published(self, **record):
+        state = os.path.join(self.root, "state")
+        write(state, "published.json", json.dumps(record))
+        return mock.patch.object(self.mod.release, "state_dir", lambda: state)
+
+    def test_after_a_pair_the_published_open_snapshot_goes_as_it_is(self):
+        # tools/publish_pair.py records the open repository's own snapshot: cut a second time, its contributors would
+        # be counted from the open CHANGES.md alone and its pinned Claude Code would go back to the working copy's
+        write(self.tree, "CONTRIBUTORS.md", "- @someone: 9 pull requests\n")
+        write(self.tree, "core/version.py", 'CLAUDE_TESTED = "9.9.9"\n')
+        pub = self.snapshot().split()[0]
+        out = os.path.join(self.root, "again")
+        record = dict(sha="d" * 40, pub=pub, url=self.bare, open=True, embed_url=os.path.join(self.root, "embed.git"),
+                      embed_pub="e" * 40)
+        with self.published(**record), mock.patch.object(self.mod.layer, "cut_open", side_effect=AssertionError("cut")):
+            self.assertEqual(self.mod.source(None, out, ()), "d" * 40)   # the commit it was cut from
+        self.assertEqual(self.git("rev-parse", "HEAD^{tree}", cwd=out),
+                         self.git("--git-dir", self.bare, "rev-parse", f"{pub}^{{tree}}"))
+        self.assertEqual(self.git("rev-list", "--count", "HEAD", cwd=out), "1")   # one commit, as a clone of it
+        self.assertFalse(os.path.exists(out + ".fetch"))
+        write(self.tree, "README.md", "a newer snapshot\n")
+        self.snapshot()   # main moved on: the recorded one on top would revert it
+        with self.published(**record), self.assertRaises(self.mod.Failed):
+            self.mod.source(None, os.path.join(self.root, "older"), ())
+        self.assertFalse(os.path.exists(os.path.join(self.root, "older.fetch")))
+
+    def test_a_full_tree_publication_is_cut_as_before(self):
+        got = []
+        with self.published(sha="d" * 40, pub="a" * 40, url="https://example.test/team/hub.git"), \
+                mock.patch.object(self.mod, "have", lambda *x: True), \
+                mock.patch.object(self.mod.layer, "open_tree", lambda *x: got.append(x) or x[1]):
+            self.assertEqual(self.mod.source(None, "out", ("x",)), "a" * 40)
+            self.assertEqual(self.mod.source("b" * 40, "out", ("x",)), "b" * 40)   # --ref: that commit
+        self.assertEqual([x[1:] for x in got], [("a" * 40, "out", ("x",)), ("b" * 40, "out", ("x",))])
+
 
 if __name__ == "__main__":
     unittest.main()

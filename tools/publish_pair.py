@@ -23,7 +23,7 @@ own closed one. One command, all or nothing up to the first push.
   commit on top of main by PUBLISH_NAME / PUBLISH_EMAIL; a repository whose tree did not change gets no commit, nor the
   core when only CLAUDE_TESTED moved (the hubs on main would restart onto an untested claude for nothing);
 - published.json (tools/publish_state.py, the hub's own address only): sha — HEAD, url and pub — the core's snapshot,
-  embed_url and embed_pub — the embed's.
+  open — pub is an open snapshot (tools/oss_open.py takes it as it is), embed_url and embed_pub — the embed's.
 --tag / --release — the release of the published pair, tools/release.py: one number newer than the last release of
 both repositories, the embed's tag first; an embed's fix alone tags the embed alone; a release stopped after the
 embed's tag goes on with the core's under the same number.
@@ -312,8 +312,8 @@ def publish(core_url, embed_url, repo=ROOT, name=None, check=False, run_suite=Tr
               file=sys.stderr)
         return
     publish_state.write(os.path.join(state, "published.json"), json.dumps(
-        {"sha": commit, "pub": core.pushed, "at": int(time.time()), "url": core_url, "embed_url": embed_url,
-         "embed_pub": embed.pushed}) + "\n")
+        {"sha": commit, "pub": core.pushed, "at": int(time.time()), "url": core_url, "open": True,
+         "embed_url": embed_url, "embed_pub": embed.pushed}) + "\n")
 
 
 def main(argv=None):
