@@ -25,6 +25,7 @@ FAKE_CODEX = os.path.join(HERE, "fakes", "fake_codex.py")
 SKILLS_HEAD = "Skills: the reminder at the start of the conversation lists the skills of your set."   # hosts/streamjson.SKILLS
 IDLE_HEAD = "Before ending a turn, walk the queue"   # hosts/streamjson.IDLE: not the liaison's (it has no queue)
 HELPERS_HEAD = "Work you hand off"   # hosts/streamjson.HELPERS: nor its (no executors of its own), the same on Codex
+FOUND_HEAD = "Found what you were asked to find, pick or compare"   # hosts/streamjson.FOUND: not the liaison's, Codex too
 SHELL = can.hook_shell()   # the shell Codex runs the core's hook line in, here
 
 
@@ -223,6 +224,7 @@ class HostTest(unittest.TestCase):
         self.assertIn(liaison.PROFILE[:60], text)
         self.assertNotIn(IDLE_HEAD, text)
         self.assertNotIn(HELPERS_HEAD, text)
+        self.assertNotIn(FOUND_HEAD, text)   # one line per turn, no send-file
 
     def test_an_ordinary_session_is_as_before(self):
         params = self.started("maps", cwd=self.state)
@@ -232,6 +234,7 @@ class HostTest(unittest.TestCase):
         self.assertIn(SKILLS_HEAD, text)   # the skills line (2026-11-18): the Codex thread gets it too, in its own words
         self.assertIn("open that skill first (read its SKILL.md) and work by it.", text)
         self.assertNotIn("Skill tool", text)
+        self.assertIn(FOUND_HEAD, text)   # how a search's result reads (2026-11-30): the same parts as Claude's
         self.assertEqual((params["approvalPolicy"], params["sandbox"]), ("never", "danger-full-access"))
         self.assertNotIn("sandbox_workspace_write", params.get("config") or {})
 

@@ -532,6 +532,23 @@ class Route(Base):
         self.assertEqual((row["card"], row["deputy"], row["via"], row["session"]), (qid, "Boris", "chat", "maps"))
         self.assertEqual(sm["decided"], [])   # not twice
 
+    def test_a_card_the_owner_answered_himself_is_recorded_as_a_plain_decision(self):
+        # audit 30.11: `--card qN` on a card the owner closed himself gave "no such open question", and in 5 of 10 cases
+        # the decision was never recorded
+        qid = self.ask()
+        q = TWO["questions"][0]["question"]
+        self.ev("permission.answered", "maps", request_id="r1", behavior="allow", answers={q: "tiles.toml (Recommended)"},
+                **WEB)
+        self.assertIsNone(self.card(qid))
+        self.assertIsNone(self.ev("owner.decided", None, text="renamed to tiles.toml", card=qid, sender="maps", **SAY))
+        rec = self.st["owner"]["decided"][-1]
+        self.assertEqual((rec["text"], rec.get("deputy")), ("renamed to tiles.toml", None))
+        self.assertIn("no open card", self.ev("owner.decided", None, text="x", card=qid, sender="seo", **SAY) or "")
+        why = self.ev("owner.decided", None, text="x", card="q99999", sender="maps", **SAY) or ""
+        self.assertNotIn("no such open question", why)
+        self.assertIn("--card is for a deputy's answer", why)
+        self.assertIn('hub decided "<what>" without --card', why)
+
     def test_not_theirs_comes_back_to_the_owner_and_not_to_them_again(self):
         qid = self.ask()
         self.route(qid)
@@ -1736,6 +1753,17 @@ class RouteCommand(unittest.TestCase):
         self.assertEqual(hub("question", "route", qid, "--owner", me="a").returncode, 0)   # back to the owner
         self.assertEqual(line(), "state: open — waits for the owner's answer")
         self.assertIn(f"{qid} waits for the owner", status())
+
+    def test_show_names_the_deputy_whose_answer_closed_the_card(self):
+        """30.11 audit: `hub show qN` of a card the session closed on a deputy's answer said "withdrawn by <session>" —
+        no word that a person answered and who."""
+        cli, hub, qid = self.cards()
+        hub("question", "route", qid, "Boris", me="a")
+        route = next(a for a in cli_state(cli)["sessions"]["a"]["asks"] if a["id"] == qid)["deputy"]["route"]
+        hub("answer", "a", "--card", qid, "--route", route, "--from", "Boris", "--msg", "t1", "tiles.toml", me="b")
+        self.assertEqual(hub("decided", "--card", qid, "tiles.toml · Boris, deputy · rename back", me="a").returncode, 0)
+        self.assertRegex(hub("show", qid, me="a").stdout.splitlines()[1],
+                         r"^state: answered by Boris \(deputy\), the card closed by a$")
 
     def test_the_route_line_tells_whose_answer_is_whose(self):
         """After the route the session reads who is who in the answers it will get: the owner's head and the deputy's."""

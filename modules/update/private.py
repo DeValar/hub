@@ -65,8 +65,9 @@ BUILTIN = ("profile", "speech", "stats")   # their files and the check — core/
 # --- the pin file -----------------------------------------------------------------------------------------------------
 
 def parse(text):
-    """private.json -> {repo, url, ref, commit, modules: {name: {subdir, cap}}, required: [names]} or None: no file
-    or it has the wrong shape (install nothing: a broken pin is no reason to pull in who knows what)."""
+    """private.json -> {repo, url, ref, commit, modules: {name: {subdir, cap}}, required: [names], was: [owner/name]}
+    or None: no file or it has the wrong shape (install nothing: a broken pin is no reason to pull in who knows what).
+    was — the names repo had before a rename (Embed API 1.3), those of the right shape."""
     from core import modules
     try:
         raw = json.loads(text) if text else None
@@ -89,7 +90,9 @@ def parse(text):
         out[name] = {"subdir": m["subdir"], "cap": m["cap"]}
     req = raw.get("required", False)
     required = sorted(out) if req is True else [n for n in req if n in out] if isinstance(req, list) else []
-    return {"repo": repo, "url": url, "ref": ref, "commit": commit, "modules": out, "required": required}
+    from core import marketplaces   # the one reader of "was": the catalogs read it the same way
+    was = marketplaces.former_names(raw)
+    return {"repo": repo, "url": url, "ref": ref, "commit": commit, "modules": out, "required": required, "was": was}
 
 
 def tree():
@@ -139,7 +142,8 @@ def load_pin(repo=REPO):
 
 def parse_retired(text):
     """The pin of the release that returns hubs to the built-in code (app spec §3.3, decision "one copy in the core"):
-    `{"repo", "url", "modules": {}, "retired": {name: {subdir, cap}}}` -> {repo, url, modules: the retired ones} or None.
+    `{"repo", "url", "modules": {}, "retired": {name: {subdir, cap}}}` -> {repo, url, was, modules: the retired ones} or
+    None.
     parse() sees no modules in it — no pin: older updaters and this ensure step install nothing by it."""
     try:
         raw = json.loads(text) if text else None
@@ -149,7 +153,8 @@ def parse_retired(text):
         return None
     probe = parse(json.dumps({**raw, "ref": "pm-v0.0.0", "commit": "0" * 40, "modules": raw.get("retired"),
                               "required": False}))
-    return {"repo": probe["repo"], "url": probe["url"], "modules": probe["modules"]} if probe else None
+    return {"repo": probe["repo"], "url": probe["url"], "was": probe["was"], "modules": probe["modules"]} if probe \
+        else None
 
 
 def load_retired(repo=REPO):
@@ -222,12 +227,12 @@ def _repo_key(url):
 
 def same_repo(a, b, pin=None):
     """a and b are one modules repository: one address in any form; with pin, also the same owner/name path on any host
-    (an ssh host alias from ~/.ssh/config)."""
+    (an ssh host alias from ~/.ssh/config), or a name the pin's repo had before a rename (its "was")."""
     ka, kb = _repo_key(a), _repo_key(b)
     if ka == kb:
         return True
     if pin and not ka.startswith("path:"):
-        return ka.split("/", 1)[-1] == pin["repo"].lower()
+        return ka.split("/", 1)[-1] in {x.lower() for x in [pin["repo"], *pin.get("was", ())]}
     return False
 
 

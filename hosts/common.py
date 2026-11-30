@@ -11,13 +11,15 @@ HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd")
 # processes by pattern (2026-10-05: `pkill -f x -u <name>` on macOS killed everything with the user name in its command
 # line, since options after the pattern are not parsed there; `kill $(pgrep -f ...)` is the same havoc): a session
 # stops only its own pid. deny works in bypassPermissions and inside `$(...)`, `&&`; the full path is a separate rule.
+# pgrep only reads and is not in deny (owner, 2026-11-30: 244 of 253 refusals of it in two weeks were a read); what it
+# finds going to a kill — `kill $(pgrep ...)`, `pgrep ... | xargs kill` — is the hook's refusal (hooks/deny_hint.py).
 # Our own PreToolUse hook refuses before deny and says how to do it right (hooks/deny_hint.py): a bare refusal did not
 # explain itself to sessions, and they tried again (2026-10-16). The same hook gives the hints that have no deny:
 # `sleep N` of 30 s or more in the foreground (sessions waited like that in the background); `xargs kill` and killing the
 # hub's own pid (`kill`, os.kill from `python`): killing by the pid of your own process is allowed, so it is a hook only;
 # on Windows killing by image name (`taskkill //F //IM python.exe` took down the whole hub, 2026-10-20) and a
 # powershell/cmd script line the hook examines whole
-DENY = [f"Bash({path}{tool}:*)" for tool in ("pkill", "killall", "pgrep") for path in ("", "/usr/bin/", "/bin/")]
+DENY = [f"Bash({path}{tool}:*)" for tool in ("pkill", "killall") for path in ("", "/usr/bin/", "/bin/")]
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -26,7 +28,7 @@ def write_hook_settings(path, python=None, liaison=False, spec=False):
     Python is the same as the core's (there is no `python3` on Windows). liaison — the settings of the bus's liaison
     only: its guard (hooks/liaison_guard.py) on every tool call closes the shell down to `hub …` commands. spec — an
     executor in spec mode (core/specmode.py): its guard (hooks/spec_guard.py) on the file-editing tools only. The refusal
-    hook stands on every Bash call for all sessions; a mini-hub's shell writes into its folder (sed -i, >, tee) Claude Code
+    hook stands on every Bash and Monitor call for all sessions; a mini-hub's shell writes into its folder (sed -i, >, tee) Claude Code
     refuses by the Edit rule with a bare "denied", and the same hook says what to do instead (executor)."""
     python = python or sys.executable
     cmd = platforms.current.hook_command(python, os.path.join(REPO, "hooks", "hub_hook.py"))
@@ -35,7 +37,8 @@ def write_hook_settings(path, python=None, liaison=False, spec=False):
     # one entry on every Bash call, no `if`: a command Claude Code did not parse goes to every entry with an `if` at
     # once (29 python processes on Windows, past the timeout under load, 2026-11-11); the hook itself ends at once
     # when no rule's word is in the call (hooks/deny_hint.quiet)
-    hooks["PreToolUse"] = [{"matcher": "Bash", "hooks": [{**hint, "timeout": 10}]}]
+    # Monitor runs a shell script as Bash does: without its entry a pkill in it was refused by deny with no reason
+    hooks["PreToolUse"] = [{"matcher": "Bash|Monitor", "hooks": [{**hint, "timeout": 10}]}]
     if liaison:
         guard = platforms.current.hook_command(python, os.path.join(REPO, "hooks", "liaison_guard.py"))
         hooks["PreToolUse"].insert(0, {"matcher": "*", "hooks": [{**guard, "timeout": 10}]})

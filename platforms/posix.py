@@ -72,13 +72,13 @@ def hook_shell(line):
     return ["/bin/sh", "-c", line]
 
 
-# the reason for refusing pkill/killall/pgrep (hosts/common.DENY) and killing by image name: the session sees it
-# (hooks/deny_hint.py)
-KILL_HINT = ("Killing by pattern (pkill, killall, pgrep, `… | xargs kill`) is closed to sessions by the hub: a pattern hits "
-             "other people's processes, and that is how the hub dies (`pkill -f x -u <name>` on macOS killed everything "
-             "with the user's name in its command line). Find your pid: "
-             "`ps -axo pid,command | grep '<what>' | grep -v grep` — and stop only your own process: `kill <pid>`. "
-             "Your own background process — by the pid from `$!` at start.")
+# the reason for refusing pkill/killall (hosts/common.DENY), killing by what pgrep found and by image name: the session
+# sees it (hooks/deny_hint.py)
+KILL_HINT = ("Killing by pattern (pkill, killall, `kill $(pgrep …)`, `… | xargs kill`) is closed to sessions by the hub: "
+             "a pattern hits other people's processes, and that is how the hub dies (`pkill -f x -u <name>` on macOS "
+             "killed everything with the user's name in its command line). Find your pid: "
+             "`pgrep -fl '<what>'` or `ps -axo pid,command | grep '<what>' | grep -v grep` — and stop only your own "
+             "process: `kill <pid>`. Your own background process — by the pid from `$!` at start.")
 
 
 def popen_detached(cmd, env=None, **kw):

@@ -71,6 +71,12 @@ def monitor_turn(head):
 # without a picture (the card has none).
 # The last is "long turns without news" (owner 2026-10-06: "where did you vanish?", "that's awfully long"; eval
 # 0/2 -> 2/2).
+# The waits after it — 2026-11-30, the audit of how sessions use the core: ~114 h of turns deaf to messages in two weeks
+# (`until … sleep` over a session's own background output, CI, a clock), long work through nohup/setsid that died with a
+# hub restart or the hand-in (`hub run` 0 calls), an executor polling the neighbour it asked. evals/prompts/waits-rule.json
+# The found objects last — 2026-11-30 (owner decision q2879509): executors handed in a search as "45 links are in the
+# file" and the lead had nothing to pass on; the rule itself, with the lead's side, is a part of the sessions' addendum (hosts/streamjson
+# FOUND). evals/prompts/found-rule.json
 ASKS = "business decisions — to the owner as options (AskUserQuestion), wait for the answer"
 CONTRACT = ("Do the technical steps yourself; business decisions — to the owner as options (AskUserQuestion), wait for the "
             "answer; report what was done. An interim report is not the end of the turn: keep working in this same turn, "
@@ -81,9 +87,16 @@ CONTRACT = ("Do the technical steps yourself; business decisions — to the owne
             "first a quick check of the main thing (one test, curl, a snapshot), the full run in the background "
             "(run_in_background), and end the turn with the line \"started X, will write the result\" (~N min only if it is "
             "known: the same run before, a measured pace; no measure — no number): the owner "
-            "sees a long turn without news as a disappearance. A page answers 403 or a bot protection — do not get "
+            "sees a long turn without news as a disappearance. Your background run tells you itself when it ends — do "
+            "not poll its output in a loop. Work that ends by itself and runs over 2 h, must outlive a hub restart, or "
+            "runs on Codex (it has no run_in_background) — `hub run --until 6h '<command>'` (the result comes as a "
+            "message; not for a server — that is run_in_background), not nohup, setsid, systemd-run or crontab; a time — `hub "
+            "schedule add --at`, not ScheduleWakeup. Asked another session — `hub waiting \"<it>\"` and end the turn: "
+            "its answer wakes you. A page answers 403 or a bot protection — do not get "
             "around it with search and caches: at once `hub tools request browser:<name>` and read it in the browser; the "
-            "same with any missing tool (a service — its MCP). Do not ask the owner what you can find out yourself.")
+            "same with any missing tool (a service — its MCP). Do not ask the owner what you can find out yourself. "
+            "Found what the task asked to find or compare — the objects with their links and facts go into your result "
+            "itself, not only into a file.")
 # 2026-10-17: an executor began a turn with an English line between steps and ended it so ("I'm waiting for…"); in
 # the first message of the turn the line is closer to the reply than the LANGUAGE rule in the system prompt. Turn
 # replay (system prompt and messages from the transcript, Opus), first reply: Russian owner answered in English

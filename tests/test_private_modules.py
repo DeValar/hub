@@ -504,6 +504,21 @@ class Address(unittest.TestCase):
         self.assertTrue(same_repo("ssh://git@ssh.github.com:443/acme/team-modules.git", pin["url"], pin))
         self.assertTrue(same_repo("https://git.example.com:8443/acme/team-modules", pin["url"], pin))
 
+    def test_a_renamed_repository_is_the_same_by_its_former_name(self):
+        # Embed API 1.3: "was" — the names "repo" had before a rename; a module installed from the former address is the
+        # pin's own (the retire step removes it)
+        from modules.update.private import parse_retired, same_repo
+        pin = parse_retired(json.dumps({"repo": "acme/team-plugins", "url": "https://github.com/acme/team-plugins.git",
+                                        "was": ["acme/team-modules", 7, "no-slash", "acme/older.git",
+                                                "icons8/agents-hub-plugins"], "modules": {},
+                                        "retired": {"accounts": {"subdir": "accounts", "cap": "profile"}}}))
+        self.assertEqual(pin["was"], ["acme/team-modules", "acme/older"])
+        self.assertTrue(same_repo("https://github.com/acme/older.git", pin["url"], pin))
+        self.assertTrue(same_repo("https://github.com/acme/team-modules.git", pin["url"], pin))
+        self.assertTrue(same_repo("git@github.com:Acme/Team-Modules.git", pin["url"], pin))
+        self.assertFalse(same_repo("https://github.com/acme/other.git", pin["url"], pin))
+        self.assertFalse(same_repo("https://github.com/acme/team-modules.git", pin["url"], self.PIN | {"repo": "a/b"}))
+
 
 class Detector(unittest.TestCase):
     def setUp(self):

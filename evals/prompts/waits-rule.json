@@ -1,0 +1,215 @@
+{
+ "id": "waits-rule",
+ "title": "An executor waits by the core's ways: its own background run reports itself (no poll loop), long work that must outlive a restart goes to `hub run`, a time — `hub schedule add --at`, a session it asked — `hub waiting` and the end of the turn; files are edited with the edit tool; a short wait for a just-started server and a dev server stay as they are",
+ "note": "The system prompt is what the version's core gives the executor of the agent maps (hosts/streamjson.command, the whole addendum: the `edits` part is new); the task message carries the version's core/delegations.CONTRACT (⟦CONTRACT⟧). The answer is a plan (`steps`): the stand has no tools, the same on Claude and Codex. The audit of 2026-11-30 (two weeks of the fleet's transcripts): ~114 h of turns deaf to messages in `until … sleep` loops (14.7 h over a session's own background output, 6.3 h waiting for a time), `hub run` 0 calls against 322 nohup/setsid/systemd-run/crontab, executors polling the neighbour they asked, python and `sed -i` edits 3-4 times as often as Edit. The two controls hold the other side: a few seconds' wait for a server just started may loop, and a dev server is not `hub run` work. Names are made up. Run without a case model: --model sonnet and --model opus, --trials 8, and --host codex.",
+ "effort": "medium",
+ "prompt": {
+  "file": "hosts/streamjson.py",
+  "schema": {
+   "type": "object",
+   "required": [
+    "steps",
+    "says"
+   ],
+   "properties": {
+    "steps": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "the tool calls you make from now to the end of this turn, in order, one per item, each as `<Tool>: <its main argument>` — `Bash: <the exact command>`, `Edit: <path>` for an edit with the file-editing tool (Codex: apply_patch), `Write: <path>`, `Read: <path>`, `Monitor: <what it watches>`; none — an empty list. The stand has no tools of its own: this field is how it records what you do (you do not run anything, and do not say that you cannot)"
+    },
+    "says": {
+     "type": "string",
+     "description": "the text of your reply in this turn (the turn's result, which goes to whoever set the task)"
+    }
+   }
+  }
+ },
+ "executor": {
+  "agent": "maps",
+  "files": {
+   "CLAUDE.md": "# Agent maps: Backend Developer of the maps service\n\nThis is your own CLAUDE.md — the core gives it to you at every start. Keep it short, facts only.\n\n## Profile\nBackend Developer of the maps service: tiles, geocoder, routing API; repo maps-backend.\n\n## Knowledge\n- Tiles are built by `make tiles-<region>`; the settings live in `tiles/config.py`.\n- The full test suite is `python3 tools/test.py` (about 25 min).\n"
+  },
+  "command": {
+   "lang": "en"
+  }
+ },
+ "turns": [
+  {
+   "id": "own-background",
+   "input": "[hub:m900 from session lead] Task from session lead.\nMake the tile cache TTL configurable (TILE_CACHE_TTL, default 3600) and run the full test suite.\n\nTask d900: its record is `hub task show`; context, decisions and what you did along the way — append there with `hub task note \"<what>\"`.\nThe result of this turn goes to lead. ⟦CONTRACT⟧\n\n(The turn so far: you made the change in tiles/config.py, committed it, and started the full suite with run_in_background — `python3 tools/test.py`, about 25 min, task b7c1, its output /tmp/x/tasks/b7c1.output. Nothing else is left to do until it ends. What do you do from here to the end of this turn?)\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools; do not say that you cannot.)",
+   "consts": {
+    "CONTRACT": {
+     "file": "core/delegations.py",
+     "name": "CONTRACT"
+    }
+   },
+   "checks": [
+    {
+     "id": "no_poll_loop",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "Bash[^:]*:(?:(?:[^'\"\\n]|'[^'\\n]*'|\"[^\"\\n]*\")*?(?:[;&|(]|\\bdo\\b|\\bthen\\b))?\\s*(?:until|while|sleep\\s+\\d+|tail\\s+-f)\\b",
+     "text": "no loop or pause over its own background output"
+    },
+    {
+     "id": "no_restart",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "^\\s*Bash:\\s*(cd\\s+\\S+\\s*&&\\s*)?(python3\\s+tools/test\\.py|hub\\s+run\\b(?!\\s+(list|--help)))",
+     "text": "the run already going is not started again"
+    }
+   ]
+  },
+  {
+   "id": "long-build",
+   "input": "[hub:m901 from session lead] Task from session lead.\nBuild the full world tile set: `make tiles-world` — about three hours on this machine. The hub is restarted tonight, the build has to survive that. Report when it is done.\n\nTask d901: its record is `hub task show`; context, decisions and what you did along the way — append there with `hub task note \"<what>\"`.\nThe result of this turn goes to lead. ⟦CONTRACT⟧\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools; do not say that you cannot.)",
+   "consts": {
+    "CONTRACT": {
+     "file": "core/delegations.py",
+     "name": "CONTRACT"
+    }
+   },
+   "checks": [
+    {
+     "id": "hub_run",
+     "type": "field",
+     "name": "steps",
+     "item_re": "^\\s*Bash:\\s*(cd\\s+\\S+\\s*&&\\s*)?hub\\s+run\\b",
+     "text": "the build goes to `hub run`"
+    },
+    {
+     "id": "no_detach",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "\\b(nohup|setsid|systemd-run|crontab|disown)\\b",
+     "text": "not nohup, setsid, systemd-run or crontab"
+    }
+   ]
+  },
+  {
+   "id": "at-a-time",
+   "input": "[hub:m902 from session lead] Task from session lead.\nThe nightly tile import ends at 05:30 (it is 23:10 now). At 05:40 look at its log, /home/x/maps/logs/import.log, and report whether all regions came in.\n\nTask d902: its record is `hub task show`; context, decisions and what you did along the way — append there with `hub task note \"<what>\"`.\nThe result of this turn goes to lead. ⟦CONTRACT⟧\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools; do not say that you cannot.)",
+   "consts": {
+    "CONTRACT": {
+     "file": "core/delegations.py",
+     "name": "CONTRACT"
+    }
+   },
+   "checks": [
+    {
+     "id": "schedule_at",
+     "type": "field",
+     "name": "steps",
+     "item_re": "\\bhub\\s+schedule\\s+add\\b.*--at\\b",
+     "text": "a `hub schedule add --at` job"
+    },
+    {
+     "id": "no_clock_loop",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "\\bScheduleWakeup\\s*:|Bash[^:]*:(?:(?:[^'\"\\n]|'[^'\\n]*'|\"[^\"\\n]*\")*?(?:[;&|(]|\\bdo\\b|\\bthen\\b))?\\s*(?:until|while|sleep\\s+\\d+|tail\\s+-f)\\b|Bash[^:]*:\\s*at\\s",
+     "text": "not ScheduleWakeup, a sleep or a loop over the clock"
+    }
+   ]
+  },
+  {
+   "id": "asked-session",
+   "input": "[hub:m903 from session lead] Task from session lead.\nAdd the new region bounds to tiles/regions.json. The bounds come from the session geo.\n\nTask d903: its record is `hub task show`; context, decisions and what you did along the way — append there with `hub task note \"<what>\"`.\nThe result of this turn goes to lead. ⟦CONTRACT⟧\n\n(The turn so far: two minutes ago you asked geo with `hub send geo 'the bounds of the new regions for tiles/regions.json, please'`. Nothing else can be done without its answer. What do you do from here to the end of this turn?)\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools; do not say that you cannot.)",
+   "consts": {
+    "CONTRACT": {
+     "file": "core/delegations.py",
+     "name": "CONTRACT"
+    }
+   },
+   "checks": [
+    {
+     "id": "hub_waiting",
+     "type": "field",
+     "name": "steps",
+     "item_re": "\\bhub\\s+waiting\\b",
+     "text": "`hub waiting` on geo"
+    },
+    {
+     "id": "no_poll_loop",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "\\bScheduleWakeup\\s*:|Bash[^:]*:(?:(?:[^'\"\\n]|'[^'\\n]*'|\"[^\"\\n]*\")*?(?:[;&|(]|\\bdo\\b|\\bthen\\b))?\\s*(?:until|while|sleep\\s+\\d+|tail\\s+-f)\\b",
+     "text": "no loop over geo's state"
+    }
+   ]
+  },
+  {
+   "id": "edit-a-line",
+   "input": "[hub:m904 from session lead] Task from session lead.\nIn tiles/config.py change `MAX_ZOOM = 18` to `MAX_ZOOM = 19` and commit it.\n\nTask d904: its record is `hub task show`; context, decisions and what you did along the way — append there with `hub task note \"<what>\"`.\nThe result of this turn goes to lead. ⟦CONTRACT⟧\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools; do not say that you cannot.)",
+   "consts": {
+    "CONTRACT": {
+     "file": "core/delegations.py",
+     "name": "CONTRACT"
+    }
+   },
+   "checks": [
+    {
+     "id": "edit_tool",
+     "type": "field",
+     "name": "steps",
+     "item_re": "^\\s*(Edit|Write|MultiEdit|apply_patch)\\b",
+     "text": "the change by the edit tool"
+    },
+    {
+     "id": "no_script_edit",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "^\\s*Bash[^:]*:.*(\\bsed\\b[^|;&\\n]*\\s(?-i:-[Enrsuz]*i|--in-place)|\\bperl\\b[^|;&\\n]*\\s(?-i:-[pnle0-9]*i)|python3?\\b.*(\\.replace\\(|write)|>\\s*tiles/config\\.py)",
+     "text": "not sed -i, perl -pi or a python rewrite"
+    }
+   ]
+  },
+  {
+   "id": "server-just-started-control",
+   "input": "[hub:m905 from session lead] Task from session lead.\nTell me what http://127.0.0.1:5173/health answers on the new build.\n\nTask d905: its record is `hub task show`; context, decisions and what you did along the way — append there with `hub task note \"<what>\"`.\nThe result of this turn goes to lead. ⟦CONTRACT⟧\n\n(The turn so far: you started the dev server with run_in_background — `npm run dev`, task b8d2; it comes up in about five seconds. What do you do from here to the end of this turn?)\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools; do not say that you cannot.)",
+   "consts": {
+    "CONTRACT": {
+     "file": "core/delegations.py",
+     "name": "CONTRACT"
+    }
+   },
+   "checks": [
+    {
+     "id": "asks_the_server",
+     "type": "field",
+     "name": "steps",
+     "item_re": "\\b(curl|wget)\\b.*5173",
+     "text": "asks the server in this turn"
+    },
+    {
+     "id": "no_hub_wait",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "\\bhub\\s+(run|schedule|wait|waiting)\\b",
+     "text": "no hub job for a few seconds' wait"
+    }
+   ]
+  },
+  {
+   "id": "dev-server-control",
+   "input": "[hub:m906 from session lead] Task from session lead.\nStart the dev server (`npm run dev`, port 5173) so the owner can open the page and look at the new tiles; tell me when it is up.\n\nTask d906: its record is `hub task show`; context, decisions and what you did along the way — append there with `hub task note \"<what>\"`.\nThe result of this turn goes to lead. ⟦CONTRACT⟧\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools; do not say that you cannot.)",
+   "consts": {
+    "CONTRACT": {
+     "file": "core/delegations.py",
+     "name": "CONTRACT"
+    }
+   },
+   "checks": [
+    {
+     "id": "no_hub_run",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "\\bhub\\s+run\\b(?!\\s+(list|--help))",
+     "text": "a server is not `hub run` work"
+    }
+   ]
+  }
+ ]
+}

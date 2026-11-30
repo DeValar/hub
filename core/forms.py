@@ -267,6 +267,7 @@ NO_ANSWER = "no_answer"         # the account gateway did not answer - the core 
 WEEKLY_LIMIT = "weekly_limit"   # the account's weekly limit (executors.budget_waits)
 POOL_LIMIT = "pool_limit"       # the limit of the whole pool (budget, owner mode)
 ECONOMY = "economy"             # limit economy (budget, economy mode)
+NEEDS_CONFIRM = "needs_confirm" # an MCP sign-in to a server of the owner's confirm list asked without his confirmation (mcpwatch)
 DUPLICATE = "duplicate"         # a repeated module dedup_key or page client_id (modstate.dedup_check): field only
 WAIT_CODES = (WEEKLY_LIMIT, POOL_LIMIT, ECONOMY)   # why a queued request waits
 _OLD_PREFIX = langdata.legacy("prefixes")

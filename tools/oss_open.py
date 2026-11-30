@@ -29,7 +29,7 @@ the repository public with its install site. Without --go it only checks and pri
   install site — its Pages need the repository public); a run without --private later does the rest.
 - --anew: the public history starts with this snapshot even when the still private repository already has snapshots (a
   --private run): main becomes this one commit (forced), and the tag --tag of another tree goes with its release first;
-  refused once the repository is public. What was cut from the open tree since those snapshots never shows in its
+  refused once the repository is public, and after a pair publication (tools/publish_pair.py). What was cut from the open tree since those snapshots never shows in its
   history.
 Codes: 0 — checked (and done with --go), 2 — wrong input, 3 — a check failed (listed), 4 — a step failed (the steps
 before it are done; they are printed). Through git and gh (the login of this machine: an admin of the repository)."""
@@ -50,7 +50,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools", "package"))
 from core import appcode, marketplaces  # noqa: E402
 import layer  # noqa: E402
 import upload  # noqa: E402
-from tools import contributors, public_language, publish_allow, release  # noqa: E402
+from tools import contributors, public_language, publish_allow, publish_guard, release  # noqa: E402
 
 SLUG = "icons8/hub"
 # the repositories this tool opens by default; tools/publish.sh refuses them (tools/publish_guard.py): the full tree never goes there
@@ -103,20 +103,33 @@ def have(repo, sha):
     return run(["git", "-C", repo, "cat-file", "-e", f"{sha}^{{commit}}"], check=False).returncode == 0
 
 
-def source(ref, tree, forbid):
+def source(ref, tree, forbid, url, anew=False):
     """The open tree into tree (must not exist) -> the commit of the working repository it comes from. ref — that
     commit, cut as the open flavor; none — the last publication: a full tree's snapshot (publish.sh) is cut the same
     way; an open one (tools/publish_pair.py records it "open") is the open repository's own snapshot and goes as it is
     — cut a second time, its contributors would be counted from the open CHANGES.md alone and its pinned Claude Code
-    would go back to the working copy's. It must still be main's head there: an older one on top would revert the
-    newer."""
+    would go back to the working copy's. It must still be main's head there, of url — the repository this run pushes
+    to: an older one on top would revert the newer. anew after a pair is refused, whatever the tree: its new root would
+    leave the recorded snapshot out of main's history, and the pair could not publish on top of it."""
+    if anew:
+        try:
+            pair = published().get("open")
+        except OSError:   # nothing published from here yet
+            pair = False
+        if pair:
+            raise Failed("--anew after a pair publication: its new root would leave the recorded snapshot out of "
+                         "main's history; publish with tools/publish_pair.py instead")
     if ref:
         return layer.open_tree(ROOT, ref, tree, forbid)
     got = published()
     if not got.get("open"):
         if not have(ROOT, got["pub"]):
-            run(["git", "-C", ROOT, "fetch", "-q", got["url"], "main"])
+            run(["git", "-C", ROOT, "fetch", "-q", got["url"], "main"], env=GH_GIT)
         return layer.open_tree(ROOT, got["pub"], tree, forbid)
+    slug = publish_guard.slug_of(got["url"])
+    if got["url"].strip().rstrip("/") != url.strip().rstrip("/") and not (slug and slug == publish_guard.slug_of(url)):
+        raise Failed(f"the last publication went to {got['url']}, this run pushes to {url}: --repo-slug or --remote "
+                     "of that repository, or --ref")
     fetched = tree + ".fetch"
     try:
         run(["git", "init", "-q", "--bare", fetched])
@@ -595,7 +608,8 @@ def main(argv=None):
                     help="only the code, the catalog and the release into the repositories, both left private")
     ap.add_argument("--anew", action="store_true",
                     help="the public history starts with this snapshot: the private repository's earlier snapshots and "
-                         "the --tag release of another tree go (refused once it is public)")
+                         "the --tag release of another tree go (refused once it is public or after a pair "
+                         "publication)")
     ap.add_argument("--go", action="store_true", help="do the steps (without it: checks and the plan only)")
     a = ap.parse_args(argv)
     for slug in (a.repo_slug, a.catalog_slug):
@@ -614,7 +628,7 @@ def main(argv=None):
     try:
         forbid = layer.deny_of()
         tree = os.path.join(a.work, "open")
-        commit = source(a.ref, tree, forbid)
+        commit = source(a.ref, tree, forbid, remote_of(a), a.anew)
         print(f"open tree of {commit[:12]}: {tree}")
         bad = check_tree(tree, forbid)
         if a.pages:

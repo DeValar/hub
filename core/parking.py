@@ -47,11 +47,16 @@ def mcp_init(sess, now):
     return bool(sess.get("mcp_init")) and now - sess["mcp_init"] < MCP_WAIT
 
 
-def mcp_up(sess):
+def mcp_up(sess, reading=False):
     """The process reads its input (system init, a turn, /clear) or is gone (an exit, a release, a kill, a rename): it
-    waits for no MCP server any more. The only way the mark goes: the servers it waited for go with it."""
+    waits for no MCP server any more. The only way the mcp_init mark goes: the servers it waited for go with it.
+    reading — a turn or its init: a reconnect in place may still run alongside it, its marks stay (the reducer ends
+    them by its answer or by the line the turn read: reducer._reconnect_ended, _reconnect_read)."""
     sess.pop("mcp_init", None)
     sess.pop("mcp_pending", None)
+    sess.pop("mcp_reconnect_done", None)   # a turn began: the watcher's floor at the last answer is done (reducer.reconnect_end)
+    if not reading:
+        sess.pop("mcp_reconnect_at", None)   # its reconnect requests went with the process (reducer.reconnecting)
 
 
 def mcp_wait(sess, now):

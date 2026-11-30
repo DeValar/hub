@@ -254,6 +254,7 @@ hub question route <qN> <person> [--note "…"] [--own] | --owner
 @ self, hub — own card; hub — any
 $ hub question withdraw q41 "already decided in m90"
 $ hub question route q41 Masha --note "the folder has tiles.json already"
+! there is no hub question list: the open cards — hub status (--json); one card, its state and who answered it — hub show qN
 
 hub question show <qN>
 : (hub) show a session's question in its own chat as the same card
@@ -541,13 +542,15 @@ hub status [--json] [--all]
 --all  executors that handed in too
 @ anyone
 ! there is no hub list or hub whoami: the fleet — hub status; your own name — echo $HUB_SESSION
+! there is no hub card or hub msg: one card or message by its number — hub show qN | mN (a card's state and who answered it too)
 
 hub show <session> [-n N] [--full]
 hub show --grep <text> [-n N] [--full]
 hub show mN | qN | dN
 : what a session did and wrote; who wrote on a topic; one journal entry
+  qN — the question and its state; once answered, who answered: the owner (page, Telegram or terminal), a deputy, or the hub while the owner was away (not the owner's word). Check it here before digging in the state or the journal.
 -n N  how many lines (20; with --grep, 30)
---full  matches in full
+--full  whole records: a session's steps with the command in full and the head of its result; matches in full
 --grep T  who wrote about this and when (all sessions, the journal archives too; after a session name — in it)
 @ anyone
 $ hub show maps -n 40
@@ -647,6 +650,7 @@ hub schedule list [--session S] [--all] [--full]
 --all  also removed and ended ones
 --full  full texts (default: 200 characters)
 @ anyone
+! there is no hub schedule show or get: one job in full — hub schedule list --full (--session S narrows it)
 
 hub schedule extend <id> [--until YYYY-MM-DD]
 : extend a repeating job (also one ended within a week) — 14 more days or up to a date
@@ -672,6 +676,7 @@ hub schedule apply [--session S] [file.json | -]
 hub tools list [<session>]
 : what can be connected (id, description, risk); a name — what that session has
 @ anyone
+! there is no hub tools show or mine: the description and risk of every tool — hub tools list; what one session has — hub tools list <session>
 
 hub tools request <id> <why…>
 : (from a session) request a tool for yourself
@@ -706,7 +711,17 @@ hub tools import set|skill <name> [--risk r1,r2]
 hub tools import mcp <name> --about "…" [--risk r1,r2]
 : add to the hub's catalog
 --about "…"  what it can do (MCP)
---risk r1,r2  risks; from the hub a risk already set stays, and an MCP without one gets owner-data
+--risk r1,r2  risks (code, prod, money, external, owner-data); a set's go to every plugin of it; from the hub a risk already set stays, and an MCP without one gets owner-data
+@ hub, owner
+
+hub tools remove <id>
+: take an entry out of the catalog
+  An MCP server (hub.json mcp), a personal skill (<skill>@my-skills: its wrapper, the skill itself stays) or a whole plugin set by its name. A copy of the entry stays in the hub's folder (the path is printed). A plugin of another set is not an entry of its own: the set carries it; a plugin installed from a catalog goes out with hub marketplace uninstall. A session that holds the id gets nothing at its next start; now — hub tools revoke.
+@ owner
+
+hub tools risk <id> <r1,r2>
+: set an entry's risk words
+  An MCP, <skill>@my-skills, or a set's name (every plugin of the set). Words: code, prod, money, external, owner-data; any other is refused. The owner writes them as given; from the hub a word already set stays.
 @ hub, owner
 
 hub mcp login <session> <server> [--no-browser] [--redirect '<address>'] [--confirm]
@@ -828,6 +843,12 @@ hub direction resume <slug>
 
 hub direction archive <slug>
 : close the direction (the backlog — to the archive)
+@ anyone
+
+hub direction unarchive <slug> [<name>]
+: back from the archive
+  Several archived under one name (<slug>, <slug>-2) — name the one; a live direction of that name — a refusal.
+  The lead does not come back: `hub direction lead <slug> <session>` hands it over again.
 @ anyone
 
 hub direction lead <slug> [<session>]

@@ -24,13 +24,25 @@ DAY = 24 * 3600    # the same "failed" for a server goes to the hub no more ofte
 ASK_GAP = 60        # after a tool error — status right away, but no more often than this
 ASKS = ("idle", "busy", "dialog")
 LADDER = (30, 60, 120, 300, 600)   # quiet retries after a transient failure, seconds; then the hub is told and RETRY applies
+SLOW = (600, 1800, 3600)   # hub.json mcp_reconnect_hold: after a reconnect that timed out the next one comes no sooner,
+                           # growing with each timeout (the request blocks the session's input until it ends)
+SLOW_BLOCK = 150   # a failed request that held the session's input this long ran into Claude Code's own timeout
+                   # (MCP_TIMEOUT, 180 s): slow, whatever its error says ("Version negotiation probe timed out after
+                   # 5000ms" is a 20 s blip, and the next try 30 s later connects)
 TRANSIENT = re.compile(r"ECONNRESET|ETIMEDOUT|ECONNREFUSED|EPIPE|EAI_AGAIN|ENOTFOUND|socket hang up|Connection closed|"
                        r"fetch failed|timed? ?out|\b5\d\d\b|Internal Server Error|Bad Gateway|Service Unavailable", re.I)
 
 
 class Refused(ValueError):
     """Why the core does not do a request (the reducer turns it into a refusal): str() gives the reason itself, with the
-    marks of the core's phrases (core/coretext.py: the owner reads it in his language)."""
+    marks of the core's phrases (core/coretext.py: the owner reads it in his language). code — the reason code
+    (core/forms.py) the page and clients decide by, not by the text."""
+    code = None
+
+    def __init__(self, *args, code=None):
+        super().__init__(*args)
+        self.code = code
+
     def __str__(self):
         return self.args[0] if len(self.args) == 1 and isinstance(self.args[0], str) else super().__str__()
 
@@ -57,6 +69,12 @@ AUTH = T("core.mcpwatch.auth", "MCP {server} waits for a sign-in (first noticed 
 FP_FIELD = T("core.mcpwatch.fp_field", "fp is the fingerprint of the server's address from mcp_waits")
 FP_WHICH = T("core.mcpwatch.fp_which", "MCP {server} waits for a sign-in at {count} addresses — which one: fp from mcp_waits")
 NOT_WAITING = T("core.mcpwatch.not_waiting", "MCP {server} does not wait for a sign-in")
+
+
+def hold_on(st):
+    """hub.json `mcp_reconnect_hold` (owner.settings): a reconnect in place is waited for, not counted as a failed
+    delivery, and a timed-out one is retried slowly. Off by default: it changes how delivery behaves for everyone."""
+    return bool((st.get("owner") or {}).get("mcp_reconnect_hold"))
 
 
 def server_tool(tools, server):
@@ -139,7 +157,7 @@ def status(st, ev, data, actions, ctx):
                     f.pop("next")
                     f["tried"] = ev["ts"]
                     actions.append({"do": "mcp_reconnect", "session": sess["name"], "server": server})
-            elif ev["ts"] - f.get("tried", -RETRY) >= RETRY:
+            elif ev["ts"] - f.get("tried", -RETRY) >= (f.get("wait", RETRY) if hold_on(st) else RETRY):
                 f["tried"] = ev["ts"]
                 actions.append({"do": "mcp_reconnect", "session": sess["name"], "server": server})
     auth_notice(st, ev, sess, info["mcp_auth"], ctx["notify"])
@@ -157,7 +175,9 @@ def unsupported(sess, server=None):
         sess["dirty"] = True
 
 
-def reconnected(st, ev, data, ctx):
+def reconnected(st, ev, data, ctx, blocked=None):
+    """The answer to a reconnect in place. blocked — the seconds the request held the session's input (the core's own
+    mark, reducer._reconnect_ended; None without the mark): with mcp_reconnect_hold a long one is slow (SLOW)."""
     sess = st["sessions"].get(ev.get("entity"))
     if not sess:
         return
@@ -180,10 +200,15 @@ def reconnected(st, ev, data, ctx):
                                origin=forms.ORIGIN_CORE)
         return
     f = watch.setdefault("fix", {}).setdefault(server, {})
+    slow = hold_on(st) and blocked is not None and blocked >= SLOW_BLOCK
+    if slow:   # the request ran its whole timeout and blocked the session: the next one waits longer each time, from now
+        n = f.get("slow", 0)
+        f["slow"], f["wait"], f["tried"] = n + 1, SLOW[min(n, len(SLOW) - 1)], ev["ts"]
+        f.pop("next", None)
     if f.get("told") or server in (info.get("mcp_auth") or []):
         return   # still waits for a login (a reconnect on request): it did not drop, the hub was told how to log in
     step = f.get("step", 0)
-    if step < len(LADDER) and TRANSIENT.search(data.get("error") or ""):
+    if step < len(LADDER) and not slow and TRANSIENT.search(data.get("error") or ""):
         f["step"], f["next"] = step + 1, ev["ts"] + LADDER[step]   # a network blip: retry quietly, tell nobody yet
         return
     f["told"] = ev["ts"]
@@ -199,7 +224,8 @@ def reconnected(st, ev, data, ctx):
         names = sorted({name, *failed_at(st, server)})
         more = " " + AND_MORE.format(n=len(names) - 10) if len(names) > 10 else ""
         ctx["notify"](ev, DOWN_HUB.format(server=server, why=why, names=", ".join(names[:10]), more=more,
-                                          retry=RETRY // 60, hours=DAY // 3600))
+                                          retry=f"{RETRY // 60}–{SLOW[-1] // 60}" if slow else RETRY // 60,
+                                          hours=DAY // 3600))
     if hit:
         ctx["new_message"](st, f"m{ev['seq']}s", name, DOWN_SESSION.format(server=server), ev["ts"],
                            origin=forms.ORIGIN_CORE)
@@ -587,7 +613,8 @@ def login_requested(st, ev, data, actions):
         raise Refused(NOT_WAITING.format(server=server))
     if server in ((st.get("owner") or {}).get("mcp_confirm") or []) and not (owner and data.get("confirmed") is True):
         raise Refused(T("core.mcpwatch.needs_confirm", "a sign-in to {server} — only after the owner's confirmation "
-                        "(the mcp_login_confirm list in hub.json): the \"Sign in\" button on the page").format(server=server))
+                        "(the mcp_login_confirm list in hub.json): the \"Sign in\" button on the page").format(server=server),
+                      code=forms.NEEDS_CONFIRM)
     logins = st.setdefault("mcp_logins", {})
     _tidy(logins, ev["ts"])
     for k, a in list(logins.items()):

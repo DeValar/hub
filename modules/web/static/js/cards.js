@@ -342,11 +342,12 @@ export function askCard(s, req) {
     legend.append(rich(readable(q.question), s));
     fs.append(legend);
     const shown = [];   // the options that have a preview, for the big view
-    for (const o of q.options || []) {
+    (q.options || []).forEach((o, oi) => {
       const lab = el("label", instant ? "opt pick" : "opt"), r = el("input"), txt = el("span");
       r.type = q.multiSelect ? "checkbox" : "radio";
       r.name = "q" + i;
       r.value = o.label;
+      r.dataset.i = oi;   // the option's index: two options may carry one label (the answer's picked)
       txt.append(document.createTextNode(o.label));
       if (o.description) { const sm = el("small"); sm.append(rich(o.description, s)); txt.append(sm); }
       if (typeof o.preview === "string" && o.preview.trim()) {
@@ -365,7 +366,7 @@ export function askCard(s, req) {
         lab.append(r, txt, thumb);
       } else lab.append(r, txt);
       fs.append(lab);
-    }
+    });
     // a custom answer is multiline: Enter answers, Shift+Enter inserts a line break; the field grows with the text
     const other = el("textarea", "other");
     other.rows = 1;
@@ -444,6 +445,13 @@ export function askCard(s, req) {
   const filesOf = (i) => S.pending[keys[i]] || [];
   // lost(why) — the core refused: the words of a comment from the session's field go back there (deliver)
   // marks — the labels picked per question (null — own words); none for "more context"
+  // the options pressed per question: labels for the feed (marks), indexes for the core (picked — their descriptions
+  // count as the owner's word, owner.chosen_notes); a question answered in own words presses nothing, and neither does
+  // an option whose description the card cut off (under a preview it shows its first lines only): he did not read it all
+  const cut = (x) => { const sm = x.closest("label")?.querySelector("small"); return !!sm && sm.scrollHeight > sm.clientHeight + 1; };
+  const checked = (i) => [...f.querySelectorAll(`input[name="q${i}"]:checked`)];
+  const pickedOf = (marks) => Object.fromEntries(qs.map((q, i) => [q.question, marks?.[q.question] ? checked(i).filter((x) => !cut(x)).map((x) => +x.dataset.i) : []])
+    .filter(([, idx]) => idx.length));
   const send = (answers, lost = null, marks = null) => {
     if (f.dataset.sending || f.dataset.frozen) return;   // an answer already on its way keeps its own lost (and its picks)
     f.__done?.();   // the session's field is no longer aimed at it (dock.js)
@@ -453,7 +461,7 @@ export function askCard(s, req) {
     if (picked.size > PICKED_MAX) picked.delete(picked.keys().next().value);
     f.__lost = (why, open) => { picked.delete(rid); lost?.(why, open); };   // refused: not what the core recorded
     deliver(f, asker === s.name ? `${s.name}:req:${rid}` : `${s.name}:shown:${asker}:${rid}`,
-      "/api/answer", { session: asker, request_id: rid, answers }, said(answers), (e) => {
+      "/api/answer", { session: asker, request_id: rid, answers, ...(marks ? { picked: pickedOf(marks) } : {}) }, said(answers), (e) => {
         err.textContent = e;
         // tapping an option is the answer: the selection is cleared so that the same option can be tapped again (change)
         if (instant) for (const x of f.querySelectorAll("input[type=radio]:checked")) x.checked = false;
@@ -487,7 +495,7 @@ export function askCard(s, req) {
     qs.forEach((q, i) => {
       // the "[Image #N]" marks a paste leaves in the field are not words: with a chosen option and no other text, the option is the answer
       const typed = f.elements["other" + i].value.trim(), own = typed.replace(/\[Image #\d+\]/g, "").trim() ? typed : "";
-      const labels = [...f.querySelectorAll(`input[name="q${i}"]:checked`)].map((x) => x.value);
+      const labels = checked(i).map((x) => x.value);
       answers[q.question] = withFiles(own || labels.join(", "), filesOf(i));
       marks[q.question] = own ? null : labels;
     });
@@ -508,7 +516,7 @@ export function askCard(s, req) {
   f.__comment = (text, lost) => {
     if (f.dataset.frozen || f.dataset.sending) return false;
     const own = qs.map((q, i) => f.elements["other" + i].value.trim());
-    const labels = qs.map((q, i) => [...f.querySelectorAll(`input[name="q${i}"]:checked`)].map((x) => x.value));
+    const labels = qs.map((q, i) => checked(i).map((x) => x.value));
     const picks = qs.map((q, i) => own[i] || labels[i].join(", "));
     const answers = Object.fromEntries(qs.map((q, i) => [q.question, picks[i] || text]));
     if (qs.length && picks.every(Boolean)) answers[qs[0].question] = `${picks[0]} — ${text}`;

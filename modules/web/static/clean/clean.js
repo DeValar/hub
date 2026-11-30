@@ -33,7 +33,7 @@ import { mountFit } from "./fit.js";
 import { AGO, byRecent, detailOf, liveLine, sessionIndex } from "./rows.js";
 import { WORDS as USAGE_WORDS, emailSteps, usageModel } from "./usage.js";
 import { countsDown, pctNum, pctText } from "../js/limitpct.js";
-import { characterOf, faceByName, hubCharacter, loadTags } from "./faces.js";
+import { characterOf, faceByName, faceOf, hubCharacter, loadTags } from "./faces.js";
 
 const on = () => document.documentElement.classList.contains("th-clean");
 
@@ -209,6 +209,33 @@ export default function register(hub) {
   // the list and the feed); "" — an emoji of their own stays an emoji. A name that is no session's — one by the name
   const sessionOf = (name) => sessions().byName.get(name);
   const characterFor = (name) => { const s = sessionOf(name); return s ? characterOf(s, sessions().byName) : faceByName(name); };
+  // a direction: not the hub, not a specialist, in the snapshot's directions or with a backlog (as the list marks a row "dir")
+  const isDir = (s, dirs) => s.kind !== "hub" && s.role !== "agent" && (dirs.includes(s.name) || !!s.backlog);
+  // the direction a session belongs to: itself, or the one up the chain of whoever raised it (an executor of a direction). It wears the
+  // direction's tile, not a character: the chain of raised_by would end at the hub, and the hub's head is no picture of a direction's executor
+  const dirOf = (s, byName, dirs) => {
+    let x = s;
+    for (let i = 0; i < 5; i++) {
+      if (isDir(x, dirs)) return x;
+      if (x.role === "agent") return null;   // a specialist is not a direction's: it keeps its own character, and so do its executors
+      const up = x.raised_by && byName.get(x.raised_by);
+      if (!up || up === x) return null;
+      x = up;
+    }
+    return null;
+  };
+  // the direction a named author belongs to (a byline, a reply line), or null
+  const directionOf = (name, dirs) => { const s = sessionOf(name); return s ? dirOf(s, sessions().byName, dirs) : null; };
+  // the head of a direction's own icon (the owner chose it), "" when it has none: the tile
+  const dirFace = (d) => (d.own_icon ? faceOf(d.own_icon) : "");
+  // the compass tile for an author of the feed: a direction with no head of its own icon, but not when the author is that direction
+  // and its icon is an emoji of the owner's own (the core's node stays, as in the list)
+  const dirTile = (d, name) => !!d && !dirFace(d) && !(d.name === name && d.own_icon);
+  // the tile of a direction on the picture node of the feed (data-clean-dir; clean.css draws the compass), or taken off it
+  const putTile = (n, d) => {
+    if (d && !n.dataset.cleanDir) n.dataset.cleanDir = "1";
+    else if (!d && n.dataset.cleanDir) delete n.dataset.cleanDir;
+  };
   // the character on a node (data-clean-av + --clean-av), or taken off it when there is none; asked on every pass: the author
   // or the icon of a node the core kept may have changed
   const putFace = (n, url) => {
@@ -236,7 +263,7 @@ export default function register(hub) {
     // picture. "" (an emoji of the owner's own) — the core's node stays as it is: a picture the theme put there before goes back.
     // The Hub's byline follows the Hub's row (hubCharacter): its character, else its emoji, else the hub's icon (data-clean-hub
     // on the byline tells clean.css which of the three). Core's own byline keeps the hub's icon
-    const hubSession = sessions().hub;
+    const hubSession = sessions().hub, dirs = hub.snapshot?.()?.directions || [];
     for (const av of document.querySelectorAll(".byline .av")) {
       const b = av.closest(".byline");
       const who = b.querySelector(":scope > b")?.textContent?.trim();
@@ -250,7 +277,8 @@ export default function register(hub) {
         continue;
       }
       if (b.dataset.clean === "hub") continue;   // no hub session in the snapshot yet: the stylesheet's head
-      const url = who ? characterFor(who) : "";
+      const d = who ? directionOf(who, dirs) : null, url = !who ? "" : d ? dirFace(d) : characterFor(who);
+      putTile(av, dirTile(d, who));
       if (av.classList.contains("kit-img")) { setKit(av, url); continue; }
       putFace(av, url);
     }
@@ -267,9 +295,11 @@ export default function register(hub) {
     for (const box of document.querySelectorAll(".row > .b > .reply-box[data-clean]")) {
       const a = box.closest(".row").querySelector(":scope > .g > .clean-av"), name = box.dataset.clean;
       if (!a) continue;
-      const text = faceText(name);
+      const text = faceText(name), d = directionOf(name, dirs);
       if (a.textContent !== text) a.textContent = text;
-      putFace(a, characterFor(name));
+      const url = d ? dirFace(d) : characterFor(name);
+      putTile(a, dirTile(d, name));
+      putFace(a, url);
     }
   };
   // "Board · 3": the number of open tasks on the tab — the core's summary line no longer sits under the header
@@ -760,8 +790,8 @@ export default function register(hub) {
   // is --clean-face, drawn by clean.css. A specialist and an executor show a character (characterOf, as in the feed): of their own
   // icon, else of the icon of whoever raised them, else one by the name; an emoji of their own stays an emoji (the core's
   // .nm > .avatar), without an icon and without a character — the first letter of the name (data-clean-letter on .txt); "Hub" — the
-  // character of its own icon, else its own head (faces.js HUB_FACE), else the hub's icon (data-clean-face); a direction — a tile
-  // with a Forma compass (data-clean-tile).
+  // character of its own icon, else its own head (faces.js HUB_FACE), else the hub's icon (data-clean-face); a direction and its executors —
+  // the direction's own icon, else a tile with a Forma compass (data-clean-tile).
   // Rows get no new nodes (the core rebuilds them)
   const rowFaces = () => {
     const rows = document.querySelectorAll("#list .srow:not(.nav, .queued)");
@@ -778,15 +808,16 @@ export default function register(hub) {
       const s = rowSession(r, ix, firstRow);
       if (!s) { if (r.dataset.cleanK) clear(r); continue; }
       const hubRow = s.kind === "hub";
-      const k = hubRow ? "hub" : s.role === "agent" ? "agent" : dirs.includes(s.name) || s.backlog ? "dir" : r.closest("li.forks") ? "exec" : "other";
+      const k = hubRow ? "hub" : s.role === "agent" ? "agent" : isDir(s, dirs) ? "dir" : r.closest("li.forks") ? "exec" : "other";
       put(r, "cleanK", k);
-      put(r, "cleanTile", k === "dir" ? "1" : "");
-      const u = k === "dir" ? "" : hubRow ? hubCharacter(s) : characterOf(s, ix.byName), v = u ? `url("${u}")` : "";
+      const droot = dirOf(s, ix.byName, dirs), own = droot && droot.own_icon;   // a direction, or whoever it raised: the direction's picture, never a character of their own
+      const u = droot ? dirFace(droot) : hubRow ? hubCharacter(s) : characterOf(s, ix.byName), v = u ? `url("${u}")` : "";
+      put(r, "cleanTile", droot && !u && (droot !== s || !own) ? "1" : "");   // the compass; a direction whose own icon is an emoji without a head shows that emoji
       put(r, "cleanFace", hubRow && !s.icon && !u ? "1" : "");   // no head of its own to draw: the hub's icon (CSS)
       if (v) { if (r.style.getPropertyValue("--clean-face") !== v) r.style.setProperty("--clean-face", v); }
       else if (r.style.getPropertyValue("--clean-face")) r.style.removeProperty("--clean-face");
       const txt = r.querySelector(":scope > .txt");
-      if (txt) put(txt, "cleanLetter", k === "dir" || hubRow || u || r.querySelector(".nm > .avatar") ? "" : Array.from(s.name)[0].toUpperCase());
+      if (txt) put(txt, "cleanLetter", droot || hubRow || u || r.querySelector(".nm > .avatar") ? "" : Array.from(s.name)[0].toUpperCase());
     }
   };
   // The core orders a group through hub.addOrder, but the owner's manual order (a drag in a group writes the whole group order) is applied

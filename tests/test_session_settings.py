@@ -27,9 +27,14 @@ class SessionSettings(unittest.TestCase):
 
     def test_killing_by_pattern_is_denied(self):
         deny = self.settings["permissions"]["deny"]
-        for tool in ("pkill", "killall", "pgrep"):
+        for tool in ("pkill", "killall"):
             for path in ("", "/usr/bin/", "/bin/"):
                 self.assertIn(f"Bash({path}{tool}:*)", deny)
+
+    def test_pgrep_to_read_is_not_denied(self):
+        """Owner 2026-11-30: pgrep only reads (244 of 253 refusals of it in two weeks were a read); the ban stays on killing by
+        a pattern, which the hook holds (`kill $(pgrep ...)`, `pgrep ... | xargs kill`)."""
+        self.assertEqual([r for r in self.settings["permissions"]["deny"] if "pgrep" in r], [])
 
     def test_hooks_stay(self):
         self.assertEqual(set(self.settings["hooks"]), set(common.HOOK_EVENTS) | {"PreToolUse"})
@@ -42,7 +47,7 @@ class SessionSettings(unittest.TestCase):
         every entry with an `if`, 29 python processes on Windows past the 10 s timeout - the hook itself ends at once when
         no rule's word is in the call (hooks/deny_hint.quiet)."""
         entries = self.settings["hooks"]["PreToolUse"]
-        bash = [h for h in entries if h["matcher"] == "Bash"]
+        bash = [h for h in entries if h["matcher"] == "Bash|Monitor"]   # Monitor runs a shell command too: it gets the reason
         self.assertEqual(len(bash), 1)
         self.assertNotIn("if", bash[0]["hooks"][0])
         # the PowerShell tool (Windows): the same hook on every call
@@ -61,10 +66,10 @@ class SessionSettings(unittest.TestCase):
         return json.loads(out.stdout) if out.stdout.strip() else None
 
     def test_hint_says_how_to_find_and_kill_own_pid(self):
-        for command in ("pgrep -f mongod", "kill $(pgrep -f server.py)", "echo a && /usr/bin/pkill x",
+        for command in ("kill $(pgrep -f server.py)", "echo a && /usr/bin/pkill x",
                         "killall node", "ls; pkill -f x -u me", "cd /srv\npkill -f server.py",
-                        "if true; then pgrep x; fi", "{ pkill x; }", "! pgrep -q x", "for p in a; do pkill $p; done",
-                        "timeout 5 pkill -f x", "sudo pkill x", "cat <<EOF\nbody\nEOF\npkill x", "ls # x\npgrep y"):
+                        "if true; then pkill x; fi", "{ pkill x; }", "! pkill -q x", "for p in a; do pkill $p; done",
+                        "timeout 5 pkill -f x", "sudo pkill x", "cat <<EOF\nbody\nEOF\npkill x", "ls # x\npkill y"):
             got = self.hook(command)["hookSpecificOutput"]
             self.assertEqual((got["hookEventName"], got["permissionDecision"]), ("PreToolUse", "deny"), command)
             self.assertEqual(got["permissionDecisionReason"], platforms.current.KILL_HINT)
@@ -72,6 +77,38 @@ class SessionSettings(unittest.TestCase):
         self.assertIn("kill <pid>", posix.KILL_HINT)
         self.assertIn("Get-CimInstance Win32_Process", windows.KILL_HINT)
         self.assertIn("Stop-Process -Id <pid>", windows.KILL_HINT)
+
+    def test_killing_by_a_pgrep_pattern_is_refused_in_every_form(self):
+        """pgrep to read is allowed; the pid it finds by a pattern must not go to a kill: `kill $(pgrep -f x)`, the same in
+        backticks or double quotes, `pgrep ... | xargs kill`, a loop or a variable that carries the pids of pgrep (pidof is the
+        same search by a pattern)."""
+        for command in ("kill $(pgrep -f server.py)", "kill -9 $(pgrep -f 'a b')", "kill \"$(pgrep -f x)\"",
+                        "kill `pgrep -f x`", "sudo kill -TERM $(pgrep -f x | head -3)", "cd /srv && /bin/kill $(pgrep x)",
+                        "pgrep -f x | xargs kill", "pgrep -f x | xargs -r kill -9", "pgrep -f x | xargs -n1 sudo kill",
+                        "pgrep -f x | while read p; do kill $p; done", "pgrep -f x | while read -r pid; do kill -9 \"$pid\"; done",
+                        "for p in $(pgrep -f x); do kill $p; done", "for p in `pgrep -f x`; do kill -9 $p; done",
+                        "pids=$(pgrep -f x); kill $pids", "pids=`pgrep -f x`\nkill -9 ${pids}",
+                        "kill $(pidof node)", "echo \"x #y\"; kill $(pgrep foo)",
+                        "while read p; do kill $p; done < <(pgrep -f x)", "bash -c \"kill \\$(pgrep x)\"",
+                        "sh -c 'kill $(pgrep -f x)'"):
+            got = self.hook(command)
+            self.assertIsNotNone(got, command)
+            self.assertEqual(got["hookSpecificOutput"]["permissionDecisionReason"], platforms.current.KILL_HINT, command)
+
+    def test_pgrep_to_read_and_kill_by_a_known_pid_pass(self):
+        """Nothing here kills by a pattern: reading with pgrep (a count, a check, a wait), killing a pid the session knows, the
+        words in quoted text."""
+        for command in ("pgrep -f mongod", "pgrep -a node | head", "if pgrep -f x >/dev/null; then echo up; fi",
+                        "! pgrep -q x", "ls; pgrep y", "/usr/bin/pgrep -l systemd", "p=$(pgrep -f x | head -1); echo $p",
+                        "for p in $(pgrep -f x); do echo $p; readlink /proc/$p/cwd; done",
+                        "for i in $(seq 1 30); do pgrep -f wait.sh >/dev/null || break; sleep 10; done",
+                        "kill 4242; sleep 1; pgrep -f x", "if pgrep -f x; then kill $PID; fi", "kill $(cat server.pid)",
+                        "kill $!", "pid=$(cat run.pid); kids=$(pgrep -P $pid); kill $pid",
+                        "kill $(ps aux | grep x | awk '{print $2}')", "echo \"kill $(pgrep x)\"",
+                        "echo 'kill $(pgrep x)'", "git commit -m 'xargs kill from pgrep'", "bash -c 'kill $(cat run.pid)'",
+                        "echo \"x #y\"; kill 4242",
+                        "cat <<EOF\nkill $(pgrep x)\nEOF", "pgrep -f x # | xargs kill"):
+            self.assertIsNone(self.hook(command), command)
 
     def test_killing_by_image_name_is_denied(self):
         """A session stopped its http server with `taskkill //F //IM python.exe` and killed the whole hub: the core, the
@@ -197,8 +234,59 @@ class SessionSettings(unittest.TestCase):
             got = self.hook(command)["hookSpecificOutput"]
             self.assertEqual((got["permissionDecision"], got["permissionDecisionReason"]),
                              ("deny", deny_hint.SLEEP_HINT), command)
-        for word in ("run_in_background", "Monitor", "until", "hub wait"):
+        for word in ("run_in_background", "Monitor", "until", "hub run --until", "hub wait"):
             self.assertIn(word, deny_hint.SLEEP_HINT)
+        # run_in_background is the first advice, and nothing says a shorter pause passes: Claude Code itself blocks a
+        # foreground sleep from ~25 s, so the 30 s the hook counts from is not a limit a session may use
+        hint = deny_hint.SLEEP_HINT
+        self.assertLess(hint.index("run_in_background"), min(hint.index(w) for w in ("Monitor", "hub run", "hub wait")))
+        self.assertNotIn("shorter", hint)
+        self.assertNotIn("lets through", hint)
+
+    def test_monitor_gets_the_reason_of_a_refusal_too(self):
+        """Monitor runs a shell script (`until ...; do sleep 15; done`): a pkill in it was refused by the deny rule with no
+        reason, the hook stood on Bash only. The kill rules hold for it; the sleep rule does not — the waiting loop is what
+        Monitor is for."""
+        for command in ("pkill -f server.py", "kill $(pgrep -f server.py)", "ps | grep x | xargs kill"):
+            got = self.hook(command, tool="Monitor")
+            self.assertEqual(got["hookSpecificOutput"]["permissionDecisionReason"], platforms.current.KILL_HINT, command)
+        for command in ("until grep -q '^EXIT=' /tmp/x.log; do sleep 15; done; tail /tmp/x.log",
+                        "while true; do sleep 60; done", "sleep 120", "pgrep -f x"):
+            self.assertIsNone(self.hook(command, tool="Monitor"), command)
+
+    def test_hub_text_in_double_quotes_with_a_substitution_is_refused(self):
+        """`hub send|task run|session wake "... `cmd` ..."`: the shell runs the backticks on the sender's side before hub gets
+        the text (15 times in two weeks; once `hub bus relay join` and `rm` ran that way). The refusal says: single quotes
+        or --file. Backticks in single quotes, an escaped one and the text from a file or stdin pass; `$(...)` passes too:
+        sessions put a file into the text with it on purpose (606 of 727 calls with it or a backtick in two weeks)."""
+        from hooks import deny_hint
+        for command in ("hub send hub-dev \"run `hub status` first\"", "hub send hub-dev \"now `date` $(date) it is\"", "hub send a \"$(cat f) and `cmd`\"", "hub send maps \"Their words: $(cat /x/note.md) — `x`\"",
+                        "hub send a \"$(cat f)\"; hub send b \"`x`\"", "hub send a \"$(cat <<'E'\nq\nE\n) then `x`\"",
+                        "hub task run maps \"fix `a.py`\" --work normal", "hub session wake maps --about d12 \"see `x`\"",
+                        "hub send maps --to ab \"the `bus` gate\"", "cd /x && hub send maps \"a `b`\"; ls",
+                        "hub send maps 'it is' \"a `b`\"", "hub send maps \"plain\" \"and `b`\"",
+                        "ls && hub send maps \"a\\n`echo b`\"", "hub send maps \"it's `b`\"",
+                        "hub send maps \"say \\\"x\\\" and `b`\"", "hub send maps \"line one\nline `two`\"",
+                        # what skips a quote inside "$(...)" does not swallow the rest when it never closes (a comment)
+                        "hub send a \"$(ls # don't care\n)\"; hub send b \"`x`\""):
+            got = self.hook(command)
+            self.assertIsNotNone(got, command)
+            self.assertEqual(got["hookSpecificOutput"]["permissionDecisionReason"], deny_hint.QUOTES_HINT, command)
+        for word in ("single quotes", "--file", "backticks"):
+            self.assertIn(word, deny_hint.QUOTES_HINT)
+        for command in ("hub send maps 'run `hub status` first'", "hub send maps 'a $(date) b'",
+                        "hub send maps \"run \\`hub status\\` first\"", "hub send maps \"cost \\$(5)\"",
+                        "hub send maps --file /x/note.md", "hub send maps - <<'EOF'\nrun `hub status`\nEOF",
+                        "hub send maps \"$(cat /x/note.md)\"", "hub send maps \"now $(date) it is\"", "hub send maps \"a\\n$(echo b)\"", "hub send maps \"$(cat <<'EOF'\nrun `a`\nEOF\n)\"",
+                        # a `1)` of a numbered list in the heredoc closes nothing (7 of 216 such real calls were refused)
+                        "hub task run maps \"$(cat <<'E'\nDo:\n1) fix `a.py`\n2) run it\nE\n)\"",
+                        "hub send maps \"$(cat <<-EOF\n\ta) `x`\n\tEOF\n)\"", "hub send maps \"$(echo 'a ) `b`')\"",
+                        "hub send maps \"plain text\"", "hub send maps \"a b\" && echo \"`date`\"",
+                        "hub send-file /x/a.png \"shot of `x`\"", "hub task show d1 \"`x`\"",
+                        "hub task note \"a `b`\"", "echo \"hub send maps `x`\"", "hub send maps 'a' # \"`b`\"",
+                        "git commit -m \"hub send fix `x`\""):
+            self.assertIsNone(self.hook(command), command)
+        self.assertIsNone(self.hook("hub send maps \"a `b`\"", tool="PowerShell"))   # the backtick there is the escape
 
     def test_loop_with_long_sleep_in_front_gets_the_hint(self):
         """Eval 2026-10-17: "wait for the pipeline" - 6 of 6 sessions waited with a foreground loop `for/until ... do ...

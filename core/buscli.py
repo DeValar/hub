@@ -514,7 +514,15 @@ class Cli:
             # the view was older than the state: the liaison sends it, as for any other hub
         seq = self.put("message.received", None, {"to": liaison.NAME, "text": text, "bus_to": name, "bus_to_via": via,
                                                   **({"bus_thread": thread} if thread else {})})
-        return 0 if seq is not None and seq not in self.rejected else 1
+        if seq is None or seq in self.rejected:
+            return 1
+        b = self.bus() if thread else {}
+        req = (b.get("requests") or {}).get(f"m{seq}") or {}
+        if req.get("dropped"):   # the named thread takes no words any more: where the core keeps them instead
+            print(coretext.human(busstate.THREAD_DROPPED_KEPT.format(
+                thread=req["dropped"], line=busstate.THREAD_IN.format(thread=busstate.thread_named(b, req["thread"]))
+                if req.get("thread") else busstate.THREAD_NEW)))
+        return 0
 
     def link(self, args):
         """hub contacts link "<person>" <hub> / unlink <hub>: the owner links a bus contact to a record of the book —

@@ -6,7 +6,7 @@ description: You work under the hub (agents-hub-core). Use when you need to ask 
 # Working under the hub
 
 The label `[hub:mN …]` says who it is from: the owner (`from user`; earlier labels are in Russian), `hub`, or a session
-(`from session X` is session X). Answer the owner in plain text in your turn, a session — `hub send <session> "…"`, both
+(`from session X` is session X). Answer the owner in plain text in your turn, a session — `hub send <session> '…'`, both
 in the owner's language; a turn's result on the owner's task reaches them by itself. A message marked "arrived mid-turn"
 is real: use it. `--fyi` (no wake, waits for the addressee's next turn) — only an ack, thanks, a note: nothing it does
 next changes; a review/CI result, its task's status, a request, an answer it waits for — without.
@@ -31,22 +31,30 @@ their yes. A secret in a local transcript is not a leak; never write one into ch
 what's done as you go — `hub task note [dN|name] "<what>"`; the statement — `hub task head <dN> --sha <from show> "…"`.
 **Waiting for someone or something** and ending the turn — "waiting" only with what will wake you: `hub waiting
 "<whom/what>"` plus a check. A person or an outside service (Jira, review, Teams, mail, CI) — `hub wait "<who, where to
-look for the answer>"`; a session or the owner — the answer comes by itself. Done — `hub waiting --clear`, `hub wait
-done`. A check is not only "did it happen": once a day (or on the 3rd empty one) see if it moves (reviewer assigned and
-aware? approval?); stuck — nudge whoever must act yourself, to the owner one line: the fact and what you did ("MR !49
-hangs 27 h, no reviewer — wrote to them"); in their name or a choice — via the form. Empty check — "—", at most a day.
+look for the answer>"`, CI over ~10 min — the same or a `--check` job; a session or the owner — the answer comes by
+itself: `hub waiting "<it>"` and end the turn. Your own background (run_in_background, Monitor) tells you when it ends —
+don't poll its `.output` in a loop; work that ends by itself, over 2 h, past a hub restart or on Codex — `hub run`, not
+nohup, setsid, systemd-run or crontab; a time — `hub schedule add` with `--at`, not ScheduleWakeup. Done — `hub waiting
+--clear`, `hub wait done`. A check is not only "did it happen": once a day (or on the 3rd empty one) see if it moves
+(reviewer assigned and aware? approval?); stuck — nudge whoever must act yourself, to the owner one line: the fact and
+what you did ("MR !49 hangs 27 h, no reviewer — wrote to them"); in their name or a choice — via the form. Empty check —
+"—", at most a day.
 
 ## Commands
 
 ```
 hub tools list | request <id> "<why>"          # tool catalog (id, description, risk) | need a skill / MCP / access; connected — restart, same talk
-hub send <session|hub> [--fyi] "<text>"         # to a session or the hub; --fyi — see above
+hub send <session|hub> [--fyi] '<text>'         # to a session or the hub; --fyi — see above; in '…', not "…" (your shell runs backticks and $ there), an apostrophe inside — --file - <<'EOF'; so for task run, session wake
 hub status                                      # who is there, in what state, what waits for an answer
+hub projects                                    # this machine's projects: name, folder — not find/ls over ~
 hub show <session> | mN | qN | dN | --grep "<topic>" [--full]   # what a session did and wrote / one journal record whole (a message, a card with its answer, a task) / who wrote on a topic — before asking it
 hub session interrupt <name>                    # (owner, hub, the one who raised it) abort the current turn, like Esc; an executor to stop at once — `hub session stop`
-hub schedule add --every 2h --prompt "<what>"   # to yourself: a reminder or a job no command can check (--cron "0 9 * * *", --at "YYYY-MM-DD HH:MM")
+hub run --until 6h '<command>'                  # work over 2 h, past a hub restart or on Codex (eval, build): the result comes as a message; not a server
+hub wait "<who, where to look>" [--for 2h]      # a person's or outside answer: checks in 10 min and at the end; there is no --every
+hub schedule add --at "YYYY-MM-DD HH:MM" --prompt "<what>"   # to yourself at a time (the owner's zone); a reminder or a job no command can check: --every 2h | --cron "0 9 * * 1-5"
 hub schedule add --every 1m --check "<cmd>" …   # any polling job (MR comments, deploy, mail) — always with --check when a command can tell what is new (write the script): 0 — no wake (cheap), 3 — wake with its output; --check/--command run in cmd.exe on Windows (not bash), /bin/sh elsewhere — complex logic in a script, full path
 hub close-ready "done: … / open — none / passed: …"   # all done — hand over and fall asleep
+hub shot <url> --widths 390,1440 --out x.png | hub shot --steps s.json   # a screenshot; after clicks — only --steps, the file {"steps": [{"goto": url}, {"click": "<selector>"}, {"shot": "name"}]}
 hub send-file <path>… "<caption>"               # files to the owner (several — one command) — to Telegram and the page; a screen capture from another tool (browser, simulator) — add --screenshot
 ```
 

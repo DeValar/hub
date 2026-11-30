@@ -28,6 +28,9 @@ the folder where the model works, `tools` allows it to read them. `hub_cli` ({"s
 of the version in its PATH (bin/hub from `git archive`, a state folder of its own, as session S): what it calls is
 recorded; only commands that touch nothing but that state folder (RUN) are run, the rest are only recorded.
 
+`preamble` (the case; Claude only): a text put in front of the system prompt — what Claude Code itself says to a hub
+session and `--system-prompt` leaves out (its bypassPermissions section, say), so the rule is measured against it.
+
 `trace` (the case): the model's own tool calls are recorded (stream-json) and the files it leaves in its folder are compared with
 the case's `files` (a turn's `files` are laid over them): `tool` / `no_tool` (name — a regex over the tool name, `re` — over the
 command or the file path, `except_re` — a path or command that does not count), `not_seen` (re: no tool result the model got matches it — a value it read, whatever the command), `changed` (every changed or new file matches
@@ -749,6 +752,8 @@ def run_cases(a, cases, codex):
                     system = text.format(**fmt) if fmt else text
                 if task:   # the built task goes out as the message, the system prompt is the case's own
                     system, turn = by_version(case.get("system", ""), was), {**turn, "input": task(*by_version(turn["args"], was))}
+                if case.get("preamble") and not codex:   # Claude Code's own words in front of the core's addendum
+                    system = by_version(case["preamble"], was) + "\n\n" + system
                 if codex_note:
                     system = system.rstrip() + "\n\n" + codex_note
                 user = turn["input"]["before" if was else "after"] if isinstance(turn["input"], dict) else turn["input"]

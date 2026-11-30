@@ -162,12 +162,21 @@ class Direct(unittest.TestCase):
         told = [m["session"] for m in a2.st["messages"].values() if "Not sent to the hub bee" in (m.get("text") or "")]
         self.assertEqual(told, ["api"])
 
-    def test_an_explicit_thread_must_take_the_words(self):
+    def test_a_thread_that_takes_no_words_gives_way_to_the_cores_choice(self):
+        # audit 30.11: 22 of 25 `thread_closed` refusals were followed by the same words without --thread
         a, _, _ = base.acquainted()
         own(a)
         code, said, rejected = send(a, "Hello", thread="t-nobody-knows")
-        self.assertEqual(code, 1)
-        self.assertIn("thread_closed", " ".join(rejected.values()))
+        self.assertEqual((code, rejected), (0, {}), said)
+        (o,) = [o for o in a.bus["out"].values() if o.get("kind") == "message"]
+        self.assertEqual((o["thread_dropped"], o.get("thread_auto")), ("t-nobody-knows", None))
+        self.assertNotEqual(o["thread"], "t-nobody-knows")                # a new one, opened when sent
+        self.assertIn("in a new thread — not t-nobody-knows you named", said)
+        b, _, _ = base.acquainted()                                       # through the liaison: the same, said by the CLI
+        code, said, rejected = send(b, "Hello", thread="t-nobody-knows")
+        self.assertEqual((code, rejected), (0, {}), said)
+        self.assertIn("thread t-nobody-knows takes no words any more", said)
+        self.assertIn("the core puts them in a new thread", said)
 
     def test_only_a_session_sends_straight(self):
         a, _, _ = base.acquainted()

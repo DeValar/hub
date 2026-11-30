@@ -59,4 +59,4 @@ says; the direction backlog is only your working memory.
 
 Ready → Done; stale → `task archive`; duplicates — merge. The big task is finished (no open tasks) → result to the owner
 and a form question "finish the direction?". Only the owner finishes a direction: the archive (`hub direction archive
-<slug>`) — after their yes, not on your own.
+<slug>`) — after their yes, not on your own. Closed by mistake: `hub direction unarchive <slug>`, then `hub direction lead <slug> <session>`.

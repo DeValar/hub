@@ -3408,6 +3408,22 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual((bodies[2]["app"], bodies[2]["app_version"]), ("ios", "9"))
         self.assertTrue(bodies[0]["client_id"])
 
+    def test_sends_left_by_a_reload_are_asked_about_again_by_one_pass(self):
+        # three sends a reload cut off, the hub busy (no receipt), a page on plain http (no Web Locks): each asked again in
+        # ASK_AGAIN by one pass for all of them (put back, an entry is fresh: it is asked about once it is an orphan again,
+        # at 15 s). A timer per entry ran a pass per entry, each over all of them and each scheduling as many: 3, 9 and up
+        seed = json.dumps({f"c-{n}": {"key": f"k{n}", "session": "a", "text": f"words {n}", "sig": "[]", "at": 0}
+                           for n in range(3)})
+        init = ("(() => { Object.defineProperty(navigator, 'locks', {value: undefined, configurable: true});"
+                " const at = Date.now() - 20000, all = " + seed + "; for (const v of Object.values(all)) v.at = at;"
+                " localStorage.setItem('hub.sending', JSON.stringify(all)); window.__asked = 0; const g = window.fetch;"
+                " window.fetch = (u, o) => String(u).includes('/api/send/receipt')"
+                " ? (window.__asked++, Promise.resolve(new Response('{}', {status: 503}))) : g(u, o); })()")
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": init},
+                        {"until": "window.__asked >= 4", "ms": 30000}, {"sleep": 2000}, {"eval": "window.__asked"})
+        self.assertTrue(got[-3]["until"], "not asked again after ASK_AGAIN")
+        self.assertLessEqual(got[-1]["eval"], 6, "more than one pass at a time")
+
     def test_core_send_receipt_and_a_resend_after_an_unknown_outcome_keeps_its_client_id(self):
         # API 1.28: hub.send / sendMessage is /api/send with client_id and a receipt accepted | refused | unknown; an input
         # field without its own transport sends client_id, and after an unknown outcome the same text goes again with the same
@@ -5356,6 +5372,123 @@ class PageInChrome(test_web.WebTest):
         module, value = expr
         return [{"eval": f"delete window.{name}, import('/static/js/{module}').then((m) => {{ window.{name} = {value}; }}), 1"},
                 {"until": f"window.{name} !== undefined", "ms": 3000}, {"eval": f"window.{name}"}]
+
+    # after VP_FAKES: /api/send never answers (its body still goes into window.__posts) — the message is on its way when the tab goes away
+    VP_HANG = ("(() => { const g = window.fetch; window.fetch = (u, o) => String(u).endsWith('/api/send') "
+               "? (window.__posts.push(JSON.parse(o.body)), new Promise(() => {})) : g(u, o); })(), 1")
+    VP_FIELD = "(document.querySelector('#msg')?.value || '')"
+    VP_LINE = "(document.querySelector('.composer .error-text')?.textContent || '')"
+
+    def vp_spoken(self, session="a", hang=True):
+        """Steps: the session's page with the fake microphone, a voice message recorded and stopped; its transcription waits for window.__go."""
+        return [{"go": f"http://127.0.0.1:{self.port}/#/s/{session}"}, {"until": f"!!document.querySelector('{self.VP_MIC}')", "ms": 5000},
+                {"eval": self.VP_FAKES}, *([{"eval": self.VP_HANG}] if hang else []), {"eval": self.VP_CLICK},
+                {"until": self.VP_RECORDING, "ms": 3000}, {"eval": f"document.querySelector('{self.VP_STOP}').click(), 1"},
+                {"until": "window.__voice === 1", "ms": 5000}]
+
+    def test_a_voice_message_cut_off_by_a_reload_while_it_is_sent_comes_back_into_the_field(self):
+        # owner report: a voice message was transcribed (about 1000 characters), the tab reloaded (a new page version or the
+        # browser unloading a background tab) while /api/send was on its way — the words had already left the field and its
+        # stored draft, the core never got them: lost. Now the send is kept until it has an outcome: after the reload the
+        # core is asked about it, and what it never got is back in the field with the same client_id (sent again unchanged,
+        # it cannot become two messages)
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        with mock.patch.dict(os.environ, {"VOICE_CMD": "true"}):
+            got = self.page(*self.vp_spoken(), {"eval": "window.__go({text: 'buy milk on the way home'}), 1"},
+                            {"until": "window.__posts.length === 1", "ms": 5000}, {"eval": "window.__posts[0].client_id"},
+                            {"eval": "location.reload(), 1"}, {"sleep": 1000}, {"until": "!!document.querySelector('#msg')", "ms": 8000},
+                            {"until": f"{self.VP_FIELD}.includes('buy milk on the way home')", "ms": 20000},
+                            {"eval": self.VP_FIELD}, {"eval": self.VP_LINE})
+        cid = got[-7]["eval"]
+        self.assertTrue(got[-3]["until"], f"the words did not come back after the reload: {got[-2:]}")
+        self.assertEqual(got[-2]["eval"].count("buy milk on the way home"), 1, got[-2])
+        self.assertTrue(got[-1]["eval"], "no word under the field about what happened")
+        self.page({"eval": "document.querySelector('form.composer').requestSubmit(), 1"},
+                  {"until": f"{self.VP_FIELD} === ''", "ms": 5000}, {"sleep": 500})
+        (sent,) = [d for d in self.sent() if "buy milk on the way home" in d["text"]]
+        self.assertEqual(sent["client_id"], cid)
+
+    def test_a_tab_does_not_reload_itself_on_a_new_version_while_a_voice_message_is_sent(self):
+        # the same report, its cause: the tab held its reload while the speech was recognized, and reloaded on the next
+        # snapshot once the words were on their way to the core (the field was empty by then) — the reload cut the send off
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        with mock.patch.dict(os.environ, {"VOICE_CMD": "true"}):
+            self.page(*self.vp_spoken(), {"eval": "window.__kept = 1"})
+            with mock.patch.object(self.web, "version", lambda: "new"):
+                self.ev("owner.away", None, hours=1, channel="cli", owner=True)
+                self.page({"until": "document.getElementById('banner').classList.contains('on')", "ms": 8000},
+                          {"eval": "window.__go({text: 'one more thing'}), 1"}, {"until": "window.__posts.length === 1", "ms": 5000})
+                self.ev("owner.back", None, channel="cli", owner=True)
+                got = self.page({"sleep": 2500}, {"eval": "window.__kept"})
+        self.assertEqual(got[-1].get("eval"), 1, "the tab reloaded while the voice message was on its way")
+
+    def test_a_voice_message_whose_tab_reloaded_while_it_was_recognized_is_kept_with_retry(self):
+        # the tab went away while the speech was being recognized: the recording lived only in the page's memory. Now it is
+        # kept in the browser (IndexedDB) until its words are in the field or on their way: after the reload it is offered
+        # under the field with "Retry" and "Download", and "Retry" sends it
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        links = "document.querySelectorAll('.composer .error-text .linkbtn').length"
+        # the reload comes once the recording is written (a busy machine may still be writing it right after "send")
+        stored = ("(() => { const r = indexedDB.open('hub.voice'); r.onsuccess = () => { const q = r.result.transaction('recordings')"
+                  ".objectStore('recordings').count(); q.onsuccess = () => { window.__stored = q.result; r.result.close(); }; }; })(), 1")
+        with mock.patch.dict(os.environ, {"VOICE_CMD": "true"}):
+            got = self.page(*self.vp_spoken(hang=False),
+                            {"until": f"(window.__stored === 1) || ({stored}, false)", "ms": 8000},
+                            {"eval": "location.reload(), 1"}, {"sleep": 1000},
+                            {"until": "!!document.querySelector('#msg')", "ms": 8000}, {"until": f"{links} === 2", "ms": 15000},
+                            {"eval": self.VP_FAKES},
+                            {"eval": "document.querySelector('.composer .error-text .linkbtn').click(), 1"},
+                            {"until": "window.__voice === 1", "ms": 5000}, {"eval": "window.__go({text: 'kept words'}), 1"},
+                            {"until": "window.__posts.length === 1", "ms": 5000}, {"eval": "window.__posts.map((p) => p.text)"})
+        self.assertTrue(got[-7]["until"], "no Retry/Download for the recording after the reload")
+        self.assertTrue(got[-2]["until"], "Retry did not send it")
+        self.assertEqual(got[-1]["eval"], [f"🎤 {i18n.t('web.voice.head')}: kept words"])
+
+    def test_a_recording_ended_with_done_whose_tab_reloaded_goes_into_the_field_on_retry(self):
+        # review: a recording ended with "Done" (its words go into the field, nothing is sent) was kept without that, so its
+        # "Retry" after a reload sent the words to the session. It is kept with "Done" now: "Retry" puts them into the field
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        links = "document.querySelectorAll('.composer .error-text .linkbtn').length"
+        stored = ("(() => { const r = indexedDB.open('hub.voice'); r.onsuccess = () => { const q = r.result.transaction('recordings')"
+                  ".objectStore('recordings').count(); q.onsuccess = () => { window.__stored = q.result; r.result.close(); }; }; })(), 1")
+        with mock.patch.dict(os.environ, {"VOICE_CMD": "true"}):
+            got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"until": f"!!document.querySelector('{self.VP_MIC}')", "ms": 5000},
+                            {"eval": self.VP_FAKES}, {"eval": self.VP_CLICK}, {"until": self.VP_RECORDING, "ms": 3000},
+                            {"until": "!!document.querySelector('.recstrip .rec-done')", "ms": 3000},
+                            {"eval": "document.querySelector('.recstrip .rec-done').click(), 1"}, {"until": "window.__voice === 1", "ms": 5000},
+                            {"until": f"(window.__stored === 1) || ({stored}, false)", "ms": 8000},
+                            {"eval": "location.reload(), 1"}, {"sleep": 1000},
+                            {"until": "!!document.querySelector('#msg')", "ms": 8000}, {"until": f"{links} === 2", "ms": 15000},
+                            {"eval": self.VP_FAKES},
+                            {"eval": "document.querySelector('.composer .error-text .linkbtn').click(), 1"},
+                            {"until": "window.__voice === 1", "ms": 5000}, {"eval": "window.__go({text: 'kept words'}), 1"},
+                            {"until": f"{self.VP_FIELD}.includes('kept words')", "ms": 5000}, {"sleep": 500},
+                            {"eval": "window.__posts.length"})
+        self.assertTrue(got[-8]["until"], "no Retry/Download for the recording after the reload")
+        self.assertTrue(got[-3]["until"], "Retry did not put the words into the field")
+        self.assertEqual(got[-1]["eval"], 0, "Retry of a recording ended with Done sent it")
+
+    def test_a_voice_message_survives_the_tab_being_hidden_and_shown(self):
+        # switching to another tab and back mid-recording and mid-recognition does not stop or drop the voice message
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        hide = lambda state: {"eval": f"Object.defineProperty(document, 'visibilityState', {{value: '{state}', configurable: true}}), "
+                                      f"Object.defineProperty(document, 'hidden', {{value: {str(state == 'hidden').lower()}, configurable: true}}), "
+                                      f"document.dispatchEvent(new Event('visibilitychange')), "
+                                      f"window.dispatchEvent(new Event({'blur' if state == 'hidden' else 'focus'!r})), 1"}
+        with mock.patch.dict(os.environ, {"VOICE_CMD": "true"}):
+            got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"until": f"!!document.querySelector('{self.VP_MIC}')", "ms": 5000},
+                            {"eval": self.VP_FAKES}, {"eval": self.VP_CLICK}, {"until": self.VP_RECORDING, "ms": 3000},
+                            hide("hidden"), {"sleep": 500}, hide("visible"), {"eval": self.VP_RECORDING},
+                            {"eval": f"document.querySelector('{self.VP_STOP}').click(), 1"}, {"until": "window.__voice === 1", "ms": 5000},
+                            hide("hidden"), {"sleep": 500}, hide("visible"), {"eval": "window.__go({text: 'still here'}), 1"},
+                            {"until": "window.__posts.length === 1", "ms": 5000})
+        self.assertTrue(got[8]["eval"], "hiding the tab stopped the recording")
+        self.assertTrue(got[-1]["until"], "the voice message was not sent after the tab was hidden and shown")
 
     def test_a_voice_message_goes_with_the_reply_of_the_moment_send_was_pressed(self):
         # owner report: the "Reply" quote of a voice message was read when the transcription came back, not when "send"
@@ -7801,7 +7934,7 @@ class PageInChrome(test_web.WebTest):
         self.fleet()
         nm = "document.querySelector('#list li[data-s=\"hub\"] .nm')?.textContent"
         got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/hub"}, {"until": f"{nm}?.endsWith(' Hub Orbit')"},
-                        {"eval": "[document.title, document.querySelector('main .head h2')?.textContent]"},
+                        {"eval": "[document.title, [...document.querySelector('main .head h2').childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim()]"},
                         {"eval": "(document.getElementById('filter').value = 'orbit', document.getElementById('filter').dispatchEvent(new Event('input')), 1)"},
                         {"until": f"{nm}?.endsWith(' Hub Orbit') && !document.querySelector('#list li[data-s=\"maps\"]')"},
                         {"eval": "(async () => { const m = await import('/static/js/state.js'), keep = m.S.snap; window.__x = "
@@ -7823,16 +7956,18 @@ class PageInChrome(test_web.WebTest):
         self.ev("session.requested", "liaison", session_id="s-l", cwd="/w", role="agent", channel="core", owner=True)
         self.ev("session.started", "liaison", session_id="s-l")
         nm = "document.querySelector('#list li[data-s=\"liaison\"] .nm')"
+        # the header's name is its text without the icon button before it
+        hd = "[...(document.querySelector('main .head h2')?.childNodes || [])].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim()"
         # not a system session: an ordinary agent that happens to carry the name keeps it
         got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/liaison"}, {"until": f"!!{nm}", "ms": 10000},
                         {"eval": f"{nm}.textContent.trim()"},
-                        {"until": "document.querySelector('main .head h2')?.textContent === 'liaison'", "ms": 10000})
+                        {"until": f"{hd} === 'liaison'", "ms": 10000})
         self.assertEqual(got[2]["eval"].split()[-1], "liaison")
         self.assertTrue(got[3]["until"], got)
         self.ev("agents.system", None, names=["liaison"], trainer=None, channel="core")
         got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/liaison"},
                         {"until": f"!!{nm} && {nm}.textContent.trim().endsWith('Liaison')", "ms": 10000},
-                        {"until": "document.querySelector('main .head h2')?.textContent === 'Liaison'", "ms": 10000},
+                        {"until": f"{hd} === 'Liaison'", "ms": 10000},
                         {"eval": "document.querySelector('main .head h2').title"},
                         {"eval": "(document.getElementById('filter').value = 'liais', document.getElementById('filter').dispatchEvent(new Event('input')), 1)"},
                         {"until": f"!!{nm}", "ms": 5000},
@@ -14660,6 +14795,68 @@ class PageInChrome(test_web.WebTest):
         self.assertIn("idle0", nodes)
         self.assertEqual(quiet, [])
 
+    def test_flow_now_draws_a_dot_as_big_and_bright_as_its_last_signal_is_recent(self):
+        # owner request: a session's dot shows how long ago it was used — one that just spoke is big and bright, the
+        # longer ago its last signal the smaller and dimmer the dot, down to the empty ring of a quiet one (no signal in
+        # the window at all). Only "Now": a replay of a period draws everyone full and lets the glow show the recent
+        import time as _t
+        self.ev("session.requested", "hub", session_id="s-h", cwd="/h", kind="hub", channel="cli", owner=True)
+        self.ev("session.started", "hub", session_id="s-h")
+        ages = {"fresh": 30, "mid": 7 * 60, "old": 13 * 60, "silent": 25 * 60,   # seconds since the last message
+                "agent-fresh": 30, "agent-old": 13 * 60}
+        for name in ages:
+            self.ev("session.requested", name, session_id=f"s-{name}", cwd="/w", **({"role": "agent"} if name.startswith("agent") else {}))
+            self.ev("session.started", name, session_id=f"s-{name}")
+        t = _t.time()
+        for name, age in ages.items():
+            self.j.append("message.received", None, {"to": name, "text": "m", "channel": "cli", "owner": True}, ts=t - age)
+        R = "window.__flowRec"
+        # the radii the canvas really fills at each dot, not only what the page reports: the dot's fill is the only
+        # arc at its center with a plain color (the glow is a gradient, a ring is a stroke)
+        drawn = ("(() => { const ctx = document.querySelector('.flow canvas').getContext('2d'); const names = %s; "
+                 "const at = Object.fromEntries(names.map((n) => [n, %s.at(n)])); const arc = ctx.arc, fill = ctx.fill, stroke = ctx.stroke; "
+                 "let cur = null; const out = {}; ctx.arc = function (x, y, r, ...a) { cur = { x, y, r }; return arc.call(this, x, y, r, ...a); }; "
+                 "ctx.fill = function (...a) { if (cur && typeof this.fillStyle === 'string') for (const n of names) "
+                 "if (Math.hypot(cur.x - at[n].x, cur.y - at[n].y) < 0.01) out[n] = { r: cur.r, alpha: this.globalAlpha, ring: false }; return fill.apply(this, a); }; "
+                 "ctx.stroke = function (...a) { if (cur && !this.getLineDash().length) for (const n of names) "
+                 "if (Math.hypot(cur.x - at[n].x, cur.y - at[n].y) < 0.01 && !out[n]) out[n] = { r: cur.r, alpha: this.globalAlpha, ring: true }; return stroke.apply(this, a); }; "
+                 "try { %s.step(16); } finally { ctx.arc = arc; ctx.fill = fill; ctx.stroke = stroke; } return out; })()"
+                 % (json.dumps(list(ages)), R, R))
+        got = self.flow_open({"eval": f"({R}.step(16), [{R}.quiet(), Object.fromEntries({json.dumps(list(ages))}.map((n) => [n, {R}.dot(n)]))])"},
+                             {"eval": drawn},
+                             {"eval": f"({R}.mode('h1'), 1)"}, {"sleep": 800},
+                             {"eval": f"({R}.step(16), [{R}.quiet(), Object.fromEntries({json.dumps(list(ages))}.map((n) => [n, {R}.dot(n)]))])"})
+        drawn = got[-4]["eval"]                                          # what the canvas really filled
+        self.assertGreater(drawn["fresh"]["r"], drawn["mid"]["r"], drawn)   # the older the last signal, the smaller the dot
+        self.assertGreater(drawn["mid"]["r"], drawn["old"]["r"], drawn)
+        self.assertGreater(drawn["fresh"]["alpha"], drawn["old"]["alpha"], drawn)
+        quiet, dots = got[-5]["eval"]
+        self.assertEqual(quiet, ["silent"])
+        full = dots["fresh"]["full"]
+        self.assertEqual(dots["fresh"]["r"], full)                      # just spoke — full size and brightness
+        self.assertEqual(dots["fresh"]["alpha"], 1)
+        self.assertGreater(dots["fresh"]["r"], dots["mid"]["r"])        # the older the last signal, the smaller and dimmer
+        self.assertGreater(dots["mid"]["r"], dots["old"]["r"])
+        self.assertGreater(dots["fresh"]["alpha"], dots["mid"]["alpha"])
+        self.assertGreater(dots["mid"]["alpha"], dots["old"]["alpha"])
+        self.assertGreaterEqual(dots["old"]["r"], 2)                     # still a dot one can point at
+        self.assertGreaterEqual(dots["old"]["alpha"], 0.75)              # a grey dot keeps the 3:1 contrast to the page
+        self.assertLess(dots["agent-old"]["r"], dots["agent-fresh"]["r"])  # an agent's green only shrinks: it is near 3:1 as it is
+        self.assertEqual((dots["agent-old"]["alpha"], dots["agent-fresh"]["alpha"]), (1, 1))
+        self.assertAlmostEqual(dots["silent"]["r"], full * 0.65)          # quiet: the smallest size and dimness, no fill
+        self.assertEqual(dots["silent"]["alpha"], 0.75, dots)
+        self.assertTrue(dots["silent"]["ring"])
+        for name in ("fresh", "mid", "old"):                             # the canvas fills exactly these
+            self.assertFalse(drawn[name]["ring"], (name, drawn))
+            self.assertAlmostEqual(drawn[name]["r"], dots[name]["r"], places=2, msg=name)
+            self.assertAlmostEqual(drawn[name]["alpha"], dots[name]["alpha"], places=2, msg=name)
+        self.assertTrue(drawn["silent"]["ring"], drawn)
+        self.assertAlmostEqual(drawn["silent"]["r"], dots["silent"]["r"] - 0.25, places=2)
+        self.assertAlmostEqual(drawn["silent"]["alpha"], 0.75, places=2)     # the ring is as dim as the window's edge
+        quiet, dots = got[-1]["eval"]                                    # a replay: everyone full, no quiet dots
+        self.assertEqual(quiet, [])
+        self.assertEqual({n: (d["r"], d["alpha"], d["ring"]) for n, d in dots.items()}, {n: (d["full"], 1, False) for n, d in dots.items()})
+
     def test_flow_a_quiet_dot_is_named_when_pointed_at(self):
         self.big_flow_hub(active=3, idle=2, executors=0)
         R = "window.__flowRec"
@@ -14692,8 +14889,9 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(reads, 0)
 
     def test_flow_a_quiet_dot_is_an_empty_ring_the_size_of_a_dot_and_a_touch_names_it(self):
-        # a quiet session is a session, not dust: the size of any other dot, an empty ring in the full dot colour (a
-        # graphic of 3:1 to the page), and on a phone a touch near it shows its name before anything opens
+        # a quiet session is a session, not dust: the size of a dot at the edge of the window (the smallest), an empty
+        # ring in the dot colour at the dimness of that edge (a graphic of 3:1 to the page), and on a phone a touch near
+        # it shows its name before anything opens
         self.big_flow_hub(active=3, idle=2, executors=0)
         R = "window.__flowRec"
         ink = ("((c, d) => (id, dx) => { const p = " + R + ".at(id); "
@@ -14703,12 +14901,14 @@ class PageInChrome(test_web.WebTest):
                "const o = {clientX: r.left + p.x + 15, clientY: r.top + p.y + 15, bubbles: true, pointerType: 'touch'}; "
                "c.dispatchEvent(new PointerEvent('pointerdown', o)); c.dispatchEvent(new MouseEvent('click', o)); "
                f"{R}.step(16); return [location.hash, {R}.tip()?.[0], {R}.labels().some((b) => b.id === 'idle1')]; }})()")
-        got = self.flow_open({"eval": f"({R}.step(16), [({ink})('idle1', 0), ({ink})('idle1', 3), ({ink})('act1', 0), ({ink})('act1', 3)])"},
+        got = self.flow_open({"eval": f"({R}.step(16), [({ink})('idle1', 0), ({ink})('idle1', 2), ({ink})('idle1', 4), ({ink})('act1', 0), {R}.dot('idle1').r])"},
                              {"eval": tap})
-        hole, rim, full, edge = got[-2]["eval"]
+        hole, rim, out, full, r = got[-2]["eval"]
+        self.assertAlmostEqual(r, 4 * 0.65)               # the smallest dot: the edge of the window
         self.assertEqual(hole, 0, got[-2]["eval"])        # nothing inside the ring
-        self.assertGreater(rim, 200, got[-2]["eval"])     # the ring is where the edge of a dot is, and it is not pale
-        self.assertGreater(min(full, edge), 200, got[-2]["eval"])
+        self.assertGreater(rim, 150, got[-2]["eval"])     # the ring is where the edge of the smallest dot is, and it is not pale (0.75 of the colour)
+        self.assertEqual(out, 0, got[-2]["eval"])         # and nothing where the edge of a full dot was
+        self.assertGreater(full, 200, got[-2]["eval"])
         self.assertEqual(got[-1]["eval"], ["#/flow", "idle1", True])
 
     def test_flow_expanded_executors_names_stand_apart_and_the_tip_covers_none_of_them(self):
@@ -16922,6 +17122,48 @@ class PageInChrome(test_web.WebTest):
                 evals = [g["eval"] for g in got if "eval" in g]
                 self.assertEqual(evals[1], [True, True, True, False], (look, got))   # a finger: no focus, so no keyboard
                 self.assertEqual(evals[3][:3], [True, True, True], (look, got))
+    def test_a_click_on_the_directions_icon_opens_the_palette_in_the_list_and_the_header(self):
+        # owner, 30.11: "so that one can click this icon and change the direction's icon" — a real mouse click on the
+        # icon of the row and of the open session's header (a direction without its own icon has 🧭 in both), a key
+        # on it (Enter, Space), and the row is not opened by it
+        self.ev("session.requested", "hub", session_id="s-h", cwd="/h", kind="hub", channel="cli", owner=True)
+        self.ev("session.started", "hub", session_id="s-h")
+        self.ev("session.requested", "big-epic", session_id="s-e", cwd="/w", executor=True, raised_by="hub")
+        self.ev("session.started", "big-epic", session_id="s-e")
+        self.ev("task.backlog", None, slug="big-epic", channel="session", owner=False, sender="big-epic")
+        row = "#list li[data-s=\"big-epic\"] .nm > .avatar"
+        head = "main .head-av"
+        opened = "!!document.querySelector('.palette .pal-e')"
+        shut = "document.querySelector('.palette') === null"
+        what = lambda q: f"((e) => (e?.textContent || e?.getAttribute('aria-label')))(document.querySelector('{q}'))"
+        sets = "[...document.querySelectorAll('.palette .pal-e')].find((b) => b.getAttribute('aria-label') === '🗺').click(), 1"
+        for look in ("clean", "classic"):
+            with self.subTest(look=look):
+                go = {"go": f"http://127.0.0.1:{self.port}/#/", **({"look": None} if look == "clean" else {})}
+                got = self.page({"go": "about:blank", "look": None}, go, {"until": f"!!document.querySelector('{row}')"}, self.STEADY,
+                                {"eval": f"[{what(row)}, document.querySelector('{row}').getAttribute('role'), "
+                                         f"document.querySelector('{row}').tabIndex, document.querySelector('{row}').title]"},
+                                self.STEADY, {"sleep": 400}, {"mclick": row}, {"until": opened}, {"eval": "location.hash"},
+                                {"key": "Escape"}, {"until": shut},
+                                {"eval": f"document.querySelector('{row}').focus(), document.activeElement === document.querySelector('{row}')"},
+                                {"key": "Enter"}, {"until": opened}, {"key": "Escape"}, {"until": shut},
+                                {"eval": f"document.querySelector('{row}').focus(), 1"}, {"key": " "}, {"until": opened},
+                                {"key": "Escape"}, {"until": shut}, {"eval": "location.hash"},
+                                # the header of the open direction (Clean draws no avatar there — the row's tile is the icon)
+                                {"hash": "#/s/big-epic"}, {"until": f"!!document.querySelector('{row}') && !document.documentElement.classList.contains('vt-pane')"},
+                                *([{"eval": f"[{what(head)}, document.querySelector('{head}').getAttribute('role')]"},
+                                   {"sleep": 400}, {"mclick": head}, {"until": opened}] if look == "classic" else
+                                  [{"eval": f"getComputedStyle(document.querySelector('{head}')).display"}, {"mclick": row}, {"until": opened}]),
+                                {"eval": sets},
+                                {"until": f"{what(row)} === '🗺'" + (f" && {what(head)} === '🗺'" if look == "classic" else "")})
+                evals = [g["eval"] for g in got if "eval" in g]
+                self.assertEqual(evals[0], ["🧭", "button", 0, "Change icon"], (look, got))
+                self.assertEqual(evals[1], "#/", (look, got))          # the click did not open the session
+                self.assertEqual(evals[2], True, (look, got))
+                self.assertEqual(evals[4], "#/", (look, got))
+                self.assertEqual(evals[5], ["🧭", "button"] if look == "classic" else "none", (look, got))
+                self.ev("session.iconed", "big-epic", icon="", channel="web", owner=True)
+
     def test_a_session_rows_menu_has_the_sessions_own_actions(self):
         # owner's requirement: a right click or a long press gives every action that fits where it is expected — on a
         # session's row, besides "Move to…" and "Icon…", what its header's "More" has: stop the turn, put to sleep, dismiss

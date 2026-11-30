@@ -253,10 +253,23 @@ def _full_id(bus, thread, contact, now):
     return THREAD_FULL.format(name=contact, thread=like[0]) if len(like) == 1 else ""
 
 
+def thread_dropped(bus, thread, contact, session, now):
+    """A session's `--thread` names a thread that takes no words any more (gone, full, the owner's own): the core puts
+    the words where it would put them without --thread and says so (audit 30.11: the id came from an old note of the
+    core, and 22 of 25 refusals were followed by the same words without --thread). Not a thread another session leads
+    (its answers go there), not a thread of another contact (the words may be meant for that one), not a short id that
+    fits one live thread, not the owner's terminal."""
+    th = (bus.get("threads") or {}).get(thread) if isinstance(thread, str) else None
+    if not session or not isinstance(thread, str) or (th or {}).get("contact") not in (None, contact):
+        return False   # another hub's thread: words named for it may be meant for that hub — refused as before
+    return _thread_why(bus, thread, contact, session, now) == "closed" and not _full_id(bus, thread, contact, now)
+
+
 def thread_refusal(bus, thread, contact, session, now):
-    """The refusal of a session's `--thread` (None — the thread takes its words): the gate is auto_thread_ok's."""
+    """The refusal of a session's `--thread` (None — the thread takes its words, or the core puts them elsewhere:
+    thread_dropped): the gate is auto_thread_ok's."""
     why = _thread_why(bus, thread, contact, session, now) if isinstance(thread, str) else "closed"
-    if why is None:
+    if why is None or thread_dropped(bus, thread, contact, session, now):
         return None
     if why == "closed" or not session:   # the owner's terminal: no session to pass the words to
         return coretext.join(DIRECT_THREAD.format(thread=thread, name=contact), _full_id(bus, thread, contact, now))
@@ -768,6 +781,15 @@ THREAD_NEW = T("core.busstate.thread_new", "a new thread")
 THREAD_AUTO = T("core.busstate.thread_auto",
                 "the thread {thread}, which the core chose for the words of {session} — not a new thread")
 THREAD_IN = T("core.busstate.thread_in", "the thread {thread}")
+THREAD_DROPPED = T("core.busstate.thread_dropped",
+                   " — not {thread} you named: it takes no words any more (gone, full or the owner's own)")
+THREAD_DROPPED_NOTE = T("core.busstate.thread_dropped_note",
+                        "The thread {thread} that {session} named no longer takes words (gone, full or the owner's "
+                        "own). ")
+THREAD_DROPPED_NEW = T("core.busstate.thread_dropped_new", "These words open a new thread.")
+THREAD_DROPPED_KEPT = T("core.busstate.thread_dropped_kept",
+                        "thread {thread} takes no words any more (gone, full or the owner's own) — the core puts them "
+                        "in {line}")
 
 
 def core_chose(o):
@@ -780,11 +802,13 @@ def thread_line(bus, o):
     """In which thread an outgoing message of a session went, for the line a command prints: a thread the core chose by
     itself is said so, with its id and the start of its first line; no thread (or the message's own id) — a new one."""
     thread = o.get("thread")
+    dropped = THREAD_DROPPED.format(thread=o["thread_dropped"]) if o.get("thread_dropped") else ""
     if not thread or thread == o.get("id"):
-        return THREAD_NEW
+        return coretext.join(THREAD_NEW, dropped)
     if core_chose(o):
-        return THREAD_AUTO.format(thread=thread_named(bus, thread), session=whose(o) or o.get("source"))
-    return THREAD_IN.format(thread=thread_named(bus, thread))
+        return coretext.join(THREAD_AUTO.format(thread=thread_named(bus, thread), session=whose(o) or o.get("source")),
+                             dropped)
+    return coretext.join(THREAD_IN.format(thread=thread_named(bus, thread)), dropped)
 
 
 def _direct(st, ev, data, actions):
@@ -809,12 +833,14 @@ def _direct(st, ev, data, actions):
         return EMPTY_TEXT
     if len(text.encode("utf-8")) > SEND_MAX:
         return T("core.busstate.send_too_big", "text over 60 KB — the bus has no attachments, only a text or a link")
-    thread, auto = data.get("thread"), False
-    if thread is not None:
+    thread, auto, dropped = data.get("thread"), False, None
+    if thread is not None and thread_dropped(bus, thread, name, sender, ts):
+        dropped, thread = thread, None
+    elif thread is not None:
         why = thread_refusal(bus, thread, name, sender, ts)
         if why:
             return why
-    else:
+    if thread is None:
         thread = reply_thread(st, sender, name, ts)
         auto = thread is not None
     root, sched = chain.turn_root(st, sender), chain.turn_scheduled(st, sender)
@@ -823,6 +849,7 @@ def _direct(st, ev, data, actions):
                        "source": sender, "basis": None, "via": data.get("via") if data.get("via") in ("local", "person")
                        else "local", "text": text, "agent_to": None, "thread": thread, "ts": ts, "of": ev["seq"],
                        "direct": True, **({"thread_auto": True, "thread_chose": True} if auto else {}),
+                       **({"thread_dropped": dropped} if dropped else {}),
                        **({"root": root, **({"via_schedule": True} if sched else {})} if root else {}),
                        **({"in_owner_turn": True} if asked_in_owner_turn(st, data) else {})}
     actions.append({"do": "bus_send", "session": None, "out": oid, "of": ev["seq"]})
@@ -2911,14 +2938,23 @@ def message_taken(st, ev, data, msg):
         rules = rules_for(_bus(st), data["bus_to"])
         if rules:   # the rules about that hub come with its incoming; a request to it needs them too (spec d2505378, part A, outgoing)
             msg["routing_note"] += " " + liaison.IN_RULES + " " + "; ".join(rules)
-        # the thread the session named (`--thread`, checked in message_refusal), else the one the core keeps for it
-        thread = data.get("bus_thread") or reply_thread(st, data["sender"], data["bus_to"], ev["ts"])
-        if thread:   # the liaison sees which thread the words go in, chosen by the core or named by the session
-            msg["routing_note"] += "\n" + (THREAD_GIVEN if data.get("bus_thread") else THREAD_KEPT).format(
+        # the thread the session named (`--thread`, checked in message_refusal), else the one the core keeps for it;
+        # a named one that takes no words any more gives way to that one (thread_dropped)
+        named = data.get("bus_thread")
+        dropped = named if named and thread_dropped(_bus(st), named, data["bus_to"], data["sender"], ev["ts"]) else None
+        named = None if dropped else named
+        thread = named or reply_thread(st, data["sender"], data["bus_to"], ev["ts"])
+        if dropped:
+            msg["routing_note"] += "\n" + THREAD_DROPPED_NOTE.format(thread=dropped, session=data["sender"]) + (
+                THREAD_KEPT.format(thread=thread_named(_bus(st), thread), name=data["bus_to"], session=data["sender"])
+                if thread else THREAD_DROPPED_NEW)
+        elif thread:   # the liaison sees which thread the words go in, chosen by the core or named by the session
+            msg["routing_note"] += "\n" + (THREAD_GIVEN if named else THREAD_KEPT).format(
                 thread=thread_named(_bus(st), thread), name=data["bus_to"], session=data["sender"])
         _bus(st)["requests"][msg["id"]] = {"session": data["sender"], "contact": data["bus_to"], "via": data["bus_to_via"],
                                            "ts": ev["ts"], "outcome": None, **({"thread": thread} if thread else {}),
-                                           **({"named": True} if data.get("bus_thread") else {})}
+                                           **({"named": True} if named else {}),
+                                           **({"dropped": dropped} if dropped else {})}
 
 
 # --- views ---------------------------------------------------------------------------------------------------------

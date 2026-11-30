@@ -435,6 +435,9 @@ class OfficialSource(unittest.TestCase):
                                                               got["catalog"].get("ref")))
             else:
                 self.assertEqual(marketplaces.SOURCE, got["repo"])
+            for was in got.get("was") or []:   # Embed API 1.3: a renamed repository is the same one by its former name
+                self.assertEqual(marketplaces.renamed_of(REPO)[f"https://github.com/{was}.git"],
+                                 f"https://github.com/{got['repo']}.git")
         else:                     # the open tree (core/appcode.OPEN_CUT leaves the file out)
             self.assertEqual(marketplaces.SOURCE, marketplaces.OPEN_SOURCE)
         source = marketplaces.SOURCE
@@ -574,6 +577,38 @@ class TwoOfficials(unittest.TestCase):
         self.new_core()
         self.auto()
         self.assertEqual(self.hub.cfg()["modules"]["sources"][0]["market"], "icons8-team")
+
+    def test_a_renamed_team_repository_moves_by_its_former_address_once_its_main_names_the_team(self):
+        # Embed API 1.3: the team's repository was renamed (its host still answers at the former address) and the build
+        # names the new address, the former one in "was", and no branch: the team's catalog is its main. The record the
+        # old core wrote under agents-hub has the former address — it is the team's all the same. Until main names the
+        # team's catalog the hub stays on the old record; then it moves, the main the old cores read kept in its history
+        self.install(**{"bob:t": {"source": "bob/hub-plugin-t", "commit": SHA, "market": "agents-hub", "entry": "t"}})
+        renamed = os.path.join(tempfile.mkdtemp(), "renamed.git")
+        self.addCleanup(platforms.current.rmtree, os.path.dirname(renamed))
+        subprocess.run(["git", "clone", "-q", "--bare", self.team.bare, renamed], check=True)
+        old_main = git(self.team.src.work, "rev-parse", "main")
+        self.patch(OFFICIAL=self.open.bare, TEAM=("icons8-team", renamed, None), RENAMED={self.team.bare: renamed})
+        self.assertTrue(marketplaces.same(self.team.bare + "/", renamed))
+        self.assertTrue(marketplaces.is_official(self.team.bare))
+        marketplaces.update(self.hub.state, self.hub.cfg_path, now=20, auto=True)
+        self.assertEqual(self.mps()["agents-hub"]["source"], self.team.bare)        # main still says agents-hub: waits
+        self.assertNotIn("icons8-team", self.mps())
+        work = self.team.src.work
+        git(work, "remote", "add", "renamed", renamed)
+        git(work, "fetch", "-q", "renamed")
+        git(work, "merge", "-q", "-s", "ours", "--no-edit", "renamed/team")
+        git(work, "checkout", "-q", "renamed/team", "--", ".")
+        git(work, "commit", "-q", "-m", "the team's catalog on main")
+        git(work, "push", "-q", renamed, "main")
+        self.auto(30)
+        mps = self.mps()
+        self.assertEqual(sorted(mps), ["agents-hub", "icons8-team"])
+        self.assertEqual(mps["agents-hub"]["source"], self.open.bare)
+        self.assertEqual((mps["icons8-team"]["source"], mps["icons8-team"].get("ref")), (renamed, None))
+        self.assertEqual(self.exts()["bob:t"]["market"], "icons8-team")
+        self.assertEqual(subprocess.run(["git", "--git-dir", renamed, "merge-base", "--is-ancestor", old_main, "main"])
+                         .returncode, 0)
 
     def test_without_the_new_key_nothing_moves(self):
         self.install(**{"alice:a": {"source": "alice/hub-plugin-a", "commit": SHA, "market": "agents-hub", "entry": "a"}})
@@ -764,6 +799,28 @@ class TeamOf(unittest.TestCase):
                 ('{"catalog": {"name": "team-x"}}', (open_, None)),
                 ("[]", (open_, None))):
             self.assertEqual(self.pinned(text), want, text)
+
+    def test_the_former_names_of_a_renamed_repository(self):
+        # Embed API 1.3: "was" — the names "repo" had before a rename; each is the same repository as "repo"
+        new, old, older = (f"https://github.com/{x}.git" for x in ("team/plugins", "team/modules", "team/old"))
+        for text, want in (
+                ('{"repo": "team/plugins", "was": ["team/modules"]}', {old: new}),
+                ('{"repo": "team/plugins", "was": ["team/modules", "team/old"], "catalog": {"name": "team-x"}}',
+                 {old: new, older: new}),
+                ('{"repo": "team/plugins", "was": ["team/modules.git"]}', {old: new}),
+                ('{"repo": "team/plugins", "was": ["team/plugins", "Team/Plugins.git", 7, "a/b/c", "x", "team/.git", '
+                 '"team/..git", "team/"]}', {}),
+                # never the open catalog or a built-in one: it would become the team's
+                ('{"repo": "team/plugins", "was": ["icons8/agents-hub-plugins", "openai/plugins"]}', {}),
+                ('{"repo": "team/plugins", "was": "team/modules"}', {}),   # not a list: no former name
+                ('{"was": ["team/modules"]}', {}),                         # no "repo": nothing to be the same as
+                ('{"repo": "team/plugins"}', {})):
+            tree = tempfile.mkdtemp()
+            self.addCleanup(platforms.current.rmtree, tree)
+            os.makedirs(os.path.join(tree, "modules"))
+            with open(os.path.join(tree, "modules", "private.json"), "w", encoding="utf-8") as f:
+                f.write(text)
+            self.assertEqual(marketplaces.renamed_of(tree), want, text)
 
 
 class Kick(unittest.TestCase):

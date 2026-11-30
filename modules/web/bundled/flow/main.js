@@ -443,6 +443,25 @@ function frame() {
 const isQuiet = (n) => !cur.big && quiet(n.id);
 const dotSize = (n) => n.role === "hub" ? 9 : n.role === "owner" ? 8 : n.role === "agent" ? 6 : n.role === "exec" ? 3 : 4;
 
+// "Now": a dot is as big and as bright as its last signal is recent — one that spoke in the last RECENT_FULL seconds is
+// at full size and opacity; from there it shrinks and dims evenly toward the window's edge (LIVE_WINDOW), to RECENT_MIN
+// of the size (never under RECENT_PX) and RECENT_DIM of the opacity; past the window it is quiet — an empty ring of
+// that smallest size and dimness. The dimness floor keeps a grey dot at the 3:1 contrast to the page a quiet ring has;
+// an agent's green is near 3:1 already, so it carries recency by size alone. Whoever acts stays full: the hub, "You",
+// the special dots, a session at work or with a question, the dot under the pointer. A replay has the glow of fresh
+// signals instead
+const RECENT_FULL = 120, RECENT_MIN = 0.65, RECENT_PX = 2, RECENT_DIM = 0.75;
+function recency(n, by = sess()) {   // 1 — just spoke, 0 — at the edge of the window and beyond
+  if (mode !== "live" || SPECIAL.has(n.id) || n.role === "hub" || n.role === "owner" || n === hover || n === selected) return 1;
+  const x = by.get(n.id) || {};
+  if (x.kind === "hub" || x.state === "busy" || (x.pending || []).length) return 1;
+  const a = touched.get(n.id);
+  if (!a) return 0;
+  return Math.max(0, Math.min(1, 1 - (Date.now() / 1000 - a.at - RECENT_FULL) / (LIVE_WINDOW - RECENT_FULL)));
+}
+const dotR = (n, k = recency(n)) => Math.max(RECENT_PX, dotSize(n) * (RECENT_MIN + (1 - RECENT_MIN) * k));
+const dotDim = (n, k) => n.role === "agent" ? 1 : RECENT_DIM + (1 - RECENT_DIM) * k;
+
 // a lead session with folded executors wears a thin dashed ring and its name ends with their number ("lead +3"); a
 // click on it shows them as dots nearby. A working lead breathes with a ring of its own — the dashed one goes outside it
 const foldedOf = (n) => (cur.big && !expanded.has(n.id) && cur.folded.get(n.id)) || [];
@@ -493,7 +512,7 @@ function drawLabels(busy) {
       if (!widths.has(wk)) widths.set(wk, cx2d.measureText(t).width);
       return widths.get(wk);
     };
-    const d = dotSize(n), pinned = n === hover || n === selected;
+    const pinned = n === hover || n === selected, d = isQuiet(n) && !pinned ? dotR(n, 0) : dotR(n);
     // every dot has its name: under the dot, and where that place is taken — above it, beside it or at a corner;
     // on a narrow canvas the dots are close, so a name is always below its dot — one side tells whose name it is
     const up = d + 6, down = d + px + 4, mid = Math.round(px / 3);
@@ -599,28 +618,29 @@ function draw() {
   cx2d.setLineDash([]);
   cx2d.globalAlpha = 1;
   // dots
-  const busy = new Set([...sess().values()].filter((x) => x.state === "busy").map((x) => x.name));
+  const by = sess(), busy = new Set([...by.values()].filter((x) => x.state === "busy").map((x) => x.name));
   for (const n of nodes.values()) {
     n.x += (n.tx - n.x) * 0.08; n.y += (n.ty - n.y) * 0.08; n.heat *= 0.985;
-    const base = dotSize(n);
     const c = colors[n.role] || colors.worker;
-    if (isQuiet(n) && n !== hover && n !== selected) {   // quiet: the same size, an empty ring — no fill, no glow
-      cx2d.globalAlpha = 1; cx2d.strokeStyle = c; cx2d.lineWidth = 1.5;
-      cx2d.beginPath(); cx2d.arc(n.x, n.y, base - 0.75, 0, Math.PI * 2); cx2d.stroke();
+    if (isQuiet(n) && n !== hover && n !== selected) {   // quiet: the smallest size and dimness, an empty ring — no fill, no glow
+      cx2d.globalAlpha = dotDim(n, 0); cx2d.strokeStyle = c; cx2d.lineWidth = 1.5;   // the hole stays a hole at this size: the line sits on the edge
+      cx2d.beginPath(); cx2d.arc(n.x, n.y, dotR(n, 0) - 0.25, 0, Math.PI * 2); cx2d.stroke();
       continue;
     }
+    const k = recency(n, by), base = dotR(n, k), dim = dotDim(n, k);
     const glow = base * (2.4 + n.heat * 1.6);
     const g = cx2d.createRadialGradient(n.x, n.y, 0, n.x, n.y, glow);
     g.addColorStop(0, c); g.addColorStop(1, "transparent");
-    cx2d.globalAlpha = 0.18 + Math.min(0.5, n.heat * 0.3); cx2d.fillStyle = g;
+    cx2d.globalAlpha = (0.18 + Math.min(0.5, n.heat * 0.3)) * dim; cx2d.fillStyle = g;
     cx2d.beginPath(); cx2d.arc(n.x, n.y, glow, 0, Math.PI * 2); cx2d.fill();
     if (busy.has(n.id)) {   // working — breathes with a ring
       cx2d.globalAlpha = 0.35 + 0.25 * Math.sin(t / 300); cx2d.strokeStyle = c; cx2d.lineWidth = 1.5;
       cx2d.beginPath(); cx2d.arc(n.x, n.y, base + 5 + 2 * Math.sin(t / 300), 0, Math.PI * 2); cx2d.stroke();
     }
-    cx2d.globalAlpha = 1; cx2d.fillStyle = c;
+    cx2d.globalAlpha = dim; cx2d.fillStyle = c;
     cx2d.beginPath(); cx2d.arc(n.x, n.y, base, 0, Math.PI * 2); cx2d.fill();
   }
+  cx2d.globalAlpha = 1;
   drawFolded(busy);
   drawLabels(busy);
   if (tipFor) placeTip();
@@ -899,6 +919,9 @@ window.__flowRec = {
   lines: () => { const t = now(); return [...edges.values()].map((e) => ({ from: e.a.id, to: e.b.id, alpha: lineAlpha(e, t) }))
     .filter((l) => l.alpha >= 0.01); },
   quiet: () => [...nodes.values()].filter(isQuiet).map((n) => n.id),
+  // how big and how bright a dot is drawn now (its recency), whether as an empty ring, and the size it has when fresh
+  dot: (id) => { const n = nodes.get(id); if (!n) return null; const k = isQuiet(n) ? 0 : recency(n);
+    return { r: dotR(n, k), alpha: dotDim(n, k), ring: isQuiet(n), full: dotSize(n) }; },
   ring: (id) => { const n = nodes.get(id), busy = new Set([...sess().values()].filter((x) => x.state === "busy").map((x) => x.name));
     return n ? { fold: foldedOf(n).length ? foldRing(n, busy) : null, pulse: busy.has(id) && !isQuiet(n) ? dotSize(n) + 7 : null } : null; },
   at: (id) => { const n = nodes.get(id); return n ? { x: n.x, y: n.y, tx: n.tx, ty: n.ty } : null; },

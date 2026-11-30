@@ -436,25 +436,57 @@ class Steps(unittest.TestCase):
         record = dict(sha="d" * 40, pub=pub, url=self.bare, open=True, embed_url=os.path.join(self.root, "embed.git"),
                       embed_pub="e" * 40)
         with self.published(**record), mock.patch.object(self.mod.layer, "cut_open", side_effect=AssertionError("cut")):
-            self.assertEqual(self.mod.source(None, out, ()), "d" * 40)   # the commit it was cut from
+            self.assertEqual(self.mod.source(None, out, (), self.bare), "d" * 40)   # the commit it was cut from
         self.assertEqual(self.git("rev-parse", "HEAD^{tree}", cwd=out),
                          self.git("--git-dir", self.bare, "rev-parse", f"{pub}^{{tree}}"))
         self.assertEqual(self.git("rev-list", "--count", "HEAD", cwd=out), "1")   # one commit, as a clone of it
         self.assertFalse(os.path.exists(out + ".fetch"))
+        for url, anew in (("https://example.test/other/hub.git", False),   # pushed elsewhere: not the recorded repo's
+                          (self.bare, True)):   # --anew: a new root on main, the record's pub gone from its history
+            with self.published(**record), self.assertRaises(self.mod.Failed):
+                self.mod.source(None, os.path.join(self.root, "elsewhere"), (), url, anew=anew)
         write(self.tree, "README.md", "a newer snapshot\n")
         self.snapshot()   # main moved on: the recorded one on top would revert it
         with self.published(**record), self.assertRaises(self.mod.Failed):
-            self.mod.source(None, os.path.join(self.root, "older"), ())
+            self.mod.source(None, os.path.join(self.root, "older"), (), self.bare + "/")
         self.assertFalse(os.path.exists(os.path.join(self.root, "older.fetch")))
 
+    def test_after_a_pair_the_same_repository_in_any_form_and_no_anew_even_with_ref(self):
+        record = dict(sha="d" * 40, pub="a" * 40, url="git@github.com:acme/hub.git", open=True)
+        fetched = []
+
+        def run(cmd, **k):
+            if "--depth=1" in cmd:
+                fetched.append(cmd)
+                raise self.mod.Failed("fetched")
+            return types.SimpleNamespace(returncode=0, stdout="")
+        with self.published(**record), mock.patch.object(self.mod, "run", run):
+            for url in ("https://github.com/Acme/hub", "https://github.com/acme/hub.git/"):
+                with self.assertRaisesRegex(self.mod.Failed, "^fetched$"):   # past the address check, to main's head
+                    self.mod.source(None, os.path.join(self.root, "same"), (), url)
+            with mock.patch.object(self.mod.layer, "open_tree", side_effect=AssertionError("cut")), \
+                    self.assertRaisesRegex(self.mod.Failed, "--anew"):
+                self.mod.source("b" * 40, "out", (), "https://github.com/acme/hub.git", anew=True)
+        self.assertEqual(len(fetched), 2)
+        with mock.patch.object(self.mod.release, "state_dir", lambda: os.path.join(self.root, "none")), \
+                mock.patch.object(self.mod.layer, "open_tree", lambda *x: x[1]):
+            self.assertEqual(self.mod.source("b" * 40, "out", (), "https://github.com/acme/hub.git", anew=True),
+                             "b" * 40)   # nothing published from here yet: --anew as before
+
     def test_a_full_tree_publication_is_cut_as_before(self):
-        got = []
-        with self.published(sha="d" * 40, pub="a" * 40, url="https://example.test/team/hub.git"), \
-                mock.patch.object(self.mod, "have", lambda *x: True), \
+        got, calls = [], []
+        url = "https://example.test/team/hub.git"
+        with self.published(sha="d" * 40, pub="a" * 40, url=url), \
+                mock.patch.object(self.mod, "have", lambda *x: False), \
+                mock.patch.object(self.mod, "run", lambda cmd, **k: calls.append((cmd, k))), \
                 mock.patch.object(self.mod.layer, "open_tree", lambda *x: got.append(x) or x[1]):
-            self.assertEqual(self.mod.source(None, "out", ("x",)), "a" * 40)
-            self.assertEqual(self.mod.source("b" * 40, "out", ("x",)), "b" * 40)   # --ref: that commit
+            self.assertEqual(self.mod.source(None, "out", ("x",), "https://example.test/open/hub.git"), "a" * 40)
+            self.assertEqual(self.mod.source("b" * 40, "out", ("x",), url), "b" * 40)   # --ref: that commit
         self.assertEqual([x[1:] for x in got], [("a" * 40, "out", ("x",)), ("b" * 40, "out", ("x",))])
+        # not here yet: fetched from the recorded repository, signed in as every other remote call of the tool is
+        self.assertEqual([(c[:4], k.get("env")) for c, k in calls],
+                         [(["git", "-C", self.mod.ROOT, "fetch"], self.mod.GH_GIT)])
+        self.assertIn(url, calls[0][0])
 
 
 if __name__ == "__main__":

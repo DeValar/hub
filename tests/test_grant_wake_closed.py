@@ -55,6 +55,12 @@ class GrantWake(unittest.TestCase):
     def restart(self):
         self.ev("session.started", "des", session_id="s-des", source="resume")
 
+    def typed_turns(self):
+        """A line the core typed after the turn (its own note) holds the relaunch until its turn begins (reducer._pump):
+        that turn passes, then the relaunch."""
+        for m in [m for m in self.st["messages"].values() if m["session"] == "des" and m["state"] == "typing"]:
+            self.turn(m["id"])
+
     def test_sync_grants_do_not_resume_the_task(self):
         """The schedule script grants tools: a restart with them, without "continue the task", though the delegation is open."""
         for tool in ("buffer", "figma", "teams"):
@@ -77,6 +83,7 @@ class GrantWake(unittest.TestCase):
         self.turn(self.mid, "waiting for jira", inside=[("tools.requested", "des", {"tool": "jira", "why": "the task",
                                                                             **by("des")})])
         self.ev("tools.granted", "des", tool="jira", **SYNC)
+        self.typed_turns()
         self.restart()
         self.assertEqual(len(self.core()), 1)
 
@@ -84,6 +91,7 @@ class GrantWake(unittest.TestCase):
         """The owner granted it while the delegation is open: still "Connected, continue" with the task text."""
         self.turn(self.mid, "waiting for jira")
         self.ev("tools.granted", "des", tool="jira", **OWNER)
+        self.typed_turns()
         self.restart()
         wakes = self.core()
         self.assertEqual(len(wakes), 1)

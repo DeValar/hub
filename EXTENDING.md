@@ -27,7 +27,15 @@ with skills, agents, commands). To connect one:
 
 The set's plugins appear in the catalog (`hub tools list`) as `<plugin>@my-skills`; the risk is in the plugin's
 `keywords` (`risk:money`, `risk:prod`, `risk:owner-data`, `risk:external`), and a risky plugin is connected only with your
-"yes". A plugin for all sessions goes in `"base"`, a plugin only for the hub goes in `"hub_tools"`.
+"yes". A set whose manifest is not yours to edit (a vendor's marketplace clone) takes its risk on the record itself:
+`{"name": "azure-tools", "path": "…", "risk": ["prod"]}` — every plugin of the set carries these words on top of its own
+(`hub tools import set <name> --risk r1,r2` writes them, `hub tools risk <set> r1,r2` changes them; a set's name stands
+for all of its records, `<entry>@<catalog>` for the one record of a plugin a catalog installed alone, and an install's
+update keeps the words). The words are `code`, `prod`, `money`, `external`, `owner-data`; any other is refused. `hub tools
+remove <id>`, the owner's command from a terminal, takes an entry out of the catalog: an MCP server, a `<skill>@my-skills`
+wrapper (the skill stays), or a set by its name (one a catalog installed goes out with `hub marketplace uninstall`); a
+copy of what went out stays in `<state>/removed-tools/` (0600), and its path is printed.
+A plugin for all sessions goes in `"base"`, a plugin only for the hub goes in `"hub_tools"`.
 
 An **MCP server** is declared as in `.mcp.json`, plus a description and a risk:
 
@@ -262,6 +270,10 @@ once, at the first catalog pass of the new core: what was installed keeps its ke
 catalog it belongs to (`market`) changes — to the one that lists its entry's name with its own source. Until both the old
 catalog and the company's under its new name (on its branch, whose `hub-marketplace.json` says that name) can be read,
 the hub stays on the old one.
+
+A renamed catalog repository (Embed API 1.3): `"was": ["<owner>/<former name>"]` next to the new `"repo"` lists the names
+it had before (GitHub still answers at them). A hub treats them as the same repository: a catalog it connected at a
+former address stays official and moves to the pair as above, and modules once installed from it are still its own.
 
 ### Files a build lays in place: `deploy/` (Embed API 1.2)
 
@@ -1027,7 +1039,7 @@ or the process crashed, the module's step is skipped: the parts and the text sta
   addendum to Claude Code as a file. An empty list means no addendum. The parts currently are `agent_file` (the agent's own
   CLAUDE.md, only for agents and their executors, first; for an executor, a digest if the agent has a `CLAUDE.executor.md`,
   see `core/execprofile.py`), `language`, `background`, `correction`, `first_action`, `shared_state`, `peer_rules`,
-  `autonomy`, `idle` (a session with a queue, a backlog or executors: not an executor, not the liaison), `helpers` (the same sessions: work handed off goes to the hub's executors), `findings`, `contacts` (not the liaison), `gist`, `cards`, `progress`, `lessons` (an agent, not its executors), `executor`, `minihub`, `minihub_dirty`, `bus`, `roster`, `rules`, `critic`, `backbone`, `skills`,
+  `autonomy`, `idle` (a session with a queue, a backlog or executors: not an executor, not the liaison), `helpers` (the same sessions: work handed off goes to the hub's executors), `findings`, `contacts` (not the liaison), `edits`, `gist`, `found` (how a search's or a comparison's result reads: links, facts, the best first; not the liaison), `cards`, `progress`, `lessons` (an agent, not its executors), `executor`, `minihub`, `minihub_dirty`, `bus`, `roster`, `rules`, `critic`, `backbone`, `skills`,
   whichever the session has. Part names and texts are not a promise of an API version: they change with core releases (a
   name change is listed in CHANGES). On `--resume` the module is called only if Claude Code understands
   `--system-prompt-snapshot` (otherwise it sends the prompt of the conversation's first request and the change would not
@@ -1830,7 +1842,10 @@ it answers 503 at once and closes; a connection silent for 60 s is closed (with 
   not sent (before 1.22 such an attachment was silently dropped, and the response was 202). `/api/upload` is an attachment,
   `/api/answer` and `/api/permission` are an answer to a question and a permission (`/api/question/dismiss` closes a question
   without an answer; API 1.28: for all three `client_id` is a string of up to 128 characters, the answer's id on the client's
-  side, and the core puts it into the fact; the receipt is 202 `{ok, seq}`, the number of the accepted fact, and whether it was
+  side, and the core puts it into the fact; `/api/answer` also takes an optional `picked` (API 1.42), `{question: [option index]}`,
+  the options the owner pressed on the card (the page sends its marks, leaving out an option whose description the card cut
+  off): the core keeps the valid indexes in the fact, and the descriptions of those options count as his word for `--for qN`;
+  an answer without it presses nothing; the receipt is 202 `{ok, seq}`, the number of the accepted fact, and whether it was
   applied is in the session's `answered` in the snapshot, `[{request_id, seq, sig, client_id?}]`, the latest closed cards; a
   repeat on an already closed card with the same decision or the same `client_id` is 200 `{ok, already: true, seq}` of that
   fact, with no second fact; with a different decision it is 409 `{error, reason: "answered_other", seq}`; no such card at all
@@ -2187,8 +2202,10 @@ it answers 503 at once and closes; a connection silent for 60 s is closed (with 
   {server, fp?, confirmed?}` — the core signs it in through a live session where it waits (Claude Code's control
   requests; no such session — the way of `hub mcp login`). Answers: 200 `{attempt, url}` — open `url` in a new tab;
   200 `{attempt, done: true}` — it was signed in already; 202 `{attempt, pending: true}` — no link yet, ask
-  `POST /api/mcp/link {attempt}` (the same answers); 409 `{error, why?}` — refused (it does not wait, a server from
-  `mcp_login_confirm` without `confirmed: true`, a second press within 5 s) or the sign-in did not work. When the browser
+  `POST /api/mcp/link {attempt}` (the same answers); 409 `{error}` — refused (it does not wait, a second press within
+  5 s) or the sign-in did not work; 409 `{error, confirm: true}` (API 1.42) — a waiting server from `mcp_login_confirm`
+  asked without `confirmed: true`: ask the owner, then repeat with `confirmed: true` (for a client that has no snapshot
+  row with `confirm` to go by, a stale one for example; decided by the refusal's code, not its text). When the browser
   runs on another device, the address from its bar after the sign-in goes to `POST /api/mcp/callback {attempt, url}`
   (202). The link and that address are never in the snapshot or the journal; an attempt lives about 5 minutes. The
   snapshot's `mcp_logins` is `[{id, server, fp, host?, session, state, ts, at, error?, pty?}]`, the latest first: `state` is

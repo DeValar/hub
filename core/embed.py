@@ -33,10 +33,11 @@ import sys
 CORE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # the API's number (core/version.EMBED_API names it too); kept here: a process started on the previous release keeps
 # its older core.version in memory when it first imports this file
-API = "1.2"   # 1.1 (released in v1.9.0): the slot codex_pool; the Module API modules of an embed are built-in ones
+API = "1.3"   # 1.1 (released in v1.9.0): the slot codex_pool; the Module API modules of an embed are built-in ones
 #   (module_folders); 1.2 (released in v1.9.8): modules/private.json "catalog" — the company's plugin catalog next to the open one
 #   (core/marketplaces.team_of); deploy/ — files a team build lays at the same path of its layer (PLACED: the
-#   company's signed Mac launcher)
+#   company's signed Mac launcher); 1.3: modules/private.json "was" — the names its "repo" had before a rename, the
+#   same repository to the catalogs (core/marketplaces.renamed_of) and to the retired modules (modules/update/private.py)
 FOLDER = "embed"
 PASSPORT = "embed.json"
 PROFILE = "profile.json"

@@ -415,8 +415,27 @@ class AHandedThread(unittest.TestCase):
             self.assertIn("api", why, who)                                # the refusal names who leads the thread
         self.assertEqual(a.bus["threads"][thread]["source"], "api")
 
-    def test_the_refusal_of_a_closed_thread_names_no_session(self):
-        _, why = self.a.say("api", "x", bus_to="bee", bus_to_via="local", bus_thread="t-nobody-knows")
+    def test_a_closed_thread_named_gives_way_to_the_one_the_core_keeps(self):
+        # audit 30.11: the id came from an old note of the core, the thread had closed — the words go where they would
+        # without --thread, and the session and the liaison are told
+        a = self.a
+        thread = self.asked()
+        a.bus["threads"][thread]["n"] = busstate.THREAD_MAX   # full
+        mid, why = a.say("api", "x", bus_to="bee", bus_to_via="local", bus_thread=thread)
+        self.assertIsNone(why)
+        req = a.bus["requests"][mid]
+        self.assertEqual((req.get("thread"), req.get("named"), req.get("dropped")), (None, None, thread))
+        self.assertIn(f"thread {thread} that api named no longer takes words", a.st["messages"][mid]["routing_note"])
+
+    def test_a_thread_of_another_contact_is_still_refused(self):
+        a = self.a
+        thread = self.asked()
+        a.bus["threads"][thread]["n"] = busstate.THREAD_MAX
+        self.assertFalse(busstate.thread_dropped(a.bus, thread, "cee", "api", a.now))
+        self.assertIn("thread_closed", busstate.thread_refusal(a.bus, thread, "cee", "api", a.now))
+
+    def test_a_closed_thread_named_from_the_owners_terminal_is_still_refused(self):
+        why = busstate.thread_refusal(self.a.bus, "t-nobody-knows", "bee", None, self.a.now)
         self.assertIn("thread_closed", why)
         self.assertIn("send without --thread", why)
 

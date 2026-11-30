@@ -17,9 +17,11 @@ from hosts import common
 HOOK = os.path.join(common.REPO, "hooks", "deny_hint.py")
 ORDINARY = ("ls -la", "git status", "for f in a b; do echo $f; done", "cd /x; python3 - <<EOF\nprint(1)\nEOF",
             "python3 -m unittest tests.test_x", "grep -rn foo src | head", "echo 'hello world' > /tmp/x.txt",
-            "npm run build && npm test", "git commit -m 'fix a bug'", "curl -s http://127.0.0.1:8787/api/hello")
+            "npm run build && npm test", "git commit -m 'fix a bug'", "curl -s http://127.0.0.1:8787/api/hello", "pgrep -f x | head",
+            "hub send maps 'plain text'", "hub send maps \"plain text\"")
 # every shape of a refusal the hook has; each must be a call quiet() lets through to the full check
-REFUSED = ("pkill -f server.py", "killall node", "pgrep -f mongod", "echo a && /usr/bin/pkill x",
+REFUSED = ("pkill -f server.py", "killall node", "kill $(pgrep -f mongod)", "pgrep -f x | while read p; do kill $p; done",
+           "hub send maps \"run `hub status`\"", "hub task run maps \"a `date`\"", "echo a && /usr/bin/pkill x",
            "ps aux | grep x | awk '{print $2}' | xargs kill -9", "xargs -r -n 1 /bin/kill",
            "taskkill //F //IM python.exe", "TASKKILL /F /FI \"IMAGENAME eq x\"", "wmic process where name='x' delete",
            "powershell -c \"Stop-Process -Name python\"", "pwsh -c 'spps -n python'",
@@ -33,8 +35,10 @@ POWERSHELL = ("Stop-Process -Name python", "Get-Process python | Stop-Process", 
 
 # the words of the rules' regular expressions that are no trigger by themselves: a program that only runs another one, a
 # suffix, or a word that matters only next to one of KEYWORDS (`xargs` before kill, `powershell -c` with Stop-Process in
-# its string, `python` with os.kill, `git commit` is a mini-hub's rule: HUB_NESTED_DENY turns the early exit off)
-NEUTRAL = {"cmd", "command", "commit", "delete", "elif", "else", "exe", "exec", "git", "nam", "name", "nice", "nohup",
+# its string, `python` with os.kill, `git commit` is a mini-hub's rule: HUB_NESTED_DENY turns the early exit off; pgrep,
+# pidof, a loop and a search in a substitution only next to a kill; `hub send ...` only with a backtick or `$(` in the call)
+NEUTRAL = {"hub", "ifs", "for", "pgrep", "pidof", "read", "run", "send", "session", "task", "wake", "while",
+           "cmd", "command", "commit", "delete", "elif", "else", "exe", "exec", "git", "nam", "name", "nice", "nohup",
            "powershell", "process", "processname", "push", "pwsh", "python", "smhd", "sudo", "terminate", "then", "time",
            "timeout", "xargs"}
 
@@ -69,7 +73,7 @@ class Quiet(unittest.TestCase):
         in the rules' regular expressions is either covered or listed in NEUTRAL, with a reason."""
         import re
         words = set()
-        for name in ("TOOL", "XARGS", "BY_IMAGE", "WRAPPER", "PS_BY_NAME", "BY_PID", "PS_BY_PID", "PY_KILL", "PYTHON",
+        for name in ("TOOL", "XARGS", "KILL_SUBST", "LOOP_VAR", "HUB_TEXT", "BY_IMAGE", "WRAPPER", "PS_BY_NAME", "BY_PID", "PS_BY_PID", "PY_KILL", "PYTHON",
                      "SLEEP", "GIT"):
             source = re.sub(r"\\[a-zA-Z]", " ", getattr(deny_hint, name).pattern)
             words |= {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z_-]{2,}", source)}

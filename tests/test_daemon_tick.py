@@ -65,6 +65,36 @@ class ConfigChangeReloadsCatalog(unittest.TestCase):
             self.assertEqual(h.state["catalog"]["tracker"]["risk"], ["owner-data"])
 
 
+    def test_a_personal_skills_risk_in_the_my_skills_manifest_is_in_the_catalog_on_the_next_pass(self):
+        # review of PR #1: `hub tools risk <skill>@my-skills` changes only that manifest, not hub.json — the catalog
+        # took it CATALOG_EVERY later, and a grant in between went by the old risk
+        import json
+        import os
+        from unittest import mock
+        from core import mine
+        d = tempfile.mkdtemp(prefix="cfg-")
+        cfg = os.path.join(d, "hub.json")
+        skill = os.path.join(d, "home", ".claude", "skills", "notes")
+        os.makedirs(skill)
+        with open(os.path.join(skill, "SKILL.md"), "w") as f:
+            f.write("---\nname: notes\ndescription: Notes\n---\n")
+        with open(cfg, "w") as f:
+            json.dump({}, f)
+        env = {"HOME": os.path.join(d, "home"), "HUB_CONFIG": cfg}
+        with mock.patch.dict(os.environ, {"HUB_CONFIG": cfg}):
+            h = Hub(d, types.SimpleNamespace())
+            mine.import_skill(d, "notes", [], env)
+            h.reload_catalog_if_due()
+            self.assertEqual(h.state["catalog"]["notes@my-skills"]["risk"], [])
+            h.next_catalog = 10 ** 12                  # the scheduled check is far off
+            mine.set_risk(d, "notes@my-skills", ["prod"], env)
+            h.reload_catalog_if_due()
+            self.assertEqual(h.state["catalog"]["notes@my-skills"]["risk"], ["prod"])
+            mine.remove(d, "notes@my-skills", env)
+            h.reload_catalog_if_due()
+            self.assertNotIn("notes@my-skills", h.state["catalog"])
+
+
 class HubModeIsFixed(unittest.TestCase):
     def test_the_hub_session_is_always_bypass_permissions_whatever_hub_json_says(self):
         # decision: bypass permissions mode is the default with no way to choose another (an install through

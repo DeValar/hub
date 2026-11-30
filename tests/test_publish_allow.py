@@ -39,7 +39,8 @@ class Allow(unittest.TestCase):
         publish_allow = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(publish_allow)
         from core import marketplaces   # the official catalog lives in that repository: its address is the entry
-        repo = [x for x in publish_allow.allowed(real) if x == marketplaces.SOURCE]
+        team = marketplaces._TEAM   # a build's own catalog lives in that repository, the open one in the open repository
+        repo = [x for x in publish_allow.allowed(real) if x == (team[1] if team else marketplaces.SOURCE)]
         from core import embed
         if not repo and not embed.file("modules/private.json", ROOT):   # the core's own or an embed's
             return   # the open tree: its allow file has no line for what only the cut code names (layer.cut_open)

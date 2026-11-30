@@ -38,6 +38,8 @@ class OpenTask(unittest.TestCase):
         self.ev("session.ended", "asker")
         self.ev("session.remove_requested", "asker", **OWNER)
         self.ev("catalog.loaded", None, tools={"ux": {"kind": "plugin", "path": "/p", "risk": [], "description": "ux"}})
+        task = self.st["delegations"][did]["message"]   # it asks for the tool in a turn on its task
+        self.ev("turn.started", "dev", marker=task)
         self.ev("tools.requested", "dev", tool="ux", why="page", channel="session", owner=False, sender="dev")
         self.ev("tools.granted", "dev", tool="ux", channel="session", owner=False, sender="hub")
         self.ev("turn.stopped", "dev")

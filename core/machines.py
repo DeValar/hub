@@ -162,6 +162,9 @@ DELEGATION = {
         # The executor answered "waiting for a tool", the tool was connected: the delegation is working again, the
         # next result is again the answer to the owner (live check 2026-09-30).
         "_continued": {s: ("working", []) for s in ("replied", "stopped")},
+        # whoever raised the executor reopens a task it closed itself, to rework it with the same executor (`hub session
+        # wake X --about dN`, reducer.reworkable; audit 30.11): handed in again, then continued as above
+        "_reopened": {"done": ("replied", [])},
         # The executor began a turn itself (a background helper finished) after replying: the result goes to the
         # owner and the hub too, until the hub closes the delegation (owner decision 2026-09-30: "done, MR" was lost
         # after "waiting for the agent").
@@ -210,8 +213,10 @@ SCHEDULE = {
         # or the session it is addressed to.
         "schedule.set": {s: ("active", ["save"], "may_edit_job")
                          for s in ("absent", "active", "paused", "done", "expired", "removed")},
-        # an expired one too: "not needed" in answer to the core's "the job ended" (schedule.ended below)
-        "schedule.remove_requested": {s: ("removed", [], "may_edit_job") for s in ("active", "paused", "expired")},
+        # an expired one too: "not needed" in answer to the core's "the job ended" (schedule.ended below); a one-off
+        # that fired or one removed already — the tidy-up whoever asked wanted, not a refusal (audit 30.11)
+        "schedule.remove_requested": {s: ("removed", [], "may_edit_job")
+                                      for s in ("active", "paused", "expired", "done", "removed")},
         # Hand to another session (if the session is gone, the job is paused until the hub decides).
         "schedule.retarget": {s: ("active", ["retarget"], "may_edit_job") for s in ("active", "paused")},
         # The slot came. A recurring job that missed the slot by more than 6 h is skipped without a message; if the
@@ -408,7 +413,7 @@ SCHEDULE["refusals"] = {e: {"removed": T("core.machines.job_removed_again",
                             "expired": T("core.machines.job_expired_again",
                                          "the job's term is over — nothing to hand over; needed further — hub schedule "
                                          "extend <id>")}
-                        for e in ("schedule.remove_requested", "schedule.retarget")}
+                        for e in ("schedule.retarget",)}
 MESSAGE["said"] = {"absent": T("core.machines.msg_absent", "no such message"),
                    "queued": T("core.machines.msg_queued", "the message is in the queue"),
                    "typing": T("core.machines.msg_typing", "the message is being typed"),

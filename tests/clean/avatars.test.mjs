@@ -32,10 +32,12 @@ test("a direction takes the size of the level, not a size of its own", () => {
   assert.ok(!rules.some((l) => /data-clean-k="dir"\][^{]*\{[^}]*--av:/.test(l)));
 });
 
-test("the core's avatar node is a transparent click area over the picture for the icon picker (not for directions)", () => {
+test("the core's avatar node is a transparent click area over the picture for the icon picker (over a direction's compass and its executors' too)", () => {
   assert.match(block, /\.srow\[data-clean-k\] \.nm > \.avatar \{ display: block; z-index: 1; background: none !important; cursor: pointer;\s*font-size: calc\(var\(--av\) \* 0\.7\);/);
   assert.ok(rules.some((l) => /\.srow:is\(\[style\*="--clean-face"\], \[data-clean-face\]\) \.nm > \.avatar \{ font-size: 0; color: transparent;/.test(l)), "over a character the emoji is not seen");
-  assert.ok(rules.some((l) => /data-clean-k="dir"\] \.nm > \.avatar \{ display: none/.test(l)));
+  assert.ok(!rules.some((l) => /data-clean-k="dir"\] \.nm > \.avatar \{ display: none/.test(l)), "a direction's icon is a button too");
+  assert.ok(!rules.some((l) => /\[data-clean-tile\] \.nm > \.avatar \{ display: none/.test(l)), "so is the tile of whoever it raised");
+  assert.ok(rules.some((l) => /\[data-clean-tile\] \.nm > \.avatar \{ font-size: 0; color: transparent;/.test(l)), "over the compass the emoji is not seen");
   // the frame and the emoji share one box, placed from the line start
   assert.match(block, /\.srow\[data-clean-k\] > \.txt::before, html\.th-clean\.th-clean-av #list \.srow\[data-clean-k\] \.nm > \.avatar \{\s*[^}]*inset-inline-start: var\(--av-left\)/);
   assert.match(block, /\.srow\[data-clean-k\] > \.txt \{[^}]*padding-inline-start: calc\(var\(--av\) \+ var\(--av-gap\) \+ var\(--av-left\)\)/);
@@ -51,7 +53,7 @@ test("the Hub is a first-level row: the size of a specialist, the same ring, the
   // the ring is drawn by the picture rule that every typed row shares (.txt::before)
   assert.match(block, /\.srow\[data-clean-k\] > \.txt::before \{[^}]*box-shadow: inset 0 0 0 1px/);
   // without an icon of its own the Hub shows the hub's icon, not an empty tile; the emoji node under it is not seen
-  assert.ok(rules.some((l) => /\.srow\[data-clean-face\] > \.txt::before \{ background-image: url\("\/static\/favicon\/tab\.svg"\); \}/.test(l)));
+  assert.ok(rules.some((l) => /\.srow\[data-clean-face\] > \.txt::before \{ background-image: url\("\/static\/clean\/a\/hub\.png"\); \}/.test(l)));
   assert.ok(rules.some((l) => /\.srow:is\(\[style\*="--clean-face"\], \[data-clean-face\]\) \.nm > \.avatar \{ font-size: 0; color: transparent; \}/.test(l)));
   assert.match(js, /put\(r, "cleanFace", hubRow && !s\.icon && !u \? "1" : ""\)/);   // the hub's icon only when there is no head of its own to draw
 });
@@ -163,10 +165,15 @@ test("the characters come back when a picture loads after they were missing", as
 
 test("the Hub byline shows its own head, Core the hub's icon, the other authors a character", () => {
   assert.match(css, /\.byline\[data-clean="hub"\]:not\(\[data-clean-hub\]\) \.av \{ background: url\("\/static\/clean\/a\/hub\.png"\) center \/ cover var\(--c-head-bg\); \}/, "the Hub's byline before the page knows its session: its own head");
-  assert.match(css, /\.byline\[data-clean-hub="mark"\] \.av \{ background: url\("\/static\/favicon\/tab\.svg"\)/, "no head and no icon: the hub's icon, as in the list");
-  assert.match(css, /\.byline\[data-clean="core"\] \.av \{ background: url\("\/static\/favicon\/tab\.svg"\)/, "Core keeps the hub's icon");
+  assert.match(css, /\.byline\[data-clean-hub="mark"\] \.av \{ background: url\("\/static\/clean\/a\/hub\.png"\)/, "no head and no icon: the hub's icon, as in the list");
+  assert.match(css, /\.byline\[data-clean="core"\] \.av \{ background: url\("\/static\/clean\/a\/hub\.png"\)/, "Core keeps the hub's icon");
   assert.match(css, /\.byline \.av\[data-clean-av\] \{ background: var\(--clean-av\) center \/ cover var\(--c-head-bg\); \}/);
   assert.ok(!fs.existsSync(path.join(DIR, "avatar-hub.png")) && !fs.existsSync(path.join(DIR, "avatar-core.png")), "the hub has one icon");
+});
+
+test("Core, the Hub and a stopped session wear one logo: a/hub.png, not the tab favicon", () => {
+  assert.ok(!/favicon\/tab\.svg/.test(css), "no avatar of the theme is drawn from the favicon: next to the Hub's own head it is a second style of the same logo");
+  assert.match(css, /\.row\.sys\.stopped > \.g \{[^}]*url\("\/static\/clean\/a\/hub\.png"\)/, "the stopped row's avatar is the core's: the same logo");
 });
 
 test("the heads are cut out: the plate they were drawn on, #eaeaea, is one token under every place that draws one", () => {
@@ -206,7 +213,7 @@ test("the old 24px hub picture is only for the setting that is off; the row heig
   assert.ok(old.length >= 3);
   for (const l of old) assert.match(l, /:not\(\.th-clean-av\)/, l);
   // that picture is the hub's icon too
-  assert.match(css, /html\.th-clean:not\(\.th-clean-av\) \.list \.sgroup\.bare \.srow \.nm > \.avatar \{[^}]*background: url\("\/static\/favicon\/tab\.svg"\)/);
+  assert.match(css, /html\.th-clean:not\(\.th-clean-av\) \.list \.sgroup\.bare \.srow \.nm > \.avatar \{[^}]*background: url\("\/static\/clean\/a\/hub\.png"\)/);
   // the core erases our attributes on every snapshot: the Hub row must keep its 44 without data-clean-k, or the scroll is cut (keepList)
   assert.ok(rules.some((l) => /\.sgroup\.bare \.srow:not\(\[data-clean-d\], \.forks \.srow\) \{ min-height: 44px/.test(l)));
 });
@@ -250,13 +257,13 @@ const byline = (who) => {
   return node("div", { querySelector: (q) => (q === ":scope > b" ? b : null) });
 };
 
-async function scene({ sessions, rows, bylines = [], avs = [], hubRow = null, avatars = true, directions = ["roadmap"] }) {
+async function scene({ sessions, rows, bylines = [], avs = [], replies = [], hubRow = null, avatars = true, directions = ["roadmap"] }) {
   const cls = new Set(["th-clean"]);
   const root = node("html", { classList: { contains: (c) => cls.has(c), toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)), add: (c) => cls.add(c), remove: (c) => cls.delete(c) } });
   const doc = {
     documentElement: root, body: node("body"), activeElement: null, readyState: "complete", head: node("head"),
     querySelector: (q) => (q === "#list .sgroup.bare .srow" ? hubRow : null),
-    querySelectorAll: (q) => (q === "#list .srow:not(.nav, .queued)" ? rows : q === ".byline:not([data-clean])" ? bylines.filter((b) => !("clean" in b.dataset)) : q === ".byline .av" ? avs : []),
+    querySelectorAll: (q) => (q === "#list .srow:not(.nav, .queued)" ? rows : q === ".byline:not([data-clean])" ? bylines.filter((b) => !("clean" in b.dataset)) : q === ".byline .av" ? avs : q === ".row > .b > .reply-box[data-clean]" ? replies : []),
     getElementById: () => null, createElement: (x) => node(x), addEventListener() {},
   };
   Object.assign(globalThis, {
@@ -305,6 +312,14 @@ test("rowFaces: the row type and the picture from the snapshot", async () => {
   assert.equal(dir.dataset.cleanK, "dir");
   assert.equal(dir.dataset.cleanTile, "1");
   assert.equal(face(dir), undefined, "a direction is a tile, not a character");
+  // a direction the owner gave an icon of its own wears it (a character, or the emoji itself) instead of the compass
+  const pick = row("roadmap", { emoji: "\u{1F3A8}" }), keep = row("atlas", { emoji: "\u{1F98A}" });
+  await scene({ sessions: [{ name: "hub", kind: "hub" }, { name: "roadmap", backlog: "roadmap", own_icon: "\u{1F3A8}", icon: "\u{1F3A8}" },
+    { name: "atlas", backlog: "atlas", own_icon: "\u{1F98A}", icon: "\u{1F98A}" }], rows: [row("Hub"), pick, keep] });
+  assert.equal(pick.dataset.cleanTile, undefined, "an own icon takes the place of the compass");
+  assert.equal(face(pick), pic("clay-tomato-glasses.png"), "the character of the direction's own icon");
+  assert.equal(keep.dataset.cleanTile, undefined);
+  assert.equal(face(keep), undefined, "an own emoji with no character stays an emoji in the frame");
   assert.equal(exec.dataset.cleanK, "exec", "an executor under its parent, found by its short name");
   assert.equal(face(exec), `url("${faceByName("writer-fix")}")`, "no icon and its raiser is gone: by its own full name");
   assert.equal(other.dataset.cleanK, "other");
@@ -559,4 +574,120 @@ test("a byline over the core's picture: the picture comes back when the author h
   kit.closest(".byline").querySelector(":scope > b").textContent = "fox";
   await scene({ sessions: [{ name: "fox", icon: "\u{1F98A}" }], rows: [], avs: [kit] });
   assert.equal(kit.style.backgroundImage, 'url("/core/kit.png")');
+});
+
+// --- a direction and whoever it raised wear the direction's tile ---
+
+// executors of a direction: down the chain of raised_by to the direction; the hub at the end of a chain is not a direction
+const TREE = [
+  { name: "hub", kind: "hub", icon: "\u{1F916}" },
+  { name: "writer", role: "agent", icon: "\u{1F3A8}" },
+  { name: "roadmap", icon: "\u{1F9ED}", raised_by: "hub" },
+  { name: "roadmap-run", raised_by: "roadmap" },
+  { name: "roadmap-run-sub", raised_by: "roadmap-run" },
+  { name: "writer-fix", raised_by: "writer" },
+  { name: "backlogged", backlog: true },
+  { name: "backlogged-run", raised_by: "backlogged" },
+  { name: "loner", raised_by: "hub" },
+];
+
+test("the list: an executor of a direction wears the direction's tile, not a character; the others keep theirs", async () => {
+  const dir = row("roadmap"), run = row("run", { fork: true }), sub = row("sub", { fork: true }), wfix = row("fix", { fork: true });
+  const back = row("backlogged"), brun = row("run2", { fork: true }), loner = row("loner");
+  const names = new Map([[run, "roadmap-run"], [sub, "roadmap-run-sub"], [wfix, "writer-fix"], [brun, "backlogged-run"]]);
+  for (const [r, n] of names) r.querySelector = ((q0) => (q) => (q === ".nm" ? node("span", { childNodes: [{ nodeType: 3, nodeValue: n }] }) : q0(q)))(r.querySelector);
+  await scene({ sessions: TREE, rows: [dir, run, sub, wfix, back, brun, loner] });
+  assert.equal(dir.dataset.cleanTile, "1");
+  assert.equal(run.dataset.cleanK, "exec", "the size is by the level, as before");
+  assert.equal(run.dataset.cleanTile, "1", "an executor of a direction: the tile");
+  assert.equal(face(run), undefined, "no character, and not the hub's head the raiser chain ends in");
+  assert.equal(run.txt.dataset.cleanLetter, undefined, "no letter under the tile");
+  assert.equal(sub.dataset.cleanTile, "1", "an executor of an executor: down the chain");
+  assert.equal(face(sub), undefined);
+  assert.equal(wfix.dataset.cleanTile, undefined, "an executor of a specialist keeps its character");
+  assert.equal(face(wfix), pic("clay-tomato-glasses.png"));
+  assert.equal(back.dataset.cleanTile, "1", "a session with a backlog is a direction, as the list marks it");
+  assert.equal(brun.dataset.cleanTile, "1");
+  assert.equal(loner.dataset.cleanTile, undefined, "raised by the hub only: not a direction's");
+});
+
+test("the list: an executor goes back to a character when its raiser stops being a direction", async () => {
+  const run = row("run", { fork: true });
+  run.querySelector = ((q0) => (q) => (q === ".nm" ? node("span", { childNodes: [{ nodeType: 3, nodeValue: "roadmap-run" }] }) : q0(q)))(run.querySelector);
+  await scene({ sessions: TREE, rows: [run] });
+  assert.equal(run.dataset.cleanTile, "1");
+  await scene({ sessions: TREE, rows: [run], directions: [] });   // the direction has no backlog and is not in the snapshot's list any more
+  assert.equal(run.dataset.cleanTile, undefined);
+  assert.ok(face(run), "a character again");
+});
+
+test("the feed: a direction's byline and its executor's are the tile, never a character or the core's picture; the node goes back when it stops being one", async () => {
+  const dirAv = avOf("roadmap", { cls: ["emoji", "kit-img"] });   // the core drew the character of its compass emoji itself
+  const runAv = avOf("roadmap-run"), writerAv = avOf("writer", { cls: ["emoji", "kit-img"] }), wfixAv = avOf("writer-fix"), plain = avOf("backlogged");
+  await scene({ sessions: TREE, rows: [], avs: [dirAv, runAv, writerAv, wfixAv, plain] });
+  for (const n of [dirAv, runAv, plain]) { assert.equal(n.dataset.cleanDir, "1"); assert.equal(av(n), undefined, "no character by the name"); }
+  assert.equal(writerAv.dataset.cleanDir, undefined, "a specialist is not a direction");
+  assert.equal(wfixAv.dataset.cleanDir, undefined);
+  assert.ok(av(wfixAv), "an executor of a specialist: the specialist's character, as before");
+  // the same node, another author
+  dirAv.closest(".byline").querySelector(":scope > b").textContent = "writer-fix";
+  await scene({ sessions: TREE, rows: [], avs: [dirAv] });
+  assert.equal(dirAv.dataset.cleanDir, undefined, "the tile is taken off");
+  assert.match(dirAv.style.backgroundImage, /\/a\/clay-tomato-glasses\.png/, "over the core's picture: the specialist's character");
+});
+
+test("the reply line: the replier's face is the tile when it is a direction or its executor", async () => {
+  const reply = (name) => {
+    const a = node("span", { dataset: {} });
+    const rowN = node("div", { querySelector: (q) => (q === ":scope > .g > .clean-av" ? a : null) });
+    return { a, box: node("div", { dataset: { clean: name }, closest: (q) => (q === ".row" ? rowN : null) }) };
+  };
+  const dir = reply("roadmap"), run = reply("roadmap-run"), spec = reply("writer"), fix = reply("writer-fix");
+  await scene({ sessions: TREE, rows: [], replies: [dir.box, run.box, spec.box, fix.box] });
+  assert.equal(dir.a.dataset.cleanDir, "1");
+  assert.equal(run.a.dataset.cleanDir, "1");
+  assert.equal(av(run.a), undefined);
+  assert.equal(spec.a.dataset.cleanDir, undefined);
+  assert.equal(av(spec.a), pic("clay-tomato-glasses.png").slice(5, -2));
+  assert.equal(fix.a.dataset.cleanDir, undefined);
+  assert.ok(av(fix.a));
+});
+
+test("the CSS: the tile in the feed is the list's tile (gray, the compass in the secondary color, 20 in 32), above the picture the core drew", () => {
+  assert.match(css, /\.byline \.av, \.row > \.g > \.clean-av\)\[data-clean-dir\] \{ display: grid; place-items: center; font-size: 0; color: transparent;\s*background: var\(--c-fill\) !important; box-shadow: none; \}/);
+  assert.match(css, /\)\[data-clean-dir\]::before \{ content: ""; width: 20px; height: 20px; background: var\(--c-t2\);\s*-webkit-mask: url\("compass\.svg"\)/);
+  assert.match(js, /putTile\(av, dirTile\(d, who\)\)/);
+});
+
+test("a direction with an icon of its own: its executors and its feed lines wear that head; an emoji with no head — the executors keep the tile", async () => {
+  const sessions = [{ name: "hub", kind: "hub" }, { name: "roadmap", backlog: true, own_icon: "\u{1F3A8}", icon: "\u{1F3A8}" }, { name: "roadmap-run", raised_by: "roadmap" },
+    { name: "atlas", backlog: true, own_icon: "\u{1F98A}", icon: "\u{1F98A}" }, { name: "atlas-run", raised_by: "atlas" }];
+  const dir = row("roadmap"), run = row("run", { fork: true }), adir = row("atlas"), arun = row("run2", { fork: true });
+  for (const [r, n] of [[run, "roadmap-run"], [arun, "atlas-run"]]) r.querySelector = ((q0) => (q) => (q === ".nm" ? node("span", { childNodes: [{ nodeType: 3, nodeValue: n }] }) : q0(q)))(r.querySelector);
+  const bAv = avOf("roadmap-run"), aAv = avOf("atlas-run");
+  await scene({ sessions, rows: [dir, run, adir, arun], avs: [bAv, aAv] });
+  assert.equal(face(dir), pic("clay-tomato-glasses.png"));
+  assert.equal(run.dataset.cleanTile, undefined, "the executor wears the direction's head, not the compass");
+  assert.equal(face(run), pic("clay-tomato-glasses.png"));
+  assert.equal(adir.dataset.cleanTile, undefined, "the direction itself keeps its emoji");
+  assert.equal(arun.dataset.cleanTile, "1", "its executor has no emoji of the direction to draw: the tile");
+  assert.equal(face(arun), undefined);
+  assert.equal(bAv.dataset.cleanDir, undefined);
+  assert.ok(av(bAv), "the feed: the direction's head");
+  assert.equal(aAv.dataset.cleanDir, "1");
+  // the direction with an emoji of its own and no head: its own line keeps the emoji (as its row), only its executor's is the tile
+  const aDirAv = avOf("atlas", { cls: ["emoji"] });
+  await scene({ sessions, rows: [], avs: [aDirAv] });
+  assert.equal(aDirAv.dataset.cleanDir, undefined, "the direction's emoji is not hidden under the compass");
+});
+
+test("a specialist raised by a direction keeps its own character, in the list and in the feed; so does its executor", async () => {
+  const sessions = [{ name: "hub", kind: "hub" }, { name: "roadmap", backlog: true }, { name: "writer", role: "agent", icon: "\u{1F3A8}", raised_by: "roadmap" },
+    { name: "writer-fix", raised_by: "writer" }];
+  const w = row("writer"), fix = row("fix", { fork: true });
+  fix.querySelector = ((q0) => (q) => (q === ".nm" ? node("span", { childNodes: [{ nodeType: 3, nodeValue: "writer-fix" }] }) : q0(q)))(fix.querySelector);
+  const wAv = avOf("writer"), fAv = avOf("writer-fix");
+  await scene({ sessions, rows: [w, fix], avs: [wAv, fAv] });
+  for (const r of [w, fix]) { assert.equal(r.dataset.cleanTile, undefined); assert.ok(face(r), "a character"); }
+  for (const n of [wAv, fAv]) { assert.equal(n.dataset.cleanDir, undefined); assert.ok(av(n)); }
 });

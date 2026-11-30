@@ -249,7 +249,7 @@ class TheFile(unittest.TestCase):
 
     def test_the_index_is_short_and_names_every_command(self):
         index = self.h.index()
-        self.assertLess(len(index), 10_100)   # it was 40 KB: sessions read it through `| head` (+100: hub export/import)
+        self.assertLess(len(index), 10_500)   # it was 40 KB: sessions read it through `| head` (+100: hub export/import; +100: hub tools remove/risk; +300: hub direction unarchive widens the key column)
         for e in self.h.entries:
             self.assertIn(f"  {e.key} ", index)
 
@@ -475,6 +475,33 @@ class FromTheCommandLine(unittest.TestCase):
         self.assertNotIn("--fyi", r.stderr)
         self.assertEqual([e["data"]["text"] for e in evs], ["text about --fyi in quotes"])
 
+    def test_the_words_after_a_double_dash_are_the_inner_commands(self):
+        # `hub secret exec … -- sh -c …` was refused for the `-c`, and `-- ls --help` printed our help (issue #7)
+        h = clihelp.load()
+        self.assertEqual(h.unknown("secret", ["exec", "--env", "X=name", "--", "sh", "-c", "echo hi", "--help"]), [])
+        self.assertEqual(h.unknown("secret", ["exec", "--env", "X=name", "-c", "--", "sh"]), ["-c"])   # before it: still
+        state = tempfile.mkdtemp(prefix="clihelp-")
+        for inner in (("sh", "-c", "echo hi"), ("ls", "--help"), ("ls", "-h")):
+            r, evs = run_hub("secret", "exec", "--env", "T=maps-key", "--", *inner, state=state, env={"HUB_LANG": "en"})
+            self.assertNotIn("hub secret list", r.stdout, inner)   # not the help of `hub secret`
+            self.assertIn("no such secret", r.stderr, inner)   # the line reached `secret exec` (no vault in this state)
+        r, _ = run_hub("secret", "exec", "--env", "T=maps-key", "-c", "--", "ls", state=state)
+        self.assertIn("no flag -c", r.stderr)
+        r, _ = run_hub("secret", "exec", "--env", "T=maps-key", "--help", state=state)   # without `--`: our help
+        self.assertIn("hub secret list", r.stdout)
+        # only a command that runs another one ends at `--`: in the others it is a word, and a flag or a help after it
+        # is still ours (`hub session stop maps-1 -- --help` must not stop maps-1)
+        self.assertEqual(h.unknown("send", ["maps", "--", "--reply-to", "x"]), ["--reply-to"])
+        r, evs = run_hub("session", "stop", "maps-1", "--", "--help", state=state)
+        self.assertEqual((r.returncode, evs), (0, []))
+        self.assertIn("hub session stop", r.stdout)
+        # a free text keeps its words: no `--` word there, and a `--` inside one word is no end of anything
+        state = tempfile.mkdtemp(prefix="clihelp-")
+        r, evs = run_hub("task", "note", "d1", "a -- b --help", env={"HUB_SESSION": "maps"}, state=state)
+        self.assertNotIn("hub task note [dN", r.stdout)
+        (ev,) = run_hub("decided", "a -- b --help")[1]
+        self.assertEqual(ev["data"]["text"], "a -- b --help")
+
     def test_help_inside_free_text_stays_text(self):
         (ev,) = run_hub("decided", "showed", "--help", "into the help")[1]
         self.assertEqual(ev["data"]["text"], "showed --help into the help")
@@ -485,6 +512,31 @@ class FromTheCommandLine(unittest.TestCase):
         self.assertIn("hub schedule add", r.stderr)
         self.assertNotIn("hub session new", r.stderr)
         self.assertLess(len(r.stderr.encode()), 12_000)
+
+    def test_the_guesses_of_the_audit_are_answered_with_what_to_run_instead(self):
+        """30.11 audit: `tools show`, `question list`, `card`, `msg`, `schedule show` were guessed ~30 times; each
+        refusal names what answers the need (not the whole index, not the same form again)."""
+        for args, shown in (
+                (("tools", "show", "x"), "hub tools list"),
+                (("tools", "mine"), "hub tools list <session>"),
+                (("question", "list"), "hub status"),
+                (("card", "q5"), "hub show qN"),
+                (("msg", "m5"), "hub show qN"),
+                (("schedule", "show", "x"), "hub schedule list --full")):
+            r, evs = run_hub(*args)
+            self.assertNotEqual(r.returncode, 0, args)
+            self.assertEqual(evs, [], args)
+            got = r.stderr + r.stdout
+            self.assertIn(shown, got, args)
+            self.assertNotIn("hub session new", got, args)   # not the index
+        r, _ = run_hub("question", "list")
+        self.assertIn("no subcommand «list»", r.stderr + r.stdout)   # a command of subcommands only says so, not "does not fit"
+
+    def test_a_command_of_subcommands_only_names_the_unknown_one(self):
+        h = clihelp.load()
+        self.assertEqual(h.misfit("question", ["list"]), "list")
+        self.assertIsNone(h.misfit("question", ["show", "q1"]))
+        self.assertIsNone(h.misfit("send", ["maps", "hi"]))   # free words after the name are no subcommand
 
     def test_an_unknown_command_says_so_and_shows_the_index(self):
         r, evs = run_hub("nosuchcommand")

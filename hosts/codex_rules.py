@@ -26,8 +26,8 @@ outside the sandbox. "auto" (Claude's model reviewer; Codex has one, auto_review
 was not checked and spends the hub's quota on every approval.
 
 The core's bans are held by Codex's PreToolUse hook (Claude Code's format, probe 2026-10-19) — `hooks/deny_hint.py` on
-every call: pkill/killall/pgrep and a long sleep — as with Claude; for a mini-hub — apply_patch edits in its folder, git
-commit and push (the rules are core/minihub.deny, the session's file codex-rules.json). Codex does not run a hook from
+every call: killing by a pattern (pkill, killall, a kill of what pgrep found) and a long sleep — as with Claude; for a
+mini-hub — apply_patch edits in its folder, git commit and push (the rules are core/minihub.deny, the session's file codex-rules.json). Codex does not run a hook from
 CODEX_HOME until config.toml has its trusted_hash: the core takes the hash from Codex itself (hooks/list) — Codex computes
 it its own way. The hook did not become trusted — sessions do not start: better no session than no bans. Codex's own
 subagents (multi_agent) are off in config.toml (the core's own model calls, codexmodel); a session's process turns them on

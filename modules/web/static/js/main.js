@@ -8,7 +8,7 @@ import { isOpen as searching, open as openSearch, painted, setup as setupSearch,
 import { dock, dockKey, ownerCards, refreshTodosAndStatus } from "./dock.js";
 import { dismissAsk } from "./cards.js";
 import { askTrain, interrupt, lifeItems, STOPPABLE, stopExecutor, stoppedExecutor, stopping, stoppingExecutor } from "./dialogs.js";
-import { awayTitle, bindSearch, renderList, shortName } from "./sidebar.js";
+import { avatar, awayTitle, bindSearch, renderList, shortName } from "./sidebar.js";
 import { bindAttachments } from "./attachments.js";
 import { scheduleView, inTime, jobOf } from "./schedule.js";
 import { settingsView } from "./settings.js";
@@ -25,7 +25,7 @@ import { showWait } from "./backoff.js";
 import { moreMenu } from "./menu.js";
 import { modelTitle } from "./modelpicker.js";
 import { t, dir as pageDir } from "./i18n.js";
-import { openPalette } from "./groups.js";
+import { iconButton } from "./groups.js";
 import { bindModuleViews } from "./modview.js";
 import { mcpBar, renderMcp } from "./mcpwait.js";
 import { kitView } from "./kit.js";
@@ -116,14 +116,9 @@ function head(s) {
   if (s.compacting && ["idle", "busy"].includes(s.state)) { pill.textContent = t("web.sidebar.compacting"); pill.dataset.s = "busy"; }   // not "idle": its conversation is being compacted
   const title = el("h2", null, sessionLabel(s));
   title.title = s.name;
-  // the session icon (its own or the previous one) sits next to the name; a click opens the palette (js/groups.js)
-  const ic = s.icon;
-  if (ic) {
-    const av = avatarNode(ic, "avatar head-av");
-    av.title = t("web.groups.change_icon");
-    av.addEventListener("click", () => openPalette(av.getBoundingClientRect(), s.name));
-    title.prepend(av, document.createTextNode(" "));
-  }
+  // the session icon (as in the list: its own, the previous one or the kind's) sits next to the name; a click opens the palette (js/groups.js)
+  const ic = avatar(s);
+  if (ic) title.prepend(iconButton(avatarNode(ic, "avatar head-av"), s.name), document.createTextNode(" "));
   // plugin nodes before the name (1.35): after "back" (a narrow screen) and before the title in the markup, so Tab
   // follows the visible order
   h.append(back, ...slotNodes("session.header.start", { session: s }), title, pill);

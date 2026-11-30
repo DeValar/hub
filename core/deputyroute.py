@@ -54,6 +54,9 @@ ROUTE_MSG = T("core.deputyroute.msg", "--from \"<the person>\" --msg <the id of 
                                       "needed")
 DECIDED_NO_TEXT = T("core.deputyroute.decided_no_text", "hub decided --card qN \"<what> · <deputy>, deputy · how to "
                                                          "roll back\": the decision itself is needed")
+DECIDED_NO_CARD = T("core.deputyroute.decided_no_card",
+                    "no open card {qid} with a deputy's answer: --card is for a deputy's answer; your own decision — "
+                    "hub decided \"<what>\" without --card")
 DECIDED_NOT_ANSWERED = T("core.deputyroute.decided_not_answered",
                          "card {qid} has no deputy's answer to decide by: hub decided without --card, or wait for "
                          "the answer")
@@ -574,14 +577,23 @@ def check(st, ev):
 
 def decided(st, ev, data):
     """`hub decided --card qN "…"`: the session acts on the deputy's answer and closes the card with that ground.
-    Refused when the card has no deputy's answer, or the ground is gone. Returns the record for the owner's summary."""
+    Refused when the card has no deputy's answer, or the ground is gone. Returns the record for the owner's summary;
+    None for a card the owner answered himself — his answer is the decision, the session's words are recorded as a
+    plain `hub decided` (audit 30.11: sessions took --card for "on the owner's answer to qN", and half of such
+    decisions were never recorded)."""
     r = _reducer()
     sender = data.get("sender")
     qid = str(data.get("card") or "")
     sess = next((s for s in (st.get("sessions") or {}).values() for a in s.get("asks") or [] if a["id"] == qid), None)
     ask = next((a for a in (sess or {}).get("asks") or [] if a["id"] == qid), None)
+    # its own card; any for the hub and the owner's terminal
+    anyone = data.get("channel") != "session" or (st["sessions"].get(sender or "") or {}).get("kind") == "hub"
+    if not ask and any(x.get("id") == qid and x.get("how") == "answered" and x.get("by") == "owner"
+                       for s in (st.get("sessions") or {}).values() if anyone or s.get("name") == sender
+                       for x in s.get("answered") or []):
+        return None
     if not ask:
-        raise tools.Rejected(r.NO_OPEN_QUESTION)
+        raise tools.Rejected(DECIDED_NO_CARD.format(qid=qid))
     _who(st, data, sess)
     dep = ask.get("deputy") or {}
     if dep.get("state") != ANSWERED:
@@ -600,7 +612,8 @@ def decided(st, ev, data):
     r._drop_ask(st, sess, ask, sender, TRAIL.format(id=qid, name=dep["name"]))
     if form:   # the item its form held is the liaison's again, 30 minutes from now
         busstate.liaison_answered(st, ask.get("request_id"), ev["ts"])
-    r._answered(sess, {**ev, "type": "question.withdrawn"}, data, ask=ask, why=f"deputy {dep['name']}")
+    r._answered(sess, {**ev, "type": "question.withdrawn"}, data, ask=ask, why=f"deputy {dep['name']}",
+                 deputy=dep["name"])
     return {"card": qid, "asker": sess["name"], "deputy": dep["name"], "via": dep.get("contact") or dep.get("session"),
             "words": " / ".join(dep.get("words") or [])[:WORDS_SHOWN], **({"own": True} if dep.get("own") else {})}
 

@@ -286,6 +286,32 @@ else:
         self.assertEqual(call["argv"][call["argv"].index("--system-prompt") + 1], "DOC with {braces}\n\nwrite in German")
 
     @unittest.skipIf(os.name == "nt", "the fake is a .cmd on Windows, and cmd.exe cuts an argument at the first line break")
+    def test_a_preamble_goes_in_front_of_the_system_prompt_of_each_version(self):
+        # Claude Code's own words to a hub session (its bypassPermissions section), which --system-prompt leaves out: a
+        # rule is measured against them (edits-rule.json)
+        repo = os.path.join(self.dir, "repo")
+        os.makedirs(repo)
+        git(repo, "init", "-q", "-b", "main")
+        with open(os.path.join(repo, "doc.md"), "w") as f:
+            f.write("DOC with {braces}")
+        with open(os.path.join(repo, "note.py"), "w") as f:
+            f.write('NOTE = "write in {lang}"\n')
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "x")
+        case = {"id": "t", "preamble": {"before": "HARNESS old", "after": "HARNESS"},
+                "prompt": {"file": "doc.md", "append": [{"file": "note.py", "name": "NOTE"}]}, "before": "HEAD",
+                "turns": [{"id": "a", "input": "q", "format": {"lang": "German"}, "checks": [{"type": "said", "re": "answer"}]}]}
+        path = os.path.join(self.dir, "case.json")
+        with open(path, "w") as f:
+            json.dump(case, f)
+        r = subprocess.run([sys.executable, os.path.join(REPO, "evals", "prompts.py"), path, "--repo", repo, "--trials", "1"],
+                           env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(c["argv"][c["argv"].index("--system-prompt") + 1] for c in self.calls()),
+                         ["HARNESS\n\nDOC with {braces}\n\nwrite in German",
+                          "HARNESS old\n\nDOC with {braces}\n\nwrite in German"])
+
+    @unittest.skipIf(os.name == "nt", "the fake is a .cmd on Windows, and cmd.exe cuts an argument at the first line break")
     def test_the_owners_language_is_the_word_the_core_of_each_version_passes(self):
         # a case names the language by any word a core used; each version's rule gets that version's own word
         repo = os.path.join(self.dir, "repo")

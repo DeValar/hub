@@ -118,6 +118,50 @@ class HubRules(unittest.TestCase):
         self.assertIn("first answer on your own task", text)
         self.assertIn("goes to them as options", text)
 
+    def test_every_session_edits_files_with_edit_and_write(self):
+        # 2026-11-30 (owner decision, the audit of how sessions use the core): in bypassPermissions Claude Code itself
+        # suggests sed, heredocs and short scripts for edits; sessions edited by python read-replace-write and `sed -i`
+        # 3-4 times as often as by Edit, past the repo's hooks and the core's guards, which see only Edit and Write
+        from tests.test_modapi_prompt import Stub
+        for kw in ({}, {"executor_of": "dev"}, {"bus": "dev"}, {"liaison": True}):
+            with self.subTest(**kw):
+                mods = Stub(m=lambda p, d: None)
+                h = self.host({})
+                h.modules = mods
+                h.command("worker", "s-w", **kw)
+                parts = [p["name"] for p in mods.calls[0][2]["parts"]]
+                self.assertEqual(parts[parts.index("edits") + 1], "gist")
+                text = mods.calls[0][2]["parts"][parts.index("edits")]["text"]
+                self.assertIn("Edit and Write", text)
+                self.assertIn("apply_patch", text)   # Codex gets the same parts: its counterpart named
+                self.assertIn("`sed -i`", text)
+                self.assertIn("temporary data", text)
+
+    def test_every_session_shows_what_it_found_with_links(self):
+        # 2026-11-30 (owner decision): results of a search came as names in prose or "the links are in the file", and a
+        # lead retold an executor's list in one line; the owner's hub rule moved into the core, for every session but
+        # the liaison (it ends a turn with one line and has no `hub send-file`)
+        from tests.test_modapi_prompt import Stub
+        for kw in ({}, {"executor_of": "dev"}, {"bus": "dev"}, {"liaison": True}):
+            with self.subTest(**kw):
+                mods = Stub(m=lambda p, d: None)
+                h = self.host({})
+                h.modules = mods
+                h.command("worker", "s-w", **kw)
+                parts = [p["name"] for p in mods.calls[0][2]["parts"]]
+                if kw.get("liaison"):
+                    self.assertNotIn("found", parts)
+                    continue
+                self.assertEqual(parts[parts.index("found") - 1], "gist")   # the result's body after its first line
+                text = mods.calls[0][2]["parts"][parts.index("found")]["text"]
+                self.assertIn("each object as a markdown link with 1–2 facts", text)
+                self.assertIn("the best first with the reason", text)
+                self.assertIn("A line \"Searched:", text)
+                self.assertIn("`hub send-file <file>`", text)
+                self.assertIn("never made up", text)
+                self.assertIn("copies these lines with their links as they are", text)
+                self.assertIn("Not for a status of work, MRs and PRs.", text)
+
     def test_every_session_but_the_liaison_records_addresses_it_sees(self):
         # 2026-11-06 (owner decision): the books were empty — the rule lived in the hub skill only; recording is not a
         # permission to write to the person

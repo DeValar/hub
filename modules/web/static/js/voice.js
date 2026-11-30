@@ -12,6 +12,7 @@ import { t } from "./i18n.js";
 import * as R from "./recorder.js";
 import { dictateButton } from "./dictate.js";
 import { fill, hold, release, settled } from "./outgoing.js";
+import { hold as holdLock, orphan } from "./drafts.js";
 
 // the modules import each other in a circle (api.js → voice.js → recorder.js → api.js): R.* only at call time, not at load
 export const recording = () => R.recording();
@@ -223,6 +224,65 @@ const failed = {};   // field key → {data, mime, blob, session}
 // offered while the error on screen belongs to this very recording: "no speech in the recording" from the next one is not about it
 export const failedRecording = (key) => (failed[key] && S.errors[key] === failed[key].error ? failed[key] : null);
 
+// The recording itself is kept in the browser (IndexedDB) from "send" until its words are in the field or on their way
+// to the core: a tab that reloads or is unloaded meanwhile (a new page version, the browser freeing a background tab)
+// offers it again on its next load, with "Retry" and "Download"; one ended with "Done" (insert) still puts its words into
+// the field, not into a send. Another live tab's recording is left alone (its lock,
+// drafts.js orphan); after a day it is dropped. No IndexedDB (a private window may refuse it) — as before, in memory only
+const DB = "hub.voice", STORE = "recordings", KEEP_FOR = 864e5;
+let db = null;
+const base = () => db || (db = new Promise((ok) => {
+  try {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    r.onsuccess = () => ok(r.result);
+    r.onerror = r.onblocked = () => ok(null);
+  } catch { ok(null); }
+}));
+async function store(mode, work) {
+  const d = await base();
+  if (!d) return null;
+  return new Promise((ok) => {
+    try {
+      const tx = d.transaction(STORE, mode);
+      const req = work(tx.objectStore(STORE));
+      tx.oncomplete = () => ok(req?.result ?? null);
+      tx.onerror = tx.onabort = () => ok(null);
+    } catch { ok(null); }
+  });
+}
+const freed = new Map();   // recording id → releases its lock
+function keepRecording(rec) {
+  if (!rec.id) rec.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  if (freed.has(rec.id)) return;
+  freed.set(rec.id, holdLock(`hub.voice.${rec.id}`));
+  store("readwrite", (s) => s.put({ blob: rec.blob, mime: rec.mime, session: rec.session, insert: !!rec.insert, took: rec.took || 0, at: Date.now() }, rec.id));
+}
+function letGo(rec) {
+  if (!rec.id) return;
+  freed.get(rec.id)?.();
+  freed.delete(rec.id);
+  store("readwrite", (s) => s.delete(rec.id));
+}
+const asData = (blob) => new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => ok(""); r.readAsDataURL(blob); });
+async function recoverRecordings() {
+  const all = [];
+  for (const id of (await store("readonly", (s) => s.getAllKeys())) || []) all.push([id, await store("readonly", (s) => s.get(id))]);
+  all.sort((a, b) => (a[1]?.at || 0) - (b[1]?.at || 0));
+  for (const [id, v] of all) {
+    if (!v?.blob || typeof v.session !== "string" || !(Date.now() - v.at < KEEP_FOR)) { store("readwrite", (s) => s.delete(id)); continue; }
+    if (freed.has(id) || !(await orphan(`hub.voice.${id}`, v.at, 0))) continue;
+    const rec = { id, blob: v.blob, mime: v.mime || v.blob.type || "audio/webm", session: v.session, insert: !!v.insert, took: v.took || 0, data: await asData(v.blob) };
+    if (failed[rec.session]) letGo(failed[rec.session]);   // one kept per field, as on screen: the later one
+    freed.set(id, holdLock(`hub.voice.${id}`));
+    const why = t("web.voice.kept");
+    failed[rec.session] = { ...rec, error: why };   // "Retry" goes through the field's own send (composer.js)
+    S.errors[rec.session] = why;
+    R.redraw();
+  }
+}
+setTimeout(recoverRecordings, 0);   // after the modules that import each other in a circle have loaded
+
 // rec.insert — it ended with "Done": the words go to fillText (the field), not to sendText. sendText addressed at "send"
 // (sendText.session — composer.js lock) shows the message in that session's feed meanwhile and gives the field its reply
 // and cards back when nothing is sent (sendText.drop)
@@ -230,24 +290,29 @@ export async function transcribeRecording(rec, sendText, fillText) {
   R.V.target = null;   // a voice message (and "Retry" too): the session field gets the focus after the recording
   const cid = sendText.session ? hold(sendText.session) : null;   // a plugin's field has no feed
   const drop = () => { settled(cid); sendText.drop?.(); };
+  keepRecording(rec);
   const res = await R.recognize(rec);
-  if (res.discarded) { drop(); return R.redraw(); }   // "Cancel" while it was recognized: nothing is sent, nothing is shown, the recording is let go
+  // "Cancel" while it was recognized: nothing is sent, nothing is shown, the recording is let go
+  if (res.discarded) { drop(); letGo(rec); return R.redraw(); }
   // 422 — no speech: a retry would hear the same, so we do not offer "Retry" and do not displace the earlier failed one
-  if (R.noSpeech(res)) { drop(); S.errors[rec.session] = res.error; return R.redraw(); }
+  if (R.noSpeech(res)) { drop(); letGo(rec); S.errors[rec.session] = res.error; return R.redraw(); }
   if (res.error) {
     drop();   // the reply and the cards are back over the field: a message typed by hand now goes with them
     const why = R.failureText(res);
+    if (failed[rec.session] && failed[rec.session].id !== rec.id) letGo(failed[rec.session]);   // one kept per field, as on screen
     failed[rec.session] = { ...rec, sendText, fillText, error: why };   // "Retry" of a voice message addresses it anew (composer.js lock)
     S.errors[rec.session] = why;
     return R.redraw();
   }
+  if (failed[rec.session] && failed[rec.session].id !== rec.id) letGo(failed[rec.session]);   // its "Retry" is gone from the screen
   delete failed[rec.session];
   S.errors[rec.session] = "";
   R.redraw();
-  if (rec.insert && fillText) { drop(); fillText(res.data.text); return R.redraw(); }
+  if (rec.insert && fillText) { drop(); fillText(res.data.text); letGo(rec); return R.redraw(); }
   const text = `🎤 ${t("web.voice.head")}: ${res.data.text}`;
   fill(cid, text);
   sendText(text, cid);  // right away, like a Telegram voice message; the core parses any word after the mic (core/forms.py HEADS)
+  letGo(rec);   // the words are in the field's draft or on their way (composer.js keeps a send until its outcome)
   release(cid);
 }
 

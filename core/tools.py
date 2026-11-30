@@ -270,6 +270,8 @@ def owner_word(st, data, ts, own=False, lead=None, cards=False, lift=False, trai
         FOR_ELSEWHERE.format(to=msg["session"]) if not (msg["session"] in (sender["name"], lead) or hub and (card or dep or lift)
                                                         or spec and msg.get("spec_card") == spec)
         else None)
+    if not trusted and not cards and msg and msg.get("from_owner") and msg.get("session") == sender.get("name"):
+        raise Rejected(FOR_TO_YOU.format(ref=ref))   # audit 30.11: his words to the session itself, passed on
     if not trusted or why or not msg:
         raise Rejected(coretext.join(*([FOR_WHY.format(ref=ref), why, ". "] if why else []),
                                      FOR_NEEDS.format(label=f"[hub:mN{forms.ORIGIN_OWNER}]"),
@@ -309,9 +311,10 @@ def names_any(st, words, names):
     """The owner's message (words of owner_word) has one of these names as a word (lowercase). A separator inside a
     name (-, _, a dot, a space) is any of them, and none between two parts of 3+ characters: a voice message writes
     "gpt image" or "gptimage" for gpt-image (name_pattern). A name with / \\ : or @ (a source, a folder, an
-    <account>:<name> key, an entry of a catalog) is said as written."""
+    <account>:<name> key, an entry of a catalog) is said as written. An answer to a card says what the descriptions of
+    the options he chose say (reducer "chose"), not those of the others."""
     msg = st["messages"].get(words.get("message")) or {}
-    text = str(msg.get("text") or words.get("text") or "").lower()
+    text = "\n".join([str(msg.get("text") or words.get("text") or ""), *(msg.get("chose") or [])]).lower()
     return any(re.search(rf"(?<![\w-]){name_pattern(n)}(?![\w-])", text) for n in names)
 
 
@@ -358,12 +361,15 @@ def name_forms(name, bare=True):
 
 FOR_NOT_NAMED = T("core.tools.for_not_named",
                   "--for {ref}: the owner's words do not name {tool} — a risky tool is the owner's decision by its "
-                  "name, in their message or in the question of the card they answered: grant it without --for, the "
-                  "core sends them the card with what it can do")
+                  "name, in their message, in the question of the card they answered or in the description of the "
+                  "option they chose there: grant it without --for, the core sends them the card with what it can do")
 FOR_DENIED = T("core.tools.for_denied", "--for {ref}: this is \"Deny\" or the owner closing the card — not their \"yes\"")
 FOR_NEEDS = T("core.tools.for_needs",
               "--for: needs the owner's message to the hub no older than a day (mN of the label {label})")
 FOR_WHY = T("core.tools.for_why", "--for {ref}: ")
+FOR_TO_YOU = T("core.tools.for_to_you",
+               "--for {ref}: these are the owner's words to you, and --for passes on only their words to the hub — send "
+               "without --for, quoting them")
 FOR_NO_MESSAGE = T("core.tools.for_no_message", "no such message")
 FOR_NO_ANSWER = T("core.tools.for_no_answer", "no answer of the owner to this card")
 FOR_NOT_OWNER = T("core.tools.for_not_owner", "these are not the owner's words")
@@ -403,6 +409,7 @@ def apply(st, ev, data, ctx=None):
         sess["tools"].remove(tool)
         sess["dirty"] = True
         sess["respawn_now"] = True   # it takes a tool away: background work does not hold it (reducer._relaunch_waits)
+        sess["relaunch_typed"] = True   # nor a line typed and not begun (reducer._pump): not one more turn with it
         return
     if not sess or sess["state"] == "removed" or (kind == "tools.requested" and sess["state"] not in LIVE):
         raise Rejected("no live session")
@@ -555,11 +562,14 @@ def _grant(sess, req, tool, ts, st=None, wake=True):
         for other in st["sessions"].values():
             if other is not sess and tool in (other.get("tools") or []):
                 other["tools"].remove(tool)
-                other["dirty"] = other["respawn_now"] = True   # at once: one for all, two must not hold it
+                # at once: one for all, two must not hold it — a line typed to it does not hold it either (reducer._pump)
+                other["dirty"] = other["respawn_now"] = other["relaunch_typed"] = True
                 other["frees"] = {"tool": tool, "to": sess["name"]}
     sess["tools"].append(tool)
-    if st and live_one(st, tool) and sess["state"] in ("busy", "dialog"):
-        # mid-turn: the core connects it to the running process at once (reducer._pump: mcp_set)
+    if st and live_one(st, tool) and (sess["state"] in ("busy", "dialog") or sess["state"] == "idle" and any(
+            m["session"] == sess["name"] and m["state"] == "typing" for m in st["messages"].values())):
+        # mid-turn: the core connects it to the running process at once (reducer._pump: mcp_set); with a line typed
+        # and its turn not begun yet (a task, then the grant), at the start of that turn — the relaunch waits for it
         sess["mcp_live"] = True
     # after the bring-up the core will say "attached, continue" — if the session asked itself or has an open assignment
     if wake:

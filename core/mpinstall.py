@@ -35,6 +35,12 @@ FROM_MANIFEST = ("web", "run", "themes", "css", "hub", "version")
 # THIRD_PARTY - the warning about a third-party catalog: read through __getattr__ below, in the language of the moment
 MANAGED = {"path", "source", "subdir", "commit", "market", "entry", "approved", "revoked", "disabled", "bound",
            *FROM_MANIFEST}   # bound: bound to its entry after it was installed (core/marketplaces._retire)
+def set_own(records):
+    """The owner's settings on the `sets` records an installation writes anew, which survive an update: the risk words
+    (`hub tools risk`), all the replaced records' together — a risk only stays or grows."""
+    records = [r for r in records if isinstance(r, dict)]
+    return {"risk": sorted(set().union(*(catalog.set_risk(r) for r in records)))} \
+        if any("risk" in r for r in records) else {}
 
 
 def __getattr__(name):
@@ -301,7 +307,7 @@ def install(state_dir, cfg_path, text, accept=False, despite_revoked=False, via=
         rest = [s for s in raw.get("sets") or [] if not _same(s, url, sub) and s not in sets_now] \
             if isinstance(raw.get("sets"), list) else []
         if man["skills"]:
-            rest.append({"name": key, **rec})
+            rest.append({"name": key, **set_own(sets_now), **rec})
         if man["skills"] or isinstance(raw.get("sets"), list):
             raw["sets"] = rest
     folder = _old_folder(state_dir, old["path"])
@@ -404,7 +410,7 @@ def _skillset(state_dir, cfg_path, n, e, src, label, accept, official, via, even
         now = raw.get("sets") if isinstance(raw.get("sets"), list) else []
         # a set of the same name from `hub tools import set` stays: its other plugins are still in the catalog, and this
         # record comes after it, so <entry>@<catalog> is this one (catalog.build: the later set wins)
-        raw["sets"] = [x for x in now if not mine(x)] + [rec]
+        raw["sets"] = [x for x in now if not mine(x)] + [{**set_own([x for x in now if mine(x)]), **rec}]
     with store.busy():
         try:
             store.cleanup(catalog.read_settings(cfg_path), url,

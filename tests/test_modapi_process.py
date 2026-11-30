@@ -324,6 +324,25 @@ class Readiness(unittest.TestCase):
         self.assertTrue(s.until(lambda: s.rec().get("state") == "blocked"))
         self.assertIn("1.0.1", s.rec()["reason"])
 
+    def test_a_launch_record_of_a_dead_process_is_not_ready_and_not_called(self):
+        # the hub (or the machine) restarted: modrun/<name>.run.json and the "ready" fact are from the previous process,
+        # nothing listens on its port yet — the module is still coming up, not failing
+        with mock.patch.dict(modrun.POINTS, POINT):
+            s = Stand(self, points=["doctor"], caps=["doctor"])
+            s.launch()
+            s.until_ready()
+            mods = s.hub.modules.mods
+            self.assertIsNotNone(mods.ready("fake"))
+            self.assertEqual(mods.answering("doctor"), ["fake"])
+            for p in s.procs:
+                p.kill()
+                p.wait()
+            self.assertIsNone(mods.ready("fake"))
+            self.assertEqual(mods.answering("doctor"), [])
+            self.assertIsNone(mods.call("fake", "doctor", {}))
+            self.assertEqual(s.events("module.error"), [])
+            self.assertEqual(mods.status("fake"), "ok")
+
     def test_the_run_file_is_private(self):
         s = Stand(self)
         s.launch()

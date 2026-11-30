@@ -49,7 +49,7 @@ class Mods:
                           {"name": name, "cmd": ["x"], "cwd": d, "version": "1.0.0", "order": i, "budget": {},
                            "capabilities": ["launch.env"], "key": name})
             modrun._write(os.path.join(modrun.run_dir(self.dir), f"{name}.run.json"),
-                          {"pid": 1, "port": 1000 + i, "secret": "s", "launch": f"L{i}", "started": 0})
+                          {"pid": os.getpid(), "port": 1000 + i, "secret": "s", "launch": f"L{i}", "started": 0})
             recs[name] = {"ready": f"L{i}", "points": list(points)}
             self.ports[1000 + i], self.answers[name] = name, answer
         self.mods = modrun.Modules(self.dir, records=lambda: recs,
@@ -938,6 +938,18 @@ class Doctor(unittest.TestCase):
         self.assertLess(held_for(s, "doctor"), modrun.budget_of("doctor") + 8)
         self.assertIn("fake", r.stdout)
         self.assertIn("did not answer", r.stdout)
+
+    def test_module_that_is_coming_up_after_a_restart_is_not_called_nor_reported_silent(self):
+        s = Stand(self, points=["doctor"], caps=["doctor"])
+        s.launch()
+        s.until_ready()
+        for p in s.procs:   # the previous process is gone, its launch file and "ready" record are still there
+            p.kill()
+            p.wait()
+        r = hub_cli(s, "doctor")
+        self.assertNotIn("did not answer", r.stdout)
+        self.assertEqual(s.calls("doctor"), [])
+        self.assertEqual(s.events("module.error"), [])
 
     def test_blocked_and_missing_program_are_named(self):
         s = Stand(self)

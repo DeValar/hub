@@ -58,6 +58,29 @@ class TimeMath(unittest.TestCase):
             with self.assertRaisesRegex(schedule.Invalid, why):
                 schedule.normalize({"id": "x", "session": "a", "prompt": "p", **spec}, now, TZ)
 
+    def test_at_and_until_in_the_forms_sessions_write(self):
+        # audit 30.11: `--at 11:33`, ISO with Z and `--until "… 18:00"` were refused, the last one with the false
+        # "time: YYYY-MM-DD HH:MM" — the form it had been given
+        now = ts("2026-09-29 10:00")
+
+        def norm(**spec):
+            return schedule.normalize({"id": "x", "session": "a", "prompt": "p", **spec}, now, TZ)
+        self.assertEqual(norm(at="11:33")["at"], ts("2026-09-29 11:33"))          # today, later on
+        self.assertEqual(norm(at="9:15")["at"], ts("2026-09-30 09:15"))           # passed today: tomorrow
+        self.assertEqual(norm(at="2026-09-29T09:21:00Z")["at"], ts("2026-09-29 11:21"))   # UTC: Berlin is +2 then
+        self.assertEqual(norm(at="2026-09-29T12:00:00+02:00")["at"], ts("2026-09-29 12:00"))
+        self.assertEqual(norm(at="2026-09-29T12:00")["at"], ts("2026-09-29 12:00"))       # no zone: the hub's
+        self.assertEqual(norm(at="2026-09-29 12:00")["at"], ts("2026-09-29 12:00"))       # as before
+        self.assertEqual(norm(every="1h", until="2026-10-02")["until"], ts("2026-10-02 23:59"))   # as before
+        self.assertEqual(norm(every="1h", until="2026-10-02 18:00")["until"], ts("2026-10-02 18:00"))
+        for at in ("in 5 min", "2026-09-30", "25:00"):
+            with self.assertRaisesRegex(schedule.Invalid, "at: YYYY-MM-DD HH:MM", msg=at):
+                norm(at=at)
+        with self.assertRaisesRegex(schedule.Invalid, "until: a date, YYYY-MM-DD"):
+            norm(every="1h", until="Friday")
+        with self.assertRaisesRegex(schedule.Invalid, "HH:MM is for hub schedule add"):   # a set comes again
+            schedule.normalize({"id": "x", "session": "a", "prompt": "p", "at": "11:33"}, now, TZ, clock=False)
+
     def test_slot_due_latest_only_and_cron_window(self):
         now = ts("2026-09-29 10:00")
         job = {**schedule.normalize({"id": "x", "session": "a", "prompt": "p", "every": "30m"}, now, TZ), "created": now}
@@ -218,6 +241,46 @@ class ScheduleView(unittest.TestCase):
         self.assertEqual(got["again"], "j0")             # the same task under another job is still one group
         self.assertEqual(len(set(got.values())), 300)
         self.assertLessEqual(len(reads), 3 * len(jobs))   # a few reads per job, not per pair (89 thousand before)
+
+
+class RemoveAgain(unittest.TestCase):
+    """audit 30.11: `hub schedule rm` of a one-off job that already fired, or of one already removed, is the tidy-up the
+    session wanted, not a refusal (one such refusal sent a session to `hub question --help`)."""
+
+    def ev(self, type, entity=None, **data):
+        self.seq += 1
+        self.st, _, why = reducer.reduce(self.st, {"seq": self.seq, "ts": 2000 + self.seq, "type": type,
+                                                   "entity": entity, "data": data})
+        return why
+
+    def test_a_fired_or_removed_job_is_removed_quietly_and_only_by_whom_it_concerns(self):
+        self.st, self.seq = reducer.empty(), 0
+        for name in ("maps", "docs"):
+            self.ev("session.requested", name, cwd=f"/{name}", session_id=f"s-{name}", role="agent", about=name,
+                    channel="cli", owner=True)
+        me = {"channel": "session", "owner": False, "sender": "maps"}
+        self.assertIsNone(self.ev("schedule.set", "once", at=2004, prompt="look", session="maps", **me))
+        self.ev("schedule.due", "once", slot=2004)
+        self.assertEqual(self.st["schedule"]["once"]["state"], "done")
+        self.assertIsNotNone(self.ev("schedule.remove_requested", "once", channel="session", owner=False, sender="docs"))
+        self.assertIsNone(self.ev("schedule.remove_requested", "once", **me))
+        self.assertEqual(self.st["schedule"]["once"]["state"], "removed")
+        self.assertIsNone(self.ev("schedule.remove_requested", "once", **me))
+        self.assertIsNotNone(self.ev("schedule.retarget", "once", session="docs", **me))   # handing over still refused
+
+
+class NotifyFromASession(unittest.TestCase):
+    def test_the_refusal_says_how_to_check_a_jobs_script(self):
+        # audit 30.11: sessions ran a progress job's script themselves before setting it, and the refusal spoke of the
+        # turn result only — 22 extra calls
+        st = reducer.empty()
+        st, _, _ = reducer.reduce(st, {"seq": 1, "ts": 1, "type": "session.requested", "entity": "maps",
+                                       "data": {"cwd": "/maps", "session_id": "s-maps", "channel": "cli", "owner": True}})
+        _, _, why = reducer.reduce(st, {"seq": 2, "ts": 2, "type": "owner.notify", "entity": None,
+                                        "data": {"text": "2 of 4", "channel": "session", "owner": False, "sender": "maps"}})
+        self.assertIn("schedule job's --command", why)
+        self.assertIn("echo in place of hub notify", why)
+        self.assertIn("HUB_SESSION", why)
 
 
 @tz.need

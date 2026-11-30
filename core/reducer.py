@@ -5,6 +5,7 @@ state, so replaying a recorded failure is a deterministic test.
 """
 import copy
 import json
+import math
 import os
 import re
 import traceback
@@ -533,6 +534,11 @@ def _apply(st, ev, actions):
             st["owner"]["drop_tools"] = executors.clean_drops(data["drop_tools"])
         if "mcp_confirm" in data:   # MCP servers a sign-in to which waits for the owner's confirmation (core/mcpwatch)
             st["owner"]["mcp_confirm"] = mcpwatch.confirm_list(data["mcp_confirm"])
+        if "mcp_reconnect_hold" in data:   # hub.json mcp_reconnect_hold (off by default): see reconnecting()
+            if data["mcp_reconnect_hold"] is True:
+                st["owner"]["mcp_reconnect_hold"] = True
+            else:
+                st["owner"].pop("mcp_reconnect_hold", None)
         _modes_follow(st, ev, before)
         if "budget_gate" in data and (data["budget_gate"] is not False) != budget.gate(st):
             _budget_gate(st, ev, data["budget_gate"] is not False)
@@ -571,12 +577,17 @@ def _apply(st, ev, actions):
                                            "an executor's name is at most {max} characters, and this one has {n}: "
                                            "shorten the gist").format(max=NAME_MAX, n=len(name)),
                                          T("core.reducer.run_name_cut", "; e.g. {cut}")   # 13.11: and a fitting one
-                                         .format(cut=executors.free_name(st, name[:NAME_MAX].rstrip("-"))
-                                                 if executors.taken(st, name[:NAME_MAX].rstrip("-"))
-                                                 else name[:NAME_MAX].rstrip("-"))))
-        if not NAME.fullmatch(name) or not str(data.get("task") or "").strip():
-            raise Rejected(T("core.reducer.run_name_task",
-                             "an executor's name (Latin letters, digits, hyphen) and the task text are needed"))
+                                         .format(cut=_free(st, name[:NAME_MAX].rstrip("-")))))
+        if not NAME.fullmatch(name):   # say which: the name, and how it would fit (audit 30.11: "hub-dev-rrA" four
+            lower = name.lower()       # times in a row, the refusal blamed the task text too)
+            raise Rejected(coretext.join(T("core.reducer.run_name_task",
+                                           "executor name {name}: lowercase Latin letters, digits, . _ - (starting with a "
+                                           "letter or a digit)").format(name=name),
+                                         T("core.reducer.run_name_cut", "; e.g. {cut}").format(cut=_free(st, lower))
+                                         if NAME.fullmatch(lower) else ""))
+        if not str(data.get("task") or "").strip():
+            raise Rejected(T("core.reducer.run_no_task", "the task text is empty: hub task run {name} \"<the task>\"")
+                           .format(name=name))
         # --branch: on an existing branch; --here: right in a ready copy of --repo (mini-hubs, slice 3; the daemon
         # checks the copy and branch on disk, here only what is visible without the disk)
         here, branch = data.get("here") is True, data.get("branch")
@@ -1332,6 +1343,7 @@ def _apply(st, ev, actions):
             return
         sess["dirty"] = True  # the same path as a new tool set: release + --resume in a free minute
         sess["respawn_now"] = True   # asked for: a background run does not hold it (_relaunch_waits)
+        sess["relaunch_typed"] = True   # nor a typed line (_pump): a reload is for a process that does not take it
         if data.get("sender") == sess["name"] and not sess.get("reload_went"):
             # the session itself, mid-task: continue it after the launch (the same matter: an assignment or an owner
             # word). If it asks again before a new matter arrives (reload_went), there is no second continuation:
@@ -1446,7 +1458,7 @@ def _apply(st, ev, actions):
         sess = st["sessions"].get(ev.get("entity"))
         if sess:
             refusals.info(sess, data, ev["ts"])   # after a return from Opus's fallback: is it on the asked model
-            parking.mcp_up(sess)
+            parking.mcp_up(sess, reading=True)
             sess["info"] = dict(data)   # its own copy: mcpwatch.status edits info, while below we read data as it came
             # MCP failed to connect at start (a timeout while the whole fleet is coming up): reconnect in place,
             # without restarting the session; if that fails, retry no more often than mcpwatch.RETRY, tell the hub
@@ -1505,7 +1517,7 @@ def _apply(st, ev, actions):
             woke = (mcpwatch.login_requested if kind == "mcp.login_requested" else mcpwatch.callback_given)(
                 st, ev, data, actions)
         except ValueError as e:
-            raise Rejected(str(e)) from None
+            raise Rejected(forms.Why(str(e), getattr(e, "code", None))) from None
         if woke:   # the holder sleeps and has no old way (Codex): woken as a message to it would; the sign-in on its start
             _wake_up(st, woke, ev["ts"])
         return
@@ -1650,7 +1662,9 @@ def _apply(st, ev, actions):
         # the command of a job the session wrote runs as that session (schedule.speaker_of) — a milestone writes to him
         if data.get("channel") == "session" and not schedule.from_own_job(st, data):
             raise Rejected(T("core.reducer.notify_session",
-                             "a session writes to the owner with its turn result, not hub notify"))
+                             "hub notify runs in a schedule job's --command, not in a session: to the owner you write "
+                             "with your turn result; to check a job's script, run it with echo in place of hub notify "
+                             "(and no HUB_SESSION in it)"))
         if not (data.get("text") or "").strip():
             raise Rejected(T("core.reducer.notify_empty", "an empty message"))
         owner.noticed(st, ev, data)   # the notice's occasion (push spec, section 2.1): id, sender, update
@@ -2008,7 +2022,7 @@ def _apply(st, ev, actions):
                 mcpwatch.connected(st, ev, ev["entity"], n, actions)   # a sign-in from the page went through it
         return
     if kind == "session.mcp_reconnected":
-        mcpwatch.reconnected(st, ev, data, ctx)
+        mcpwatch.reconnected(st, ev, data, ctx, blocked=_reconnect_ended(st, ev, ev.get("entity"), data.get("server")))
         if data.get("ok") and isinstance(data.get("server"), str):
             mcpwatch.connected(st, ev, ev.get("entity"), data["server"], actions)
         return
@@ -2081,6 +2095,11 @@ def _apply(st, ev, actions):
     if kind == "host.done" and data.get("do") == "mcp_reconnect" and data.get("result") == "unsupported" \
             and ev.get("entity") in st["sessions"]:
         mcpwatch.unsupported(st["sessions"][ev["entity"]], data.get("server"))   # the host cannot do it in place (tmux)
+    if kind == "host.done" and data.get("do") == "mcp_reconnect" and data.get("result") == "sent" \
+            and ev.get("entity") in st["sessions"] and isinstance(data.get("server"), str) and mcpwatch.hold_on(st) \
+            and st["sessions"][ev["entity"]]["state"] in LIVE and _engine(st, st["sessions"][ev["entity"]]) != "codex":
+        # see reconnecting(); not Codex: it reloads a server without blocking its input (hosts/codex_mcp.py)
+        _reconnect_sent(st, st["sessions"][ev["entity"]], data["server"], ev["ts"])
     if kind in ("host.done", "host.error") and data.get("do") in ("mcp_login", "mcp_callback"):
         mcpwatch.login_host(st, ev, data, actions)   # a sign-in from the page: no request on this host — the old way
     if kind in ("host.done", "host.error") and data.get("do") == "compact" and data.get("result") != "sent" \
@@ -2296,8 +2315,7 @@ def _session_event(st, ev, data, actions):
         before = _modes(st)
         sess["cwd"] = cwd
         if _typed_to(st, sess):   # the hub changes the folder right after the task, before the first turn: without --resume it is lost
-            sess["has_history"] = True
-            sess["hold_respawn"] = True   # and we leave the process alone until the turn passes (_pump)
+            sess["has_history"] = True   # (and the process is left alone while the line is typed: _pump)
         for k in ("minihub_since", "folder_dirty", "folder_error"):   # the mini-hub is re-evaluated for the new folder
             sess.pop(k, None)                                           # (core/minihub.py)
         _modes_follow(st, ev, before)
@@ -2799,7 +2817,8 @@ def _session_event(st, ev, data, actions):
     if kind in ("turn.started", "permission.requested"):
         sess.pop("attention", None)  # it works again or asked via a form: the watchdog's "waits for you" mark is no longer needed
     if kind == "turn.started":
-        parking.mcp_up(sess)
+        _reconnect_read(st, sess, data.get("marker"))   # before the line moves to delivered: its typing time is known
+        parking.mcp_up(sess, reading=True)
         sess.pop("limit_cut", None)  # a new turn began: do not continue one cut by the limit
         sess.pop("net_cut", None)    # nor one cut by the network
         # the chain and task of a `hub task run` request apply only to a task set together with the launch; if there
@@ -3117,6 +3136,23 @@ def _session_event(st, ev, data, actions):
             if msg["state"] in ("queued", "typing", "aside"):
                 _msg_move(msg, "_fail", ts)
                 msg["reason"] = f"session {to}"
+    if kind == "session.requested":
+        _first_task(st, ev, data, name, actions)
+
+
+def _first_task(st, ev, data, name, actions):
+    """The task of `hub session new <name> "<task>"` from the owner or the hub: an ordinary message to the session, as if
+    `hub send` followed; it waits in the queue for the process to come up (30.11: the core kept it only for a working
+    session's request to the hub, _ask_hub_for_session, and dropped the hub's own silently — the session came up idle).
+    Only with the mark of the command that sends it (deliver): an event written before, folded again (a replay, hubd
+    after a crash, the history), makes no message after the fact."""
+    text = str(data.get("task") or "").strip()
+    if not data.get("deliver") or not text:
+        return
+    who = {k: data[k] for k in ("channel", "owner", "sender", "schedule_job") if k in data}
+    if who.get("schedule_job"):
+        who["owner"] = False   # a schedule job's message is not his words (bin/hub speaker)
+    _received(st, ev, {**who, "to": name, "text": text}, actions)
 
 
 def _for_good(sess, current, to, kind):
@@ -3622,8 +3658,8 @@ def _closing(st, ev, data, actions, ctx):
         delegations.trail(st, _last_task(st, name), delegations.BY_CORE, T(
             "core.msg.trail_retired_open", "{name} fell asleep without a result: the task is {state} (to wake it — hub "
             "session wake {name})").format(name=name, state=open_task[1]) if open_task else T(
-            "core.msg.trail_retired", "{name} handed in and fell asleep (to wake it — hub session wake {name})"
-        ).format(name=name))
+            "core.msg.trail_retired", "{name} handed in and fell asleep (to rework this task — hub session wake {name} "
+            "--about {did} \"<what>\")").format(name=name, did=_last_task(st, name)))
         _lessons_note(st, ev, sess)
     sess["closing"] = to
     if ev["type"] == "session.close_ready":
@@ -4516,9 +4552,9 @@ def spawn_action(sess, delay=False, st=None):
         action["delay"] = min(HUB_MAX_DELAY, 2 ** (sess["restarts"] - 1))
     refusals.spawn(sess, action)   # Opus's filter moved it to another model: the conversation cut before that turn
     sess["dirty"] = False
-    sess.pop("hold_respawn", None)
     sess.pop("reload_asked", None)
     sess.pop("respawn_now", None)
+    sess.pop("relaunch_typed", None)
     sess.pop("respawn_minihub", None)
     sess.pop("browser_stale", None)
     sess.pop("plugins_stale", None)   # it launches with the new plugins already, no second restart needed
@@ -4529,21 +4565,22 @@ ANSWERED_KEEP = 16   # closed cards per session that the page recognizes on a re
 ANSWERED_WHY = 300   # characters of a withdrawal's words kept in the record
 
 
-def _answered(sess, ev, data, behavior=None, *, ask=None, why=None):
+def _answered(sess, ev, data, behavior=None, *, ask=None, why=None, deputy=None):
     """How a card was closed: the number of the accepted fact, the decision fingerprint (owner.answer_sig) and the
     client's client_id. For a repeat of the same answer (the client got no receipt and retried from its queue, a second
     client, a page restart in between) the page replies "already accepted" with this number, and tells a different
     answer apart from "no such card". The record also says how it was closed (how, by the fact: answered, dismissed - the
     owner's x, withdrawn - by the session that asked, the hub or the owner), the card's id (id: qN; none for a permission
     form), when (ts), by whom (by: "owner" or the name of the session or the hub) and, for a withdrawal, the words it came
-    with (why). A withdrawn card has no reply to repeat: no sig and no client_id, a reader that matches a repeat by them
+    with (why). A card closed on a deputy's answer (`hub decided --card`) names the deputy (deputy). A withdrawn card has no reply to repeat: no sig and no client_id, a reader that matches a repeat by them
     never takes it for an answer. The last ANSWERED_KEEP are kept."""
     how = {"question.withdrawn": "withdrawn", "question.dismissed": "dismissed"}.get(ev["type"], "answered")
     by = "owner" if tools.from_owner(data) else data.get("sender") if isinstance(data.get("sender"), str) else None
     rec = {"request_id": data.get("request_id") or (ask or {}).get("request_id"), "seq": ev["seq"],
            "sig": None if how == "withdrawn" else owner.answer_sig(behavior or data.get("behavior"), data.get("answers")),
            "how": how, "id": (ask or {}).get("id"), "ts": ev["ts"], "by": by,
-           "why": str(why).strip()[:ANSWERED_WHY] or None if why and how == "withdrawn" else None}
+           "why": str(why).strip()[:ANSWERED_WHY] or None if why and how == "withdrawn" else None,
+           **({"deputy": str(deputy)} if deputy and how == "withdrawn" else {})}
     if isinstance(data.get("client_id"), str) and how != "withdrawn":
         rec["client_id"] = data["client_id"]
     box = [r for r in sess.get("answered") or [] if r["request_id"] != rec["request_id"]]
@@ -4904,6 +4941,11 @@ def _received(st, ev, data, actions=None, queued=None):
                     return   # no room: the wake waits in the core's queue (case 3) and is raised by itself
             else:
                 _wake_gate(st, sleeper, direct=True)
+                # the hub that raised it reworks a task it closed itself, as any raiser does (the trail tells it to)
+                d = st["delegations"].get(str(data.get("about") or "")) or {}
+                if data.get("channel") == "session" and data.get("sender") and _reopens(d) \
+                        and d.get("session") == name and d.get("for_session") == data["sender"]:
+                    reopen = d["id"]
             sleeper["state"] = step(SESSION, "retired", "_unretire")[0]   # woken: now as for a sleeping session (new_message)
             delegations.trail(st, _last_task(st, name), delegations.BY_CORE,
                               TRAIL_WOKEN.format(name=name, text=str(data.get("text") or "")[:200]))
@@ -5016,6 +5058,9 @@ def _received(st, ev, data, actions=None, queued=None):
     if fyi and msg["state"] == "aside":
         _merge_fyi(st, msg, ev["ts"])
     if reopen:   # a rework of an executor's task: it is in progress again, and the result of the turn on this message answers it
+        d = st["delegations"].get(reopen) or {}
+        if d.get("state") == "done":   # closed by its raiser (hub task done), reopened by its own `--about` (reworkable)
+            d["state"], d["since"] = step(DELEGATION, "done", "_reopened")[0], ev["ts"]
         delegations.continued(st, name, msg["id"], ev, reopen)
     if tools.from_owner(data):
         _note_lang(st, data.get("text"))   # the owner's language goes to sessions at launch (09.10: after a compact they wrote English)
@@ -5599,6 +5644,10 @@ def _answer_ask(st, ev, data, sess):
                 on_behalf="owner",   # the core's note in his name, not his words: views.core_row reads the mark
                 # his choices themselves: a deputy's area set on this answer quotes them (core/deputies.py)
                 **({"answers": dict(answers)} if data.get("behavior") == "allow" and answers else {}),
+                # what the options he pressed say under their labels (picked, from his client): his word names what
+                # they name (tools.names_any); an answer without picked presses nothing
+                **({"chose": notes} if data.get("behavior") == "allow"
+                   and (notes := owner.chosen_notes(ask, data.get("picked"))) else {}),
                 **({"card_declined": True} if data.get("behavior") != "allow" else {}),
                 **({"for_delegation": ask["delegation"]} if ask.get("delegation") else {}))
     return True
@@ -7092,6 +7141,7 @@ def _gateway(st, ev, data, ctx):
         if sess.get("gateway") and sess["gateway"] != ident and sess["state"] in ("starting", "idle", "busy", "dialog"):
             sess["dirty"] = True
             sess["respawn_now"] = True   # the old address may be gone already: background work does not hold it
+            sess["relaunch_typed"] = True   # nor a typed line: its turn would go to that address (_pump)
             moved.append(name)
     # the reason in the same language as the note (say: none known — English)
     why = f" ({coretext.human(coretext.got(data, 'why'), lang or i18n.SOURCE)})" if data.get("why") else ""
@@ -7363,15 +7413,18 @@ def _pause(st, start, end):
     st["pauses"] = spans
 
 
+def _pause_spans(st, now):
+    """The spans the hub did not live, sorted: the machine slept (core.slept) or was in a dark wake (core.dark, still
+    open: until now)."""
+    return sorted(list(st.get("pauses") or []) + ([[st["dark"], now]] if "dark" in st else []))
+
+
 def paused(st, since, now):
     """Seconds of [since, now] the hub did not live: the machine slept (core.slept) or was in a dark wake (core.dark,
     still open: until now). Terms meant as the hub's own waiting (the watchdog's "not delivered", "stalled") leave
     them out (2026-11-22: a message held over a night of sleeps was "waited 16 min" and the session was woken)."""
-    spans = list(st.get("pauses") or [])
-    if "dark" in st:
-        spans.append([st["dark"], now])
     total, edge = 0, since
-    for a, b in sorted(spans):
+    for a, b in _pause_spans(st, now):
         a, b = max(a, edge), min(b, now)
         if b > a:
             total, edge = total + b - a, b
@@ -7412,6 +7465,105 @@ def _slept(st, data, ts):
             m["deadline"] += n
 
 
+def reconnecting(st, sess, now):
+    """The session asked its Claude Code to reconnect an MCP server in place (host.done mcp_reconnect sent) and the
+    request may still run: until it ends, Claude Code reads nothing from its stdin, a line typed meanwhile is in it and
+    the host answers a repeated type with "already sent". Only with hub.json mcp_reconnect_hold; the marks are
+    mcp_reconnect_at, [[server, ts], ...] in the order they were sent (_reconnect_sent)."""
+    return mcpwatch.hold_on(st) and now < _reconnects_end(st, sess, now)
+
+
+def reconnect_end(st, sess, now):
+    """The watcher counts a line's wait from here (-inf without the hold): the end of the reconnect requests that may
+    still run, or the answer that ended the last one (mcp_reconnect_done, until a turn starts: between the answer and
+    turn.started the session is still reading the line)."""
+    if not mcpwatch.hold_on(st):
+        return -math.inf
+    return max(_reconnects_end(st, sess, now), sess.get("mcp_reconnect_done", -math.inf))
+
+
+def _hub_end(st, start, span, now):
+    """When `span` seconds of the hub's own time from start run out: a sleep or a dark wake in between (paused) is
+    not counted, it moves the end."""
+    edge, end = start, start + span
+    for a, b in _pause_spans(st, now):
+        a = max(a, edge)
+        if b > a and a < end:
+            end, edge = end + b - a, b
+    return end
+
+
+def _reconnect_runs(st, sess, now):
+    """[(server, start, end)] of the marks in turn: Claude Code runs control requests one at a time (a live probe: two
+    hung reconnects block the input for 2 x MCP_TIMEOUT), so one begins when it was sent or when the one before it
+    ended, whichever is later, and ends at the latest when its MCP_WAIT runs out (an answer that never came: a hubd
+    restart loses the host's open requests)."""
+    out, prev = [], -math.inf
+    for server, at in sess.get("mcp_reconnect_at") or []:
+        start = max(at, prev)
+        prev = _hub_end(st, start, parking.MCP_WAIT, now)
+        out.append((server, start, prev))
+    return out
+
+
+def _reconnects_end(st, sess, now):
+    runs = _reconnect_runs(st, sess, now)
+    return runs[-1][2] if runs else -math.inf
+
+
+RECONNECT_LATE = 30   # an answer this long after its request's MCP_WAIT ran out is still its own (Claude Code's timeout
+                      # answer comes a moment after MCP_TIMEOUT); later than that the request went unanswered
+
+
+def _reconnect_sent(st, sess, server, ts):
+    """A reconnect request went into the session's input: a mark at the end of the queue (the same server twice is
+    two requests). Marks whose wait ran out unanswered (_live_runs) are forgotten."""
+    sess["mcp_reconnect_at"] = [[s, at] for s, at, _ in _live_runs(st, sess, ts)] + [[server, ts]]
+    sess.pop("mcp_reconnect_done", None)
+
+
+def _live_runs(st, sess, now):
+    """The marks an answer may still come for: (server, ts, start) of those whose wait has not run out RECONNECT_LATE
+    ago. ts is the mark's own time (sent, or the answer before it)."""
+    marks = sess.get("mcp_reconnect_at") or []
+    return [(s, at, start) for (s, at), (_, start, end) in zip(marks, _reconnect_runs(st, sess, now))
+            if now < end + RECONNECT_LATE]
+
+
+def _reconnect_read(st, sess, marker):
+    """A turn on a line the hub typed: Claude Code read it, so it had ended the requests sent before that line (it
+    reads its input in order) — their marks go; those sent after it may still run beside the turn."""
+    msg = st["messages"].get(marker) if isinstance(marker, str) else None
+    if msg and msg["state"] == "typing" and msg.get("session") == sess["name"] and sess.get("mcp_reconnect_at"):
+        sess["mcp_reconnect_at"] = [m for m in sess["mcp_reconnect_at"] if m[1] > msg["since"]]
+        if not sess["mcp_reconnect_at"]:
+            sess.pop("mcp_reconnect_at")
+
+
+def _reconnect_ended(st, ev, name, server):
+    """The request for `server` was answered (any way): the seconds it held the session's input (the hub's own time,
+    from its mark: when it was sent or the answer before it came), None if it had no mark an answer may still come
+    for (_live_runs). Claude Code answers in order, so the marks before it went without an answer: they go too, and
+    the next one begins now. With none left the session reads its input again and the watcher counts from this answer."""
+    sess = st["sessions"].get(name)
+    if not sess or not isinstance(sess.get("mcp_reconnect_at"), list):
+        return None
+    ts = ev["ts"]
+    live = _live_runs(st, sess, ts)
+    i = next((n for n, (s, _, _) in enumerate(live) if s == server), None)
+    if i is None:
+        return None
+    rest = [[s, at] for s, at, _ in live[i + 1:]]
+    if rest:
+        rest[0][1] = max(rest[0][1], ts)
+        sess["mcp_reconnect_at"] = rest
+    else:
+        sess.pop("mcp_reconnect_at")
+        sess["mcp_reconnect_done"] = ts
+    at = min(live[i][1], ts)
+    return ts - at - paused(st, at, ts)
+
+
 def _timer(st, ev, data, actions):
     msg = st["messages"].get(ev.get("entity"))
     if not msg or msg["state"] != "typing" or data.get("attempt") != msg["attempt"]:
@@ -7421,6 +7573,10 @@ def _timer(st, ev, data, actions):
     if parking.mcp_init(sess, ts) and msg["since"] >= sess["mcp_init"]:
         # the line is in the stdin of a process still connecting MCP: wait, spend no attempt (one typed into the
         # previous process is retried as usual)
+        msg["deadline"] = ts + _term(msg)
+    elif reconnecting(st, sess, ts):
+        # the process is inside a reconnect request and reads no input (hub.json mcp_reconnect_hold): the line sits in
+        # its stdin, a retry would only get "already sent" and spend an attempt
         msg["deadline"] = ts + _term(msg)
     elif msg["attempt"] >= MAX_ATTEMPTS:
         _msg_move(msg, "_fail", ts)
@@ -7479,7 +7635,9 @@ def _pump(st, ev, actions):
                             note = None   # a merged FYI already names every address (_merge_fyi)
                         m["routing_note"], m["session"] = _join_note(m.get("routing_note"), note), up
     for name, sess in list(st["sessions"].items()):
-        if sess.pop("mcp_live", None) and sess["state"] in ("busy", "dialog") and _engine(st, sess) == "claude":
+        if sess.get("mcp_live") and sess["state"] == "idle" and any(m["state"] == "typing" for m in active.get(name, [])):
+            pass   # granted while a line is typed (tools._grant): it joins the turn that line starts
+        elif sess.pop("mcp_live", None) and sess["state"] in ("busy", "dialog") and _engine(st, sess) == "claude":
             # an MCP granted mid-turn joins the running Claude Code now (owner decision 2026-11-11: in the same turn); the
             # restart after the turn (dirty) stays the fallback and the source of truth. Codex keeps the restart
             actions.append({"do": "mcp_set", "session": name, "tools": list(sess.get("tools") or []),
@@ -7521,13 +7679,17 @@ def _pump(st, ev, actions):
                            {"channel": "core", "why": "minihub"}, actions)
             continue
         if (sess.get("dirty") or "respawn_minihub" in sess or (sess.get("browser_stale") and active.get(name))) \
-                and not (sess.get("hold_respawn") and any(m["state"] == "typing" for m in active.get(name, []))) \
+                and (sess.get("relaunch_typed") or not any(m["state"] == "typing" for m in active.get(name, []))) \
                 and not _relaunch_waits(sess, active.get(name), ts):
+            typed = [m for m in active.get(name, []) if m["state"] == "typing"]
             # a new tool set (or the browser was reset and a message arrived): release the free session and raise it
-            # again via --resume; the message arrives after the launch. A folder change (hold_respawn) waits for the
-            # turn to begin if the message is typed: turn.started comes later in the journal (24.10: 20 s), and
-            # release would interrupt the turn
-            _tools_apply(st, sess, ev, actions)
+            # again via --resume; a queued message arrives after the launch. A typed one holds the relaunch until its
+            # turn begins: turn.started comes later in the journal (24.10: 20 s), release closes stdin and the old
+            # process takes the line into a turn it is killed in (RELEASE_WAIT) — the folder moved (24.10) or a tool,
+            # the model, the effort set right after the first task (30.11); an MCP joins the turn (mcp_live). An
+            # explicit reload, a revoked or handed-on tool and a gateway move go now (relaunch_typed): the process is
+            # ended without reading its stdin and the line goes back to the queue, to the new one
+            _tools_apply(st, sess, ev, actions, typed=typed)
             continue
         mine = active.get(name, [])
         if _account_stale(st, sess) and (sess.get("limit_cut") or not any(m["state"] == "typing" for m in mine)
@@ -7642,7 +7804,9 @@ def _relaunch_waits(sess, mine, ts):
     return not typed and not sess.get("respawn_now") and restart.working(sess, ts)
 
 
-def _tools_apply(st, sess, ev, actions, account=False):
+def _tools_apply(st, sess, ev, actions, account=False, typed=()):
+    """Release and raise again with the session's set. typed — lines in the old process's stdin whose turn has not
+    begun (a relaunch that cannot wait for them, _pump): it is ended without reading them, they go back to the queue."""
     to, todo = step(SESSION, sess["state"], "_tools_apply")  # noqa: F841 — actions are collected below
     sess["state"], sess["since"] = to, ev["ts"]
     bg = [t.get("title") or t.get("id") for t in (sess.get("background") or {}).values()]
@@ -7662,7 +7826,9 @@ def _tools_apply(st, sess, ev, actions, account=False):
         _bg_gone(sess, sess.get("background") or {}, ev["ts"])
         sess["background"] = {}
     parking.mcp_up(sess)   # no session.exited here either: the released process's wait went with it (parking.mcp_init)
-    actions.append({"do": "release", "session": sess["name"]})
+    actions.append({"do": "release", "session": sess["name"], **({"now": True} if typed else {})})
+    for m in typed:
+        _msg_move(m, "_requeue", ev["ts"])
     actions.append(spawn_action(sess, st=st))
     frees = sess.pop("frees", None)
     if frees:  # it released a "one for all" tool: the new holder, if already up, restarts once more, to the free one
@@ -8094,6 +8260,8 @@ WAKE_MINI_ABOUT = T("core.reducer.wake_mini_about",
 WAKE_REWORK = T("core.reducer.wake_rework",
                 "{name} can be woken to rework its task: hub session wake {name} --about <{ids}> \"<what>\"; a new job — "
                 "a new executor (hub task run)")
+WAKE_NO_TASK = T("core.reducer.wake_no_task",
+                 "{name} has no task from you to rework — a new job goes to a new executor (hub task run)")
 WAKE_QUEUED = T("core.reducer.wake_queued",
                 "{name} is already in the queue, No. {n}, for {kind} — wait or cancel: hub task cancel {name}, then "
                 "hub session wake {name} … again")
@@ -8196,10 +8364,10 @@ def _raiser_terms(st, ev, data, sleeper):
     name, me = sleeper["name"], data["sender"]
     mini = minihub.on(st, st["sessions"].get(me))
     about = str(data.get("about") or "")
-    mine = [x["id"] for x in delegations.done_for(st, name, me)]
+    mine = reworkable(st, name, me)
     if (mini or about) and about not in mine:
         raise Rejected((WAKE_MINI_ABOUT.format(name=name) if mini and not about else "")
-                       + WAKE_REWORK.format(name=name, ids="|".join(mine) or "dN"))
+                       + (WAKE_REWORK.format(name=name, ids="|".join(mine[-3:])) if mine else WAKE_NO_TASK.format(name=name)))
     queued = (st.get("runs") or {}).get(name)
     if queued:
         raise Rejected(WAKE_QUEUED.format(name=name, n=executors.position(st, name),
@@ -8209,6 +8377,27 @@ def _raiser_terms(st, ev, data, sleeper):
     # to the hub): a rework on the owner's live word, or the raiser's turn on it, goes at once
     live = bool(budget.mode(st) and (_live(st, me) or chain.task_root(d) and not d.get("via_schedule")))
     return about, mini, live, executors.waits(st, me, now=ev["ts"], live=live)
+
+
+def _free(st, name):
+    """An executor name to offer in a refusal: this one, or a free one next to it if it is taken."""
+    return executors.free_name(st, name) if executors.taken(st, name) else name
+
+
+def reworkable(st, name, me):
+    """The tasks of executor name from me that `--about` may reopen, the latest last: handed in (a reply or a break), and
+    closed ones (`hub task done`) — a second round by the same executor keeps its context (audit 30.11: "the author
+    pushed fixes", the closed task was refused and a new executor started from scratch). Not a dropped spec (the
+    owner's "no"), nor one whose texts the archive cut (machines: _archive)."""
+    return [d["id"] for d in sorted((d for d in st["delegations"].values() if d["session"] == name
+                                     and d.get("for_session") == me and (d["state"] in ("replied", "stopped", "spec")
+                                                                         or _reopens(d))),
+                                    key=delegations.born)]
+
+
+def _reopens(d):
+    """A closed task its raiser may take back to work with `--about` (reworkable)."""
+    return d.get("state") == "done" and (d.get("spec") or {}).get("state") != "dropped" and not d.get("trimmed")
 
 
 def _live(st, name):

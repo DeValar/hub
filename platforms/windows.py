@@ -109,11 +109,11 @@ def hook_shell(line):
 HOOK_EXIT = "if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }"
 
 
-# the reason for refusing pkill/killall/pgrep (hosts/common.DENY) and killing by image name (hooks/deny_hint.py): Git
+# the reason for refusing pkill/killall (hosts/common.DENY), killing by what pgrep found and by image name (hooks/deny_hint.py): Git
 # Bash's `ps` sees only MSYS processes, and Git Bash spoils `tasklist /v` (`/v` becomes a path), so PowerShell. `\$_` so
 # that bash does not substitute its own; inside, single quotes (Windows escapes double ones in an argument unreliably); without lines with
 # Get-CimInstance: the query itself and its bash; fl: the whole command line, a table truncates it
-KILL_HINT = ("Killing by name or pattern (taskkill /IM, Stop-Process -Name, pkill, killall) is closed to sessions by the "
+KILL_HINT = ("Killing by name or pattern (taskkill /IM, Stop-Process -Name, pkill, killall, `kill $(pgrep …)`) is closed to sessions by the "
              "hub: a name hits other people's processes — that is how the hub dies (`taskkill /IM python.exe` killed it "
              "whole: it is python too). Kill by the PID of your own process: remember the PID at start (`$!` in Bash) or "
              "find it: "

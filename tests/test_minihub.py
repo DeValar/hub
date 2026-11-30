@@ -817,6 +817,62 @@ class Wake(Delegating):
         self.solo("notes", on=False)
         self.assertIsNone(self.wake(sub["id"], who="hub"))
 
+    def test_its_closed_task_is_reworked_by_the_same_executor(self):
+        # audit 30.11: the raiser closed the task (hub task done), then the author pushed fixes — a second round by the
+        # same executor, with its context; the refusal printed `--about <dN>` and the same command again
+        self.minihub()
+        did, mid = self.task()
+        sub = self.done_and_asleep(did, mid)
+        self.assertIsNone(self.ev("delegation.done", sub["id"], **by("notes")))
+        self.assertEqual(self.st["delegations"][sub["id"]]["state"], "done")
+        self.assertIsNone(self.wake(sub["id"]))
+        woke = f"m{self.seq}"
+        self.assertNotEqual(self.st["sessions"]["notes-ci"]["state"], "retired")
+        self.assertEqual(self.st["delegations"][sub["id"]]["state"], "working")
+        self.ev("session.started", "notes-ci")
+        mark = self.seq
+        self.ev("turn.started", "notes-ci", marker=woke)
+        self.ev("turn.result", "notes-ci", text="second round done")
+        self.ev("turn.stopped", "notes-ci")
+        (report,) = [m for m in self.to("notes", mark) if sub["id"] in (m.get("origin") or "")]
+        self.assertIn("second round done", report["text"])
+
+    def test_a_closed_task_with_its_texts_cut_or_a_spec_stays_closed(self):
+        self.minihub()
+        did, mid = self.task()
+        sub = self.done_and_asleep(did, mid)
+        self.ev("delegation.done", sub["id"], **by("notes"))
+        for mark in ({"trimmed": True}, {"spec": {"path": "x", "state": "dropped"}}):
+            d = self.st["delegations"][sub["id"]]
+            d.pop("trimmed", None), d.pop("spec", None)
+            d.update(mark)
+            self.assertIn("no task from you to rework", self.wake(sub["id"]), mark)
+            self.assertEqual(self.st["delegations"][sub["id"]]["state"], "done")
+        self.st["delegations"][sub["id"]]["spec"]["state"] = "accepted"   # a spec carried out, then closed: reworked
+        self.assertIsNone(self.wake(sub["id"]))
+        self.assertEqual(self.st["delegations"][sub["id"]]["state"], "working")
+
+    def test_the_hub_reworks_a_task_it_closed_too(self):
+        self.assertIsNone(self.run_task("hub-fix", who="hub"))
+        self.start("hub-fix")
+        sub, _ = self.executor_done("hub-fix")
+        self.st["sessions"]["hub-fix"].update(state="retired")
+        self.ev("delegation.done", sub["id"], **by("hub"))
+        self.assertIsNone(self.ev("message.received", None, to="hub-fix", text="again", wake=True, about=sub["id"],
+                                  **by("hub")))
+        self.assertEqual(self.st["delegations"][sub["id"]]["state"], "working")
+
+    def test_no_task_to_rework_names_no_placeholder(self):
+        self.minihub()
+        did, mid = self.task()
+        sub = self.done_and_asleep(did, mid)
+        self.st["delegations"][sub["id"]]["state"] = "archived"   # nothing of notes' left to rework
+        why = self.wake(sub["id"])
+        self.assertIn("no task from you to rework", why)
+        self.assertNotIn("<dN>", why)
+        self.assertNotIn("hub session wake", why)   # not the same command in a loop
+        self.assertIn("hub task run", why)
+
     def test_waking_goes_through_the_caps(self):
         self.minihub(1)
         did, mid = self.task()
@@ -892,6 +948,16 @@ class Backbone(Core):
         self.assertNotIn("Latin letters", why)
         self.assertIsNone(self.run_task("notes-" + "x" * 34))
         self.assertIn("Latin letters", self.run_task("Notes-" + "x" * 40))   # wrong characters — the old refusal, one round
+        # audit 30.11: "notes-rrA" four times in a row — the refusal blamed the task text too and said "Latin letters"
+        why = self.run_task("notes-rrA")
+        for part in ("notes-rrA", "lowercase", "e.g. notes-rra"):
+            self.assertIn(part, why)
+        self.assertNotIn("task text", why)
+        self.assertIsNone(self.run_task("notes-rra"))
+        self.assertIn("e.g. notes-rra-2", self.run_task("notes-rrA"))   # the lowercase one is taken: a free one
+        why = self.run_task("notes-ok", text=" ")
+        self.assertIn("the task text is empty", why)
+        self.assertNotIn("Latin", why)
         # other commands and plain text — as before
         self.assertIsNone(self.ev("message.received", None, to="notes", text="/compact", **OWNER))
         self.assertIsNone(self.ev("message.received", None, to="notes", text="what is repo-work?", **OWNER))
@@ -1386,7 +1452,10 @@ class Review3Restart(Core):
     """The "mini-hub mode" cut text appears only when the process is respawned because of the flag, and only because of it."""
 
     def busy_with_background(self, bg=None):
-        self.ev("turn.started", "notes", marker=None)
+        # the turn is on the line the core typed (the cut text of the previous relaunch), if there is one: a typed line
+        # holds the next relaunch until its turn begins (reducer._pump)
+        typed = [m["id"] for m in self.st["messages"].values() if m["session"] == "notes" and m["state"] == "typing"]
+        self.ev("turn.started", "notes", marker=typed[0] if typed else None)
         self.st["sessions"]["notes"]["background"] = {"t1": dict(bg or SERVICE_BG)}
         return self.seq
 

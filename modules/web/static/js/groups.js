@@ -171,6 +171,18 @@ export async function setIcon(name, emoji) {
 }
 export const resetLayout = () => commit(() => DEFAULT());
 
+// the session's icon as a control: a click or Enter / Space on it opens the palette (the row's own click is not taken: opening the
+// session is not what is asked here), a screen reader and Tab reach it like a button
+export function iconButton(node, name) {
+  node.title = t("web.groups.change_icon");   // the name stays the emoji (a theme's picture names it in its label), the title is the hint
+  node.tabIndex = 0;
+  node.setAttribute("role", "button");
+  const open = (e) => { e.stopPropagation(); e.preventDefault(); openPalette(node.getBoundingClientRect(), name); };
+  node.addEventListener("click", open);
+  node.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") open(e); });
+  return node;
+}
+
 // ---- renaming in place ----
 // The field is a single node for the whole rename: the list is redrawn as usual (snapshots keep coming), while the
 // field moves into the new header of the same group with the typed text and focus; if the group is gone, the field is removed.

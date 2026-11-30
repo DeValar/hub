@@ -13,7 +13,7 @@ import { claim, mergeInto, stand } from "./reconcile.js";
 import { isOpen, setOpen, foldDefault } from "./fold.js";
 import { matcher, setKeyboards } from "./names.js";
 import { layout, explicitGroup, hasGroup, addGroup, resetLayout, renaming, renameField, keepingEditor, startRenaming,
-  groupMenu, openPalette, bindDrag, isDragging, markDirty, NONE } from "./groups.js";
+  groupMenu, iconButton, bindDrag, isDragging, markDirty, NONE } from "./groups.js";
 
 const GLYPH = { idle: "●", busy: "⠋", starting: "⠋", dialog: "?", held: "⌨", asleep: "·", failed: "✕", closed: "·", absent: "·" };
 // the row icon follows the core status (a terminal window without a form — working, a sleeping session with a question —
@@ -48,7 +48,7 @@ const parentOf = (s) => {
   return up ? null : top;   // a cycle or a chain longer than five — to the top level, as before
 };
 const hubName = () => (S.snap.sessions.find((x) => x.kind === "hub") || {}).name;
-const avatar = (s) => (s.kind === "hub" ? s.icon || "🧠" : isAgent(s) ? s.icon || "🤖" : isDirection(s) ? s.icon || "🧭" : s.icon || "");   // icon may also be the session's own (own_icon)
+export const avatar = (s) => (s.kind === "hub" ? s.icon || "🧠" : isAgent(s) ? s.icon || "🤖" : isDirection(s) ? s.icon || "🧭" : s.icon || "");   // icon may also be the session's own (own_icon)
 // the group by session kind — where it lands until it is dragged elsewhere (new sessions land here too)
 const natural = (s) => (s.kind === "hub" ? NONE.id : isAgent(s) ? "agents" : isDirection(s) ? "directions" : "workers");
 // where a session lands under layout L: a manually assigned group wins wherever the session is; otherwise by kind
@@ -483,10 +483,7 @@ function sessionRow(s, forks = [], under = null, queued = []) {
   nm.title = (s.role === "agent" || task) && s.about ? `${s.name} — ${s.about}` : s.name;
   const av = avatar(s);
   if (av) {
-    const a = avatarNode(av);
-    a.title = t("web.groups.change_icon");
-    a.addEventListener("click", (e) => { e.stopPropagation(); e.preventDefault(); openPalette(a.getBoundingClientRect(), s.name); });
-    nm.prepend(a, document.createTextNode(" "));
+    nm.prepend(iconButton(avatarNode(av), s.name), document.createTextNode(" "));
   }
   // what exactly runs in the background and for how long (otherwise it is unclear what the session is doing): its own
   // helper agents as a count and their model ("3 helpers · <model>" — they are not rows of the list), then commands

@@ -910,6 +910,8 @@ class Modules:
             return None   # disabled or blocked: hub-up stops it
         if not run or not rec.get("ready") or rec["ready"] != run.get("launch") or self.status(name) != "ok":
             return None
+        if isinstance(run.get("pid"), int) and not platforms.current.alive(run["pid"]):
+            return None   # the previous process's launch (hub or machine restarted): the new process is still coming up
         return run
 
     def answering(self, point):

@@ -144,6 +144,316 @@ class Mine(unittest.TestCase):
         with self.assertRaises(ValueError):
             mine.import_mcp(self.state, "nope", "x", [], self.env)
 
+    def test_a_sets_risk_goes_to_every_plugin_and_a_typo_does_not_crash(self):
+        # a set whose manifest is not the owner's (a vendor's marketplace clone) had no place for a risk of its own:
+        # `import set --risk code,prod` dropped the words, and the catalog showed only what the files run
+        market = os.path.join(self.home, ".claude", "plugins", "marketplaces", "team-tools")
+        os.makedirs(os.path.join(market, "deploy", ".claude-plugin"))
+        with open(os.path.join(market, "deploy", ".claude-plugin", "plugin.json"), "w") as f:
+            json.dump({"name": "deploy", "description": "Deploys"}, f)
+        risk = lambda value: catalog.build({**catalog.DEFAULTS, "sets": [   # noqa: E731
+            {"name": "team-tools", "path": market, "risk": value}]})["deploy@team-tools"]["risk"]
+        self.assertEqual(risk(["prod", "code", "prod"]), ["code", "prod"])
+        self.assertEqual(risk("prod"), ["prod"])                      # one word by hand
+        for junk in ("", -1, 0, None, {"a": 1}, [None, "", 3], True):
+            self.assertEqual(risk(junk), [], junk)
+        self.assertEqual(catalog.set_risk({"risk": ["a", "", None, "b"]}), ["a", "b"])
+        self.assertEqual(catalog.set_risk("not a record"), [])
+
+    def test_import_set_with_a_risk_writes_it_and_a_session_only_adds(self):
+        mine.import_set(self.state, "team-tools", self.env, risk=["prod", ""])
+        self.assertEqual(self.cfg()["sets"], [{"name": "team-tools", "path": self.found()["sets"][0]["path"],
+                                               "risk": ["prod"]}])
+        mine.import_set(self.state, "team-tools", self.env, risk=["code"], session=True)
+        self.assertEqual(self.cfg()["sets"][0]["risk"], ["code", "prod"])                   # a session only adds
+        mine.import_set(self.state, "team-tools", self.env, session=True)
+        self.assertEqual(self.cfg()["sets"][0]["risk"], ["code", "prod"])                   # no words: as it was
+        mine.import_set(self.state, "team-tools", self.env, risk=["external"])
+        self.assertEqual(self.cfg()["sets"][0]["risk"], ["external"])                       # the owner: as given
+        mine.import_set(self.state, "team-tools", self.env)
+        self.assertEqual((len(self.cfg()["sets"]), self.cfg()["sets"][0]["risk"]), (1, ["external"]))
+        with self.assertRaises(ValueError):
+            mine.import_set(self.state, "nope", self.env, risk=["prod"])
+
+    def test_the_risk_of_an_mcp_a_skill_and_a_set_and_what_is_refused(self):
+        mine.import_set(self.state, "team-tools", self.env)
+        mine.import_mcp(self.state, "tracker", "Tasks", ["external"], self.env)
+        mine.import_skill(self.state, "release-notes", [], self.env)
+        self.assertEqual(mine.set_risk(self.state, "tracker", ["prod"], self.env), ["prod"])
+        self.assertEqual(self.cfg()["mcp"]["tracker"]["risk"], ["prod"])                   # the owner: as given
+        self.assertEqual(mine.set_risk(self.state, "tracker", ["money"], self.env, session=True), ["money", "prod"])
+        self.assertEqual(self.cfg()["mcp"]["tracker"]["description"], "Tasks")              # the rest stays
+        self.assertEqual(mine.set_risk(self.state, "release-notes@my-skills", ["code"], self.env), ["code"])
+        self.assertEqual(mine.set_risk(self.state, "release-notes@my-skills", ["prod"], self.env, session=True),
+                         ["code", "prod"])
+        self.assertEqual(mine.set_risk(self.state, "team-tools", ["prod"], self.env), ["prod"])
+        self.assertEqual(self.cfg()["sets"][0]["risk"], ["prod"])
+        tools = catalog.build({**catalog.DEFAULTS, **self.cfg()})
+        self.assertEqual([tools[t]["risk"] for t in ("tracker", "release-notes@my-skills", "deploy@team-tools")],
+                         [["money", "prod"], ["code", "prod"], ["prod"]])
+        with self.assertRaisesRegex(ValueError, "team-tools"):   # a plugin of a set: the set carries the risk
+            mine.set_risk(self.state, "deploy@team-tools", ["prod"], self.env)
+        for bad in ("nope", "nope@my-skills", "deploy@nope", "@my-skills"):
+            with self.assertRaises(ValueError, msg=bad):
+                mine.set_risk(self.state, bad, ["prod"], self.env)
+        self.assertEqual(mine.set_risk(self.state, "tracker", [], self.env), [])             # the owner takes it off
+
+    def test_remove_takes_an_mcp_a_skill_and_a_set_out_and_leaves_the_skill_itself(self):
+        mine.import_set(self.state, "team-tools", self.env)
+        mine.import_mcp(self.state, "tracker", "Tasks", ["external"], self.env)
+        mine.import_skill(self.state, "release-notes", [], self.env)
+        mine.import_skill(self.state, "folded", [], self.env)
+        before = catalog.build({**catalog.DEFAULTS, **self.cfg()})
+        wrapper = before["release-notes@my-skills"]["path"]
+        with open(os.path.join(wrapper, "skills", "release-notes", "SKILL.md"), encoding="utf-8") as f:
+            text = f.read()
+        for bad in ("deploy@team-tools", "nope", "nope@my-skills"):   # a plugin of a set, nothing the settings hold
+            with self.assertRaises(ValueError, msg=bad):
+                mine.remove(self.state, bad, self.env)
+        mine.remove(self.state, "release-notes@my-skills", self.env)
+        self.assertFalse(os.path.lexists(wrapper))                                          # the wrapper is gone
+        skill = os.path.join(self.home, ".claude", "skills", "release-notes", "SKILL.md")
+        with open(skill, encoding="utf-8") as f:
+            self.assertEqual(f.read(), text)                                                # the skill itself stays
+        self.assertEqual(self.my_skills(), [("folded", "Two lines of text")])
+        mine.remove(self.state, "tracker", self.env)
+        mine.remove(self.state, "team-tools", self.env)
+        cfg = self.cfg()
+        self.assertEqual((cfg["mcp"], cfg["sets"][0]["name"], len(cfg["sets"]), cfg["timezone"]),
+                         ({}, mine.MY_SKILLS, 1, "UTC"))
+        after = catalog.build({**catalog.DEFAULTS, **cfg})
+        self.assertEqual(sorted(set(before) - set(after)), ["deploy@team-tools", "release-notes@my-skills", "tracker"])
+        self.assertIn("folded@my-skills", after)
+        self.assertTrue(os.path.isdir(self.found()["sets"][0]["path"]))                     # the set's folder stays
+        with self.assertRaises(ValueError):
+            mine.remove(self.state, "tracker", self.env)                                     # gone already
+        mine.remove(self.state, mine.MY_SKILLS, self.env)
+        self.assertEqual(self.cfg()["sets"], [])
+
+    def test_the_hubs_cli_removes_and_sets_the_risk_and_imports_a_set_with_it(self):
+        state = os.path.join(self.home, "hub-state")
+        os.makedirs(state)
+        with open(os.path.join(state, "journal.jsonl"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps({"seq": 1, "ts": 1000, "src": "web", "type": "session.requested", "entity": "hub",
+                                "data": {"cwd": self.home, "session_id": "s-hub", "kind": "hub", "channel": "web",
+                                         "owner": True}}) + "\n")
+            f.write(json.dumps({"seq": 2, "ts": 1001, "src": "web", "type": "session.requested", "entity": "docs",
+                                "data": {"cwd": self.home, "session_id": "s-docs", "channel": "web", "owner": True,
+                                         "tools": ["tracker"]}}) + "\n")
+        env = {**os.environ, **self.env, "HUB_STATE_DIR": state, "HUB_CLI_WAIT": "0", "HUB_SESSION": "hub",
+               "HUB_LANG": "en"}
+        env.pop("CLAUDE_CONFIG_DIR", None)
+
+        def hub(*words):
+            return subprocess.run([sys.executable, os.path.join(REPO, "bin", "hub"), "tools", *words], env=env,
+                                  capture_output=True, text=True, encoding="utf-8")
+        r = hub("import", "set", "team-tools", "--risk", "code,prod")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.cfg()["sets"][0]["risk"], ["code", "prod"])                  # the words were dropped before
+        mine.import_mcp(self.state, "tracker", "Tasks", ["external"], self.env)
+        r = hub("risk", "tracker", "prod")
+        self.assertEqual((r.returncode, self.cfg()["mcp"]["tracker"]["risk"]), (0, ["external", "prod"]), r.stderr)
+        self.assertIn("tracker: risk external, prod", r.stdout)
+        self.assertIn("docs", r.stdout)                         # a raised risk: who holds it already, to revoke
+        r = hub("risk", "deploy@team-tools", "prod")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("team-tools", r.stderr)
+        r = hub("remove", "tracker")                    # the hub: refused — a remove and a new import lowered the risk
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("owner", r.stderr)
+        self.assertIn("tracker", self.cfg()["mcp"])
+        env.pop("HUB_SESSION")                                                              # the owner in a terminal
+        r = hub("remove", "tracker")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("tracker", self.cfg()["mcp"])
+        self.assertIn("tracker", r.stdout)
+        self.assertIn("docs", r.stdout)                                                     # who holds it still
+        copy = os.path.join(state, mine.REMOVED)
+        self.assertIn(copy, r.stdout)                                                       # where its copy is
+        r = hub("remove", "tracker")
+        self.assertNotEqual(r.returncode, 0)
+        # an MCP named as a set: its holders are its own, not the set plugins' (review: `@<name>` matched any kind)
+        with catalog.edit_settings(self.cfg_path) as c:
+            c["mcp"]["team-tools"] = {"server": {"type": "http", "url": "https://t.example/x"}, "description": "x"}
+        with open(os.path.join(state, "journal.jsonl"), "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps({"seq": 3, "ts": 1002, "src": "web", "type": "session.requested", "entity": "maps",
+                                "data": {"cwd": self.home, "session_id": "s-maps", "channel": "web", "owner": True,
+                                         "tools": ["deploy@team-tools"]}}) + "\n")
+        r = hub("remove", "team-tools")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("maps", r.stdout)
+        self.assertEqual([x["name"] for x in self.cfg()["sets"]], ["team-tools"])
+        r = hub("risk", "team-tools", "code,prod")         # a set: its holders with the plugin ids they revoke
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("maps (deploy@team-tools)", r.stdout)
+        r = hub("remove")                                                                   # the form, not a crash
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.cfg()["sets"][0]["risk"], ["code", "prod"])
+
+    def test_a_hub_session_cannot_lower_a_risk_by_removing_and_importing_again(self):
+        # review of PR #1: from the hub `remove` + `import` wrote an MCP over with a lower risk and without its `only`
+        # and `as`; a plugin's process has no HUB_SESSION and passed as the owner, who writes any risk
+        state = os.path.join(self.home, "hub-state")
+        os.makedirs(state)
+        with open(os.path.join(state, "journal.jsonl"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps({"seq": 1, "ts": 1000, "src": "web", "type": "session.requested", "entity": "hub",
+                                "data": {"cwd": self.home, "session_id": "s-hub", "kind": "hub", "channel": "web",
+                                         "owner": True}}) + "\n")
+        mine.import_mcp(self.state, "tracker", "Tasks", ["prod", "money"], self.env)
+        with catalog.edit_settings(self.cfg_path) as c:
+            c["mcp"]["tracker"].update({"only": ["maps"], "as": "tracker-1"})
+        mine.import_set(self.state, "team-tools", self.env, risk=["prod"])
+        before = self.cfg()
+        env = {**os.environ, **self.env, "HUB_STATE_DIR": state, "HUB_CLI_WAIT": "0", "HUB_SESSION": "hub",
+               "HUB_LANG": "en"}
+        env.pop("CLAUDE_CONFIG_DIR", None)
+
+        def hub(*words, **more):
+            return subprocess.run([sys.executable, os.path.join(REPO, "bin", "hub"), "tools", *words],
+                                  env={**env, **more}, capture_output=True, text=True, encoding="utf-8")
+        for words in (("remove", "tracker"), ("remove", "team-tools")):
+            r = hub(*words)
+            self.assertNotEqual(r.returncode, 0, words)
+        for more in ({"HUB_EXTENSION": "alice:owl"}, {"HUB_MODULE": "notes", "HUB_SESSION": ""}):
+            for words in (("remove", "tracker"), ("risk", "tracker", "external"), ("risk", "team-tools", "external"),
+                          ("import", "set", "team-tools", "--risk", "external"),
+                          ("import", "mcp", "tracker", "--about", "x", "--risk", "external")):
+                r = hub(*words, **more)
+                self.assertNotEqual(r.returncode, 0, (more, words, r.stdout))
+        self.assertEqual(self.cfg(), before)
+        r = hub("risk", "tracker", "external")                                              # the hub only adds
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.cfg()["mcp"]["tracker"]["risk"], ["external", "money", "prod"])
+        self.assertEqual(self.cfg()["mcp"]["tracker"]["only"], ["maps"])
+
+    def test_only_the_risk_words_the_core_knows_are_written(self):
+        # review of PR #1: `--risk prdo` wrote a word no gate knows — the tool counted as riskless
+        mine.import_set(self.state, "team-tools", self.env)
+        mine.import_mcp(self.state, "tracker", "Tasks", ["external"], self.env)
+        mine.import_skill(self.state, "release-notes", ["prod"], self.env)
+        before, skills = self.cfg(), self.my_skills_raw()
+        calls = (lambda w: mine.import_set(self.state, "team-tools", self.env, risk=w),
+                 lambda w: mine.import_mcp(self.state, "tracker", "Tasks", w, self.env),
+                 lambda w: mine.import_skill(self.state, "release-notes", w, self.env),
+                 lambda w: mine.set_risk(self.state, "tracker", w, self.env),
+                 lambda w: mine.set_risk(self.state, "team-tools", w, self.env, session=True),
+                 lambda w: mine.set_risk(self.state, "release-notes@my-skills", w, self.env))
+        for call in calls:
+            for words in (["prdo"], ["prod", "Money"], ["risk:prod"], ["all"]):
+                with self.assertRaises(mine.BadRisk, msg=words) as e:
+                    call(words)
+                self.assertEqual(e.exception.code, "bad_risk")
+        self.assertEqual((self.cfg(), self.my_skills_raw()), (before, skills))             # nothing written
+        self.assertEqual(mine.set_risk(self.state, "tracker", [" owner-data ", "", *mine.RISKS], self.env),
+                         sorted(mine.RISKS))
+
+    def test_a_set_of_several_records_takes_its_risk_on_all_and_one_plugin_by_its_id(self):
+        # review of PR #1: a catalog's plugins installed one by one are a record each under the catalog's name;
+        # `hub tools risk <catalog>` wrote only the first, and `<entry>@<catalog>` was refused as a set's plugin
+        folders = {}
+        for entry in ("tiles", "atlas"):
+            folders[entry] = os.path.join(self.home, "store", entry)
+            os.makedirs(os.path.join(folders[entry], "skills", entry))
+        with catalog.edit_settings(self.cfg_path) as c:
+            c["sets"] = [{"name": "geo", "entry": e, "plugin": True, "path": folders[e], "source": "alice/geo",
+                          "market": "geo", "commit": "c" * 40} for e in ("tiles", "atlas")]
+        self.assertEqual(mine.set_risk(self.state, "geo", ["prod"], self.env), ["prod"])
+        self.assertEqual([s.get("risk") for s in self.cfg()["sets"]], [["prod"], ["prod"]])
+        self.assertEqual(mine.set_risk(self.state, "atlas@geo", ["money"], self.env, session=True), ["money", "prod"])
+        self.assertEqual([s.get("risk") for s in self.cfg()["sets"]], [["prod"], ["money", "prod"]])
+        tools = catalog.build({**catalog.DEFAULTS, **self.cfg()})
+        self.assertEqual((tools["tiles@geo"]["risk"], tools["atlas@geo"]["risk"]), (["prod"], ["money", "prod"]))
+        before = self.cfg()
+        for tool in ("geo", "tiles@geo"):                  # installed from a catalog: out with hub marketplace uninstall
+            with self.assertRaisesRegex(ValueError, "marketplace uninstall", msg=tool):
+                mine.remove(self.state, tool, self.env)
+        self.assertEqual(self.cfg(), before)
+        self.assertFalse(os.path.exists(os.path.join(self.state, mine.REMOVED)))
+        # a set from import set under the name of a catalog that installed one of its plugins: that one first
+        mine.import_set(self.state, "team-tools", self.env)
+        with catalog.edit_settings(self.cfg_path) as c:
+            c["sets"].append({"name": "team-tools", "entry": "deploy", "plugin": True, "path": folders["tiles"],
+                              "source": "alice/geo", "market": "geo", "commit": "c" * 40})
+        with self.assertRaisesRegex(ValueError, "marketplace uninstall"):
+            mine.remove(self.state, "team-tools", self.env)
+        self.assertEqual([s["name"] for s in self.cfg()["sets"]].count("team-tools"), 2)
+
+    def test_a_failed_write_of_the_manifest_puts_the_link_back_and_keeps_the_copy(self):
+        # review: a manifest that failed to write after the link went left a wrapper without its skill; the copy stays,
+        # the write may have gone through (a sync after the replace)
+        mine.import_skill(self.state, "release-notes", [], self.env)
+        link = os.path.join(self.state, mine.MY_SKILLS, "plugins", "release-notes", "skills", "release-notes")
+        before, real = self.my_skills_raw(), catalog.write_settings
+
+        def full(path, raw, **kw):
+            if path.endswith("marketplace.json"):
+                raise OSError(28, "No space left on device")
+            return real(path, raw, **kw)
+        with mock.patch.object(catalog, "write_settings", full), self.assertRaises(OSError):
+            mine.remove(self.state, "release-notes@my-skills", self.env)
+        self.assertEqual(self.my_skills_raw(), before)
+        self.assertTrue(os.path.isfile(os.path.join(link, "SKILL.md")))                    # the link is back
+        self.assertEqual(len(os.listdir(os.path.join(self.state, mine.REMOVED))), 1)        # and the copy kept
+        mine.import_mcp(self.state, "tracker", "Tasks", ["external"], self.env)
+        with mock.patch.object(catalog, "write_settings", lambda *a, **kw: (_ for _ in ()).throw(OSError(28, "x"))):
+            with self.assertRaises(OSError):
+                mine.remove(self.state, "tracker", self.env)
+        self.assertIn("tracker", self.cfg()["mcp"])
+        self.assertEqual(len(os.listdir(os.path.join(self.state, mine.REMOVED))), 2)
+
+    def test_remove_keeps_a_copy_of_the_entry_for_the_owner_only(self):
+        # review of PR #1: a removed MCP took its server definition and keys with it, nothing to put back
+        mine.import_mcp(self.state, "tracker", "Tasks", ["external"], self.env)
+        mine.import_set(self.state, "team-tools", self.env, risk=["prod"])
+        mine.import_skill(self.state, "release-notes", ["money"], self.env)
+        entry = self.cfg()["mcp"]["tracker"]
+        kept = {t: mine.remove(self.state, t, self.env) for t in ("tracker", "team-tools", "release-notes@my-skills")}
+        self.assertEqual(len(set(kept.values())), 3)
+        for tool, path in kept.items():
+            self.assertEqual(os.path.dirname(path), os.path.join(self.state, mine.REMOVED), tool)
+            with open(path, encoding="utf-8") as f:
+                copy = json.load(f)
+            self.assertEqual(copy["id"], tool)
+            if os.name != "nt":
+                self.assertEqual(os.stat(path).st_mode & 0o777, 0o600, tool)
+        if os.name != "nt":
+            self.assertEqual(os.stat(os.path.join(self.state, mine.REMOVED)).st_mode & 0o777, 0o700)
+        with open(kept["tracker"], encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["entry"], entry)                                  # the server and its keys
+        self.assertIn("fake-secret-123", json.dumps(entry))
+        with open(kept["team-tools"], encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["entry"][0]["risk"], ["prod"])
+        with open(kept["release-notes@my-skills"], encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["entry"]["keywords"], ["risk:money"])
+
+    def test_the_my_skills_manifest_is_written_under_its_lock_and_kept_when_the_link_stays(self):
+        # review of PR #1: the manifest was written with a plain open(): two imports at once lost a skill; and a
+        # wrapper whose link would not go (a real folder there) was already out of the manifest
+        mine.import_skill(self.state, "release-notes", [], self.env)
+        mine.import_skill(self.state, "folded", [], self.env)
+        market = os.path.join(self.state, mine.MY_SKILLS, ".claude-plugin", "marketplace.json")
+        calls, real = [], catalog.edit_settings
+
+        def spy(path, **kw):
+            calls.append(path)
+            return real(path, **kw)
+        with mock.patch.object(catalog, "edit_settings", spy):
+            mine.set_risk(self.state, "folded@my-skills", ["prod"], self.env)
+            mine.import_skill(self.state, "folded", [], self.env)
+            mine.remove(self.state, "folded@my-skills", self.env)
+        self.assertEqual(calls.count(market), 3)
+        link = os.path.join(self.state, mine.MY_SKILLS, "plugins", "release-notes", "skills", "release-notes")
+        os.unlink(link)
+        os.makedirs(link)                                                                    # a real folder with a file
+        with open(os.path.join(link, "SKILL.md"), "w") as f:
+            f.write("not the hub's\n")
+        before, copies = self.my_skills_raw(), os.listdir(os.path.join(self.state, mine.REMOVED))
+        with self.assertRaisesRegex(ValueError, "release-notes"):
+            mine.remove(self.state, "release-notes@my-skills", self.env)
+        self.assertEqual(self.my_skills_raw(), before)
+        self.assertTrue(os.path.isfile(os.path.join(link, "SKILL.md")))
+        self.assertEqual(os.listdir(os.path.join(self.state, mine.REMOVED)), copies)        # nothing went out
+
     def test_a_skill_name_that_is_a_path_is_refused(self):
         # the name went into the path as is: "../x" took ~/.claude/x for a skill and wrote its plugin outside my-skills
         outside = os.path.join(self.home, ".claude", "x")
@@ -206,6 +516,14 @@ class Mine(unittest.TestCase):
         with open(self.cfg_path, encoding="utf-16") as f:
             self.assertEqual(json.load(f), {"timezone": "UTC"})  # not overwritten
 
+
+    def my_skills_raw(self):
+        try:
+            with open(os.path.join(self.state, mine.MY_SKILLS, ".claude-plugin", "marketplace.json"),
+                      encoding="utf-8") as f:
+                return json.load(f)
+        except FileNotFoundError:
+            return None
 
     def my_skills(self):
         with open(os.path.join(self.state, mine.MY_SKILLS, ".claude-plugin", "marketplace.json"),

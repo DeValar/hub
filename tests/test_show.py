@@ -115,6 +115,41 @@ class Full(unittest.TestCase):
         self.assertNotIn("ANCHOR", self.hub("show", "site-build"))
         self.assertIn("ANCHOR", self.hub("show", "site-build", "--full"))
 
+    def steps(self):
+        """Two steps of the session: a long multi-line command with its result, and a command still running."""
+        self.j.append("turn.started", "site-build", {"marker": None})
+        self.j.append("turn.tool", "site-build", {"id": "t1", "name": "Bash", "input": {
+            "command": "kubectl get pods -n stage \\\n  | grep CMD-END-MARK", "description": "list the pods"}})
+        self.j.append("turn.tool_result", "site-build", {"id": "t1", "error": False, "text": "\n".join(
+            f"pod-{i} Running" for i in range(30))})
+        self.j.append("turn.tool", "site-build", {"id": "t2", "name": "Bash", "input": {"command": "sleep 5"}})
+
+    def test_the_steps_of_a_session_are_whole_with_full_and_cut_without(self):
+        """30.11 audit: `hub show <session>` gave the first line of a command and no result, so sessions dug the
+        other session's transcript for what it ran and what came back."""
+        self.steps()
+        plain = self.hub("show", "site-build")
+        self.assertIn("kubectl get pods -n stage", plain)
+        self.assertNotIn("CMD-END-MARK", plain)   # as before: the first line
+        self.assertNotIn("pod-0 Running", plain)
+        full = self.hub("show", "site-build", "--full")
+        self.assertIn("CMD-END-MARK", full)   # the command whole
+        self.assertIn("pod-0 Running", full)   # the head of the result
+        self.assertIn("pod-5 Running", full)
+        self.assertNotIn("pod-29 Running", full)   # only the head
+        self.assertIn("sleep 5", full)   # a step with no result yet is shown without one
+
+    def test_a_search_prints_the_steps_it_found_not_their_results(self):
+        self.steps()
+        out = self.hub("show", "--grep", "kubectl get pods", "--full")
+        self.assertIn("CMD-END-MARK", out)
+        self.assertNotIn("pod-0 Running", out)
+
+    def test_a_failed_step_says_so_in_full(self):
+        self.j.append("turn.tool", "site-build", {"id": "t1", "name": "Bash", "input": {"command": "false"}})
+        self.j.append("turn.tool_result", "site-build", {"id": "t1", "error": True, "text": "exit 1: boom"})
+        self.assertIn("exit 1: boom", self.hub("show", "site-build", "--full"))
+
     def reader(self):
         from core import tail
         return tail.cached(self.state)
@@ -218,7 +253,7 @@ class CardState(unittest.TestCase):
         self.j.append("permission.answered", "maps", {"request_id": "r1", "behavior": "allow", "answers": {
             "Rotate the key?": "No"}, **self.OWNER})
         out = self.show(seq)
-        self.assertEqual(out[1], "state: answered")
+        self.assertEqual(out[1], "state: answered by the owner (page)")
         self.assertRegex(out[-1], r"^answer \(.*\): Rotate the key\? → No$")
 
     def test_a_card_closed_with_the_x(self):
@@ -251,13 +286,38 @@ class CardState(unittest.TestCase):
         self.assertEqual(out[1], "state: closed without an answer — the session is gone")
         self.assertEqual(out[-1], out[1])
 
+    def test_the_state_line_says_who_answered(self):
+        """30.11 audit: sessions dug through the journal for who answered a card (the owner on the page or in
+        Telegram, or someone else): the state line names it, so a gate that wants the owner's word is settled at once."""
+        for i, (channel, via) in enumerate((("web", "page"), ("telegram", "Telegram"), ("cli", "terminal"))):
+            seq = self.ask(f"r{i}")
+            self.j.append("permission.answered", "maps", {"request_id": f"r{i}", "behavior": "allow", "answers": {
+                "Rotate the key?": "No"}, "channel": channel, "owner": True})
+            self.assertEqual(self.show(seq)[1], f"state: answered by the owner ({via})")
+
+    def test_the_hub_answering_while_the_owner_is_away_is_named_and_is_not_the_owner(self):
+        self.j.append("session.requested", "hub", {"session_id": "h", "cwd": "/home/x/hub", "kind": "hub", **self.OWNER})
+        self.j.append("session.started", "hub", {"session_id": "h"})
+        self.j.append("owner.away", None, self.OWNER)
+        seq = self.ask("r1")
+        self.j.append("permission.answered", "maps", {"request_id": "r1", "behavior": "allow", "answers": {
+            "Rotate the key?": "No"}, "why": "reversible", "channel": "session", "owner": False, "sender": "hub"})
+        self.assertEqual(self.show(seq)[1], "state: answered by the hub for the owner, who was away (not their word)")
+
+    def test_a_session_withdrawing_with_the_word_deputy_is_no_deputys_answer(self):
+        seq = self.ask("r1")
+        self.j.append("question.withdrawn", "maps", {"id": f"q{seq}", "why": "deputy Boris", "channel": "session",
+                                                     "owner": False, "sender": "maps"})
+        # the words "deputy Boris" in a session's own withdrawal are text, not the core's mark of a deputy's answer
+        self.assertRegex(self.show(seq)[1], r"^state: closed without an answer — withdrawn by maps")
+
     def test_a_card_answered_in_words(self):
         """The owner's words to the session close the one open card with no permission.answered."""
         seq = self.ask("r1")
         self.j.append("message.received", None, {"to": "maps", "text": "yes, rotate it", "channel": "web",
                                                  "owner": True})
         out = self.show(seq)
-        self.assertEqual(out[1], "state: answered")
+        self.assertEqual(out[1], "state: answered by the owner (page)")
         self.assertIn("yes, rotate it", out[-1])
 
     def test_the_cli_prints_the_state_after_the_first_line(self):
@@ -283,7 +343,7 @@ class CardState(unittest.TestCase):
         self.assertEqual(self.show(seq)[1], "state: open — waits for the owner's answer")
         self.j.append("permission.answered", "maps", {"request_id": "p1", "behavior": "deny", **self.OWNER})
         out = self.show(seq)
-        self.assertEqual(out[1], "state: answered")
+        self.assertEqual(out[1], "state: answered by the owner (page)")
         self.assertRegex(out[-1], r"^answer \(.*\): deny$")
 
     def ask_in_dialog(self, rid):
@@ -299,7 +359,7 @@ class CardState(unittest.TestCase):
         self.j.append("message.received", None, {"to": "maps", "text": "no, leave the key", "channel": "web",
                                                  "owner": True})
         out = self.show(seq)
-        self.assertEqual(out[1], "state: answered")
+        self.assertEqual(out[1], "state: answered by the owner (page)")
         self.assertIn("no, leave the key", out[-1])
 
     def test_a_card_that_left_with_no_trace_is_not_said_to_be_unanswered(self):
@@ -338,7 +398,7 @@ class CardState(unittest.TestCase):
             {"request_id": "bus-o9", "seq": got["seq"], "how": "answered", "id": f"q{seq}", "ts": got["ts"],
              "by": "owner"}]}}}
         out = views.entry(self.state, f"q{seq}", types.SimpleNamespace(state=state), tz="UTC")
-        self.assertEqual(out[1], "state: answered")
+        self.assertEqual(out[1], "state: answered by the owner (page)")
         self.assertRegex(out[-1], r"^answer \(.*\): Rotate the key\? → Send$")
 
     def test_a_card_of_the_bus_nobody_holds_no_longer_waits(self):

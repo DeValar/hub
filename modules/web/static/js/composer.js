@@ -5,8 +5,8 @@
 // Voice (actionButton, recStrip) uses ready-made nodes from voice.js: rebuilt only when the mode changes (modeSig).
 import { el, icon, kit, lookSig } from "./dom.js";
 import { S, render, sessionName } from "./state.js";
-import { awaitDecision, newClientId, sendMessage } from "./api.js";
-import { unsent } from "./drafts.js";
+import { awaitDecision, newClientId, receiptOf, sendMessage } from "./api.js";
+import { hold as holdLock, isKept, keep, orphan, sending, unsent } from "./drafts.js";
 import { addFiles, chipNodes, droppedFiles, longPaste, pasteTile, pickFiles, withoutMark } from "./attachments.js";
 import { actionButton, failedDictation, failedRecording, keptLinks, recording, recStrip, retryDownload, transcribeRecording, voiceMode } from "./voice.js";
 import { boxes } from "./boxes.js";
@@ -44,6 +44,52 @@ const setAttr = (n, name, v) => { if (n.getAttribute(name) !== v) n.setAttribute
 const sentence = (s) => (/[.!?…]$/.test(s.trim()) ? s : s.trim() + ".");
 const sendSig = (b) => JSON.stringify([b.session, b.text, (b.attachments || []).map((f) => f?.path), b.quote ?? null,
   b.reply_to ?? null, (b.tasks || []).map((x) => x.id)]);
+
+// Sends a tab left without an outcome (drafts.js sending: it reloaded or the browser unloaded it while the words were on
+// their way): the core is asked about each, and what it never got (or refused) is back in its field with the reason
+// under it; a send it never got keeps its client_id, so sent again unchanged it cannot become two messages. Files are not
+// kept in the browser: their "[Image #N]" marks stay in the text. Another live tab's send is not touched (its lock, drafts.js
+// orphan); an unanswered question is asked again later — by one pass for all of them (a timer per entry ran several
+// passes at once over the same entries)
+const ORPHAN_AFTER = 10000, ASK_AGAIN = 5000;
+async function recoverSends() {
+  let again = 0;
+  const later = (ms) => { again = again ? Math.min(again, ms) : ms; };
+  try {
+    await recoverPass(later);
+  } finally {
+    if (again) setTimeout(recoverSends, again);
+  }
+}
+async function recoverPass(later) {
+  for (const [cid, v] of Object.entries(sending.left())) {
+    if (!(typeof v.key === "string" && typeof v.session === "string" && typeof v.text === "string" && typeof v.sig === "string")) {
+      sending.done(cid);
+      continue;
+    }
+    if (!(await orphan(`hub.send.${cid}`, v.at, ORPHAN_AFTER))) {
+      if (!navigator.locks) later(ORPHAN_AFTER);
+      continue;
+    }
+    sending.done(cid);   // taken: another tab loading now does not bring it back a second time
+    const got = await receiptOf(v.session, cid);
+    if (!got.receipt) {   // no answer (the hub is busy re-reading the journal): put it back, ask again
+      sending.start(cid, v);
+      later(ASK_AGAIN);
+      continue;
+    }
+    if (got.receipt !== "unknown" && got.receipt !== "refused") continue;   // accepted, or in the hub's spool: it goes
+    keep(v.key);
+    const typed = S.drafts[v.key] || "";
+    if (!typed.includes(v.text)) S.drafts[v.key] = v.text + (typed ? "\n" + typed : "");
+    if (got.receipt === "unknown") unsent.set(v.key, { sig: v.sig, client_id: cid });
+    S.errors[v.key] = got.receipt === "unknown" ? t("web.composer.send_cut")
+      : t("web.composer.send_failed", { error: sentence(String(got.error || t("web.api.rejected"))) });
+    boxes.get(v.key)?.refresh();
+    render();
+  }
+}
+setTimeout(recoverSends, 0);   // after the modules that import each other in a circle have loaded
 
 // files still uploading in a field (only — just these of them): resolves once each has its answer (a failed one drops out
 // of the list), at most UPLOAD_WAIT
@@ -234,7 +280,8 @@ export function buildComposer(props) {
     if (lost) {
       err.append(...keptLinks({
         // another recording is running — nothing. "Retry" is a new "send": addressed with what the field has now
-        retry: () => { if (!recording()) transcribeRecording(lost, (!lost.insert && lock()) || lost.sendText, lost.fillText); },
+        // a recording kept from before a reload (voice.js) has no sendText or fillText of its own: this field's
+        retry: () => { if (!recording()) transcribeRecording(lost, (!lost.insert && lock()) || lost.sendText || ((text) => submit(text)), lost.fillText || fillText); },
         download: () => retryDownload(lost),
       }));
     }
@@ -402,6 +449,10 @@ export function buildComposer(props) {
     const body = held ? held.body(words, files, held.aim) : o.body(words, files);
     const was = held ? null : unsent.get(key);
     body.client_id = held?.cid || (was && was.sig === sendSig(body) ? was.client_id : newClientId());
+    // a send to the core is kept until it has an outcome (recoverSends): words cut off by the tab going away are not lost
+    const track = !way.send && isKept(key);
+    if (track) sending.start(body.client_id, { key, session: body.session, text: words, sig: sendSig(body) });
+    const free = track ? holdLock(`hub.send.${body.client_id}`) : null;
     claim(body.client_id, body.text);   // the feed's bubble of a voice message (outgoing.js) now waits for this very send
     // a typed message to a session is in its feed at once, "sending", until the core's row takes its place (outgoing.js:
     // only where that row will say the same words); a plugin's own transport (a card answer, another hub) has no feed row
@@ -421,6 +472,7 @@ export function buildComposer(props) {
     let res;
     try { res = (await (way.send ? way.send({ ...body }) : sendMessage(body))) || {}; }
     catch { res = { receipt: "unknown", error: t("web.api.no_answer") }; }
+    if (track) { sending.done(body.client_id); free(); }   // a page going away writes nothing: the entry stays for its next load
     if (res.error || res.ok === false) {
       const error = sentence(String(res.error || t("web.api.rejected")));
       // refusal — the same text will go again with a new id; unknown outcome — a repeat of the same with the old id

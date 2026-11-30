@@ -1289,7 +1289,10 @@ class Watcher:
             # (a 37th in the hub queue while the host spent minutes typing the first) — too: the alarm is about the queue head;
             # a new process still connecting MCP has not read its input: counted from the end of that wait (parking.mcp_init)
             # nor is the time the machine slept or was in a dark wake (the queue waits for the full wake on purpose)
-            since = max(m["created"], sess["since"], sess.get("mcp_init", -MCP_WAIT) + MCP_WAIT) if sess else now
+            # (and from the end of a reconnect request in place: hub.json mcp_reconnect_hold, reducer.reconnecting)
+            # (the end of it is in the future while the request may still run: no alarm until then)
+            since = max(m["created"], sess["since"], sess.get("mcp_init", -MCP_WAIT) + MCP_WAIT,
+                        reducer.reconnect_end(st, sess, now)) if sess else now
             if sess and sess["state"] == "idle" and \
                     not (sess.get("compacting") and now - sess["compacting"] < COMMAND_CONFIRM_SECONDS) and \
                     now - since - reducer.paused(st, since, now) >= UNDELIVERED and \

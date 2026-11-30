@@ -46,6 +46,9 @@ S = [
     ("recap_task", "watch", "num", 500, SESSIONS, True, "recap_task", False, (100, 3000)),
     ("connectors", "hub", "bool", False, SESSIONS, True, "connectors", True, None),
     ("plugin_update_restart", "hub", "bool", False, SESSIONS, True, "plugin_update_restart", True, None),
+    # a line typed while a session reconnects an MCP server in place waits for the request (core/mcpwatch.hold_on);
+    # off by default: it changes delivery for everyone; the core reads it on the fly
+    ("mcp_reconnect_hold", "hub", "bool", False, SESSIONS, True, "mcp_reconnect_hold", True, None),
     # Claude Code asks for confirmation even apart from permission requests; when enabled, the core answers "yes" by
     # itself, for all confirmation requests; off by default
     ("permissions.auto_allow", "hub", "bool", False, SESSIONS, False, "auto_allow", True, None),
@@ -174,6 +177,7 @@ def texts(lang):
         "recap_task": (t("web.settings.recap_task"), ""),
         "connectors": (t("web.settings.connectors"), t("web.settings.connectors_hint")),
         "plugin_update_restart": (t("web.settings.plugin_update_restart"), t("web.settings.plugin_update_restart_hint")),
+        "mcp_reconnect_hold": (t("web.settings.mcp_reconnect_hold"), t("web.settings.mcp_reconnect_hold_hint")),
         "auto_allow": (t("web.settings.auto_allow"), t("web.settings.auto_allow_hint")),
         "fork_subagents": (t("web.settings.fork_subagents"), t("web.settings.fork_subagents_hint")),
         "setting_sources": (t("web.settings.setting_sources"), t("web.settings.setting_sources_hint")),

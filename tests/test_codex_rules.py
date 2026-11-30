@@ -435,7 +435,7 @@ class HookTest(unittest.TestCase):
         self.assertIsNone(self.why("Bash", "git commit -m x", rules=[]))
 
     def test_kill_tools_and_sleep_as_before_on_codex(self):
-        self.assertIsNotNone(self.why("Bash", "pgrep -l systemd", rules=[]))
+        self.assertIsNotNone(self.why("Bash", "pkill -l systemd", rules=[]))
         self.assertEqual(self.why("Bash", "sleep 60", rules=[]), deny_hint.SLEEP_HINT)
         self.assertIsNone(self.why("apply_patch", patch("*** Add File: pkill.txt", "+pkill"), rules=[]))
 
@@ -458,7 +458,7 @@ class HookTest(unittest.TestCase):
                                  env=env, timeout=30).stdout
             return json.loads(out)["hookSpecificOutput"]["permissionDecision"] if out.strip() else None
         self.assertEqual(run("apply_patch", patch("*** Add File: forbidden.txt", "+x")), "deny")
-        self.assertEqual(run("Bash", "pgrep -l systemd"), "deny")
+        self.assertEqual(run("Bash", "pkill -l systemd"), "deny")
         self.assertIsNone(run("Bash", "ls"))
         env["HUB_SESSION"] = "maps-1"   # an executor: no rules of its own
         codex_rules.thread({}, name="maps-1", cwd=self.work, state_dir=self.state)
@@ -511,7 +511,7 @@ class HookTest(unittest.TestCase):
                            capture_output=True, text=True, env=claude, timeout=30)
         self.assertEqual((r.returncode, r.stdout), (1, ""))
 
-    def hook_run(self, env, tool="Bash", command_text="pgrep -l systemd"):
+    def hook_run(self, env, tool="Bash", command_text="pkill -l systemd"):
         """deny_hint.py the way both hosts call it: (exit code, decision from the JSON, stderr)."""
         hook = {"hook_event_name": "PreToolUse", "cwd": self.work, "tool_name": tool,
                 "tool_input": {"command": command_text}, "permission_mode": "bypassPermissions"}
@@ -623,7 +623,7 @@ class HookTest(unittest.TestCase):
                "CODEX_HOME": os.path.join(self.state, "personal-codex")}
         env.pop("HUB_ON_CODEX", None)
         self.assertEqual(self.hook_run(env, "Bash", "ls")[:2], (0, None))
-        self.assertEqual(self.hook_run(env, "Bash", "pgrep -l systemd")[:2], (0, "deny"))
+        self.assertEqual(self.hook_run(env, "Bash", "pkill -l systemd")[:2], (0, "deny"))
 
     def test_claude_session_needs_no_rules_file(self):
         """On Claude the mini-hub's rules are held by --disallowedTools, there is no file — the hook stays silent, as
@@ -631,7 +631,7 @@ class HookTest(unittest.TestCase):
         env = {**os.environ, "HUB_STATE_DIR": self.state, "HUB_SESSION": "maps"}
         env.pop("CODEX_HOME", None)
         self.assertEqual(self.hook_run(env, "Bash", "ls")[:2], (0, None))
-        self.assertEqual(self.hook_run(env, "Bash", "pgrep -l systemd")[:2], (0, "deny"))
+        self.assertEqual(self.hook_run(env, "Bash", "pkill -l systemd")[:2], (0, "deny"))
         codex_rules.thread({}, name="maps", minihub=True, cwd=self.work, state_dir=self.state,
                            agent_file=os.path.join(self.state, "agents", "maps", "CLAUDE.md"))
         self.assertEqual(self.hook_run(env, "Bash", "git commit -m x")[:2], (0, None))
@@ -641,7 +641,7 @@ class HookTest(unittest.TestCase):
         (pilot 2026-10-19) and, on Windows, on code 2 too (winstand, 2026-11-05); Claude also holds permissions.deny."""
         import io
         from unittest import mock
-        hook = json.dumps({"tool_name": "Bash", "tool_input": {"command": "pgrep x"}})
+        hook = json.dumps({"tool_name": "Bash", "tool_input": {"command": "pkill x"}})
         home = tempfile.mkdtemp(prefix="hubcxh-")
         codex = {"HUB_STATE_DIR": home, "CODEX_HOME": os.path.join(home, "codex-home"), "HUB_SESSION": "maps"}
         for boom in (RuntimeError("broke"), AttributeError("x"), KeyError("y")):

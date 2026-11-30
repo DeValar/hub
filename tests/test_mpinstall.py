@@ -200,6 +200,26 @@ class Install(Base):
         (c,) = self.consented()
         self.assertEqual({w.split(":")[0] for w in c["wider"]}, {"hook", "MCP server"})
 
+    def test_an_update_of_a_skills_set_keeps_the_risk_the_owner_gave_it(self):
+        # review of PR #1: the set's record was written anew from a fixed list of fields — `hub tools risk` words went
+        def kit(version):
+            return {"plugins/owl/hub-plugin.json": {"name": "owl", "skills": True, "version": version},
+                    "plugins/owl/.claude-plugin/marketplace.json": {"name": "kit", "plugins": [{"name": "k",
+                                                                                                "source": "./k"}]},
+                    "plugins/owl/k/.claude-plugin/plugin.json": {"name": "k"},
+                    "plugins/owl/k/skills/k/SKILL.md": f"---\nname: k\ndescription: v{version}\n---\n"}
+        self.src.commit(cat(owl(rights={"skills": True})), kit("1.0.0"))
+        marketplaces.update(self.hub.state, self.hub.cfg_path, "shop")
+        self.install()
+        with catalog.edit_settings(self.hub.cfg_path) as raw:
+            (rec,) = raw["sets"]
+            rec["risk"] = ["prod"]
+        self.src.commit(cat(owl(rights={"skills": True}, version="1.1.0")), kit("1.1.0"))
+        marketplaces.update(self.hub.state, self.hub.cfg_path, "shop")
+        self.install()
+        (rec,) = self.hub.cfg()["sets"]
+        self.assertEqual((rec["commit"], rec.get("risk")), (git(self.src.src.work, "rev-parse", "HEAD"), ["prod"]))
+
     def test_the_first_install_refusal_says_what_the_plugin_holds_and_how_to_consent(self):
         kit = {"name": "owl", "skills": True, "version": "1.0.0"}
         files = {"plugins/owl/hub-plugin.json": kit,

@@ -346,6 +346,7 @@ def display_name(user):
 
 SAY_GROUP_AGAIN = 600     # s: the bot says telegram.group again while the core's state still differs
 KEEP_ASKS, KEEP_TOOL_KEYS, KEEP_ROUTES = 100, 200, 3000   # how much of the old the bot state file keeps
+BUTTON_LABEL = 60       # characters of an option's label its button shows (the rest is cut)
 KEEP_STOP_KEYS = 50      # buttons of the /stop list: only the last lists can still be pressed
 STOPPABLE = ("starting", "busy", "dialog")   # "working" executors: those /stop offers
 STOP_LIST_TTL = 600      # a /stop list is good for 10 minutes: an old button must not stop the executor's later run
@@ -2018,7 +2019,11 @@ class Bot:
         if not payload:
             note = i18n.t("telegram.cb_stale")
         elif payload["do"] == "answer":
-            note = i18n.t("telegram.cb_accepted" if self.answer(payload["ask"], payload["q"], payload["label"])
+            # "i" — the option pressed (a button of an older process has none: it presses nothing for the core); two
+            # buttons with one text (a label cut to BUTTON_LABEL) look the same, so neither presses its option
+            shown = [lb[:BUTTON_LABEL] for lb in (self.st["asks"].get(payload["ask"]) or {}).get("labels", {}).get(str(payload["q"]), [])]
+            pressed = [payload["i"]] if "i" in payload and shown.count(payload["label"][:BUTTON_LABEL]) == 1 else None
+            note = i18n.t("telegram.cb_accepted" if self.answer(payload["ask"], payload["q"], payload["label"], pressed=pressed)
                           else "telegram.cb_answered")
         elif payload["do"] == "pick":   # multiSelect: mark / unmark an option
             ask = self.st["asks"].get(payload["ask"])
@@ -2036,11 +2041,17 @@ class Bot:
         elif payload["do"] == "picked":   # multiSelect: "Done" — the chosen ones in the order of the options
             ask = self.st["asks"].get(payload["ask"])
             qi = payload["q"]
-            got = [lb for lb in (ask or {}).get("labels", {}).get(str(qi), []) if lb in (ask or {}).get("picked", {}).get(str(qi), [])]
+            labels = (ask or {}).get("labels", {}).get(str(qi), [])
+            got = [lb for lb in labels if lb in (ask or {}).get("picked", {}).get(str(qi), [])]
             if not got:
                 note = i18n.t("telegram.cb_pick_one" if ask and not ask.get("done") else "telegram.cb_answered")
             else:
-                note = i18n.t("telegram.cb_accepted" if self.answer(payload["ask"], qi, ", ".join(got)) else "telegram.cb_answered")
+                # a button marks by its label: a label two options share marks both, and two buttons with one text look
+                # the same, so they press neither
+                shown = [x[:BUTTON_LABEL] for x in labels]
+                pressed = [i for i, lb in enumerate(labels) if lb in got and shown.count(lb[:BUTTON_LABEL]) == 1]
+                note = i18n.t("telegram.cb_accepted" if self.answer(payload["ask"], qi, ", ".join(got), pressed=pressed)
+                              else "telegram.cb_answered")
         elif payload["do"] == "perm":
             ask = self.st["asks"].get(payload["ask"])
             if ask and not ask.get("done"):
@@ -2172,22 +2183,29 @@ class Bot:
         payload["used"] = True
         return i18n.t("telegram.update_pressed", version=payload.get("version") or "?")
 
-    def answer(self, ask_id, qi, label, words=False):
+    def answer(self, ask_id, qi, label, words=False, pressed=None):
         """The answer to an AskUserQuestion; when all questions are answered — one fact to the core. An answer in words (a reply to
         a card) closes the whole form: the owner said what he wanted, there is nobody to wait for buttons on the rest (a voice
-        reply to the first of three cards — 👌, and the session got nothing)."""
+        reply to the first of three cards — 👌, and the session got nothing). pressed — the indexes of the options whose
+        buttons gave the answer: the fact names them as picked (their descriptions are his word, owner.chosen_notes),
+        unless the card could not show this question's descriptions; words and an older button press nothing."""
         ask = self.st["asks"].get(ask_id)
         if not ask or ask.get("done") or not self.open_in_core(ask):
             # the core has already closed the card (answered through the hub, removed), and the bot has not removed the buttons yet: the core would reject the answer and
             # the words would be lost — let them go to the session as a message (sweep_asks will remove the buttons)
             return False
-        ask["answers"][ask["questions"][qi]] = label
+        q = ask["questions"][qi]
+        ask["answers"][q] = label
+        ask.setdefault("pressed", {}).pop(q, None)
+        if pressed and q not in (ask.get("bare") or ()):
+            ask["pressed"][q] = pressed
         if words:
             for q in ask["questions"]:
                 ask["answers"].setdefault(q, "— (the owner answered in words in another question of this form)")
         if len(ask["answers"]) == len(ask["questions"]):
             self.put("permission.answered", ask["session"], {"request_id": ask["request_id"], "behavior": "allow",
-                                                             "answers": ask["answers"]})
+                                                             "answers": ask["answers"],
+                                                             **({"picked": ask["pressed"]} if ask.get("pressed") else {})})
             ask["done"] = True
         return True
 
@@ -2975,6 +2993,8 @@ class Bot:
                         if e.transient:
                             raise   # the event will repeat as a whole; once() will not send the cards that have gone again
                         sys.stderr.write(f"telegram: the option descriptions of the question {name} were not shown: {e}\n")
+                        # a press on its bare labels picks nothing he did not see (answer: not in picked)
+                        ask.setdefault("bare", []).append(q.get("question", ""))
             ask["msg"] = ask["msgs"][0] if ask["msgs"] else None
             return
         preview = json.dumps(inp, ensure_ascii=False)
@@ -3025,10 +3045,10 @@ class Bot:
         more = [] if owner.more_forms() & set(labels) else [[{"text": i18n.t("core.owner.more_context"), "callback_data": self.key(
             {"do": "answer", "ask": ask_id, "q": qi, "label": i18n.t("core.owner.more_context")})}]]
         if str(qi) not in ask["multi"]:
-            return [[{"text": lb[:60], "callback_data": self.key({"do": "answer", "ask": ask_id, "q": qi, "label": lb})}]
-                    for lb in labels] + more
+            return [[{"text": lb[:BUTTON_LABEL], "callback_data": self.key({"do": "answer", "ask": ask_id, "q": qi, "label": lb, "i": i})}]
+                    for i, lb in enumerate(labels)] + more
         picked = ask["picked"][str(qi)]
-        rows = [[{"text": f"{'☑' if lb in picked else '☐'} {lb}"[:62],
+        rows = [[{"text": f"{'☑' if lb in picked else '☐'} {lb[:BUTTON_LABEL]}",
                   "callback_data": self.key({"do": "pick", "ask": ask_id, "q": qi, "label": lb})}] for lb in labels]
         return rows + [[{"text": i18n.t("telegram.done_count", count=len(picked)) if picked else i18n.t("telegram.done"),
                          "callback_data": self.key({"do": "picked", "ask": ask_id, "q": qi})}]] + more

@@ -1,7 +1,7 @@
 """Schedule: jobs live in the core journal (the SCHEDULE automaton, core/machines.py), not in files, and a single clock
 process ticks (modules/scheduler), instead of launchd every minute (owner decision 2026-09-30).
 
-Kinds: `at` (once at "YYYY-MM-DD HH:MM"), `every` (every 30m|2h|1d, no more often than 5 minutes), `cron` ("m h dom
+Kinds: `at` (once at "YYYY-MM-DD HH:MM", "HH:MM" or ISO 8601), `every` (every 30m|2h|1d, no more often than 5 minutes), `cron` ("m h dom
 mon dow"). A repeating job always ends: `until` defaults to 14 days, at most 30. A slot fires once; after downtime a
 repeating job fires once for the last missed slot if it is no more than 6 hours old (the rest are skipped), a one-off
 one always fires once, marked as late. Time is in the owner's time zone.
@@ -195,12 +195,44 @@ def _every_secs(value, least=MIN_EVERY):
     return secs
 
 
-def parse_time(text, tz):
-    try:
-        dt = datetime.datetime.strptime(str(text).strip(), "%Y-%m-%d %H:%M")
+AT_FORM = T("core.schedule.time_form", "at: YYYY-MM-DD HH:MM in the hub's time zone, HH:MM (the next such time) or ISO "
+                                       "8601 with its zone (2026-09-29T09:21:00Z)")
+UNTIL_FORM = T("core.schedule.until_form", "until: a date, YYYY-MM-DD (the job lives through its 23:59), or a date and "
+                                          "time, YYYY-MM-DD HH:MM")
+CLOCK = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def parse_time(text, tz, now=None, form=AT_FORM):
+    """A moment a session or a person wrote (audit 30.11: sessions wrote HH:MM and ISO with Z, and were refused):
+    YYYY-MM-DD HH:MM in the hub's zone (the form of `hub schedule list`), HH:MM — the next such wall time after now
+    (today, else tomorrow), ISO 8601 — with its zone, or in the hub's without one. Invalid names the forms."""
+    text = str(text).strip()
+    clock = CLOCK.fullmatch(text)
+    try:   # the form as before first: a journal of an earlier release folds the same (strptime takes "2026-9-1 8:05")
+        return datetime.datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=zone(tz)).timestamp()
     except ValueError:
-        raise Invalid(T("core.schedule.time_form", "time: YYYY-MM-DD HH:MM")) from None
-    return dt.replace(tzinfo=zone(tz)).timestamp()
+        pass
+    try:
+        if clock and now is not None:
+            day = _local(now, tz).date()
+            at = datetime.datetime.combine(day, datetime.time(int(clock[1]), int(clock[2])), zone(tz)).timestamp()
+            if at < now - 60:   # passed today (the minute of now still counts as now): tomorrow
+                at = datetime.datetime.combine(day + datetime.timedelta(days=1), datetime.time(int(clock[1]), int(clock[2])),
+                                               zone(tz)).timestamp()
+            return at
+        if DATE.fullmatch(text[:10]) and len(text) > 10 and text[10] in " T":
+            dt = datetime.datetime.fromisoformat(text)
+            return (dt if dt.tzinfo else dt.replace(tzinfo=zone(tz))).timestamp()
+    except ValueError:
+        pass
+    raise Invalid(form)
+
+
+def _until(text, tz):
+    """A job's term as written: a date — through its 23:59, as before; a date and time — that moment (`parse_time`)."""
+    text = text.strip()
+    return parse_time(text if ":" in text else text + " 23:59", tz, form=UNTIL_FORM)
 
 
 def check_timeout(value):
@@ -216,8 +248,14 @@ def check_timeout(value):
     return secs
 
 
-def normalize(spec, now, tz):
-    """A job from what a person or the hub wrote -> a validated record for the journal. Invalid says what is wrong."""
+AT_CLOCK_SET = T("core.schedule.at_clock_set", "at: HH:MM is for hub schedule add — a set applied again would bring a "
+                                               "fired job back the next day; in a set: YYYY-MM-DD HH:MM")
+
+
+def normalize(spec, now, tz, clock=True):
+    """A job from what a person or the hub wrote -> a validated record for the journal. Invalid says what is wrong.
+    clock — `at` may be HH:MM (the next such time); not in a declarative set (`hub schedule apply`), which comes again
+    and would revive a fired one-off every day."""
     job = {"id": str(spec.get("id") or "").strip(), "session": str(spec.get("session") or "").strip(),
            "prompt": str(spec.get("prompt") or "").strip(), "command": str(spec.get("command") or "").strip(),
            "check": str(spec.get("check") or "").strip()}
@@ -248,7 +286,9 @@ def normalize(spec, now, tz):
     if len(kinds) != 1:
         raise Invalid(T("core.schedule.one_timing", "exactly one of these is needed: at, every, cron"))
     if kinds == ["at"]:
-        at = parse_time(spec["at"], tz) if isinstance(spec["at"], str) else float(spec["at"])
+        if not clock and isinstance(spec["at"], str) and CLOCK.fullmatch(spec["at"].strip()):
+            raise Invalid(AT_CLOCK_SET)
+        at = parse_time(spec["at"], tz, now) if isinstance(spec["at"], str) else float(spec["at"])
         if at < now - 60:
             raise Invalid(T("core.schedule.at_past", "at: the time has passed — it is {now} ({tz}) now, the job's time is "
                             "in this zone").format(now=_local(now, tz).strftime('%Y-%m-%d %H:%M'), tz=tz))
@@ -257,7 +297,7 @@ def normalize(spec, now, tz):
         job.update(kind="at", at=at, until=at)
         return job
     until = spec.get("until")
-    until = (parse_time(until + " 23:59", tz) if isinstance(until, str) else float(until)) if until else \
+    until = (_until(until, tz) if isinstance(until, str) else float(until)) if until else \
         None if job["command"] else now + DEFAULT_DAYS * 86400  # a monitor lives until removed
     if until is not None and until <= now:
         raise Invalid(T("core.schedule.until_past", "until: already passed"))
@@ -998,10 +1038,10 @@ def _check_note(job, data, st=None, more_at=None):
     return "\n\n" + CHECK_BROKEN.format(check=job["check"], why=why, id=job["id"]) + (". " + output if out else ".")
 
 
-def _set(st, ev, spec, data, ctx):
+def _set(st, ev, spec, data, ctx, clock=True):
     jobs = st["schedule"]
     try:
-        new = normalize(spec, ev["ts"], st["owner"]["tz"])
+        new = normalize(spec, ev["ts"], st["owner"]["tz"], clock=clock)
     except Invalid as e:
         raise Rejected(str(e)) from None
     old = jobs.get(new["id"])
@@ -1099,5 +1139,5 @@ def _applied(st, ev, data, ctx):
         mine = owner_of(st, job) == scope["session"] if scope.get("session") else job.get("by") == by
         if mine and not job.get("system") and job["state"] in ("active", "paused", "expired") and job["id"] not in ids:
             move(st, job, "schedule.remove_requested", ev, data, ctx)
-    for spec in wanted:
-        _set(st, ev, {**spec, "id": str(spec.get("id"))}, data, ctx)
+    for spec in wanted:   # a set comes again: no HH:MM in it (normalize)
+        _set(st, ev, {**spec, "id": str(spec.get("id"))}, data, ctx, clock=False)

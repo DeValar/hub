@@ -16,6 +16,7 @@ not a board for the owner: questions and results go to the owner as always (turn
     hub direction resume <slug>              documents + open tasks + latest decisions in one output
     hub direction list                       directions and their tasks by status
     hub direction archive <slug>             into directions/_archive/
+    hub direction unarchive <slug> [<name>]  back from the archive (<name> — the archived folder's name, <slug>-2, when several)
     hub direction board <slug> [--stop]      a link to the direction's board on the hub page; boards are boards of the old kind
     hub direction <slug> <backlog command>   task create|edit|list|view|archive, doc create|update|list|view, decision
                                              list|view inside the direction; `--help` gives the full list
@@ -32,7 +33,7 @@ from core import i18n  # noqa: E402
 from modules.directions import minibacklog  # noqa: E402
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{1,39}")
-RESERVED = ("archive", "board", "boards", "decide", "lead", "list", "new", "rename", "repo", "resume", "where")
+RESERVED = ("archive", "board", "boards", "decide", "lead", "list", "new", "rename", "repo", "resume", "unarchive", "where")
 USAGE = "directions.cli.usage"   # a catalog key: translated where it is shown (main)
 
 
@@ -370,6 +371,37 @@ def archive(slug):
         dest = os.path.join(dest_root, f"{slug}-{n}")
     os.rename(path, dest)
     print(i18n.t("directions.cli.archived", slug=slug, dest=dest))
+    print(i18n.t("directions.cli.archived_undo", slug=slug))
+    return 0
+
+
+def unarchive(slug, name=None):
+    """A direction back from directions/_archive/: its folder is the archived <slug> or <slug>-2, … (archive never overwrites an
+    older one); several and no name — a refusal with the list. The lead is not brought back: the core took the backlog off its session
+    at the archive, `hub direction lead <slug> <session>` hands it over again."""
+    check_slug(slug)
+    src_root = os.path.join(root(), "_archive")
+    own = re.compile(re.escape(slug) + r"(-\d+)?")
+    try:
+        found = sorted(n for n in os.listdir(src_root) if own.fullmatch(n) and os.path.isdir(os.path.join(src_root, n, "backlog")))
+    except OSError:
+        found = []
+    if name is not None and name not in found:
+        raise Fail(i18n.t("directions.cli.unarchive_no_name", name=name, slug=slug, names=", ".join(found) or i18n.t("directions.cli.none")))
+    if name is None and not found:
+        raise Fail(i18n.t("directions.cli.unarchive_none", slug=slug))
+    if name is None and len(found) > 1:
+        raise Fail(i18n.t("directions.cli.unarchive_several", slug=slug, names=", ".join(found)))
+    name = name or found[0]
+    dest = os.path.join(root(), slug)
+    if os.path.exists(dest) or path_of(slug) != dest:   # a live direction of the name, or one that went by it (rename)
+        raise Fail(i18n.t("directions.cli.exists", slug=slug, path=path_of(slug)))
+    try:
+        os.rename(os.path.join(src_root, name), dest)
+    except OSError as e:   # the folder appeared since the check, no right, another disk: the archive stays as it was
+        raise Fail(i18n.t("directions.cli.unarchive_failed", slug=slug, error=e)) from None
+    print(i18n.t("directions.cli.unarchived", slug=slug, dest=dest))
+    print(i18n.t("directions.cli.unarchived_lead", slug=slug))
     return 0
 
 
@@ -582,7 +614,7 @@ def create(path, args):
     return r.returncode
 
 
-COMMANDS = {"new": new, "resume": resume, "archive": archive, "where": where}
+COMMANDS = {"new": new, "resume": resume, "archive": archive, "unarchive": unarchive, "where": where}
 
 
 def board_cmd(argv):
@@ -654,6 +686,10 @@ def main(argv):
             if len(argv) != 3:
                 raise Fail(i18n.t("directions.cli.rename_usage"))
             return rename(argv[1], argv[2])
+        if argv[0] == "unarchive":
+            if len(argv) not in (2, 3):
+                raise Fail(i18n.t("directions.cli.unarchive_usage"))
+            return unarchive(*argv[1:])
         if argv[0] in COMMANDS and argv[0] != "new":
             if len(argv) != 2:
                 raise Fail(i18n.t(USAGE))

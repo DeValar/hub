@@ -131,7 +131,8 @@ class OldServerOnNewTree(unittest.TestCase):
         self.log.seek(0)
         self.assertEqual(code, 200, self.log.read().decode(errors="replace")[-2000:])
         snap = json.loads(body)
-        self.assertIn("gateway", (snap.get("accounts") or {}))
+        if gw:   # the open flavor has no built-in gateway: the old server then has nothing of it to show
+            self.assertIn("gateway", (snap.get("accounts") or {}))
         for path in ("/api/about", "/api/modules", "/api/usage", "/api/flow", "/api/plugins/updates", "/"):
             self.assertEqual(self.get(path)[0], 200, path)   # the other modules it imports from disk answer as before
 

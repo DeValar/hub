@@ -1984,6 +1984,19 @@ class WebTest(unittest.TestCase):
         (ev,) = self.spooled()
         self.assertEqual(ev["data"]["answers"], {"Which?": "B"})
         self.assertEqual(ev["data"]["behavior"], "allow")
+        self.assertNotIn("picked", ev["data"])   # no picks sent: none in the fact
+
+    def test_an_answer_carries_the_options_pressed_in_the_card(self):
+        # the page sends the indexes of the options pressed (cards.js send): the fact carries them, cleaned
+        self.seed()
+        q = {"questions": [{"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]}]}
+        self.j.append("turn.started", "a", {"marker": None})
+        self.j.append("permission.requested", "a", {"request_id": "r1", "tool": "AskUserQuestion", "input": q})
+        self.settle()
+        self.assertEqual(self.req("POST", "/api/answer", {"session": "a", "request_id": "r1", "answers": {"Which?": "B"},
+                                                          "picked": {"Which?": [1, "0", True], "Other?": "x"}})[0], 202)
+        (ev,) = self.spooled()
+        self.assertEqual(ev["data"]["picked"], {"Which?": [1]})
 
     def test_send_wakes_only_when_asked(self):
         # your message in its field wakes an executor that has handed over (owner decision 2026-10-04); an ordinary

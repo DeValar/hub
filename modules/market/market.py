@@ -448,7 +448,11 @@ class Market:
                     notes.append(i18n.t("cli.market.note_reload"))
             if man["skills"]:
                 sets = [s for s in cfg.get("sets") or [] if s.get("source") != full]
-                cfg["sets"] = sets + [{"name": key, "path": path, "source": full, "commit": commit, "approved": rights}]
+                # the owner's risk words on the set (`hub tools risk`, core/mpinstall.set_own) survive an update
+                old = [s for s in cfg.get("sets") or [] if s.get("source") == full and "risk" in s]
+                kept = {"risk": sorted(set().union(*(catalog.set_risk(s) for s in old)))} if old else {}
+                cfg["sets"] = sets + [{"name": key, **kept, "path": path, "source": full, "commit": commit,
+                                       "approved": rights}]
                 notes.append(i18n.t("cli.market.note_skills", name=key))
         if man["run"] and not off:   # after save: hub-up takes the plugin command from the settings
             if self.restart:

@@ -269,6 +269,17 @@ class Market(unittest.TestCase):
         self.assertTrue(self.cfg()["extensions"]["alice:stats"]["disabled"])
         self.assertEqual(asked, [])
 
+    def test_an_update_of_skills_keeps_the_risk_the_owner_gave_the_set(self):
+        # review of PR #1: the update wrote the set's record anew — `hub tools risk` words on it went
+        m = self.m()
+        self.put(m, "alice/seo-skills")
+        with m.editing() as cfg:
+            cfg["sets"][0]["risk"] = ["prod"]
+        new = self.commit("alice", "seo-skills", files={"skills/extra/SKILL.md": "---\nname: extra\n---\n"})
+        self.again(m, "seo-skills", "alice/seo-skills", accept=True)
+        (rec,) = self.cfg()["sets"]
+        self.assertEqual((rec["commit"], rec.get("risk")), (new, ["prod"]))
+
     def test_an_update_keeps_the_owners_own_settings_of_the_plugin(self):
         # 2026-10-22: update rewrote the plugin's entry in hub.json wholesale — the owner's setting (folder) was lost
         m = self.m()

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Core PreToolUse hook: refuses a Bash call that sessions kept repeating without knowing the right way, with a reason and a hint.
 
-- pkill/killall/pgrep (hosts/common.DENY): deny holds them too; the hook only replaces Claude Code's faceless refusal
-  with its own text (platforms.current.KILL_HINT).
+- pkill/killall (hosts/common.DENY): deny holds them too; the hook only replaces Claude Code's faceless refusal
+  with its own text (platforms.current.KILL_HINT). pgrep only reads and is allowed (owner, 2026-11-30); what it finds
+  going to a kill is the same refusal: `kill $(pgrep ...)` (also in backticks, in double quotes, with pidof
+  inside), a variable or a `for`/`while read` loop of pgrep's pids given to kill.
 - killing by pattern `... | xargs kill` and by name in PowerShell (Stop-Process -Name, `... | Stop-Process`; pwsh exists
   on Mac and Linux too): the same refusal (KILL_HINT) on any OS. Only where these programs exist (KILLS_BY_IMAGE,
   Windows), also by image name: taskkill /IM and /FI, wmic process ... delete. There is no deny for them: taskkill and
@@ -10,11 +12,17 @@
   hub-up.json) the refusal is HUB_PID_HINT; `kill -0 <pid>` (is it alive) and `kill -l` do not kill. The same refusal
   for `kill` of everyone (-1), of the caller's group (0), of the hub's group (-- -<pid>), of $PPID, and for
   os.kill (and its group form) with such a number in a python one-liner (the hook runs for python too).
+- `hub send|task run|session wake "...`cmd`..."` (a backtick inside double quotes: the shell runs it on the sender's side
+  before hub gets the text): QUOTES_HINT — single quotes or --file. `$(...)` is left alone: it is how a session puts a
+  file into the text on purpose.
+- a mini-hub's relative path after `cd /abs/path` outside its folder: Claude Code checks it from the session's folder,
+  not from where `cd` led, and refuses with a bare "denied": FULL_PATH_HINT — the full path.
 - `sleep N` of 30 s or more in the foreground: the whole command or its first link, possibly after `cd <folder> &&`,
   or inside a for/while/until loop (SLEEP_HINT; 2026-10-17: sessions waited with a loop around `sleep 40`). Shorter, or
   in the background (run_in_background, `&` anywhere in the command): let through.
 
-Called for every Bash call and every call of the PowerShell tool: one entry in the settings (hosts/common.write_hook_settings).
+Called for every Bash and Monitor call (Monitor runs a shell script too, without the sleep rule: waiting is what it is for)
+and every call of the PowerShell tool: one entry in the settings (hosts/common.write_hook_settings).
 A command that claude did not parse (`for ...; do ...; done`, heredoc) it hands to every entry with an `if` at once: 29
 entries on Windows were 29 python processes for one command, 20-37 s under load and past the timeout (2026-11-11), so
 there is one entry without `if`. The hook looks for the program where a command stands itself, without quoted text,
@@ -43,8 +51,9 @@ import sys
 # `xargs kill`, taskkill, os.kill and kill itself (not "skill": a letter before it is only p or task); "sleep" stands
 # as a whole word (a command; not "asleep"); then pgrep, Stop-Process (spps), Invoke-CimMethod (Terminate), .terminate(),
 # wmic; and the tool apply_patch, which the guards of a spec-mode executor and of a mini-hub hold by name, not by host.
-# A new rule adds its word here (tests.test_hint_quiet compares them on refused commands)
-KEYWORDS = ("pgrep", "stop-process", "spps", "invoke-cimmethod", ".terminate(", "wmic", "apply_patch")
+# pgrep, pidof and a loop matter only next to a kill; the text of `hub send` only with a backtick in the call
+# (quiet). A new rule adds its word here (tests.test_hint_quiet compares them on refused commands)
+KEYWORDS = ("stop-process", "spps", "invoke-cimmethod", ".terminate(", "wmic", "apply_patch")
 
 
 def mentions(low, word, lead=()):
@@ -83,6 +92,8 @@ def quiet(raw):
     low = raw[max(raw.find('"tool_name"'), 0):].lower()   # from the tool's name: not the words of cwd and transcript_path
     for escape in ("\\n", "\\r", "\\t"):   # a line break in the JSON is `\n`: its letter is not a part of the word after it
         low = low.replace(escape, " ")
+    if mentions(low, "hub") and "`" in low:   # the text of hub send in double quotes: see hub_text_runs
+        return False
     return not (any(word in low for word in KEYWORDS) or mentions(low, "kill", ("p", "task")) or mentions(low, "sleep"))
 
 
@@ -96,6 +107,7 @@ if __name__ == "__main__" and not on_codex():
     if quiet(GIVEN):
         sys.exit(0)
 
+import functools   # noqa: E402
 import json   # noqa: E402
 import re   # noqa: E402
 
@@ -140,12 +152,27 @@ KILLS_BY_IMAGE = current.KILLS_BY_IMAGE
 # a whole heredoc body, with its start line; without an end, up to the end of the command
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|\Z)", re.S)
 QUOTED = re.compile(r"\"(?:\\.|[^\"\\])*\"|'[^']*'")
+SINGLE = re.compile(r"'[^']*'")
 COMMENT = re.compile(r"(?:^|(?<=\s))#[^\n]*", re.M)
 # the program where a command stands: after the start of a line, `;`, `&`, `|`, `(`, `{`, a backtick, and possibly
 # after then/do/else/!/sudo/nohup/timeout N...
 AT = (r"(?:^|[;&|(`{])[ \t]*(?:(?:then|do|else|elif|!|sudo|nohup|nice|time|exec|command|timeout[ \t]+\S+)[ \t]+)*"
       r"(?:\S*[/\\])?")
-TOOL = re.compile(AT + r"(?:pkill|killall|pgrep)(?=\s|$|[;&|)`])", re.M)
+TOOL = re.compile(AT + r"(?:pkill|killall)(?=\s|$|[;&|)`])", re.M)
+# a pid found by a pattern given to a kill (pgrep to read is allowed): the search in `kill $(...)` / `kill `...``, the
+# names pgrep's pids are bound to (`p=$(pgrep x)`, `for p in $(pgrep x)`, `pgrep x | while read p`), and the kill
+KILL_AT = re.compile(AT + r"kill(?=\s)", re.M | re.I)
+KILL_SUBST = re.compile(r"(?:^|[\s;&|(`])(?:\S*/)?(?:pgrep|pidof)(?=\s|$|[;&|)`])")
+LOOP_VAR = re.compile(r"\b(\w+)=(?:\$\(|\"\$\(|`)[^\n;)]*?\b(?:pgrep|pidof)\b"
+                      r"|\bfor[ \t]+(\w+)[ \t]+in\b[^\n;]*?\b(?:pgrep|pidof)\b"
+                      r"|\b(?:pgrep|pidof)\b[^\n]*\|[ \t]*while[ \t]+(?:IFS=\S*[ \t]+)?read[ \t]+(?:-\w+[ \t]+)*(\w+)"
+                      r"|\bread[ \t]+(?:-\w+[ \t]+)*(\w+)\b[^\n]*<[ \t]*<\([^)\n]*\b(?:pgrep|pidof)\b")
+# `bash -c "script"`: its script is a command line of its own
+SHELL_C = re.compile(AT + r"(?:ba|z|da)?sh[ \t]+-\w*c(?=[ \t])", re.M)
+# `kill -0 <pid>` (is it alive), `kill -l`: no kill
+NO_SIGNAL = re.compile(r"\s*(?:-0\b|-[lL]\b|-[sn][ \t]*0\b)")
+# `hub send ...`, `hub task run ...`, `hub session wake ...` where a command stands: its text is examined (hub_text_runs)
+HUB_TEXT = re.compile(AT + r"hub[ \t]+(?:send|task[ \t]+run|session[ \t]+wake)(?=\s)", re.M)
 # `... | xargs kill`: a pid from a search by pattern; on any OS. The link's arguments go up to its end
 ARGS = r"[^;&|\n]*?"
 XARGS = re.compile(AT + r"xargs(?:[ \t]+-\S+(?:[ \t]+(?:\d+|\{\}|%))?)*[ \t]+(?:sudo[ \t]+)?(?:\S*/)?(?:kill|taskkill)",
@@ -182,11 +209,18 @@ DONE = re.compile(r"done(?:\d*[<>].*)?")   # `done>out.txt`, `done<list` also en
 PREFIX = ("then", "else", "elif", "if", "!", "time", "sudo", "nohup", "nice", "exec", "command", "while", "until")
 SLEEP_MIN = 30
 UNIT = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
-SLEEP_HINT = ("`sleep` of {} s or more in the foreground holds the turn: the session's messages wait for the command to "
-              "end. To wait for a process, a file or a port — Bash with run_in_background (a notification comes when it "
-              "ends) or Monitor with an until loop; to wait for a person's answer — hub wait \"<what we wait for and "
-              "where>\". A pause shorter than {} s the hub lets through."
-              ).format(SLEEP_MIN, SLEEP_MIN)
+SLEEP_HINT = ("A foreground `sleep` holds the turn: the session's messages wait for the command to end (Claude Code itself "
+              "blocks it from ~25 s). To wait for a process, a file or a port — run the command with run_in_background "
+              "(a notification comes when it ends; do not poll its output) or Monitor with an until loop; a wait of "
+              "hours, or one that must outlive a hub restart — `hub run --until 6h \"<command>\"` (the result comes "
+              "as a message); a time — `hub schedule add --at`; a person's answer — hub wait \"<what we wait for and "
+              "where>\".")
+QUOTES_HINT = ("The text of this command is in double quotes and has backticks in it: the shell runs them on your side "
+               "before hub gets the text — the words between backticks never arrive and the command inside them is "
+               "executed. Put the text in single quotes (an apostrophe inside it as '\\''), or in a file and pass "
+               "`--file <path>` (`-` reads stdin: `<<'EOF'`).")
+FULL_PATH_HINT = ("Claude Code checks a relative path against your folder, not against where `cd` led, and refuses this write "
+                  "as one into the mini-hub's folder. Write the file's full path (`/tmp/x/file`, not `file` after `cd /tmp/x`).")
 
 
 def bare(command):
@@ -196,6 +230,161 @@ def bare(command):
 
 def calls_tool(command):
     return bool(TOOL.search(bare(command)))
+
+
+def blank(match):
+    return re.sub(r"[^\n]", " ", match.group())
+
+
+@functools.lru_cache(maxsize=8)
+def masked(command, double=True):
+    """The command with heredoc bodies, single-quoted text and comments (and double-quoted text with `double`) turned into
+    blanks of the same length: the offsets of the result are the command's own, so a program found in the one without
+    quotes can be read with its arguments in the other. The comments are found where all the quotes are blank (a `#` in a
+    double-quoted text starts none) and blanked in both."""
+    full = QUOTED.sub(blank, HEREDOC.sub(blank, command))
+    text = full if double else SINGLE.sub(blank, HEREDOC.sub(blank, command))
+    for m in COMMENT.finditer(full):
+        text = text[:m.start()] + blank(m) + text[m.end():]
+    return text
+
+
+def link_end(text, i):
+    """The end of the link that starts at i: `;`, `&`, `|` or a line break not inside `$( )` or backticks."""
+    depth, tick, j, n = 0, False, i, len(text)
+    while j < n:
+        c = text[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "`":
+            tick = not tick
+        elif text.startswith("$(", j):
+            depth += 1
+            j += 1
+        elif c == ")" and depth:
+            depth -= 1
+        elif not depth and not tick and c in ";&|\n":
+            return j
+        j += 1
+    return n
+
+
+def substitutions(text):
+    """The inner texts of the `$( ... )` and backtick substitutions in text (the outer ones, the inner text whole)."""
+    found, i = [], 0
+    while True:
+        j = text.find("$(", i)
+        if j < 0:
+            break
+        depth, k = 1, j + 2
+        while k < len(text) and depth:
+            depth += {"(": 1, ")": -1}.get(text[k], 0)
+            k += 1
+        found.append(text[j + 2:k - 1])
+        i = k
+    return found + re.findall(r"`([^`]*)`", text)
+
+
+def kills_found_pid(command, depth=0):
+    """A kill whose pids come from a search by a pattern (pgrep is allowed to read, the pids it found are not): the search
+    inside the kill's arguments (`kill $(pgrep -f x)`, in backticks or double quotes; pidof too), or a
+    name bound to pgrep's pids (`p=$(pgrep x)`, `for p in $(pgrep x)`, `pgrep x | while read p`) that the kill takes.
+    `pgrep ... | xargs kill` is XARGS. `kill -0` only checks."""
+    full, part = masked(command), masked(command, double=False)
+    if "kill" not in command.lower():
+        return False
+    if depth < 2:
+        for m in SHELL_C.finditer(full):
+            start = m.end() + len(command[m.end():]) - len(command[m.end():].lstrip(" \t"))
+            q = command[start:start + 1]
+            if q not in ('"', "'"):
+                continue
+            end = start + 1
+            while end < len(command) and command[end] != q:
+                end += 2 if command[end] == "\\" and q == '"' else 1
+            script = command[start + 1:end]
+            if q == '"':
+                script = re.sub(r"\\([$\"\\`])", r"\1", script)   # the shell's own escapes inside double quotes
+            if kills_found_pid(script, depth + 1):
+                return True
+    bound = {n for m in LOOP_VAR.finditer(part) for n in m.groups() if n}
+    for m in KILL_AT.finditer(full):
+        args = part[m.end():link_end(part, m.end())]
+        if NO_SIGNAL.match(args):
+            continue
+        if any(KILL_SUBST.search(inner) for inner in substitutions(args)):
+            return True
+        if any(re.search(r"\$(?:\{%s\b|%s\b)" % (n, n), args) for n in bound):
+            return True
+    return False
+
+
+def skip_group(text, i):
+    """The index after the `)` that closes the `$(` before i (the end of the text when it never closes). A heredoc's
+    body and a quoted text inside it are skipped whole: a `1)` there (`"$(cat <<'E'` with a numbered list) closes
+    nothing, and the backticks after it were read as the outer text's. A heredoc or a quote that never closes is read
+    on as text (an apostrophe in a comment, `EOF)`), so the rest of the command is not skipped with it; `<<<` and the
+    shifts of `$((…))` are no heredoc."""
+    depth, n = 1, len(text)
+    while i < n and depth:
+        c = text[i]
+        if text.startswith("((", i):   # arithmetic: its `<<` is a shift
+            end = text.find("))", i + 2)
+            i = n if end < 0 else end + 2
+            continue
+        if text.startswith("<<<", i):
+            i += 3
+            continue
+        heredoc = HEREDOC.match(text, i) if c == "<" else None
+        if heredoc and re.search(r"\n[ \t]*%s[ \t]*\Z" % re.escape(heredoc.group(2)), heredoc.group(0)):
+            i = heredoc.end()
+            continue
+        if c == "\\":
+            i += 2
+            continue
+        if c in "'\"":
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if c == '"' and text[j] == "\\" else 1
+            i = j + 1 if j < n else i + 1
+            continue
+        depth += {"(": 1, ")": -1}.get(c, 0)
+        i += 1
+    return i
+
+
+def hub_text_runs(command):
+    """`hub send|task run|session wake` with a double-quoted text that has a backtick in it before any `$(`: the shell runs
+    it on the sender's side before hub gets the text. Single quotes, an escaped backtick and `$((` do not count. `$(...)`
+    itself is not refused: sessions put a file into the text with `"... $(cat file)"` on purpose (606 of 727 such calls
+    in two weeks); what is inside it is skipped, the rest of the text is read."""
+    for m in HUB_TEXT.finditer(masked(command)):
+        i, n = m.end(), len(command)
+        while i < n:
+            c = command[i]
+            if c == "\\":
+                i += 2
+            elif c == "'":
+                i = (command.find("'", i + 1) + 1) or n
+            elif c == '"':
+                start, i = i + 1, i + 1
+                while i < n and command[i] != '"':
+                    if command[i] == "\\":
+                        i += 2
+                        continue
+                    if command[i] == "`":
+                        return True
+                    if command.startswith("$(", i) and not command.startswith("$((", i):
+                        i = skip_group(command, i + 2)   # a deliberate substitution (`"... $(cat file)"`): not read
+                        continue
+                    i += 1
+                i += 1
+            elif c in ";&|\n" or c == "#" and command[i - 1:i] in (" ", "\t"):   # the end of the link, a comment
+                break
+            else:
+                i += 1
+    return False
 
 
 def kills_by_name(command, shell="bash"):
@@ -407,27 +596,40 @@ def minihub_reason(tool, tool_input, cwd, rules, shell_writes=False):
             from hooks import repo_rules
             edits = {"deny": [("Edit", r[len("Edit("):-1], r, "") for r in edit_rules]}
             # a folder behind a link has two rules (the plain path, the real one): all are checked, the first is the root
+            root, here = "/" + folders[0].lstrip("/"), cwd or os.getcwd()
             try:
-                if repo_rules.bash(command, edits, "/" + folders[0].lstrip("/"), cwd or os.getcwd(), follow=True):
+                if repo_rules.bash(command, edits, root, here, follow=True):
                     return MINIHUB_HINT
+                # Claude Code tries a relative path from the session's folder whatever `cd` led to: after a `cd` to a literal
+                # path outside the folder the scan above finds it clean and Claude Code refuses with a bare "denied"
+                cds = [(re.match(r"\S+", command[m.end():]) or re.match(r"", ""))[0]
+                       for m in re.finditer(AT + r"cd[ \t]+(?=\S)", masked(command))]
+                if cds and all(c.strip("\"'")[:1] in ("/", "~") and "$" not in c for c in cds) \
+                        and repo_rules.bash(command, edits, root, here, follow=False):
+                    return FULL_PATH_HINT
             except Exception:  # noqa: BLE001 — what the scan cannot read (NUL in a path, cwd not a string) is no way past
                 return MINIHUB_UNREAD
     return None
 
 
 def reason(tool_input, tool="Bash", cwd=None, rules=(), shell_writes=False):
-    why = minihub_reason(tool, tool_input, cwd, rules, shell_writes)
+    monitor = tool == "Monitor"   # a shell script like Bash's: the same rules, but no sleep rule (waiting is its job)
+    why = minihub_reason("Bash" if monitor else tool, tool_input, cwd, rules, shell_writes)
     if why:
         return why
     command = tool_input.get("command")
-    if not isinstance(command, str) or tool not in ("Bash", "PowerShell"):   # apply_patch: its text is a patch, not a command
+    if not isinstance(command, str) or tool not in ("Bash", "Monitor", "PowerShell"):   # apply_patch: a patch, not a command
         return None
     shell = "powershell" if tool == "PowerShell" else "bash"
-    if (shell == "bash" and calls_tool(command)) or kills_by_name(command, shell):
+    if (shell == "bash" and (calls_tool(command) or kills_found_pid(command))) or kills_by_name(command, shell):
         return current.KILL_HINT
     if kills_hub(command, shell):
         return HUB_PID_HINT
     if shell != "bash":
+        return None
+    if hub_text_runs(command):
+        return QUOTES_HINT
+    if monitor:
         return None
     timeout = tool_input.get("timeout")
     short = isinstance(timeout, (int, float)) and timeout < SLEEP_MIN * 1000   # the call itself will be cut off earlier

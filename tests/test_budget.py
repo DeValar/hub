@@ -9,7 +9,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUDGET = {
     "hub-home/CLAUDE.md": 126,   # +2: the away item (spec d2549241); its rule comes in the core's AWAY_CARD; +4: the
     # deputies — set on his words, one form to set one up, a card to a deputy (spec d2679763)
-    "plugins/hub-base/skills/hub/SKILL.md": 80,
+    # +8: the ways to wait and the command forms sessions looked up in --help most (the audit of 2026-11-30)
+    "plugins/hub-base/skills/hub/SKILL.md": 88,
     "plugins/hub-base/skills/voice/SKILL.md": 15,
     "plugins/hub-coordinator/skills/fleet/SKILL.md": 150,
     "plugins/hub-developer/skills/hub-developer/SKILL.md": 60,

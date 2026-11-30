@@ -63,9 +63,11 @@ class ShellWrites(unittest.TestCase):
                   f"(cd {e} && (cd /; ls) && ls); echo q > n.txt", '(cd "$D" && true); echo q > n.txt',
                   "case x in a) echo q > n.txt;; esac"):
             self.assertEqual(self.why(c), deny_hint.MINIHUB_HINT, c)
-        # inside the subshell the cd holds; after a stray `)` there is nothing to close
+        # inside the subshell the cd holds; after a stray `)` there is nothing to close. Claude Code still reads the relative path
+        # from its own folder: the full-path hint (test_a_relative_path_after_a_cd_out_of_the_folder...)
         for c in (f"(cd {e} && echo q > n.txt)", f"(cd {e}; (echo q > n.txt))", f"cd {e}; ) echo q > n.txt"):
-            self.assertIsNone(self.why(c), c)
+            self.assertEqual(self.why(c), deny_hint.FULL_PATH_HINT, c)
+            self.assertIsNone(self.why(c.replace("n.txt", f"{e}/n.txt")), c)
 
     def test_a_line_the_scan_cannot_read_is_refused_not_passed(self):
         self.assertEqual(self.why("echo hi > a", cwd=5), deny_hint.MINIHUB_UNREAD)   # not a string: TypeError in the scan
@@ -90,9 +92,26 @@ class ShellWrites(unittest.TestCase):
     def test_reads_and_writes_elsewhere_pass(self):
         n = fwd(os.path.join(self.work, "notes", "a.md"))
         for c in (f"cat {n}", f"ls {self.w}", f"grep -r x {self.w}", f"echo hi > {self.e}/o.md",
-                  f"cd {self.e} && echo q > n.txt", f"cp {n} {self.e}/copy.md", "git status",
+                  f"cd {self.e} && echo q > {self.e}/n.txt", f"cp {n} {self.e}/copy.md", "git status",
                   "hub task run maps-1 'edit the notes' --work normal"):
             self.assertIsNone(self.why(c), c)
+
+    def test_a_relative_path_after_a_cd_out_of_the_folder_gets_the_full_path_hint(self):
+        """Claude Code checks the Edit rule of a relative path from the session's folder, not from where `cd` led (21 refusals
+        in 7 sessions in two weeks: `cd /tmp/x && sed -i ... f`, `cd <elsewhere> && cp a b`, a bare "blocked by a deny
+        rule"). The scan follows the cd and finds the line clean, so the hook refuses it itself, with the way: the path in full."""
+        e = self.e
+        for c in (f"cd {e} && sed -i 's/a/b/' x.txt", f"cd {e} && cp a.md b.md", f"cd {e}; rm old.txt",
+                  f"cd {e} && echo hi > n.txt", f"cd {e} && echo hi | tee n.txt", f"cd {e} && mv a.md notes/b.md"):
+            self.assertEqual(self.why(c), deny_hint.FULL_PATH_HINT, c)
+        self.assertIn("full path", deny_hint.FULL_PATH_HINT)
+        # a full path, a read, no cd, a cd into the folder (the old hint) are as before; Codex has no such check
+        for c in (f"cd {e} && sed -i 's/a/b/' {e}/x.txt", f"cd {e} && ls", f"cd {e} && cat x.txt | head",
+                  f"cd {e} && cp {e}/a.md {e}/b.md", f"cd {e} && echo hi > {e}/n.txt", "ls"):
+            self.assertIsNone(self.why(c), c)
+        self.assertEqual(self.why(f"cd {self.w} && echo q > n.txt"), deny_hint.MINIHUB_HINT)
+        self.assertIsNone(self.why(f"cd {e} && sed -i 's/a/b/' x.txt", shell=False))
+        self.assertIsNone(self.why(f"cd {e} && sed -i 's/a/b/' x.txt", rules=[]))
 
     def test_git_commit_and_push_get_the_same_hint(self):
         for c in ("git commit -m x", "cd notes && git push origin main"):
@@ -138,7 +157,7 @@ class Settings(unittest.TestCase):
 
     def bash_entries(self, **kw):
         with open(common.write_hook_settings(os.path.join(self.dir, "s.json"), **kw), encoding="utf-8") as f:
-            return [h for h in json.load(f)["hooks"]["PreToolUse"] if h["matcher"] == "Bash"]
+            return [h for h in json.load(f)["hooks"]["PreToolUse"] if h["matcher"] == "Bash|Monitor"]
 
     def test_every_session_gets_one_hook_on_every_bash_call(self):
         entries = self.bash_entries()
@@ -159,7 +178,7 @@ class Settings(unittest.TestCase):
         with open(os.path.join(host.state_dir, "hooks-settings-spec.json"), encoding="utf-8") as f:
             entries = json.load(f)["hooks"]["PreToolUse"]
         self.assertEqual(entries[0]["matcher"], "Edit|Write|MultiEdit|NotebookEdit")   # the spec guard stays first
-        self.assertEqual(len([h for h in entries if h["matcher"] == "Bash" and "if" not in h["hooks"][0]]), 1)
+        self.assertEqual(len([h for h in entries if h["matcher"] == "Bash|Monitor" and "if" not in h["hooks"][0]]), 1)
 
 
 if __name__ == "__main__":

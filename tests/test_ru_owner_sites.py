@@ -218,6 +218,13 @@ class Push(ProcessLanguage, unittest.TestCase):
     def test_english_twin(self):
         self.check("en")
 
+    def test_an_edit_permission_names_the_file_in_the_owners_language(self):
+        for lang in ("ru", "en"):
+            with self.subTest(lang=lang):
+                self.speak(lang)
+                a = self.asked({"request_id": "r1", "tool": "Edit", "since": DAY, "input": {"file_path": "/srv/maps/tiles.py"}})
+                self.assertEqual(a["body"], i18n.tr(lang, "web.push.edits", file="tiles.py"))
+
 
 class CronWords(ProcessLanguage, unittest.TestCase):
     """core/schedule.py human_cron through when_text: "when" in words in the process language (views, `hub schedule`)."""

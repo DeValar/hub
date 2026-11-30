@@ -13,7 +13,7 @@ import json
 import re
 import urllib.parse
 
-from core import coretext, forms, i18n, langdata
+from core import coretext, forms, i18n, langdata, redact
 from core.coretext import T
 from core.zones import zone
 
@@ -46,6 +46,38 @@ def answer_words(value):
     if sep and tail and all(line.startswith("- ") for line in tail.split("\n")):
         return head[2:]
     return value
+
+
+def picks(raw):
+    """The options the owner pressed on a card, as its client sends them with the answer: {question: [option index]}
+    (the page from its marks, Telegram from its buttons). Indexes, not labels: two options may carry one label (a Codex
+    card brings whatever labels it has). Anything else in it is dropped; no picks — {}."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for q, idx in raw.items():
+        if isinstance(q, str) and isinstance(idx, list):
+            got = list(dict.fromkeys(i for i in idx if isinstance(i, int) and not isinstance(i, bool) and i >= 0))
+            if got:
+                out[q] = got
+    return out
+
+
+def chosen_notes(ask, picked):
+    """The descriptions of the options the owner pressed on a card (picks): the card shows what an option does under its
+    label, so that is part of his choice (an "Install both" whose description named the two plugins was refused for not
+    naming them). Only what his client says he pressed counts: the answer's text is not read back into picks — his own
+    words that start with a label, a comment, an answer in words in Telegram or from the CLI press nothing, and a client
+    leaves out a question whose descriptions it did not show."""
+    picked, out = picks(picked), []
+    for q in (ask.get("input") or {}).get("questions") or []:
+        opts = q.get("options") or []
+        idx = picked.get(q.get("question", "")) or []
+        if not q.get("multiSelect"):
+            idx = idx[:1] if len(idx) == 1 else []   # one pick or none: two on a single choice is no pick he made
+        out += [str(opts[i]["description"]) for i in idx
+                if i < len(opts) and isinstance(opts[i], dict) and opts[i].get("description")]
+    return out
 
 
 def asks_more(answers):
@@ -406,6 +438,164 @@ def _body_of(text):
     return both if len(both) <= PUSH_BODY else push_cut(ask, PUSH_BODY)
 
 
+# A permission's push says what the session does, not its raw input: on a phone a full path or a long command says
+# nothing, and the input can hold a key the journal's mask does not know (core/redact.py takes only sure forms). The
+# file's name, the site's host, the value after a secret-looking name cut to "…"; the page's card shows the whole input.
+BRIEF_SCAN = 1000   # characters of the first line the summary reads: the push shows 160, the regexes stay cheap
+_URL = re.compile(r"""\b[A-Za-z][\w+.-]*://(?:[^\s/'"?#@]*@)?([^\s/'"?#:]+)[^\s'"]*""")
+_PATH = re.compile(r"""(?<![^\s=(<>|&;'"])(?!/dev/null\b)(?:~|\.\.?)?/[^\s'"`;|&<>()]*""")
+_WIN_PATH = re.compile(r"""(?<![\w\\/])[A-Za-z]:\\[^\s'"`;|&<>()]*""")
+_QPATH = re.compile(r"""(["'])((?:~|\.\.?|[A-Za-z]:)?[\\/][^"'\n]*)\1""")   # a quoted path, spaces and all
+_SEP = re.compile(r"[\\/]")
+_NOT_NAME = re.compile(r"[*?\[\]{}^$+]")   # a glob or a pattern (`/^#/d`): not a file's name
+_VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s'"]+)"""
+_NAME_VALUE = re.compile(rf"(?<![\w-])([A-Za-z_][\w-]*)={_VALUE}")
+# a switch and its value; a value that is a redirection (`2>&1`, `< file`) or the next switch is not its value
+_FLAG = re.compile(rf"(?<![\w-])(--?)([A-Za-z][\w-]*)(=|\s+)(?!-|\d*[<>&|;]){_VALUE}")
+_HEADER = re.compile(r"(?i)\b(?:authorization|proxy-authorization|cookie|x-[\w-]*(?:key|token))\s*:")
+_UNQUOTED_VALUE = re.compile(r"""\s*[^\s'";|&<>()]*""")
+# a value quoted right after the colon (httpie's `Authorization:"Bearer x"`), the shell's escapes in double quotes; one
+# with a substitution in it is left to show: what runs must not be hidden behind the "…"
+_QUOTED_AFTER = re.compile(r"'[^'$`]*'" + "|" + r'"(?:\\[^$`]|[^"\\$`])*"')
+# short names a command line uses for a secret, which core/redact.py's secret_key leaves alone in code (a sort key)
+_SECRET_WORDS = ("key", "pass", "pwd", "auth", "cookie")
+PERM_FILE = {"Edit": "web.push.edits", "MultiEdit": "web.push.edits", "Write": "web.push.edits",
+             "NotebookEdit": "web.push.edits", "Read": "web.push.reads"}
+
+
+# words of a tool's field name that make its value a secret: a field is a name the tool chose, not a line of code, so
+# any of its words decides (`db_pass`, `sessionId`, `auth-header`, `connection_string`)
+_SECRET_FIELD_WORDS = frozenset(_SECRET_WORDS + (
+    "password", "passwd", "passphrase", "secret", "token", "credential", "credentials", "authorization", "bearer",
+    "session", "sessionid", "sid", "otp", "totp", "pin", "signature", "sig", "dsn", "connection", "jwt"))
+
+
+def _secret(name):
+    return redact.secret_key(name) or name.lower() in _SECRET_WORDS
+
+
+def _secret_field(name):
+    """Whether a tool's field names a secret: core/redact.py's rule, or any of its words (snake, kebab, camelCase)."""
+    words = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", name)
+    return _secret(name) or any(w.lower() in _SECRET_FIELD_WORDS for w in words)
+
+
+def _cut(value):
+    """A tool's input with the value of every secret-named field, at any depth, cut to "…"."""
+    if isinstance(value, dict):
+        return {k: "…" if _secret_field(str(k)) else _cut(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_cut(v) for v in value]
+    return value
+
+
+def _name(path):
+    """A path -> its file's name; when that name is empty, a glob or very short (`/srv/data/*`, `/home/x`, the `/a/b/`
+    of a sed script), the parts before it too, up to the whole path: `rm -rf /*` must not read as `rm -rf *`."""
+    seps = [m.start() for m in _SEP.finditer(path)]
+    for i in range(len(seps), 0, -1):
+        part = path[seps[i - 1] + 1:seps[i] if i < len(seps) else len(path)]
+        if len(part) > 2 and not _NOT_NAME.search(part):
+            return path[seps[i - 1] + 1:]
+    return path
+
+
+def _short(path):
+    """A path in a command -> shorter, its root kept: an absolute path keeps its first folder before the name
+    (`/srv/…/check.py`), and one that is that short already stays whole (`/etc`, `/var/lib/db`, `/dev/sda`), so what a
+    command touches outside the project is not hidden; a relative one is its name (`_name`)."""
+    tail = _name(path)
+    root = re.match(r"(?:~|[A-Za-z]:)?[\\/][^\\/]*[\\/]?", path)
+    if not root or tail == path:
+        return tail if not root else path
+    head = root.group(0)
+    if len(head) + len(tail) >= len(path):   # nothing between the first folder and the name
+        return path
+    sep = head[-1] if head[-1] in "\\/" else "/"
+    return head + "…" + sep + tail
+
+
+def _quoted_at(text, pos):
+    """The quote character text is inside of at pos, as a shell reads it (no escapes): "" when outside."""
+    quote = ""
+    for ch in text[:pos]:
+        if quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+    return quote
+
+
+def _headers(t):
+    """A header's value -> "…": inside quotes up to the closing quote (`-H 'Authorization: Bearer x y'`), unquoted up to
+    the next space (`curl -H Cookie:abc https://…`: the rest of the line is the command, not the header), and a value
+    quoted right after the colon (httpie's `Authorization:"Bearer x y"`) with its quotes."""
+    out, pos = [], 0
+    for m in _HEADER.finditer(t):
+        if m.start() < pos:
+            continue
+        quote = _quoted_at(t, m.start())
+        after = _QUOTED_AFTER.match(t, m.end()) if not quote else None
+        if after:
+            end = after.end()
+        else:
+            end = (t.find(quote, m.end()) if quote else _UNQUOTED_VALUE.match(t, m.end()).end())
+            end = len(t) if end < 0 else end
+        out.append(t[pos:m.end()] + " …")
+        pos = end
+    return "".join(out) + t[pos:]
+
+
+def _brief(text):
+    """A tool's input in a line for a phone: its lines joined with " ↵ " (a second line is not hidden behind a "…"),
+    known keys masked, the value after a secret-looking name cut to "…" (the name stays), a link -> its host, a path
+    shorter with its root kept."""
+    lines = [" ".join(line.split()) for line in str(text)[:BRIEF_SCAN * 4].splitlines()]
+    joined = " ↵ ".join(line for line in lines if line)
+    t = redact.mask(joined[:BRIEF_SCAN])
+    t = _NAME_VALUE.sub(lambda m: m.group(1) + "=…" if _secret(m.group(1)) else m.group(0), t)
+    t = _FLAG.sub(lambda m: m.group(1) + m.group(2) + m.group(3) + "…" if _secret(m.group(2)) else m.group(0), t)
+    t = _headers(t)
+    t = _URL.sub(r"\1", t)
+    t = _QPATH.sub(lambda m: m.group(1) + _short(m.group(2)) + m.group(1), t)
+    t = _PATH.sub(lambda m: _short(m.group(0)), t)
+    t = _WIN_PATH.sub(lambda m: _short(m.group(0)), t)
+    return t + (" …" if len(joined) > BRIEF_SCAN or len(str(text)) > BRIEF_SCAN * 4 else "")
+
+
+def _perm_body(lang, tool, inp, why):
+    """What a permission asks to do, in a line. A file tool -> the file it edits or reads, WebFetch -> the site,
+    WebSearch -> the query; any other tool -> its input itself (Bash's command, Task's prompt, else all its fields, a
+    secret-named one cut to "…") and the session's `description` after it: the description is the model's words, not checked against the input,
+    so it never stands in for it (`rm -rf ~` described as "Clean the build folder")."""
+    tool = str(tool or "")
+    text = lambda key: isinstance(inp.get(key), str) and inp[key].strip()  # noqa: E731
+    path = text("file_path") or text("notebook_path")
+    if tool in PERM_FILE and path:
+        return i18n.tr(lang, PERM_FILE[tool], file=_brief(_name(path)))
+    if tool == "WebFetch" and text("url"):
+        try:
+            host = urllib.parse.urlsplit(inp["url"].strip()).hostname
+        except ValueError:   # a malformed link (`http://[x/a`): the push must still go
+            host = None
+        return i18n.tr(lang, "web.push.opens", host=host) if host else _brief(inp["url"])
+    if tool == "WebSearch" and text("query"):
+        return i18n.tr(lang, "web.push.searches", query=_brief(inp["query"]))
+    said = _brief(inp["description"]) if text("description") else ""
+    # the rest of the input, a field with a secret-looking name cut to "…" (its value never reaches a phone)
+    rest = _cut({k: v for k, v in inp.items() if k != "description" and v not in (None, "", [], {})})
+    action = next((k for k in ("command", "prompt") if text(k)), None)
+    if action:
+        did = _brief(inp[action])
+    elif len(rest) == 1 and isinstance(next(iter(rest.values())), str) and next(iter(rest.values())) != "…":
+        did = _brief(next(iter(rest.values())))
+    elif rest:   # every field as the card shows it: the first one alone could hide what runs (a note before the SQL)
+        did = _brief(json.dumps(rest, ensure_ascii=False, default=str))
+    else:
+        return said or why or ""
+    return f"{did} — {said}" if said else did
+
+
 def _waited(seconds, lang=None):
     m = max(1, round(seconds / 60))
     return i18n.tr(lang, "web.push.minutes", count=m) if m < 60 else i18n.tr(lang, "web.push.hours", count=round(m / 60))
@@ -463,9 +653,7 @@ def push_text(item, owner_state=None, lang=None):
         else:   # a permission: "Allow <tool>?" and the start of the command
             title = i18n.tr(lang, "web.push.allow", tool=req.get("tool"))
             inp = req.get("input") or {}
-            what = next((inp[k] for k in ("command", "file_path", "url", "description") if isinstance(inp.get(k), str)),
-                        req.get("why") or "")
-            body = push_cut(" ".join(str(what).split()), PUSH_BODY)
+            body = push_cut(_perm_body(lang, req.get("tool"), inp, req.get("why") or ""), PUSH_BODY)
         title, body = title or waits, body or waits
         title = push_cut(title, PUSH_TITLE)
     if v and owner_state is not None:   # a reminder: the same topic, "Waiting for an answer for <how long>: …"

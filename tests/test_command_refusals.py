@@ -77,11 +77,13 @@ class Phrases(unittest.TestCase):
                  (S, "idle", "session.interrupt_requested", "nothing to interrupt"),
                  (S, "idle", "permission.answered", "already answered"),
                  (C, "handoff", "session.close_requested", "already handing over"),
-                 (machines.SCHEDULE, "removed", "schedule.remove_requested", "already removed"),
-                 (machines.SCHEDULE, "done", "schedule.remove_requested", "already fired")]
+                 (machines.SCHEDULE, "removed", "schedule.retarget", "already removed"),
+                 (machines.SCHEDULE, "done", "schedule.retarget", "already fired")]
         for machine, state, kind, said in cases:
             with self.subTest(kind=kind, state=state):
                 self.assertIn(said, machines.decide(machine, state, kind)[2])
+        for state in ("done", "removed"):   # removing a fired or removed job is the tidy-up asked for (audit 30.11)
+            self.assertEqual(machines.decide(machines.SCHEDULE, state, "schedule.remove_requested")[0], "removed")
 
     def test_the_next_command_names_the_session(self):
         # the name goes in as a substitution: the owner reads the same refusal in his language with the name in it

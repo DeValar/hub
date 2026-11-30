@@ -345,6 +345,17 @@ class ForReason(unittest.TestCase):
         self.assertTrue(str(e.exception).startswith("--for: needs"), str(e.exception))
 
 
+    def test_the_owners_words_to_the_session_itself_are_named_so(self):
+        # audit 30.11: a session passed on, with --for, the owner's words written to itself — "needs the owner's
+        # message to the hub" did not say that this was the trouble
+        st = reducer.empty()
+        st["sessions"]["maps"] = {"name": "maps", "state": "idle"}
+        st["messages"]["m7"] = {"id": "m7", "from_owner": True, "created": 0, "session": "maps", "text": "tell geo yes"}
+        with self.assertRaises(tools.Rejected) as e:
+            tools.owner_word(st, {"sender": "maps", "channel": "session", "for": "m7"}, 10)
+        for part in ("--for m7: these are the owner's words to you", "send without --for"):
+            self.assertIn(part, str(e.exception))
+
     def test_taking_off_counts_his_word_to_any_session_for_the_hub_only(self):
         st = reducer.empty()
         st["sessions"]["hub"] = {"name": "hub", "kind": "hub", "state": "idle"}

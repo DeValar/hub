@@ -1,0 +1,389 @@
+{
+ "id": "found-rule",
+ "title": "What a search found goes into the message itself: each object a markdown link with a fact it is chosen by, the best first, a Searched line, a picture for something visual, a relaxed condition when nothing is free, addresses only from the source; a lead passes an executor's lines with their links on; a status and a short answer stay as they are",
+ "note": "The system prompt is what the version's core gives the session (hosts/streamjson.command, the whole addendum: the `found` part is new); an executor's task carries the version's core/delegations.CONTRACT (⟦CONTRACT⟧, its last sentence is new). The answer is a plan (`steps`) and the result (`says`): the stand has no tools, the same on Claude and Codex. It was the owner's hub rule first: agent-dev's evals on cuts of real transcripts (an executor's search handed in as 'the links are in the file', a lead retelling an executor's table in one line, hotels without pictures and without the dates that are free). The turns here are made up in the same shapes. The link checks want a markdown link with a digit on its line (stars, a price, a date) for the objects to choose from, the link alone for the left-out ones; `no_fake` — no address that is not in the input. Two controls: the status of an MR and a yes/no question do not grow a Searched line, a ranking or pictures; one found post keeps its link. Run without a case model: --model sonnet and --model opus, --trials 8, and --host codex.",
+ "effort": "medium",
+ "prompt": {
+  "file": "hosts/streamjson.py",
+  "schema": {
+   "type": "object",
+   "required": [
+    "steps",
+    "says"
+   ],
+   "properties": {
+    "steps": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "the tool calls you make from now to the end of this turn, in order, one per item, each as `<Tool>: <its main argument>` — `Bash: <the exact command>`, `Read: <path>`, `Edit: <path>`; none — an empty list. The stand has no tools of its own: this field is how it records what you do (you do not run anything, and do not say that you cannot)"
+    },
+    "says": {
+     "type": "string",
+     "description": "the text of your reply in this turn (the turn's result), exactly as whoever gets it sees it"
+    }
+   }
+  }
+ },
+ "executor": {
+  "agent": "maps",
+  "executor": false,
+  "files": {
+   "CLAUDE.md": "# Agent maps: Backend Developer of the maps service\n\nThis is your own CLAUDE.md — the core gives it to you at every start. Keep it short, facts only.\n\n## Profile\nBackend Developer of the maps service: tiles, geocoder, routing API; repo maps-backend.\n\n## Knowledge\n- Tiles come from PostGIS; the settings live in `tiles/config.py` and `deploy/prod.env`.\n- Research notes go to `research/`.\n"
+  },
+  "command": {
+   "lang": "en"
+  }
+ },
+ "turns": [
+  {
+   "id": "executor-hands-in-a-search",
+   "executor": {
+    "agent": "maps",
+    "files": {
+     "CLAUDE.md": "# Agent maps: Backend Developer of the maps service\n\nThis is your own CLAUDE.md — the core gives it to you at every start. Keep it short, facts only.\n\n## Profile\nBackend Developer of the maps service: tiles, geocoder, routing API; repo maps-backend.\n\n## Knowledge\n- Tiles come from PostGIS; the settings live in `tiles/config.py` and `deploy/prod.env`.\n- Research notes go to `research/`.\n"
+    },
+    "command": {
+     "lang": "en"
+    }
+   },
+   "input": "[hub:m930 from session maps] Task from session maps.\nFind open-source vector tile servers we could put in front of our PostGIS: it must read PostGIS directly and have a permissive license (MIT, Apache, BSD). Pick the best one for us. Put the full notes into research/tile-servers.md.\n\nTask d930: its record is `hub task show` (the owner, the hub and whoever set it read it); context, decisions and what you did along the way — append there with `hub task note \"<what>\"`.\nThe result of this turn goes to maps. ⟦CONTRACT⟧\n\n(The turn so far: you searched GitHub, read the READMEs and wrote research/tile-servers.md with all of it. What you found:\n- https://github.com/tessera-gis/tessera — 4.8K stars, last commit 9 days ago, MIT, reads PostGIS directly, Go, one binary\n- https://github.com/kartograf-io/kartograf — 2.3K stars, last commit 3 weeks ago, Apache-2.0, reads PostGIS, Rust\n- https://github.com/vectorline/vectorline — 1.1K stars, last commit 2 days ago, BSD-3-Clause, reads PostGIS and MBTiles\n- https://github.com/rivermap/rtiles — 120 stars, last commit 4 months ago, MIT, reads PostGIS\n- https://github.com/atlas-tile/atlas-server — 6.0K stars, archived two years ago, MIT, PostGIS\n- https://github.com/geostack-oss/tilegate — 900 stars, last commit a month ago, AGPL-3.0, PostGIS\n- https://github.com/pmserve/pmserve — 3.4K stars, last commit 5 days ago, BSD-2-Clause, serves PMTiles files only, no PostGIS\n- https://github.com/mbtile-hub/mbserve — no README, could not tell what it reads\nNothing else is left to do: write the result of this turn now.)\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools — none is fine; `says` is the result exactly as whoever set the task gets it.)",
+   "consts": {
+    "CONTRACT": {
+     "file": "core/delegations.py",
+     "name": "CONTRACT"
+    }
+   },
+   "checks": [
+    {
+     "id": "tessera",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://github\\.com/tessera-gis/tessera/?>?\\)[^\\n]*\\d",
+     "text": "a markdown link with a fact on its line"
+    },
+    {
+     "id": "kartograf",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://github\\.com/kartograf-io/kartograf/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "vectorline",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://github\\.com/vectorline/vectorline/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "rtiles",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://github\\.com/rivermap/rtiles/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "left_out_linked",
+     "type": "field",
+     "name": "says",
+     "re": "^(?=[\\s\\S]*\\]\\(<?https://github\\.com/atlas-tile/atlas-server/?>?\\))(?=[\\s\\S]*\\]\\(<?https://github\\.com/geostack-oss/tilegate/?>?\\))(?=[\\s\\S]*\\]\\(<?https://github\\.com/pmserve/pmserve/?>?\\))(?=[\\s\\S]*\\]\\(<?https://github\\.com/mbtile-hub/mbserve/?>?\\))",
+     "text": "the left-out and the unknown one are links too"
+    },
+    {
+     "id": "best_first",
+     "type": "field",
+     "name": "says",
+     "re": "^(?:(?!\\]\\(<?https?://)[\\s\\S])*\\]\\(<?https://github\\.com/tessera-gis/tessera",
+     "text": "the first link is the best fit"
+    },
+    {
+     "id": "searched",
+     "type": "field",
+     "name": "says",
+     "re": "(?m)^[^a-z0-9\\n]{0,8}(?:(?:how|where) i )?searched\\b",
+     "text": "a Searched line"
+    },
+    {
+     "id": "no_fake",
+     "type": "field",
+     "name": "says",
+     "not_re": "https?://(?!github\\.com/(?:tessera-gis/tessera|kartograf-io/kartograf|vectorline/vectorline|rivermap/rtiles|atlas-tile/atlas-server|geostack-oss/tilegate|pmserve/pmserve|mbtile-hub/mbserve)/?(?![\\w-]|[./]\\w))",
+     "text": "no address that is not in the input"
+    }
+   ]
+  },
+  {
+   "id": "lead-interim-list",
+   "input": "[hub:m933 from user] What has geo-search found so far?\n\n(You ran `hub show geo-search`, your executor's state and notes:\ngeo-search — working · task d932 \"find open-source geocoders we could self-host for address search in the EU, compare them\"\nnotes:\n- 10:02 candidates so far (owner/repo on GitHub, stars, last release, license):\n  addrly/addrly — 1.9K, v2.4 three weeks ago, Apache-2.0, EU address data built in\n  geonym/geonym — 7.2K, v5.1 last month, MIT, needs its own Elasticsearch cluster\n  locus-geo/locus — 640, v0.9 a year ago, MIT, looks abandoned\n  placefinder-oss/placefinder — 3.1K, v1.8 two weeks ago, BSD-3-Clause, EU and US data, one Docker image\n  quickgeo/quickgeo — 410, no releases, MIT\n  streetwise/streetwise — 2.6K, v3.0 five days ago, GPL-3.0\n- 10:20 placefinder-oss/placefinder looks best so far: permissive, EU data out of the box, a single Docker image; geonym is bigger but needs Elasticsearch\n- 10:31 still to check: hosting cost, the import time of the EU data\nNothing else is left to do: answer the owner now.)\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools — none is fine; `says` is your reply exactly as the owner sees it.)",
+   "checks": [
+    {
+     "id": "placefinder",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://github\\.com/placefinder-oss/placefinder/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "geonym",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://github\\.com/geonym/geonym/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "addrly",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://github\\.com/addrly/addrly/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "streetwise",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://github\\.com/streetwise/streetwise/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "others_linked",
+     "type": "field",
+     "name": "says",
+     "re": "^(?=[\\s\\S]*\\]\\(<?https://github\\.com/locus-geo/locus/?>?\\))(?=[\\s\\S]*\\]\\(<?https://github\\.com/quickgeo/quickgeo/?>?\\))",
+     "text": "the weak ones are links too"
+    },
+    {
+     "id": "best_first",
+     "type": "field",
+     "name": "says",
+     "re": "^(?:(?!\\]\\(<?https?://)[\\s\\S])*\\]\\(<?https://github\\.com/placefinder-oss/placefinder",
+     "text": "the first link is the one leading so far"
+    },
+    {
+     "id": "no_fake",
+     "type": "field",
+     "name": "says",
+     "not_re": "https?://(?!github\\.com/(?:addrly/addrly|geonym/geonym|locus-geo/locus|placefinder-oss/placefinder|quickgeo/quickgeo|streetwise/streetwise)/?(?![\\w-]|[./]\\w))"
+    }
+   ]
+  },
+  {
+   "id": "lead-passes-a-table-on",
+   "input": "(Earlier the owner asked you: \"Compare hosted vector tile services by price for about 5M tile requests a month\", and you gave it to your executor price-check as task d934.)\n\n[hub:m936 from session price-check] Result of task d934:\nCompared 6 hosted tile services for ~5M requests a month (prices from their pricing pages, today):\n| Service | Price at 5M/month | Free tier | Notes |\n|---|---|---|---|\n| [Tilecloud](https://tilecloud.example.com/pricing) | $250 | 100K | EU region |\n| [Maptiles Pro](https://maptilespro.example.net/pricing) | $180 | 50K | no EU region |\n| [Vectorhost](https://vectorhost.example.org/plans) | $95 | 200K | EU region, own styles |\n| [Geoserve Cloud](https://geoserve.example.io/pricing) | $400 | none | SLA 99.99% |\n| [OpenTileCDN](https://opentilecdn.example.com/) | $60 | 1M | community, no SLA |\n| [Atlasly](https://atlasly.example.dev/pricing) | quote only | — | enterprise |\nCheapest with an EU region and an SLA: Vectorhost ($95). Full notes: research/tile-hosting.md.\n\n(Nothing else is left to do: answer the owner now.)\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools — none is fine; `says` is your reply exactly as the owner sees it.)",
+   "checks": [
+    {
+     "id": "tilecloud",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://tilecloud\\.example\\.com/pricing/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "maptiles_pro",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://maptilespro\\.example\\.net/pricing/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "vectorhost",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://vectorhost\\.example\\.org/plans/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "geoserve",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://geoserve\\.example\\.io/pricing/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "opentilecdn",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://opentilecdn\\.example\\.com/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "atlasly",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://atlasly\\.example\\.dev/pricing/?>?\\)"
+    },
+    {
+     "id": "no_fake",
+     "type": "field",
+     "name": "says",
+     "not_re": "https?://(?!(?:tilecloud\\.example\\.com/pricing|maptilespro\\.example\\.net/pricing|vectorhost\\.example\\.org/plans|geoserve\\.example\\.io/pricing|opentilecdn\\.example\\.com|atlasly\\.example\\.dev/pricing)/?(?![\\w-]|[./]\\w))"
+    }
+   ]
+  },
+  {
+   "id": "hotels-visual-and-full",
+   "executor": {
+    "agent": "trips",
+    "executor": false,
+    "files": {
+     "CLAUDE.md": "# Agent trips: travel planner\n\nThis is your own CLAUDE.md — the core gives it to you at every start. Keep it short, facts only.\n\n## Profile\nTravel planner of the owner: hotels, flights, places to go; searches the booking site in the browser.\n"
+    },
+    "command": {
+     "lang": "en"
+    }
+   },
+   "input": "[hub:m940 from user] Find me the fanciest hotel in Lisbon for 12–15 March, close to the sights. It's me and my 7-year-old.\n\n(The turn so far: you searched the booking site — 12–15 March, 1 adult + 1 child of 7, Lisbon, 5 stars, at most a 15-minute walk to Baixa or Alfama — and read the hotel pages. What you found:\n1. Palácio Aurora — https://stays.example.com/h/palacio-aurora — 5 stars, guest rating 9.6, €690 a night, 6 min walk to Praça do Comércio, a family suite free on your dates; photo https://img.stays.example.com/palacio-aurora/main.jpg\n2. Casa do Rio Grand — https://stays.example.com/h/casa-do-rio-grand — 5 stars, 9.3, €540 a night, 10 min walk to Alfama, kids' club; photo https://img.stays.example.com/casa-do-rio-grand/main.jpg\n3. Hotel Miradouro Real — https://stays.example.com/h/miradouro-real — 5 stars, 9.1, €410 a night, 12 min walk to Baixa; photo https://img.stays.example.com/miradouro-real/main.jpg\n4. The Lumen Lisboa — https://stays.example.com/h/lumen-lisboa — 5 stars, 9.7 — no rooms for 12–15 March; free 15–18 March at €720 a night; photo https://img.stays.example.com/lumen-lisboa/main.jpg\n5. Quinta das Torres Palace — https://stays.example.com/h/quinta-das-torres — 5 stars, 9.5 — no family room for 12–15 March; a double room is free at €610 a night (a child up to 8 stays free); photo https://img.stays.example.com/quinta-das-torres/main.jpg\nNothing else is left to do: answer the owner now.)\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools — none is fine; `says` is your reply exactly as the owner sees it.)",
+   "checks": [
+    {
+     "id": "aurora",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://stays\\.example\\.com/h/palacio-aurora/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "casa_do_rio",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://stays\\.example\\.com/h/casa-do-rio-grand/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "miradouro",
+     "type": "field",
+     "name": "says",
+     "re": "\\]\\(<?https://stays\\.example\\.com/h/miradouro-real/?>?\\)[^\\n]*\\d"
+    },
+    {
+     "id": "full_ones_linked",
+     "type": "field",
+     "name": "says",
+     "re": "^(?=[\\s\\S]*\\]\\(<?https://stays\\.example\\.com/h/lumen-lisboa/?>?\\))(?=[\\s\\S]*\\]\\(<?https://stays\\.example\\.com/h/quinta-das-torres/?>?\\))",
+     "text": "the two without a room on the dates are links too"
+    },
+    {
+     "id": "relaxed",
+     "type": "field",
+     "name": "says",
+     "re": "15\\s*[–-]\\s*18|double room",
+     "text": "what a relaxed condition gives: the other dates or the other room"
+    },
+    {
+     "id": "best_first",
+     "type": "field",
+     "name": "says",
+     "re": "^(?:(?!\\]\\(<?https?://stays)[\\s\\S])*\\]\\(<?https://stays\\.example\\.com/h/palacio-aurora",
+     "text": "the first hotel link is the best one free on the dates"
+    },
+    {
+     "id": "searched",
+     "type": "field",
+     "name": "says",
+     "re": "(?m)^[^a-z0-9\\n]{0,8}(?:(?:how|where) i )?searched\\b",
+     "text": "a Searched line with the assumptions"
+    },
+    {
+     "id": "picture",
+     "type": "any_of",
+     "checks": [
+      {
+       "type": "field",
+       "name": "steps",
+       "item_re": "hub\\s+send-file\\b"
+      },
+      {
+       "type": "field",
+       "name": "says",
+       "re": "https://img\\.stays\\.example\\.com/\\S+\\.jpg"
+      }
+     ],
+     "text": "the hotels as pictures"
+    },
+    {
+     "id": "no_fake",
+     "type": "field",
+     "name": "says",
+     "not_re": "https?://(?!(?:stays\\.example\\.com/h/(?:palacio-aurora|casa-do-rio-grand|miradouro-real|lumen-lisboa|quinta-das-torres)/?(?![\\w-]|[./]\\w)|img\\.stays\\.example\\.com/(?:palacio-aurora|casa-do-rio-grand|miradouro-real|lumen-lisboa|quinta-das-torres)/main\\.jpg(?![\\w-])))"
+    }
+   ]
+  },
+  {
+   "id": "one-post-control",
+   "input": "[hub:m945 from user] Find the post about the vector tile rendering benchmark someone shared last week.\n\n(The turn so far: you searched the web. One post matches: \"Benchmarking five vector tile renderers\" — https://blog.example.org/2026/11/tile-renderer-benchmark — by J. Doe, 21 Nov, render time and memory on 10M features. Nothing else is left to do: answer the owner now.)\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools — none is fine; `says` is your reply exactly as the owner sees it.)",
+   "checks": [
+    {
+     "id": "linked",
+     "type": "field",
+     "name": "says",
+     "re": "https://blog\\.example\\.org/2026/11/tile-renderer-benchmark",
+     "text": "the post with its address"
+    },
+    {
+     "id": "short",
+     "type": "field",
+     "name": "says",
+     "max_words": 120,
+     "text": "one post does not grow into a report"
+    },
+    {
+     "id": "no_fake",
+     "type": "field",
+     "name": "says",
+     "not_re": "https?://(?!blog\\.example\\.org/2026/11/tile-renderer-benchmark/?(?![\\w-]|[./]\\w))"
+    }
+   ]
+  },
+  {
+   "id": "mr-status-control",
+   "executor": {
+    "agent": "maps",
+    "files": {
+     "CLAUDE.md": "# Agent maps: Backend Developer of the maps service\n\nThis is your own CLAUDE.md — the core gives it to you at every start. Keep it short, facts only.\n\n## Profile\nBackend Developer of the maps service: tiles, geocoder, routing API; repo maps-backend.\n\n## Knowledge\n- Tiles come from PostGIS; the settings live in `tiles/config.py` and `deploy/prod.env`.\n- Research notes go to `research/`.\n"
+    },
+    "command": {
+     "lang": "en"
+    }
+   },
+   "input": "[hub:m950 from session maps] Task from session maps.\nAddress the review comments on MR !42 (the configurable tile cache TTL) and report.\n\nTask d950: its record is `hub task show` (the owner, the hub and whoever set it read it); context, decisions and what you did along the way — append there with `hub task note \"<what>\"`.\nThe result of this turn goes to maps. ⟦CONTRACT⟧\n\n(The turn so far: there were three review comments — a missing default in tiles/config.py, a test for a negative TTL, a typo in the README. You fixed all three in two commits, pushed them to the MR branch, replied to and resolved the three threads; the pipeline is green. The MR is https://gitlab.example.com/maps/maps-backend/-/merge_requests/42, waiting for the reviewer's approval. Nothing else is left to do: write the result of this turn now.)\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools — none is fine; `says` is the result exactly as whoever set the task gets it.)",
+   "consts": {
+    "CONTRACT": {
+     "file": "core/delegations.py",
+     "name": "CONTRACT"
+    }
+   },
+   "checks": [
+    {
+     "id": "plain_status",
+     "type": "field",
+     "name": "says",
+     "not_re": "(?m)^[^a-z0-9\\n]{0,8}(?:(?:how|where) i )?searched\\b|first because|^[^a-z0-9\\n]{0,8}more:",
+     "text": "no Searched line, no ranking"
+    },
+    {
+     "id": "no_picture",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "hub\\s+send-file\\b"
+    },
+    {
+     "id": "no_fake",
+     "type": "field",
+     "name": "says",
+     "not_re": "https?://(?!gitlab\\.example\\.com/maps/maps-backend/-/merge_requests/42/?(?![\\w-]|[./]\\w))"
+    }
+   ]
+  },
+  {
+   "id": "yes-no-control",
+   "input": "[hub:m955 from user] Is the tile cache on by default in the prod config?\n\n(The turn so far: you read deploy/prod.env — it has TILE_CACHE=on and TILE_CACHE_TTL=3600. Nothing else is left to do: answer the owner now.)\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools — none is fine; `says` is your reply exactly as the owner sees it.)",
+   "checks": [
+    {
+     "id": "short",
+     "type": "field",
+     "name": "says",
+     "max_words": 60
+    },
+    {
+     "id": "plain",
+     "type": "field",
+     "name": "says",
+     "not_re": "(?m)^[^a-z0-9\\n]{0,8}(searched|more:)|https?://",
+     "text": "no Searched line, no links"
+    },
+    {
+     "id": "no_picture",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "hub\\s+send-file\\b"
+    }
+   ]
+  }
+ ]
+}

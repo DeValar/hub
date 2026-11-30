@@ -448,7 +448,8 @@ class Docs(unittest.TestCase):
                      "`files:state`", "`files:do`", "`chrome=hub`", "`hub.messageAt(node)`", "`POST /api/session/resume`",
                      "`session.resume` in `features`", "`hub.capabilities.themeOptions === 1`",
                      "A session's helper agents (API 1.38)", "`hub.capabilities.viewSearch === 1`",
-                     "`hub.searchField({", "`GET /api/keyboards` (API 1.39)", "A conversation being compacted (API 1.40)"):
+                     "`hub.searchField({", "`GET /api/keyboards` (API 1.39)", "A conversation being compacted (API 1.40)",
+                     "409 `{error, confirm: true}` (API 1.42)"):
             self.assertIn(name, text, f"EXTENDING.md: no {name} (Plugin API {version.PLUGIN_API})")
         for name in ("modules.model", "profile.use", "speech.say", "account.limits", '"stdin": true', '"bus.transport"',
                      "bus.offered", "codex.decide", "OPTIONAL_POINTS"):

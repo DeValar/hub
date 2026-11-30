@@ -379,7 +379,7 @@ html.th-clean .list .sgroup.bare .srow { background: none; padding: 6px 8px; min
 html.th-clean .list .sgroup.bare .srow[aria-current="true"] { background: var(--c-fill); }
 html.th-clean .list .sgroup.bare .srow .nm { display: flex; align-items: center; gap: 8px; font-weight: 500; }
 html.th-clean:not(.th-clean-av) .list .sgroup.bare .srow .nm > .avatar { display: block; flex: none; width: 24px; height: 24px; border-radius: 6px;
-  background: url("/static/favicon/tab.svg") center / cover; font-size: 0; color: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 10%, transparent); }   /* the hub's icon, with the 1px inner outline of every avatar */
+  background: url("/static/clean/a/hub.png") center / cover; font-size: 0; color: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 10%, transparent); }   /* the hub's icon, with the 1px inner outline of every avatar */
 /* sleeping — gray */
 html.th-clean .srow:has(> .glyph:is([data-s="asleep"], [data-s="closed"], [data-s="absent"], [data-s="queued"])) .nm { color: var(--c-t2); }
 /* status — a 16 box last in the row, one sign: ✕ — crashed; three dots — working (itself or its executors); a 3 dot —
@@ -873,10 +873,16 @@ html.th-clean .byline .av.kit-img[style*=".svg"] { background-color: var(--c-fil
 /* the Hub's byline is what its row in the list is (clean.js avatars, data-clean-hub): a character — as any (data-clean-av), an emoji of its own —
    the core's node as it is, no character and no pictures — the hub's icon. Until the page knows the Hub's session (no data-clean-hub yet) — its own head */
 html.th-clean .byline[data-clean="hub"]:not([data-clean-hub]) .av { background: url("/static/clean/a/hub.png") center / cover var(--c-head-bg); }   /* the Hub's own head (faces.js HUB_FACE) */
-html.th-clean .byline[data-clean-hub="mark"] .av { background: url("/static/favicon/tab.svg") center / cover; }
-html.th-clean .byline[data-clean="core"] .av { background: url("/static/favicon/tab.svg") center / cover; }
+html.th-clean .byline[data-clean-hub="mark"] .av { background: url("/static/clean/a/hub.png") center / cover; }
+html.th-clean .byline[data-clean="core"] .av { background: url("/static/clean/a/hub.png") center / cover; }
 html.th-clean .byline:is([data-clean="hub"]:not([data-clean-hub="emoji"]), [data-clean="core"]) .av.av, html.th-clean .byline .av.av[data-clean-av] { font-size: 0; color: transparent; }
 html.th-clean .byline .av[data-clean-av] { background: var(--clean-av) center / cover var(--c-head-bg); }
+/* a direction (and whoever it raised) in the feed is the tile of the list, not a character: gray 32 r6 with the compass, 20, in the secondary text
+   color (clean.js putTile); the picture the core drew under it is not seen */
+html.th-clean :is(.byline .av, .row > .g > .clean-av)[data-clean-dir] { display: grid; place-items: center; font-size: 0; color: transparent;
+  background: var(--c-fill) !important; box-shadow: none; }
+html.th-clean :is(.byline .av, .row > .g > .clean-av)[data-clean-dir]::before { content: ""; width: 20px; height: 20px; background: var(--c-t2);
+  -webkit-mask: url("compass.svg") center / contain no-repeat; mask: url("compass.svg") center / contain no-repeat; }
 html.th-clean .byline:is([data-clean="core"], [data-clean-owner]) > b::first-letter { text-transform: uppercase; }   /* "Core" and "Owner", like "Hub" and "Schedule" */
 html.th-clean .row .meta { font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); letter-spacing: 0; color: var(--c-t3); }
 html.th-clean .row.out > .b:has(> .byline) > .meta { align-self: center; }
@@ -1064,7 +1070,7 @@ html.th-clean .row.sys.answer { font: 400 var(--c-fs)/var(--c-lh) var(--font); l
 html.th-clean .row.sys.answer > .b::before { content: "↳ "; }
 /* a session stop is the owner's act: the core's 32 avatar and "stopped" in gray 14/20, no red dot */
 html.th-clean .row.sys.stopped { font: 400 var(--c-fs)/var(--c-lh) var(--font); letter-spacing: -0.1px; color: var(--c-t2); }
-html.th-clean .row.sys.stopped > .g { display: block; height: 32px; border-radius: 6px; background: url("/static/favicon/tab.svg") center / cover; font-size: 0; }
+html.th-clean .row.sys.stopped > .g { display: block; height: 32px; border-radius: 6px; background: url("/static/clean/a/hub.png") center / cover; font-size: 0; }
 html.th-clean .row.sys.stopped > .b { padding-top: 6px; }
 /* the badge of a module with the core.write right: a gray r4 plate, monospaced 12/18 */
 html.th-clean .mod-badge { justify-self: start; align-self: start; display: inline-flex; align-items: center; height: calc(18px * var(--c-rel)); margin: 0 0 2px; padding: 0 4px;
@@ -2877,9 +2883,9 @@ html.th-clean main > .fsearch .fs-status { padding-inline-start: 0; }
    Two sizes, by level, not by type: the first level ("Hub", specialists, directions) and the second (executors under a parent, inside
    .forks). Compact list: 16 and 12; detailed: 32 and 24, centered on the two lines. A session shows its character (--clean-face,
    clean.js rowFaces); "Hub" — the character of its own icon, else the hub's icon (data-clean-face).
-   A direction — the same size and shape, a tile with a Forma compass (data-clean-tile); the icon is a 16/20 grid by the tile size.
+   A direction and whoever it raised — the same size and shape, a tile with a Forma compass (data-clean-tile); the icon is a 16/20 grid by the tile size.
    No nodes added to the row: the frame is .txt::before, the compass is .nm::before; the core's own node .nm > .avatar is a button
-   over the frame — a click opens the icon picker (not for directions), under the cursor it has a border ---- */
+   over the frame — a click opens the icon picker (a direction's compass and its executors' too), under the cursor it has a border ---- */
 html.th-clean.th-clean-av #list .srow[data-clean-k] { --av: 16px; --av-r: 4px; --av-gap: 8px; --av-left: 0px; --ic: 12px; }
 html.th-clean.th-clean-av #list .forks .srow[data-clean-k] { --av: 12px; --av-r: 3px; --av-left: 2px; --av-gap: 10px; --ic: 10px; }
 html.th-clean.th-clean-detail.th-clean-av #list .srow[data-clean-k] { --av: 32px; --av-r: 8px; --av-gap: 12px; --ic: 20px; }
@@ -2891,7 +2897,7 @@ html.th-clean.th-clean-av #list .srow[data-clean-k] > .txt::before { background:
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 10%, transparent); }
 html.th-clean.th-clean-av #list .srow[data-clean-k="hub"] .nm { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* a long name gets an ellipsis */
 html.th-clean.th-clean-av #list .srow[style*="--clean-face"] > .txt::before { background-color: var(--c-head-bg); }
-html.th-clean.th-clean-av #list .srow[data-clean-face] > .txt::before { background-image: url("/static/favicon/tab.svg"); }
+html.th-clean.th-clean-av #list .srow[data-clean-face] > .txt::before { background-image: url("/static/clean/a/hub.png"); }
 /* the core's icon node (emoji) is a button over the frame: a click opens the icon picker. An emoji of the owner's own stays in the frame; over a
    character it is not seen */
 html.th-clean.th-clean-av #list .srow[data-clean-k] .nm > .avatar { display: block; z-index: 1; background: none !important; cursor: pointer;
@@ -2903,7 +2909,7 @@ html.th-clean.th-clean-av #list .srow[data-clean-k] > .txt[data-clean-letter]::b
 @media (hover: hover) and (pointer: fine) {
   html.th-clean.th-clean-av #list .srow[data-clean-k] .nm > .avatar:hover { box-shadow: 0 0 0 2px var(--c-line-strong); }
 }
-html.th-clean.th-clean-av #list .srow[data-clean-k="dir"] .nm > .avatar { display: none; }
+html.th-clean.th-clean-av #list .srow[data-clean-tile] .nm > .avatar { font-size: 0; color: transparent; }   /* a direction's compass is drawn by the tile; the node over it is the button (a click opens the icon picker) */
 html.th-clean.th-clean-av #list .srow[data-clean-tile] > .txt::before { background: var(--c-fill); box-shadow: none; }
 html.th-clean.th-clean-av #list .srow[data-clean-tile] .nm::before { content: ""; position: absolute; inset-inline-start: calc(var(--av-left) + (var(--av) - var(--ic)) / 2);
   top: calc(50% - var(--ic) / 2); width: var(--ic); height: var(--ic); background: var(--c-t2);

@@ -4,5 +4,6 @@
 github.com/danyiimp/handy-codex
 # Owner decision 2026-10-08: allow the hub statistics service address (the stats module sends reports there when enabled).
 # Owner decision 2026-10-26: allow the address of the repo of private core modules and of the official marketplace catalog.
+# Owner decision 2026-11-30 (the catalog repo renamed): its new address; the former one above stays in its "was".
 # 2026-11-12: the team build profile names its issues repository (embed/icons8/profile.json; hub version shows it, the
 # open build cuts embed/).

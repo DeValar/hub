@@ -126,6 +126,14 @@ class Guard(unittest.TestCase):
             self.assertIsNotNone(liaison_guard.reason("Bash", {"command": bad}), bad)
         self.assertIn("hub chats", liaison_guard.WHY)
 
+    def test_the_refusal_says_who_leads_a_topic_is_in_hub_bus_sessions(self):
+        """The liaison asked `hub show --grep` who leads a topic (closed to it) and got the bare list of what it may run:
+        hub bus sessions names the live sessions and what each does."""
+        from hooks import liaison_guard
+        self.assertIn("hub bus sessions", liaison_guard.WHY)
+        self.assertEqual(liaison_guard.reason("Bash", {"command": "hub show --grep maps"}), liaison_guard.WHY)
+        self.assertIsNone(liaison_guard.reason("Bash", {"command": "hub bus sessions"}))
+
 
 class Passing(Base):
     def test_the_liaison_passes_and_the_session_gets_the_frame(self):

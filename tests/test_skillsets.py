@@ -129,6 +129,24 @@ class ClaudeCatalog(Base):
         self.assertIn("pinned by the hub", "\n".join(lines))
         self.assertEqual(os.path.basename(rec["path"]), "remote")
 
+    def test_an_update_keeps_the_risk_the_owner_gave_the_entry(self):
+        # review of PR #1: an install wrote the record anew from a fixed list of fields — `hub tools risk` words went
+        self.install("tiles@geo")
+        self.install("atlas@geo")
+        from core import mine
+        env = {"HUB_CONFIG": self.hub.cfg_path}
+        mine.set_risk(self.hub.state, "geo", ["prod"], env)
+        mine.set_risk(self.hub.state, "tiles@geo", ["money", "prod"], env)
+        self.src.commit(plugin("tiles", **{"skills/tiles/more.md": "more\n"}))
+        self.assertTrue(marketplaces.update(self.hub.state, self.hub.cfg_path, "geo")[1])
+        before = {s["entry"]: s["commit"] for s in self.sets()}
+        self.install("tiles@geo")
+        self.install("atlas@geo")
+        self.assertNotEqual({s["entry"]: s["commit"] for s in self.sets()}, before)       # it was an update
+        self.assertEqual({s["entry"]: s.get("risk") for s in self.sets()}, {"tiles": ["money", "prod"], "atlas": ["prod"]})
+        tools = self.tools()
+        self.assertEqual((tools["tiles@geo"]["risk"], tools["atlas@geo"]["risk"]), (["money", "prod"], ["code", "prod"]))
+
     def test_a_set_from_import_set_keeps_its_other_plugins_and_the_installed_one_wins(self):
         own = os.path.join(self.hub.state, "own")
         for name in ("tiles", "legend"):
@@ -304,8 +322,10 @@ class OutOfTheBox(Base):
         code = "from core import marketplaces as m; print(sorted(m.BUILTIN), [n for n, _, _ in m.builtins()])"
         got = [subprocess.run([sys.executable, "-c", code], cwd=repo, env=e, capture_output=True, text=True,
                               timeout=60).stdout.strip() for e in (env, {**env, "HUB_NO_OFFICIAL_MARKETPLACE": "1"})]
-        self.assertEqual(got, ["['claude-plugins-official', 'openai-curated'] "
-                               "['agents-hub', 'claude-plugins-official', 'openai-curated']", "[] []"])
+        from core import marketplaces
+        names = ["agents-hub"] + ([marketplaces._TEAM[0]] if marketplaces._TEAM else []) + \
+            ["claude-plugins-official", "openai-curated"]   # the team's catalog of a build is next to the open one
+        self.assertEqual(got, [f"['claude-plugins-official', 'openai-curated'] {names}", "[] []"])
 
 
 HUB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "hub")

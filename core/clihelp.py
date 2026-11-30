@@ -18,10 +18,20 @@ TYPED = re.compile(r"(--?[A-Za-z][A-Za-z0-9_-]*)(=.*)?", re.S)
 IN_FORM = re.compile(r"(?<![\w-])(--?[a-z][a-z0-9-]*)")
 WORD = re.compile(r"[a-z][a-z0-9-]*")
 HELP_WORDS = ("-h", "--help")
+# commands whose line ends in another command after a `--` (`hub secret exec --env T=x -- ls --help`): those words are
+# not ours, so neither the flag check nor the help word looks at them; in the others a `--` is a word of the text
+RUNS_COMMAND = {("secret", "exec")}
 # who may run a command: the words of the `@` line before " — " (tests/test_clihelp.py checks them against the core)
 WHO = ("anyone", "owner", "hub", "session", "self", "raiser", "setter", "mini-hub", "agent-dev", "terminal", "job",
        "liaison")
 RULE = "{model_rule}"   # the --work rule with this hub's pairs (bin/hub pin_rule)
+
+
+def own_words(top, words):
+    """The words of `hub <top> <words…>` that are the command's own: up to the `--` of a command that runs another."""
+    if (top, next(iter(words), None)) in RUNS_COMMAND and "--" in words:
+        return list(words[:list(words).index("--")])
+    return words
 
 
 class Bad(ValueError):
@@ -145,6 +155,7 @@ class Help:
         parsed by argparse (`% argparse`) takes `--name=value` and a unique start of a flag (`--sess` for --session);
         the others read exact words, so there these are refused too. A value after a flag that takes one is not
         checked; -h/--help stay (in free text they are words)."""
+        words = own_words(top, words)
         names, valued = self.flags(top, words)
         loose = top in self.labels.get("argparse", "").split()
         bad, skip = [], False
@@ -225,7 +236,11 @@ class Help:
         that has only subcommands) and the closest ones, or None — the words do not fit the form."""
         subs = self.subcommands(top)
         first = next(iter(words), "")
-        if subs and top not in {e.key for e in self.of_top(top)} and WORD.fullmatch(first) and first not in subs:
+        # a command of subcommands only: no entry of its own, or every form opens with a word (`hub question withdraw …`),
+        # not with a name or a text (`hub send <who> …`: its first word is no subcommand)
+        only_subs = top not in {e.key for e in self.of_top(top)} or all(
+            len(f.split()) > 2 and WORD.fullmatch(f.split()[2]) for e in self.of_top(top) for f in e.forms)
+        if subs and only_subs and WORD.fullmatch(first) and first not in subs:
             return first
         return None
 

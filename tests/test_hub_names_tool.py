@@ -4,7 +4,7 @@ any fresh word of his: "show me the status" became a yes to a server with his da
 page or a mail got a risky tool without the owner ever seeing its name. A tool without a risk needs no word at all."""
 import unittest
 
-from core import reducer, tools
+from core import owner, reducer, tools
 
 OWNER = {"channel": "web", "owner": True}
 CATALOG = {"atlas": {"kind": "mcp", "risk": ["owner-data"], "description": "maps with the owner's sign-in"},
@@ -130,6 +130,101 @@ class HubNamesTheTool(unittest.TestCase):
         self.assertFalse(named("alice notes", {"alice/notes"}))
         self.assertFalse(named("tiles geo", {"tiles@geo"}))
         self.assertTrue(named("alice/notes", {"alice/notes"}))
+
+    def options_card(self, options, said, rid, picked=None, multi=False, more=None):
+        """A card whose options carry descriptions (label, description); said — the owner's answer to it as its text,
+        picked — the indexes of the options his client says he pressed (none: an answer with no picked). more — a
+        second question (question, options, said, picked)."""
+        qs = [("Shall I go on?", options, said, picked)] + ([more] if more else [])
+        self.ev("turn.started", "maps", marker=None, prompt_head="x")
+        self.ev("permission.requested", "maps", request_id=rid, tool="AskUserQuestion", interactive=True,
+                input={"questions": [{"question": q, "header": "Next", "multiSelect": multi,
+                                      "options": [{"label": lb, "description": d} for lb, d in opts]}
+                                     for q, opts, _, _ in qs]})
+        self.ev("turn.result", "maps", text="asked")
+        self.ev("turn.stopped", "maps")
+        q = self.st["sessions"]["maps"]["asks"][-1]["id"]
+        pressed = {q: p for q, _, _, p in qs if p is not None}
+        self.assertIsNone(self.ev("permission.answered", "maps", request_id=rid, behavior="allow",
+                                  answers={q: a for q, _, a, _ in qs}, **({"picked": pressed} if pressed else {}),
+                                  **OWNER))
+        return q
+
+    def test_the_description_of_the_option_he_chose_is_his_word(self):
+        # a card's option says what it does under its label: "Do both" whose description names the plugin and the
+        # tool was refused for not naming them — the owner saw both names on the button he pressed
+        q = self.options_card([("Do both (Recommended)", "connect atlas and alice/hub-plugin-notes now"),
+                               ("Not now", "nothing changes")], "Do both (Recommended)", "r1", picked=[0])
+        self.assertIsNone(self.grant("atlas", q))
+        self.assertIn("atlas", self.tools_of())
+        words = tools.owner_word(self.st, {"for": q, **by("hub")}, self.ts, cards=True)
+        # what hub market install checks: a source by its owner/repo only (owner_gate, bare=False)
+        self.assertTrue(tools.names_any(self.st, words, tools.name_forms("alice/hub-plugin-notes", bare=False)))
+
+    def test_the_description_of_an_option_he_did_not_choose_is_not(self):
+        q = self.options_card([("Only the notes", "connect alice/hub-plugin-notes only"),
+                               ("Both", "connect atlas and alice/hub-plugin-notes")], "Only the notes", "r1", picked=[0])
+        why = self.grant("atlas", q)
+        self.assertNotIn("atlas", self.tools_of())
+        self.assertIn("do not name atlas", why or "")
+
+    def test_every_option_of_a_multi_select_answer_counts(self):
+        q = self.options_card([("Maps, the report", "connect atlas"), ("Tiles", "add the tiles plugin"),
+                               ("Pics", "add pic-maker")], "Maps, the report, Tiles", "r1", picked=[0, 1], multi=True)
+        self.assertIsNone(self.grant("atlas", q))
+        self.assertIsNone(self.grant("tiles@geo", q))
+        why = self.grant("pic-maker", q)
+        self.assertIn("do not name pic-maker", why or "")
+        self.assertEqual(self.tools_of(), ["atlas", "tiles@geo"])
+
+    def test_of_two_options_with_one_label_only_the_pressed_one_counts(self):
+        # a Codex card reaches the core with whatever labels it carries: he pressed the first "Yes", not the second
+        q = self.options_card([("Yes", "nothing changes"), ("Yes", "connect atlas")], "Yes", "r1", picked=[0])
+        self.assertIn("do not name atlas", self.grant("atlas", q) or "")
+        q = self.options_card([("Yes", "nothing changes"), ("Yes", "connect atlas")], "Yes", "r2", picked=[1])
+        self.assertIsNone(self.grant("atlas", q))
+        # two picks on a single choice: not one he made
+        q = self.options_card([("Yes", "add pic-maker"), ("Yes", "nothing changes")], "Yes", "r3", picked=[0, 1])
+        self.assertIn("do not name pic-maker", self.grant("pic-maker", q) or "")
+        self.assertEqual(self.tools_of(), ["atlas"])
+
+    def test_his_own_words_that_start_with_a_label_press_nothing(self):
+        # typed in the card's field or said in words in Telegram: "Do both — wait, only atlas" is not a press of "Do
+        # both", whose description names pic-maker too
+        q = self.options_card([("Do both", "connect atlas and add pic-maker"), ("Not now", "nothing changes")],
+                              "Do both — wait, only atlas", "r1")
+        self.assertIn("do not name pic-maker", self.grant("pic-maker", q) or "")
+        self.assertIsNone(self.grant("atlas", q))   # his own words name it
+        self.assertEqual(self.tools_of(), ["atlas"])
+
+    def test_a_comment_is_no_pick_in_a_question_he_left_unpicked(self):
+        # a comment from the session's field is the answer to every question left without a pick: "Yes — later" there
+        # is not a press of "Yes"
+        q = self.options_card([("Go", "nothing changes"), ("Stop", "nothing changes")], "Go", "r1", picked=[0],
+                              more=("And the maps?", [("Yes", "connect atlas"), ("No", "nothing changes")],
+                                    "Yes — later", None))
+        self.assertIn("do not name atlas", self.grant("atlas", q) or "")
+        self.assertNotIn("atlas", self.tools_of())
+
+    def test_an_answer_without_picks_names_nothing_by_descriptions(self):
+        # the CLI, an older Telegram process, a plugin: the answer is the very label, but no client says it was pressed
+        q = self.options_card([("Do both (Recommended)", "connect atlas"), ("Not now", "nothing changes")],
+                              "Do both (Recommended)", "r1")
+        self.assertIn("do not name atlas", self.grant("atlas", q) or "")
+        self.assertNotIn("atlas", self.tools_of())
+
+    def test_a_pick_with_a_comment_counts(self):
+        # the page sends "<label> — <comment>" and the pick it pressed
+        q = self.options_card([("Do both (Recommended)", "connect atlas"), ("Not now", "add pic-maker")],
+                              "Do both (Recommended) — and log it", "r1", picked=[0])
+        self.assertIsNone(self.grant("atlas", q))
+        self.assertIn("do not name pic-maker", self.grant("pic-maker", q) or "")
+
+    def test_picks_out_of_the_card_count_for_nothing(self):
+        self.assertEqual(owner.picks({"A": [0, 0, True, -1, "1", 2], "B": [], 3: [0], "C": "0"}), {"A": [0, 2]})
+        q = self.options_card([("Yes", "connect atlas"), ("No", "nothing changes")], "Yes", "r1",
+                              picked=[5, True])
+        self.assertIn("do not name atlas", self.grant("atlas", q) or "")
 
     @staticmethod
     def named(text, names):

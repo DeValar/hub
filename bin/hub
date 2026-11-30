@@ -1197,7 +1197,8 @@ def tools_cmd(rest):
         return
     if sub == "import" and len(rest) >= 3:
         from core import mine
-        if ME and (st["sessions"].get(ME) or {}).get("kind") != "hub":
+        # a plugin's process is not the owner (its ME is empty): as the owner it would write any risk, a lower one too
+        if OUTSIDER or ME and (st["sessions"].get(ME) or {}).get("kind") != "hub":
             sys.exit(i18n.t("cli.tools.import_not_hub"))
         what, name, opts = rest[1], rest[2], rest[3:]
         risk, opts = value_of(opts, "--risk")
@@ -1205,7 +1206,7 @@ def tools_cmd(rest):
         risk, about = risk.split(",") if risk else [], about or ""
         try:
             if what == "set":
-                mine.import_set(STATE, name)
+                mine.import_set(STATE, name, risk=risk, session=bool(ME))   # the set's risk: every plugin of it
             elif what == "skill":
                 mine.import_skill(STATE, name, risk, session=bool(ME))
             elif what == "mcp" and about:
@@ -1225,6 +1226,43 @@ def tools_cmd(rest):
             print(i18n.t("cli.tools.import_added", name=name))
         else:
             print(i18n.t("cli.tools.import_written", name=name))
+        return
+    if sub in ("remove", "risk") and len(rest) == (2 if sub == "remove" else 3):
+        # an entry the hub's settings hold (core/mine): its risk words — the owner, or the hub that only adds them (the
+        # gate of import); out of the catalog — the owner only: the hub's remove and a new import would give the entry a
+        # lower risk and drop its only/exclusive/as/with
+        from core import mine
+        if OUTSIDER or ME and (sub == "remove" or (st["sessions"].get(ME) or {}).get("kind") != "hub"):
+            sys.exit(i18n.t("cli.tools.remove_owner_only" if sub == "remove" else "cli.tools.import_not_hub"))
+        tool = rest[1]
+        kind = mine.kind_of(STATE, tool)
+        try:
+            if sub == "risk":
+                got = mine.set_risk(STATE, tool, rest[2].split(","), session=bool(ME))
+                print(i18n.t("cli.tools.risk_set", name=tool, risk=", ".join(got) or "—"))
+            else:
+                kept = mine.remove(STATE, tool)
+        except ValueError as e:
+            sys.exit(str(e))
+        # the catalog ids of the entry: a set's name stands for its plugins <plugin>@<set>; an MCP is its own id
+        mine_ = lambda t: t == tool or kind == "set" and "@" not in tool and t.endswith("@" + tool)   # noqa: E731
+        # who holds it, with the ids to revoke: a session holds a set's plugins, not the set's name
+        held = ", ".join(f"{n} ({', '.join(ids)})" for n, ids in sorted(
+            (n, sorted(t for t in x.get("tools") or [] if mine_(t))) for n, x in st["sessions"].items()
+            if x.get("state") != "removed") if ids)
+        if sub == "risk":   # a raised risk does not take the tool back from whoever holds it already
+            if held:
+                print(i18n.t("cli.tools.risk_held", names=held))
+            return
+        gone = lambda c: not any(mine_(t) for t in c)   # noqa: E731
+        end = time.time() + float(os.environ.get("HUB_CLI_WAIT", "5"))
+        while not gone(current().get("catalog") or {}) and time.time() < end:
+            time.sleep(0.3)
+        print(i18n.t("cli.tools.removed" if gone(current().get("catalog") or {}) else "cli.tools.remove_written",
+                     name=tool))
+        print(i18n.t("cli.tools.remove_copy", path=kept))
+        if held:
+            print(i18n.t("cli.tools.remove_held", names=held))
         return
     if sub == "request" and len(rest) >= 3 and ME:
         from core.tools import resolve   # a name without @catalog goes to the journal as a full id if there is only one (the core checks again)
@@ -1927,13 +1965,16 @@ def main(argv):
     # help as the last word of a command with help is help, never the action (05.11, review: `hub session stop maps-1
     # --help` stopped maps-1); in the first two words — as before, except free text; inside free text it is a word
     # ("hub task note d1 fixed --help in the CLI"); a module's command and a backlog read their own last word
-    last = rest[-1:] in (["-h"], ["--help"]) and cmd != "direction" and cmd in core_commands()
+    # after `--` the words are another command's (`hub secret exec … -- ls --help`): no help of ours there
+    from core import clihelp
+    own = clihelp.own_words(cmd, rest)
+    last = own[-1:] in (["-h"], ["--help"]) and cmd != "direction" and cmd in core_commands()
     if cmd in ("send", "notify", "decided", "close-ready", "answer", "deny"):
         asked = last
     elif cmd == "run":   # the words are a command: `hub run ls -h` runs ls -h; help — hub run --help, hub run list --help
         asked = rest[:1] in (["-h"], ["--help"]) or (rest[:1] in (["list"], ["stop"]) and last)
     else:
-        asked = last or any(a in ("-h", "--help") for a in rest[:2])
+        asked = last or any(a in ("-h", "--help") for a in own[:2])
     if rest in (["-h"], ["--help"]) or not backlog_help and asked:
         print(usage())
         return
@@ -1957,6 +1998,9 @@ def main(argv):
         # from a working session this is a request to the hub (the core turns it into a message to the hub with the task)
         put("session.requested", rest[1], {"cwd": os.path.abspath(cwd), "session_id": str(uuid.uuid4()),
                                            "mode": opts.get("--mode"), "task": " ".join(args) or None,
+                                           # the core types it to the session (reducer._first_task); without the mark,
+                                           # as an older command wrote it, a refold makes no message
+                                           **({"deliver": True} if args else {}),
                                            "role": "agent" if agent else None, "about": opts.get("--about"),
                                            "icon": opts.get("--icon")})
     elif cmd == "session" and rest[:1] == ["rename"] and len(rest) == 3:

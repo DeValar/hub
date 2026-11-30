@@ -5,6 +5,159 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
+## 2026-11-30
+- A client's "Sign in" for an MCP server from the confirm list (`mcp_login_confirm`) can now tell "the owner must
+  confirm first" from any other refusal: `POST /api/mcp/login` answers 409 `{error, confirm: true}` — ask, then
+  repeat with `confirmed: true` (Plugin API 1.42). It goes by the refusal's code, not its text. No restart needed
+  beyond the usual update. — thanks: @visualpharm
+- A build with its own plugin catalog can rename the catalog's repository: its `modules/private.json` lists the former
+  names in `"was"` (Embed API 1.3), and a hub that connected the catalog at a former address keeps it as the same
+  official catalog — its updates, revocations and the move to two official catalogs work as before. Nothing changes for
+  a hub without such a build
+- A session's icon in the list is a button now: click it (or Tab to it and press Enter or Space) and the icon picker
+  opens, without opening the session; the open session's header icon works the same in Classic, and a session
+  that has no icon of its own shows the one of its kind there as in the list. In Clean a direction's tile is clickable
+  too, and a direction you gave an icon shows it in the tile instead of the compass. On a touch screen the touch area
+  around the icon is a little larger. No restart needed, reload the page (Cmd+R).
+- `hub show qN` now says who answered a question: the owner (on the page, in Telegram or in the terminal), a deputy, or
+  the hub while the owner was away (its answer is not the owner's word). `hub show <session> --full` shows the session's
+  steps whole: the command in full and the head of its result. A guessed command — `hub tools show`, `hub question
+  list`, `hub card`, `hub msg`, `hub schedule show` — is answered with what to run instead. Needs `hub restart`
+- Sessions can use `pgrep` again: it only reads, and 244 of its 253 refusals in two weeks were a read. What stays
+  closed is killing by a pattern — `pkill`, `killall`, `kill $(pgrep …)` (also in backticks or double quotes, with
+  `pidof`), `pgrep … | xargs kill`, and a kill of a name that `pgrep` filled (`p=$(pgrep x); kill $p`, a `for` or
+  `while read` loop) — each is refused with the reason and the way to do it right. Needs `hub restart`
+- A Monitor call gets the reason of a refusal too (it used to see a bare "denied" when its script had `pkill`), and the
+  advice after a foreground `sleep` now starts with `run_in_background` and no longer says a short pause is let through:
+  Claude Code itself blocks a foreground sleep from about 25 seconds
+- A mini-hub writing a file with a relative path after `cd <folder outside its own>` (`cd /tmp/x && sed -i … f`) is now
+  told why it was refused — Claude Code checks the path against the session's folder, not against where `cd` led —
+  and to write the full path
+- `hub send`, `hub task run` and `hub session wake` with a text in double quotes that has a backtick in it are refused
+  with the reason: the shell ran what was between the backticks on the sender's side and the words never arrived.
+  Single quotes or `--file` do not have the problem. The bus's liaison, refused a `hub show`, is now told that
+  `hub bus sessions` says who leads a topic
+- README: the Product Hunt "#1 Product of the Week" badge — thanks: @kalimullin
+- `--` ends hub's own flags: `hub secret exec --env T=name -- sh -c "echo $T"` runs the command instead of being refused
+  for the `-c`, and `hub secret exec … -- ls --help` shows the help of `ls`, not of `hub secret`. An unknown flag
+  before the `--` is still refused — thanks: @aevitas (icons8/hub issue #7)
+- Sessions are told how to wait without holding their turn: their own background run reports its end by itself, work
+  over two hours or past a hub restart goes to `hub run`, a time to `hub schedule add --at`, a session they asked to
+  `hub waiting`. Before, they often sat in a loop of pauses, deaf to new messages, and long work started with `nohup`
+  died with a hub restart. Every session also edits files with its edit tool rather than `sed -i` or a script, so the
+  repo's hooks and the hub's guards see the change. Needs `hub restart`
+- Fewer dead ends for sessions in the core's refusals. A session that closed its executor's task can still wake the
+  same executor for a second round on it, with its context kept. Words to another hub naming a thread that has closed
+  or filled up go where they would without the thread, instead of a refusal. `hub decided --card` on a card you
+  answered yourself records the decision. A scheduled job takes a time as `HH:MM`, in ISO 8601, and a term with an
+  hour; removing a job that already fired is no longer an error. The refusals of `hub notify` from a session, of a bad
+  executor name and of `--for` with the owner's words to the session itself say exactly what is wrong
+- An answer to a card now counts with the description of the option the owner chose. A card "Install both" whose
+  option description named the two plugins got the hub's `hub market install … --for qN` refused with "the owner's words
+  do not name …", and the owner was asked again. Now what the chosen option says under its label names what it names
+  for `hub market install`, `hub module add` and `hub tools grant`; the options he did not choose still name nothing.
+  Only the options his client says he pressed count: the page and Telegram send them with the answer by index, so of
+  two options with one label only the pressed one counts (in Telegram, where such buttons look the same, neither). His
+  own words (typed in the card, a comment in a question he left unpicked, a reply in words in Telegram) press nothing
+  even when they start with a label, nor does a Telegram card that could not show the descriptions, nor an answer from
+  the CLI, an older Telegram process or a plugin. Nor does an option the owner could not read in full: on the page, a
+  description cut off under an option with a preview; in Telegram, two options whose buttons show the same text (a label
+  is cut to 60 characters there). Needs `hub restart`; reload the page (⌘R / Ctrl+R) after the update — thanks:
+  @Eugenius-S
+- A voice message is no longer lost when its tab reloads or the browser unloads it in the background. Before, once the
+  words were transcribed they left the field and went to the hub; a reload at that moment (a new page version, a
+  background tab freed by the browser) cut the send off, and the words were gone. Now the tab does not reload itself for
+  a new version while a message is on its way, a send cut off anyway is checked with the hub on the next load, and what
+  the hub never got is back in the field with a line under it (sent again, it cannot arrive twice). A recording whose tab
+  went away while it was being transcribed is kept in the browser for a day and offered under the field with "Retry" and
+  "Download". Takes effect once the page reloads — thanks: @Eugenius-S
+- When you ask a session to find, pick or compare something (repos, services, articles, hotels, places, products), the
+  answer now shows it right in the message: each one as a link with a fact or two to choose by (stars, price, date,
+  rating), the best first with the reason, a line saying where it searched and on what conditions, pictures for
+  something visual, and what a relaxed condition would give (other dates, a longer trip) when little is found or the
+  better ones are taken. A lead passes its executor's list on with the links instead of retelling it, and "the links are
+  in the file" no longer stands in for the links. A status of work, an MR or a PR stays as before. Needs `hub restart`
+- Clean: "Core" in the feed and the "stopped by you" row wear the same hub logo as "Hub" (they drew the tab icon, a second
+  look of the same logo). Reload the page (⌘R / Ctrl+R) after the update — thanks: @kalimullin
+- The hub's catalog of tools can now be edited, not only added to. `hub tools risk <id> <r1,r2>` changes the risk of an
+  MCP server, a personal skill (`<skill>@my-skills`) or a whole plugin set by its name, and `hub tools import set <name>
+  --risk r1,r2` now writes the words instead of dropping them: every plugin of the set carries them on top of its own,
+  which lets a vendor's set you cannot edit carry `prod` or `money`. The words are `code`, `prod`, `money`, `external`,
+  `owner-data`; a typo is refused instead of being written as no risk. The hub may only add words. `hub tools remove
+  <id>` (yours, from a terminal) takes an MCP server, a personal skill's wrapper (the skill itself stays) or a set out of
+  the catalog, keeps a copy of what went out in the hub's folder (only you can read it) and prints its path and the
+  sessions that still hold it. A plugin installed from a catalog keeps the risk you gave it through its updates. Needs
+  `hub restart` — thanks: @skalingclouds
+- Page, "Flow", "Now": a session's dot shows how long ago it was used. One that spoke in the last two minutes is at full
+  size and brightness; the older its last signal, the smaller and dimmer the dot, down to the empty ring of a quiet one
+  (nothing in the last 15 minutes) — now of that smallest size and dimness too. A grey dot never gets dimmer than 3:1
+  to the page; an agent's green only shrinks. The hub, "You", a working session and one with a question stay full; a
+  replay of a period draws everyone full as before. A page reload is enough; no restart needed — thanks: @visualpharm
+- Settings → Sessions → Advanced: "Hold messages while a session reconnects an MCP server" (off by default). While
+  Claude Code reconnects a server in place it reads no new messages, up to 3 minutes for a server that hangs (and that
+  long again for each further server it reconnects in the same go). The hub used to retry such a message four times,
+  give it up and say "not delivered", although the session read it once the reconnect ended. With the setting the hub
+  waits for the reconnect and says nothing. And a server whose reconnect ran into the 3-minute timeout is tried again
+  in 10 minutes, then 30, then 60, instead of every few minutes (each try blocked the session again); the hub hears
+  about it at the first such timeout, a server that connects starts the pauses anew. Turning it on or off needs no
+  restart — thanks: @sanchopanda
+- `hub session new <name> "<task>"` now gives the session its task: the core used to drop the task the hub or you
+  wrote there, and the new session came up idle. And a tool, a model or an effort set right after a task no longer
+  cuts it: the session restarts with them after the turn on that task, and an MCP server joins that turn at once.
+  Needs `hub restart`
+- A phone notification of a permission says what the session wants to do, not the start of its raw input: "Edits
+  tiles.py" / "Reads settings.json" (the file's name, not its full path), "Opens example.com" (the site, not the link),
+  "Searches for …"; for a command, a subagent or an MCP tool, the input itself first and the session's own description
+  after it ("rm -rf ~ — Clean the build folder"): the description is never shown instead of what runs. A command keeps
+  every line (joined with "↵"), its `NAME=value` settings and its root folders (`/srv/…/check.py`, `rm -rf /etc` stays
+  as is); links read as their site, and the values after secret-looking names are cut to "…" (the names stay; a field of a tool's input is
+  secret-looking by any of its words: `db_pass`, `sessionId`, `auth_header`, `connection_string`, `otp`, `dsn`). The
+  permission card on the page and in Telegram still shows the whole input. Needs `hub restart`. — thanks: @visualpharm
+- Clean: an executor of a direction (and whoever it raised) is drawn like its direction in the list, in the feed's author lines and
+  in the "replied to your message" line — the direction's own icon's head, else the compass tile — and no longer as the Hub's head
+  the chain of raisers ends in; the icon stays a button for the icon picker. Reload the page (⌘R / Ctrl+R) after the update —
+  thanks: @kalimullin
+- `hub direction unarchive <slug> [<name>]` brings a closed direction back from `directions/_archive/` (before, only a `mv` by hand
+  did, and `resume` said "no direction"): `list`, `resume` and the board see it again. Several archived under one name
+  (`maps`, `maps-2`) — it names them and takes the one you give; a live direction of that name is a refusal and nothing moves. The lead
+  does not come back by itself: `hub direction lead <slug> <session>` hands it over (the output of both commands says so).
+  Needs `hub restart` for the new `--help` line.
+- `hub doctor` no longer reports "did not answer the check (doctor)" for a module right after the hub or the machine
+  restarts. The module's launch file and its "ready" record are from the previous process, which is gone; the new one
+  comes up within seconds, and the doctor knocked on the dead port in between (the page's module proxy and other callers
+  did the same, and each such call counted toward the module's failures). Now such a module counts as not ready yet, as
+  it does while it starts, and is not called. A crash hub-up has not noticed yet still goes the old way. Needs
+  `hub restart` — thanks: @tolaysha
+
+### For sessions
+- Who answered a card: `hub show qN` (the state line). What another session ran and got back: `hub show <session>
+  --full` — no need to read its transcript.
+- `pgrep` to read is allowed; killing by a pattern is not (`pkill`, `killall`, `kill $(pgrep …)`, `pgrep … | xargs
+  kill`): find the pid, look at it, kill that pid. A text for `hub send`/`hub task run`/`hub session wake` with a
+  backtick in double quotes is refused: put the text in single quotes or in a file (`--file <path>`). A foreground
+  `sleep` is not the way to wait: run the command with run_in_background, or `hub run --until 6h "<command>"` for a
+  wait of hours. Needs `hub restart`
+- Waiting: your own background (run_in_background, Monitor) tells you when it ends — do not poll its output in a loop;
+  over 2 h, past a hub restart or on Codex — `hub run --until 6h '<command>'` (the result comes as a message), not nohup,
+  setsid, systemd-run or crontab; a time — `hub schedule add --at "YYYY-MM-DD HH:MM" --prompt "…"`, not ScheduleWakeup;
+  asked another session — `hub waiting "<it>"` and end the turn
+- This machine's project folders — `hub projects`, not `find` over the home folder
+- Change files with Edit and Write (Codex: apply_patch), not `sed -i` or a python rewrite: the repo's hooks and the
+  hub's guards see only them; a script writes only temporary data and what a repo tool generates
+- `hub session wake <executor> --about dN "<what>"` reworks a task of yours even after `hub task done`: the same
+  executor, its context kept — a new executor only for new work.
+- `hub schedule add --at` takes `HH:MM` (the next such time), `YYYY-MM-DD HH:MM` or ISO 8601 with a zone; `--until`
+  a date or a date with `HH:MM`.
+- What you found on a request to find, pick or compare goes into the message itself: each object a markdown link with
+  1–2 facts to choose by, the best first with the reason, a "Searched: …" line; an address only from a source you read.
+  An executor's list with links is passed on as it is, not retold.
+- (hub) `hub session new <name> "<task>"` delivers the task to the session itself — do not send it again with `hub
+  send`.
+- (hub) A tool's risk is raised with `hub tools risk <id> <r1,r2>` (words: code, prod, money, external, owner-data) —
+  the hub only adds; `hub tools remove` is the owner's, from a terminal.
+- A direction closed by mistake: `hub direction unarchive <slug>` (several archived — name the one it lists); then `hub direction
+  lead <slug> <session>` for the lead.
+
 ## 2026-11-29
 - The app for Intel Macs now carries the same `cryptography` library as the other platforms (50.0.2 with OpenSSL
   4.0.3) instead of 48.0.1, which has known advisories (in parts the hub does not call: PKCS#7 decryption and X.509

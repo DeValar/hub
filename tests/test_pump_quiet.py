@@ -157,7 +157,7 @@ class PumpQuiet(unittest.TestCase):
                         and any(isinstance(c, ast.Name) and c.id == "sess" for c in n.comparators):
                     out.add(n.left.value)
             return out
-        with_message_only = {"state", "kind", "pending", "background", "hold_respawn", "browser_stale", "compacting",
+        with_message_only = {"state", "kind", "pending", "background", "relaunch_typed", "browser_stale", "compacting",
                              "forwarding"}   # the core moves the folder: it only holds typing
         # read above the skip, for a session mid-turn (busy, dialog) — the skip is for idle ones: an MCP granted mid-turn
         # joins the running process (mcp_live) with the session's tools

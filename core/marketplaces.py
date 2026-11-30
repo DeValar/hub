@@ -141,13 +141,51 @@ def url_of(text, exists=True):
     raise RuntimeError(i18n.t("core.marketplaces.src_bad", text=t))
 
 
-def _key(url):
-    """An address for comparison: without ".git" and a trailing slash; GitHub case-insensitively (that is how GitHub
-    understands it)."""
+def _plain(url):
     u = re.sub(r"\.git$", "", str(url or "").rstrip("/\\"))
     if codestore.is_local(u):
         return os.path.normcase(os.path.realpath(os.path.expanduser(u)))
     return u.lower() if re.match(r"(?:https?://|ssh://git@|git@)github\.com[/:]", u, re.I) else u
+
+
+def _key(url):
+    """An address for comparison: without ".git" and a trailing slash; GitHub case-insensitively (that is how GitHub
+    understands it); a former address of a renamed repository (RENAMED) is its current one."""
+    k = _plain(url)
+    return next((_plain(new) for old, new in RENAMED.items() if _plain(old) == k), k)
+
+
+def former_names(pin):
+    """modules/private.json "was" (Embed API 1.3) of a pin read as a dict -> [owner/name]: the names its GitHub "repo"
+    had before a rename, which GitHub still answers, without ".git"; none without such a "repo". Of the wrong shape,
+    the repo itself, the open catalog or a built-in one — left out (such a name would make another catalog the team's).
+    The one reader of the key: the catalogs (renamed_of) and the retired modules (modules/update/private.py)."""
+    def slug(x):
+        s = re.sub(r"\.git$", "", x) if isinstance(x, str) else None
+        return s if _github(s) else None
+    now, was = slug(pin.get("repo")), pin.get("was")
+    if not now or not isinstance(was, list):
+        return []
+    taken = {x.lower() for x in (now, OPEN_SOURCE, *BUILTIN_SOURCES.values())}
+    out = []
+    for w in map(slug, was):
+        if w and w.lower() not in taken:
+            taken.add(w.lower())
+            out.append(w)
+    return out
+
+
+def renamed_of(repo):
+    """The tree's renamed repository -> {former address: the current one} (former_names): a record the core wrote with a
+    former address (the team's catalog under OFFICIAL_NAME) stays the same repository's."""
+    pin = _pin(repo)
+    names = former_names(pin)
+    now = re.sub(r"\.git$", "", pin["repo"]) if names else None
+    return {f"https://github.com/{w}.git": f"https://github.com/{now}.git" for w in names}
+
+
+# {former address: current} of the tree's renamed repository; none under HUB_NO_OFFICIAL_MARKETPLACE, like the officials
+RENAMED = {} if os.environ.get("HUB_NO_OFFICIAL_MARKETPLACE") else renamed_of(REPO)
 
 
 def same(a, b):

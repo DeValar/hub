@@ -35,7 +35,8 @@ function read(key, ttl) {
 // stored now, with this tab's unwritten changes on top (what is being typed here is not replaced by the other tab).
 // A page that is going away writes nothing more: the reload aborts a send in flight, the composer takes that for a
 // failure and puts the text back into the field — kept, it would come back after the reload though it most likely went out
-function box(key, ttl, other = () => {}) {
+// delay — how long a change waits (0: written at once)
+function box(key, ttl, other = () => {}, delay = DELAY) {
   const changed = {};
   let timer = 0, leaving = false;
   const all = () => merge(read(key, ttl), changed);
@@ -65,8 +66,8 @@ function box(key, ttl, other = () => {}) {
     put(name, v) {
       if (leaving) return;
       changed[name] = v ? { ...v, at: Date.now() } : null;
-      if (!v) flush();
-      else if (!timer) timer = setTimeout(flush, DELAY);
+      if (!v || !delay) flush();
+      else if (!timer) timer = setTimeout(flush, delay);
     },
   };
 }
@@ -106,6 +107,8 @@ S.drafts = new Proxy(texts, {
   },
   deleteProperty(o, k) { if (kept.has(k) && o[k]) drafts.put(k, null); delete o[k]; return true; },
 });
+// whether this key's draft is stored (a session field)
+export const isKept = (k) => kept.has(k);
 // the field with this draft key is a session's: its draft is kept from now on (what it already holds too — text put
 // there before the field was first drawn)
 export function keep(k) {
@@ -175,3 +178,28 @@ class Unsent extends Map {
 }
 export const unsent = new Unsent();
 for (const [k, v] of Object.entries(ids.all())) if (id(v)) { kept.add(k); Map.prototype.set.call(unsent, k, id(v)); }
+
+// A message on its way to the core (composer.js): client_id -> {key, session, text, sig}. Written at once when the send
+// starts and removed when it has an outcome; a page that goes away mid-send (a reload, the browser unloading a background
+// tab) cannot remove it any more, and the next load asks the core what became of it
+const out = box("hub.sending", UNSENT_TTL, () => {}, 0);
+export const sending = {
+  start(cid, v) { out.put(cid, v); },
+  done(cid) { out.put(cid, null); },
+  left: () => out.all(),
+};
+
+// A tab holds a Web Lock with this name while it works on a kept entry (a send, a recording): the browser releases it when
+// the tab closes or reloads, so another load knows whether the entry is an orphan or still someone's. Without Web Locks
+// (plain http) an entry older than `old` ms counts as an orphan
+export function hold(name) {
+  if (!navigator.locks) return () => {};
+  let free;
+  const held = new Promise((ok) => { free = ok; });
+  navigator.locks.request(name, () => held).catch(() => {});
+  return free;
+}
+export function orphan(name, at, old) {
+  if (!navigator.locks) return Promise.resolve(Date.now() - at >= old);
+  return navigator.locks.request(name, { ifAvailable: true }, (l) => !!l).catch(() => false);
+}

@@ -723,7 +723,8 @@ class Web:
         """POST /api/mcp/login {server, fp?, confirmed?}: a sign-in to an MCP server that waits for one — in hubd
         (core/mcpwatch), the owner's word. -> 200 {attempt, url} (open it in a new tab) | 200 {attempt, done} (it was
         signed in already) | 202 {attempt, pending} (no link yet: /api/mcp/link) | 409 {error} (refused, did not work) |
-        202 queued (the core did not decide in time)."""
+        409 {error, confirm: true} (a server of mcp_login_confirm asked without confirmed: true — ask the owner, then
+        repeat with it; the refusal's code decides, not its text) | 202 queued (the core did not decide in time)."""
         server, fp = body.get("server"), body.get("fp")
         if not isinstance(server, str) or not server or len(server) > 200 or not (fp is None or isinstance(fp, str)):
             return 400, self.t("web.srv.mcp_bad")
@@ -731,6 +732,8 @@ class Web:
             "server": server, **({"fp": fp} if fp is not None else {}),
             **({"confirmed": True} if body.get("confirmed") is True else {})})
         if why:
+            if forms.code_of(why) == forms.NEEDS_CONFIRM:   # ask the owner, then repeat with confirmed: true
+                return 409, {"error": self.said(why), "confirm": True}
             return 409, self.said(why)
         if seq is None:
             return self.queued()
@@ -1307,6 +1310,10 @@ class Web:
                 if set(answers) != set(questions) or not all(str(v).strip() for v in answers.values()):
                     return 400, self.t("web.srv.answer_each")
             kind, data = "permission.answered", {"request_id": rid, "behavior": "allow", "answers": answers}
+            # the options the owner pressed in the card, by index (cards.js send): the descriptions of those count
+            # as his word (owner.chosen_notes); his own words in the card press nothing
+            if picked := owner.picks(body.get("picked")):
+                data["picked"] = picked
         else:
             behavior = body.get("behavior")
             if behavior not in ("allow", "deny"):

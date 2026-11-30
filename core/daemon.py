@@ -1350,11 +1350,15 @@ class Hub:
         want["budget_gate"] = bud.get("owner_gate") is not False
         # MCP servers a sign-in to which waits for the owner's confirmation (core/mcpwatch, owner decision 2026-10-28)
         want["mcp_confirm"] = mcpwatch.confirm_list(self.config.get("mcp_login_confirm"), self.config.get("mcp"))
+        # hub.json mcp_reconnect_hold (off by default): only if set, or set before — the journal of a hub without it stays as it was
+        hold = self.config.get("mcp_reconnect_hold") is True
+        if hold or own.get("mcp_reconnect_hold"):
+            want["mcp_reconnect_hold"] = hold
         if (own.get("tz"), own.get("compact_wake", True), own.get("compact_min") or parking.COMPACT_MIN_TOKENS,
                 own.get("executors") or {}, own.get("parallel"), budget.gate(self.state), own.get("mcp_confirm") or [],
-                own.get("drop_tools") or {}, owner.review_of(own.get("review"))) != \
+                own.get("drop_tools") or {}, owner.review_of(own.get("review")), bool(own.get("mcp_reconnect_hold"))) != \
                 (tz, want["compact_wake"], want["compact_min"], caps, want["parallel"], want["budget_gate"],
-                 want["mcp_confirm"], drops, owner.review_of(want.get("quiet_review"))):
+                 want["mcp_confirm"], drops, owner.review_of(want.get("quiet_review")), hold):
             self.record("owner.settings", data=want)
         env = getattr(self.host, "env", None)
         if isinstance(env, dict):   # applies from the next session start
@@ -1978,15 +1982,23 @@ class Hub:
             self.prune()
 
     def reload_catalog_if_due(self):
-        """Once per CATALOG_EVERY — the sets on disk; an edit of hub.json (hub tools import) — at once: the CLI waits for it in the catalog."""
-        try:
-            mtime = os.stat(catalog.config_path(self.state_dir)).st_mtime_ns
-        except OSError:
-            mtime = None
-        if self.clock() >= self.next_catalog or mtime != getattr(self, "config_mtime", mtime):
+        """Once per CATALOG_EVERY — the sets on disk; an edit of hub.json (hub tools import) or of the my-skills manifest
+        (a personal skill's risk or removal, core/mine) — at once: the CLI waits for it in the catalog, and a grant in
+        between would go by the old risk."""
+        from core import mine
+
+        def stamp(path):
+            try:
+                return os.stat(path).st_mtime_ns
+            except OSError:
+                return None
+        mtime = stamp(catalog.config_path(self.state_dir))
+        skills = stamp(mine.market_path(self.state_dir))
+        if self.clock() >= self.next_catalog or mtime != getattr(self, "config_mtime", mtime) \
+                or skills != getattr(self, "skills_mtime", skills):
             self.next_catalog = self.clock() + CATALOG_EVERY
             self.load_catalog()
-        self.config_mtime = mtime
+        self.config_mtime, self.skills_mtime = mtime, skills
 
     def started_data(self):
         """core.started's own fields; i18n: the core knows languages — the fold sets the interface language of a new hub

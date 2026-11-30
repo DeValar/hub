@@ -128,6 +128,11 @@ def signals(lines, ctx=None, snapshots=True):
                          if x.get("session") and not x.get("command")})   # a command does not wake a session
         elif kind == "session.requested" and d.get("kind") == "hub":
             hub = who
+        elif kind == "session.requested" and d.get("deliver") and str(d.get("task") or "").strip():
+            # `hub session new <name> "<task>"` by the owner or the hub: the core makes the task a message to the session
+            # (reducer._first_task); a working session's request (to the hub, or reviving its executor) is not drawn
+            frm = d.get("sender") if d.get("channel") == "session" else _outside(d) or "owner"
+            to, what = (who if d.get("channel") != "session" or frm == hub else None), "message"
         elif kind == "message.received":
             frm = d.get("sender") if d.get("channel") == "session" else _outside(d) or "owner"
             to = d.get("to") or hub
@@ -145,7 +150,8 @@ def signals(lines, ctx=None, snapshots=True):
             frm, to, what = "schedule", jobs[who], "message"
         elif kind == "session.remove_requested" and who:
             out.append({"seq": e["seq"], "ts": e["ts"], "from": who, "to": who, "kind": "gone"})
-        elif kind == "core.rejected" and d.get("type") in ("session.remove_requested", "message.received"):
+        elif kind == "core.rejected" and d.get("type") in ("session.remove_requested", "message.received",
+                                                           "session.requested"):
             # what was rejected did not happen: neither "gone" nor an arrow for a repeat the fold did not accept (client_id, dedup_key)
             out = [s for s in out if s["seq"] != d.get("of")]
             ctx.setdefault("rejected", set()).add(d.get("of"))   # for a reader that continues in parts: from earlier chunks too

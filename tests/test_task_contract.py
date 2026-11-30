@@ -32,6 +32,31 @@ class TaskContract(unittest.TestCase):
         self.assertIn("run_in_background", text)
         self.assertIn("will write the result", text)
 
+    def test_every_task_says_how_to_wait(self):
+        """2026-11-30, the audit of how sessions use the core: ~114 h of turns deaf to messages in two weeks — loops of
+        `until … sleep` over a session's own background output, CI and a clock; long work went to nohup and setsid and
+        died with a hub restart or the hand-in (`hub run` was called 0 times); an executor that asked a neighbour polled
+        it with `hub show`."""
+        for text in (delegations.task_text("make a button", "m1", None, did="d1"),
+                     delegations.task_text(None, None, "a button", for_session="maps", by="maps", did="d2", bus="maps")):
+            self.assertIn("tells you itself when it ends", text)
+            self.assertIn("do not poll its output in a loop", text)
+            self.assertIn("`hub run --until 6h '<command>'`", text)
+            self.assertIn("not nohup", text)
+            self.assertIn("`hub schedule add --at`, not ScheduleWakeup", text)
+            self.assertIn('`hub waiting "<it>"` and end the turn', text)
+
+    def test_what_a_task_found_goes_into_the_result_with_links(self):
+        """2026-11-30 (owner decision): executors handed in a search as "the links are in the file", and the lead had
+        nothing to pass on to the owner."""
+        for text in (delegations.task_text("find tile servers", "m1", None, did="d1"),
+                     delegations.task_text(None, None, "tile servers", for_session="maps", by="maps", did="d2",
+                                           bus="maps")):
+            self.assertIn("the objects with their links and facts go into your result itself, not only into a file",
+                          text)
+            # the lead's side lives in the system prompt (hosts/streamjson.FOUND): a task from the owner has no lead
+            self.assertNotIn("passes these lines on", text)
+
     def test_a_missing_tool_is_requested_not_asked_about(self):
         """A session twice asked the owner what is on a public page that returns 403, instead of taking a browser;
         the owner's view: the task should have been done by itself, using a browser when possible."""

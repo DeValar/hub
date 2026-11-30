@@ -229,9 +229,11 @@ export function newClientId() {
 // data.id are the number and the message id), refused (the hub or the core refused with a reason, status 4xx — no point
 // repeating), queued (API 1.29: in the hub's mailbox, the core did not decide within 3 s — the outcome comes later,
 // receiptOf), unknown (no answer, a drop or a server failure — it may or may not have arrived: a retry with the same
-// client_id is safe); status is the response code, 0 — no response.
+// client_id is safe); status is the response code, 0 — no response. While it is on its way the tab does not reload itself
+// on a new page version: the reload would cut the send off
 export async function sendMessage(body) {
   const cid = typeof body?.client_id === "string" && body.client_id ? body.client_id : newClientId();
+  awaitingReceipt(1);
   try {
     const r = await fetch("/api/send", { method: "POST", headers: { "Content-Type": "application/json", "X-Hub": "1" },
       body: bare(JSON.stringify({ ...body, client_id: cid })) });
@@ -243,6 +245,8 @@ export async function sendMessage(body) {
              error: data.error || t(refused ? "web.api.rejected" : "web.api.no_answer") };
   } catch {
     return { ok: false, receipt: "unknown", client_id: cid, status: 0, error: t("web.api.no_answer") };
+  } finally {
+    awaitingReceipt(-1);
   }
 }
 
@@ -259,7 +263,7 @@ export async function receiptOf(session, client_id) {
   }
 }
 
-// fields waiting for a receipt after queued: while there are any, the tab does not reload itself (a late refusal would have nowhere to be shown)
+// sends on their way and fields waiting for a receipt after queued: while there are any, the tab does not reload itself (a late refusal would have nowhere to be shown)
 let awaiting = 0;
 export function awaitingReceipt(delta) { awaiting = Math.max(0, awaiting + delta); }
 

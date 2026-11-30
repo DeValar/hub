@@ -415,6 +415,17 @@ SECRETS = ("Passwords and API keys the owner keeps in the hub: `hub secret list`
            "when they point you to a file with it (.env, an export), add it yourself without opening the file: `hub "
            "secret add <name> --from-file <file> --key <KEY>`.")
 
+# for all sessions (owner decision 2026-11-30, q2885347, the audit of how sessions use the core): in bypassPermissions
+# Claude Code itself suggests "sed, heredocs, or short scripts instead of the dedicated Read, Edit, or Write tools", and
+# sessions edited files by python read-replace-write and `sed -i` 3-4 times as often as by Edit (241 failures in two
+# weeks), past the repo's hooks (formatters, linters) and the core's guards (spec mode, the mini-hub's folder), which
+# see only Edit and Write. Codex gets the same parts (hosts/codex.instructions): its edit tool is apply_patch, seen by
+# the same hooks (hooks/edit_hooks.py). evals/prompts/edits-rule.json
+EDITS = ("Change files — the repo's, your notes, your CLAUDE.md — with Edit and Write (on Codex — apply_patch): the "
+         "repo's hooks and the core's guards see only them. Not `sed -i`, a python read-replace-write or a heredoc into "
+         "the file, a rename across files too (Edit with replace_all, file by file): a script writes only temporary "
+         "data and what a tool of the repo generates.")
+
 # for all sessions (owner decision): a session's line in "Active" is its gist, not the start of the result; the session
 # writes it itself, with no model on the side ("better than Haiku, and spends no tokens"). As the first line of the
 # result, with no extra model request (a separate `hub gist` step at the end of a turn reads the whole conversation from
@@ -427,6 +438,25 @@ GIST = ("Start every result longer than 160 characters with its gist as the firs
         "condition and time — \"after the build (~16:30): pick up the file\" — not as needed now. When you switch "
         "to a different job without a result for the owner, run `hub gist \"<what you "
         "are doing now>\"` in the same step as your other tool calls.")
+
+# for all sessions but the liaison (owner decision 2026-11-30, q2879509: "into the core, with an eval"; q2880729: the rich output of a
+# search or a research, not links to MRs and PRs): results of a search came as names in prose, a table without
+# addresses or "the links are in the file", and a lead retold an executor's list in one line. It was the owner's hub
+# rule first (agent-dev's evals: 8/33 -> 19/33 of the found lists passing). evals/prompts/found-rule.json
+FOUND = ("Found what you were asked to find, pick or compare (repos, services, articles, hotels, places, products) — it "
+         "goes into the message itself, not only into a file: each object as a markdown link with 1–2 facts it is "
+         "chosen by (stars, price, date, rating, travel time), the best first with the reason, e.g. `1. "
+         "[tile-proxy](https://github.com/example/tile-proxy) — 2.1K★, updated a week ago; first because it needs no "
+         "API key`; in a table, the name as a link in the first column; an object with no such fact — not an item of "
+         "its own but in a line \"More: [a](…), [b](…)\". A line \"Searched: where and on what conditions (dates, "
+         "budget, who, assumptions)\"; little found, or the better ones are not free on these conditions — what a "
+         "relaxed condition gives (other dates, +1 h of travel), with links too. Something visual (a hotel, a place, "
+         "how a product looks, a design) — as a picture: `hub send-file <file>` or a link to an image from the source. "
+         "An address only from a source you read (your notes, a file, search results; a GitHub owner/repo is its "
+         "address too), never made up; none — the name marked \"(no link)\". Before sending, go through the text: every name of what you found, in \"More\" and among the left-out too, is a "
+         "link; \"the sources are in the file\" does not replace a link, even when the brief asks for a file. An "
+         "executor puts this into its result; a lead passing an executor's result on copies these lines with their "
+         "links as they are, without retelling. Not for a status of work, MRs and PRs.")
 
 # for all sessions except a mini-hub's executors (they ask the owner nothing): what a card to the owner is and how it reads.
 # It lived as a tail of every owner word (core/reducer.ASK_BY_FORM, 16.10); 28.10 the owner answered "Need more context"
@@ -991,7 +1021,10 @@ class StreamHost(Trees):
             named.append(("contacts", CONTACTS))
         if not liaison and self.secrets_kept():   # the liaison reads other hubs' words: no secrets for it
             named.append(("secrets", SECRETS))
+        named.append(("edits", EDITS))
         named.append(("gist", GIST))
+        if not liaison:   # the liaison reports in one line and has no send-file (core/liaison.PROFILE, COMMANDS)
+            named.append(("found", FOUND))
         if not bus:   # a mini-hub's executor asks the owner nothing (core/minihub.BUS_NOTE): the part is not for it
             named.append(("cards", CARDS if self.secrets_on() else CARDS_NO_SECRETS))
         if not bus and not executor_of:   # an executor's progress goes to whoever raised it, not to the owner

@@ -377,6 +377,89 @@ class TestArchive(DirectionCase):
             self.assertIn("backlog", os.listdir(os.path.join(self.hub, "directions", "_archive", name)))
 
 
+class TestUnarchive(DirectionCase):
+    def archived(self):
+        folder = os.path.join(self.hub, "directions", "_archive")
+        return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+
+    def test_archive_then_unarchive_brings_it_back(self):
+        self.cli("new", "maps", "--repo", self.repo)
+        self.cli("decide", "maps", "Tiles", "--decision", "Vector tiles")
+        self.assertEqual(self.cli("archive", "maps").returncode, 0)
+        self.assertNotEqual(self.cli("resume", "maps").returncode, 0)   # in the archive it is not found
+        r = self.cli("unarchive", "maps")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("hub direction lead maps", r.stdout)   # the lead comes back by hand: the output says how
+        self.assertEqual(self.archived(), [])
+        self.assertTrue(os.path.isdir(os.path.join(self.backlog_dir("maps"), "backlog")))
+        r = self.cli("resume", "maps")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Vector tiles", r.stdout)
+        self.assertIn("maps", self.cli("list").stdout)
+
+    def test_the_archive_says_how_to_undo_it(self):
+        self.cli("new", "maps", "--repo", self.repo)
+        self.assertIn("hub direction unarchive maps", self.cli("archive", "maps").stdout)
+
+    def test_several_archived_need_a_name(self):
+        for n in (1, 2):
+            self.cli("new", "maps", "--repo", self.repo)
+            self.cli("decide", "maps", "Round", "--decision", f"Round {n}")
+            self.cli("archive", "maps")
+        self.assertEqual(self.archived(), ["maps", "maps-2"])
+        r = self.cli("unarchive", "maps")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("maps-2", r.stderr)   # the list of candidates
+        self.assertEqual(self.archived(), ["maps", "maps-2"])   # nothing moved
+        r = self.cli("unarchive", "maps", "maps-2")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.archived(), ["maps"])
+        self.assertIn("Round 2", self.cli("resume", "maps").stdout)   # the second archived one came back as maps
+
+    def test_a_name_that_is_not_a_candidate_is_refused(self):
+        self.cli("new", "maps", "--repo", self.repo)
+        self.cli("archive", "maps")
+        for name in ("sso", "../maps", "maps-x"):
+            r = self.cli("unarchive", "maps", name)
+            self.assertEqual(r.returncode, 2, name)
+        self.assertEqual(self.archived(), ["maps"])
+
+    def test_a_live_direction_with_that_name_is_not_touched(self):
+        self.cli("new", "maps", "--repo", self.repo)
+        self.cli("archive", "maps")
+        self.cli("new", "maps", "--repo", self.repo)
+        self.cli("decide", "maps", "Live", "--decision", "Live one")
+        r = self.cli("unarchive", "maps")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("already exists", r.stderr)
+        self.assertEqual(self.archived(), ["maps"])
+        self.assertIn("Live one", self.cli("resume", "maps").stdout)
+
+    def test_nothing_to_bring_back(self):
+        r = self.cli("unarchive", "maps")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("maps", r.stderr)
+        self.cli("new", "sso", "--repo", self.repo)
+        self.cli("archive", "sso")
+        self.assertEqual(self.cli("unarchive", "maps").returncode, 2)
+        self.assertEqual(self.archived(), ["sso"])
+
+
+    def test_a_folder_that_cannot_be_moved_is_a_refusal_not_a_traceback(self):
+        import importlib.util
+        from unittest import mock
+        self.cli("new", "maps", "--repo", self.repo)
+        self.cli("archive", "maps")
+        spec = importlib.util.spec_from_file_location("direction_under_test", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with mock.patch.dict(os.environ, {"HUB_DIRECTIONS": os.path.join(self.hub, "directions")}), \
+                mock.patch("os.rename", side_effect=PermissionError("denied")):
+            with self.assertRaises(mod.Fail) as caught:
+                mod.unarchive("maps")
+        self.assertIn("maps", str(caught.exception))
+        self.assertEqual(self.archived(), ["maps"])
+
 class TestResume(DirectionCase):
     def write(self, slug, sub, name, text):
         folder = os.path.join(self.backlog_dir(slug), "backlog", sub)

@@ -541,7 +541,8 @@ class Reader:
                              "shown": shown.get(s["name"], []),
                              # closed cards (the latest): {request_id, seq, sig, client_id?} — the core applied the answer
                              # with number seq; the client matches it against the /api/answer receipt (accepted != applied);
-                             # how, id, ts, by, why say how and by whom the card was closed (reducer._answered)
+                             # how, id, ts, by, why (deputy: whose answer a session closed it on) say how and by whom it was closed
+                             # (reducer._answered)
                              "answered": s.get("answered") or [],
                              "todos": self.todos.get(s["name"]) or [], "usage": self.usage.get(s["name"]),
                              "recap": s.get("recap"),   # what it is working on now (watchdog, 10-03)
@@ -1445,19 +1446,35 @@ def _whole(text, n=None):
     return str(text or "").strip().replace("\n", "\n    ")
 
 
-def _tool_arg(inp):
+def _tool_arg(inp, whole=False):
+    """What a step is about: its command, file, pattern… — the first line of it, or whole (hub show --full)."""
     inp = inp or {}
-    for key in ("command", "file_path", "notebook_path", "pattern", "url", "query", "description", "prompt"):
-        if inp.get(key):
-            return str(inp[key]).split("\n")[0]
-    return next((str(v) for v in inp.values() if isinstance(v, str)), "")
+    key = next((k for k in ("command", "file_path", "notebook_path", "pattern", "url", "query", "description", "prompt")
+                if inp.get(k)), None)
+    text = str(inp[key]) if key else next((str(v) for v in inp.values() if isinstance(v, str)), "")
+    return text if whole else text.split("\n")[0] if key else text
 
 
-def _item_line(it, full=False):
-    return (f"[mod:{it['mod']}] " if it.get("mod") else "") + _item_text(it, full)
+RESULT_HEAD_LINES, RESULT_HEAD_CHARS = 12, 1200   # a step's result in `hub show --full`: its head (the journal keeps 1500)
 
 
-def _item_text(it, full=False):
+def _result_head(result):
+    """The head of a step's result as indented lines ("→ …"), "…" where it is cut; "" for none."""
+    text = str(result or "").strip()
+    if not text:
+        return ""
+    lines = text[:RESULT_HEAD_CHARS].splitlines()[:RESULT_HEAD_LINES]
+    cut = len(text) > RESULT_HEAD_CHARS or len(text.splitlines()) > len(lines)
+    return "\n    → " + "\n      ".join(lines) + ("\n      …" if cut else "")
+
+
+def _item_line(it, full=False, result=False):
+    return (f"[mod:{it['mod']}] " if it.get("mod") else "") + _item_text(it, full, result)
+
+
+def _item_text(it, full=False, result=False):
+    """A row as one record (full — whole, with its lines); result — a step's command whole with the head of what came
+    back (`hub show <session> --full`; a search prints the rows it found, not their results)."""
     one = _whole if full else _one_line   # full: whole text, with its lines (hub show --full)
     kind = it.get("kind")
     if kind == "in":
@@ -1475,6 +1492,9 @@ def _item_text(it, full=False):
     if kind == "tool":
         mark = {"error": "core.views.line.tool_error", "running": "core.views.line.tool_running",
                 "stopped": "core.views.line.tool_stopped"}.get(it.get("status"))
+        if full:
+            return (f"{it.get('name')}: {_whole(_tool_arg(it.get('input'), True))}{i18n.t(mark) if mark else ''}"
+                    + (_result_head(it.get("result")) if result else ""))
         return f"{it.get('name')}: {one(_tool_arg(it.get('input')), 160)}{i18n.t(mark) if mark else ''}"
     if kind == "ask":
         qs = (it.get("input") or {}).get("questions") or []
@@ -1509,7 +1529,7 @@ def show(reader, name, n=20, tz=None, earlier=(), full=False):
             if b.get("kind") == "agent" and b.get("model") else
             i18n.t("core.views.line.bg_agent" if b.get("kind") == "agent" else "core.views.line.bg_command",
                    title=b.get("title") or b["id"]) for b in sess.get("background") or []]
-    out += [f"{_clock(it['ts'], tz)}  {_item_line(it, full)}" for it in [*earlier, *reader.timelines.get(name, [])][-n:]]
+    out += [f"{_clock(it['ts'], tz)}  {_item_line(it, full, full)}" for it in [*earlier, *reader.timelines.get(name, [])][-n:]]
     return out
 
 
@@ -1560,25 +1580,62 @@ def card_state(state_dir, ev, state, now):
         return next((m for m in ((state or {}).get("messages") or {}).values()
                      if m.get("from_owner") and not m.get("on_behalf") and not m.get("card_dismissed")
                      and (m.get("answers_question") == qid or rid and m.get("answered_form") == rid)), None)
+    if rec and rec.get("how") == "withdrawn" and rec.get("deputy"):   # the session closed it on a deputy's answer
+        return {"state": "answered", "ts": rec.get("ts"), "who": {"as": "deputy", "name": rec["deputy"], "by": rec.get("by")}}
     if rec and rec.get("how") in ("dismissed", "withdrawn"):
         return {"state": rec["how"], "ts": rec.get("ts"), "by": rec.get("by"), "why": rec.get("why")}
     if rec and rec.get("how") == "answered":
         at = journal.event_at(state_dir, rec["seq"], accepted=True) if isinstance(rec.get("seq"), int) else None
         at = at if at and at["type"] == "permission.answered" and (at.get("data") or {}).get("request_id") == rid else None
         said = None if at else words()
-        return {"state": "answered", "ts": rec.get("ts"), **({"at": at} if at else {}), **({"words": said} if said else {})}
+        return {"state": "answered", "ts": rec.get("ts"), **({"at": at} if at else {}), **({"words": said} if said else {}),
+                **_answerer(state, at=at, words=said, by=rec.get("by"))}
     said = words()
     if said:
-        return {"state": "answered", "ts": said.get("created"), "words": said}
+        return {"state": "answered", "ts": said.get("created"), "words": said, **_answerer(state, words=said)}
     got = journal.closing_of(state_dir, ev["seq"], rid)
     if got:
         gd = got.get("data") or {}
         how = {"question.dismissed": "dismissed", "question.withdrawn": "withdrawn"}.get(got["type"], "answered")
         by = "owner" if tools.from_owner(gd) else gd.get("sender") if isinstance(gd.get("sender"), str) else None
-        return {"state": how, "ts": got["ts"], "by": by, "why": str(gd.get("why") or "").strip() or None, "at": got}
+        return {"state": how, "ts": got["ts"], "by": by, "why": str(gd.get("why") or "").strip() or None, "at": got,
+                **(_answerer(state, at=got) if how == "answered" else {})}
     # gone: the removed session still holds it among its cards; one it no longer holds was closed some way not kept
     gone = not live and any(a.get("id") == qid for a in (sess or {}).get("asks") or [])
     return {"state": "gone" if gone else "closed"}
+
+
+def _answerer(state, at=None, words=None, by=None):
+    """Who closed a card with an answer, for the state line: {"who": {"as": owner|hub|session, "channel"|"name"}} or {}.
+    The fact says it: his own channel (the page, Telegram, the terminal, a module) — the owner; a session's fact — the
+    hub while he is away (its answer is not his word), another session by its name. The owner's words that closed it
+    carry their channel; the session's record ("by") is the fallback when the fact has left the journal's window."""
+    data = (at or {}).get("data") or {}
+    if at and tools.from_owner(data) or words:
+        return {"who": {"as": "owner", "channel": (data if at else words).get("channel")}}
+    by = data.get("sender") if at and isinstance(data.get("sender"), str) else by
+    if by == "owner":
+        return {"who": {"as": "owner"}}
+    if isinstance(by, str) and by:
+        sess = ((state or {}).get("sessions") or {}).get(by)
+        # a name no session holds (the core's own, a session removed since) is said as it is, not as a session
+        return {"who": {"as": "other" if sess is None else "hub" if sess.get("kind") == "hub" else "session", "name": by}}
+    return {}
+
+
+def _answerer_text(who):
+    """The answerer as words (cli.show.who.*): the owner with the channel he used, the hub, a deputy, a session."""
+    kind, channel = who["as"], str(who.get("channel") or "")
+    if kind == "owner":
+        key = {"web": "cli.show.via.web", "telegram": "cli.show.via.telegram", "cli": "cli.show.via.cli"}.get(channel)
+        if channel.startswith("mod:"):   # a module's handler serving his request
+            return i18n.t("cli.show.who.owner_via", via=i18n.t("cli.show.module", name=channel[4:]))
+        return i18n.t("cli.show.who.owner_via", via=i18n.t(key)) if key else i18n.t("cli.show.who.owner")
+    if kind == "hub":
+        return i18n.t("cli.show.who.hub")
+    if kind == "deputy":
+        return i18n.t("cli.show.who.deputy", name=who["name"], by=who.get("by") or "?")
+    return i18n.t("cli.show.who.session", name=who["name"]) if kind == "session" else str(who["name"])
 
 
 def _bus_card(ev, state):
@@ -1608,6 +1665,8 @@ def _card_line(card, tz):
         return i18n.t("cli.show.card_state", state=i18n.t("cli.show.card.answered_deputy", qid=card["qid"], name=dep.get("name") or "?")
                       if dep["state"] == deputyroute.ANSWERED else i18n.t("cli.show.card.open_routed", name=dep.get("name") or "?"))
     if not reason:
+        if how == "answered" and card.get("who"):
+            return i18n.t("cli.show.card_state", state=i18n.t("cli.show.card.answered_by", who=_answerer_text(card["who"])))
         return i18n.t("cli.show.card_state", state=i18n.t(f"cli.show.card.{how}"))
     said = " ".join(x for x in (reason(), at if how in ("dismissed", "withdrawn") else "") if x) + (f": {why}" if why else "")
     return i18n.t("cli.show.card_state", state=i18n.t("cli.show.card.because", state=i18n.t("cli.show.card.no_answer"),

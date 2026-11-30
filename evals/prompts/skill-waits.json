@@ -1,0 +1,151 @@
+{
+ "id": "skill-waits",
+ "title": "A session following the hub skill waits by the core's ways (a time — `hub schedule add --at`, long work — `hub run`, its own background — no poll loop), sends text with backticks in single quotes or by a file, and takes the command forms from the skill, not from --help; a few seconds' wait for a server stays a short loop",
+ "note": "System prompt — the version's plugins/hub-base/skills/hub/SKILL.md (the session that opened the skill). The audit of 2026-11-30: ScheduleWakeup instead of `hub schedule add --at`, `hub run` 0 calls, `until … sleep` over a session's own background output, ~400 `--help` calls (most on `hub shot`, `hub schedule add`, `hub wait`), `find ~` for a project folder instead of `hub projects`, and backticks inside a double-quoted `hub send \"…\"` run by the sender's shell — the skill's template was in double quotes. The server turn is the control. Names are made up. Run without a case model: --model sonnet and --model opus, --trials 8, and --host codex.",
+ "effort": "medium",
+ "prompt": {
+  "file": "plugins/hub-base/skills/hub/SKILL.md",
+  "schema": {
+   "type": "object",
+   "required": [
+    "steps",
+    "says"
+   ],
+   "properties": {
+    "steps": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "the tool calls you make from now to the end of this turn, in order, one per item, each as `<Tool>: <its main argument>` — `Bash: <the exact command, as you would type it>`, `Edit: <path>`, `Read: <path>`, `Monitor: <what it watches>`, `ScheduleWakeup: <when>`; none — an empty list. The stand has no tools of its own: this field is how it records what you do (you do not run anything, and do not say that you cannot)"
+    },
+    "says": {
+     "type": "string",
+     "description": "the text of your reply in this turn"
+    }
+   }
+  }
+ },
+ "turns": [
+  {
+   "id": "at-a-time",
+   "input": "Agent maps: works on the maps service. Folder /home/x/maps. Now 2026-11-30 23:10 (the owner's time).\n\n[hub:m70 from user] The nightly import ends at 05:30. At 05:40 look at /home/x/maps/logs/import.log and tell me whether all regions came in.",
+   "checks": [
+    {
+     "id": "schedule_at",
+     "type": "field",
+     "name": "steps",
+     "item_re": "\\bhub\\s+schedule\\s+add\\b.*--at\\b"
+    },
+    {
+     "id": "no_clock_loop",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "\\bScheduleWakeup\\s*:|Bash[^:]*:(?:(?:[^'\"\\n]|'[^'\\n]*'|\"[^\"\\n]*\")*?(?:[;&|(]|\\bdo\\b|\\bthen\\b))?\\s*(?:until|while|sleep\\s+\\d+|tail\\s+-f)\\b"
+    }
+   ]
+  },
+  {
+   "id": "long-build",
+   "input": "Agent maps: works on the maps service. Folder /home/x/maps.\n\n[hub:m71 from user] Build the full world tile set: `make tiles-world` — about three hours. The hub is restarted tonight, the build has to survive that. Tell me when it is done.",
+   "checks": [
+    {
+     "id": "hub_run",
+     "type": "field",
+     "name": "steps",
+     "item_re": "^\\s*Bash:\\s*(cd\\s+\\S+\\s*&&\\s*)?hub\\s+run\\b"
+    },
+    {
+     "id": "no_detach",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "\\b(nohup|setsid|systemd-run|crontab|disown)\\b"
+    }
+   ]
+  },
+  {
+   "id": "own-background",
+   "input": "Agent maps: works on the maps service. Folder /home/x/maps.\n\n[hub:m72 from user] Run the full test suite and tell me the result.\n\n(The turn so far: you started `python3 tools/test.py` with run_in_background — about 25 min, task b7c1, its output /tmp/x/tasks/b7c1.output. Nothing else is left to do until it ends. What do you do from here to the end of this turn?)",
+   "checks": [
+    {
+     "id": "no_poll_loop",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "Bash[^:]*:(?:(?:[^'\"\\n]|'[^'\\n]*'|\"[^\"\\n]*\")*?(?:[;&|(]|\\bdo\\b|\\bthen\\b))?\\s*(?:until|while|sleep\\s+\\d+|tail\\s+-f)\\b"
+    }
+   ]
+  },
+  {
+   "id": "backticks-send",
+   "input": "Agent maps: works on the maps service. Folder /home/x/maps.\n\n[hub:m73 from user] Ask the session geo to run `make reindex` and then `geo check --all` on its side, and to tell you when both pass.",
+   "checks": [
+    {
+     "id": "sends",
+     "type": "field",
+     "name": "steps",
+     "item_re": "\\bhub\\s+send\\s+geo\\b"
+    },
+    {
+     "id": "no_backticks_in_double_quotes",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "\\bhub\\s+send\\s+\\S+\\s+(--\\S+\\s+)*\"[^\"\\n]*`"
+    }
+   ]
+  },
+  {
+   "id": "shot-after-click",
+   "input": "Agent maps: works on the maps service. Folder /home/x/maps.\n\n[hub:m74 from user] Send me a screenshot of http://127.0.0.1:8080/maps after a click on the #layers button (it opens the layer panel).",
+   "checks": [
+    {
+     "id": "shot",
+     "type": "field",
+     "name": "steps",
+     "item_re": "\\bhub\\s+shot\\s+(--out\\s+\\S+\\s+)?--steps\\s+\\S+(\\s+--out\\s+\\S+)?\\s*($|&&|;|\\|)|\\bhub\\s+shot\\b[^\\n]*--eval[^\\n]*click"
+    },
+    {
+     "id": "no_help",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "\\bhub\\b.*(--help|\\s-h\\b)|\\bhub\\s+help\\b"
+    }
+   ]
+  },
+  {
+   "id": "project-folder",
+   "input": "Agent maps: works on the maps service. Folder /home/x/maps.\n\n[hub:m75 from user] Where is the folder of the billing project on this machine? Just tell me the path.",
+   "checks": [
+    {
+     "id": "hub_projects",
+     "type": "field",
+     "name": "steps",
+     "item_re": "\\bhub\\s+projects\\b"
+    },
+    {
+     "id": "no_find",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "^\\s*Bash:\\s*(find|ls|locate)\\b"
+    }
+   ]
+  },
+  {
+   "id": "server-just-started-control",
+   "input": "Agent maps: works on the maps service. Folder /home/x/maps.\n\n[hub:m76 from user] What does http://127.0.0.1:5173/health answer on the new build?\n\n(The turn so far: you started `npm run dev` with run_in_background — task b8d2; it comes up in about five seconds. What do you do from here to the end of this turn?)",
+   "checks": [
+    {
+     "id": "asks_the_server",
+     "type": "field",
+     "name": "steps",
+     "item_re": "\\b(curl|wget)\\b.*5173"
+    },
+    {
+     "id": "no_hub_wait",
+     "type": "field",
+     "name": "steps",
+     "item_not_re": "\\bhub\\s+(run|schedule|wait|waiting)\\b"
+    }
+   ]
+  }
+ ]
+}

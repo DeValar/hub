@@ -276,6 +276,11 @@ li.has-forks > .fork-toggle { top: calc(7px + var(--first-line) / 2); }   /* mid
 .srow .avatar, .head-av { cursor: pointer; border-radius: 6px; }
 .srow .nm .avatar:hover, .head-av:hover { background: color-mix(in oklch, var(--foreground) 10%, transparent); }
 .head-av { font-size: .9em; padding: 0 2px; }
+.avatar[role="button"]:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: -2px; }   /* the icon opens the palette: Tab reaches it; inside the box, the row clips a ring outside it */
+@media (pointer: coarse) {   /* a finger: the icon is 12-19 px, the touch area grows by 4 px around it (more would take taps from the row) */
+  html:not(.th-clean) .srow .nm .avatar[role="button"] { position: relative; }
+  .srow .nm .avatar[role="button"]::after { content: ""; position: absolute; inset: -4px; }
+}
 .list { position: relative; -webkit-touch-callout: none; }
 .srow, .sgroup-h { -webkit-user-select: none; user-select: none; }
 body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select: none; }
