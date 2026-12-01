@@ -139,6 +139,8 @@ Use `tools/test.py`, not `python3 -m unittest` directly: it runs in parallel and
   duplicates, no losses.
 - Changes to the rules and prompts that sessions receive come with evals, before and after.
 - Run the whole suite before every commit.
+- A test with no result after 300 s is stopped as hung (`HUNG: …` in the output, the run is red); `HUB_TEST_CASE_SECONDS`
+  sets another limit, `0` turns it off (a test under a debugger); `HUB_TEST_SLOW` above 1 stretches the 300 s.
 
 ## Portability: tests run on other machines
 

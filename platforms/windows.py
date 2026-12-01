@@ -200,6 +200,14 @@ def kill_detached(proc, hard=False):
         proc.kill()
 
 
+def kill_tree(proc):
+    """Stop a child of ours at once with its descendants (a test chunk past its time: a test's hub, its Chrome): the tree
+    from the live root by a process snapshot, as kill_detached."""
+    if proc.poll() is None:
+        _kill_tree(proc.pid)
+        proc.kill()
+
+
 def stop_detached(pid, born):
     """Stop a popen_detached process another process started, by its number and the start time written with it,
     together with its descendants (a sign-in's codex.exe holds the files of its folder). No start time — left alone.

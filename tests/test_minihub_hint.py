@@ -113,6 +113,14 @@ class ShellWrites(unittest.TestCase):
         self.assertIsNone(self.why(f"cd {e} && sed -i 's/a/b/' x.txt", shell=False))
         self.assertIsNone(self.why(f"cd {e} && sed -i 's/a/b/' x.txt", rules=[]))
 
+    def test_a_cd_to_a_windows_drive_path_is_a_literal_folder_too(self):
+        # winstand 30.11: the full-path hint never came on Windows — its folders are `C:/…`, the check knew `/` and `~` only
+        windows = platforms.current.APP_OS == "windows"   # elsewhere `C:/x` is a relative folder
+        for path, literal in (("/tmp/x", True), ("~/x", True), ("~", True), ("C:/Users/x", windows), ("c:/x", windows),
+                              ("C:\\Users\\x", False), ("x", False), ("notes/a", False), ("$D", False), ("C:x", False),
+                              ("..", False)):
+            self.assertEqual(bool(deny_hint.LITERAL_DIR.match(path)), literal, path)
+
     def test_git_commit_and_push_get_the_same_hint(self):
         for c in ("git commit -m x", "cd notes && git push origin main"):
             self.assertEqual(self.why(c), deny_hint.MINIHUB_HINT, c)

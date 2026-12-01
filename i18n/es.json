@@ -5163,6 +5163,8 @@
  "web.clean.narrow": "Cronología estrecha",
  "web.clean.narrow_hint": "La cronología y el cuadro de texto ocupan una columna de 760 px en el centro, como en los chats; si se desactiva, se extienden por la ventana hasta 1104 px",
  "web.clean.new_group": "Nuevo grupo",
+ "web.clean.pause_why": "Alcanzó el límite de uso",
+ "web.clean.paused": "En pausa",
  "web.clean.recent": "Ordenar por el último mensaje",
  "web.clean.recent_hint": "En cada grupo, arriba el chat con el mensaje más reciente; el Hub siempre primero. Las filas no se arrastran: a otro grupo, desde el menú de la fila. Desactivado, el orden del hub",
  "web.clean.reset_groups": "Restablecer los grupos",

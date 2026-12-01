@@ -4615,6 +4615,8 @@
  "web.clean.narrow": "Narrow feed",
  "web.clean.narrow_hint": "The feed and the input box take a 760 px column in the middle, as in chats; off, they spread across the window up to 1104 px",
  "web.clean.new_group": "New group",
+ "web.clean.pause_why": "Hit the usage limit",
+ "web.clean.paused": "Paused",
  "web.clean.recent": "Sort by last message",
  "web.clean.recent_hint": "In each group the chat with the newest message is on top, the Hub stays first. Rows are not dragged: to another group — from the row menu. Off: the hub's own order",
  "web.clean.reset_groups": "Restore default groups",

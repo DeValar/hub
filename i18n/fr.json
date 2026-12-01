@@ -5147,6 +5147,8 @@
  "web.clean.narrow": "Fil étroit",
  "web.clean.narrow_hint": "Le fil et la zone de saisie occupent une colonne de 760 px au centre, comme dans les messageries ; désactivé, ils s'étendent sur la fenêtre jusqu'à 1104 px",
  "web.clean.new_group": "Nouveau groupe",
+ "web.clean.pause_why": "Limite d'utilisation atteinte",
+ "web.clean.paused": "En pause",
  "web.clean.recent": "Trier par dernier message",
  "web.clean.recent_hint": "Dans chaque groupe, la discussion au message le plus récent en haut, le Hub toujours en premier. Les lignes ne se déplacent pas à la souris : vers un autre groupe, via le menu de la ligne. Désactivé, l’ordre du hub",
  "web.clean.reset_groups": "Rétablir les groupes par défaut",

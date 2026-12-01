@@ -88,3 +88,23 @@ export const lastAt = (s) => Math.max(s?.since || 0, s?.out_head_ts || 0);
 export function byRecent(rows) {
   return rows.map((r, i) => [r, i]).sort((a, b) => (b[0].kind === "hub") - (a[0].kind === "hub") || lastAt(b[0]) - lastAt(a[0]) || a[1] - b[1]).map((x) => x[0]);
 }
+
+// A pause by a limit: the core cut the session's turn by an account limit (`limit_cut` in the snapshot, null once the turn went on).
+// It continues the turn by itself when it knows the limit's reset (limit_cut.resets); with no known reset the turn waits for a
+// message or "Continue". Only a resting session reads "Paused": one that works, sleeps or waits for the owner (a dialog, a
+// question, the watchdog's mark) shows its own status — that one needs the owner now, the pause does not. The page says that it
+// is paused and why, not when it resumes: every paused session of one account resumes at the same moment, and the time would
+// repeat in every row
+export const PAUSABLE = ["idle", "parked"];
+const waitsOwner = (s) => s.status === "waiting" || Boolean(s.waiting) || Boolean(s.attention);
+export const pausedByLimit = (s) => Boolean(s?.limit_cut && typeof s.limit_cut === "object" && PAUSABLE.includes(s.state) && !waitsOwner(s));
+// the pill in the chat head reads "Paused" only where the core drew the session's own resting state: with working executors,
+// while compacting or after a stop the core's pill says something else (data-s is not the state), and that stays
+export const pausedPill = (s, shown) => pausedByLimit(s) && shown === s.state;
+// the row tooltip of a paused session: paused and why, then the core's caption (background work, the agent's description, a
+// recap) — only the plain state word ("idle") goes, "Paused" says more
+export const pauseTitle = (tip, caption, plain) => (!tip ? [caption] : caption && caption !== plain ? [tip, caption] : [tip]).filter(Boolean);
+// the second line of the detailed list of a paused session: "Paused · " before the preview, so the last answer stays readable
+export const pausedPrev = (paused, prev) => (paused ? [paused, prev].filter(Boolean).join(" · ") : prev || "");
+// English, when the page's catalog has no words (clean.js, web.clean.paused / pause_why)
+export const PAUSE = { paused: "Paused", why: "Hit the usage limit" };

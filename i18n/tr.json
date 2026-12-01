@@ -5128,6 +5128,8 @@
  "web.clean.narrow": "Dar akış",
  "web.clean.narrow_hint": "Akış ve giriş kutusu, sohbetlerde olduğu gibi ortada 760 px'lik bir sütun kaplar; kapalıyken pencere boyunca 1104 px'e kadar yayılır",
  "web.clean.new_group": "Yeni grup",
+ "web.clean.pause_why": "Kullanım limitine ulaşıldı",
+ "web.clean.paused": "Duraklatıldı",
  "web.clean.recent": "Son mesaja göre sırala",
  "web.clean.recent_hint": "Her grupta en yeni mesajı olan sohbet en üstte, Hub hep ilk sırada. Satırlar sürüklenmez: başka gruba satır menüsünden taşınır. Kapalıyken hub'ın kendi sırası",
  "web.clean.reset_groups": "Varsayılan gruplara dön",

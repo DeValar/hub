@@ -5128,6 +5128,8 @@
  "web.clean.narrow": "Schmaler Feed",
  "web.clean.narrow_hint": "Feed und Eingabefeld nehmen eine 760 px breite Spalte in der Mitte ein, wie in Chats; ausgeschaltet erstrecken sie sich über das Fenster bis zu 1104 px",
  "web.clean.new_group": "Neue Gruppe",
+ "web.clean.pause_why": "Limit erreicht",
+ "web.clean.paused": "Pausiert",
  "web.clean.recent": "Nach letzter Nachricht sortieren",
  "web.clean.recent_hint": "In jeder Gruppe steht der Chat mit der neuesten Nachricht oben, der Hub bleibt zuerst. Zeilen werden nicht gezogen: in eine andere Gruppe über das Zeilenmenü. Ausgeschaltet die Reihenfolge des Hubs",
  "web.clean.reset_groups": "Standardgruppen wiederherstellen",

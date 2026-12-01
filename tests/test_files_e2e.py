@@ -19,6 +19,7 @@ from urllib.parse import quote
 from core import i18n
 from modules.files.server import Files
 from modules.testchrome import chrome as testchrome
+from tests import waiting
 
 CHROME = testchrome.find()
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -99,7 +100,7 @@ class FilesInChrome(unittest.TestCase):
 
     def page(self, *steps):
         r = subprocess.run(["node", CDP, str(self.cdp), json.dumps(list(steps))], capture_output=True, text=True,
-                           timeout=60)
+                           **waiting.steps_helper())
         self.assertEqual(r.returncode, 0, f"the step failed: {r.stdout}\nscreen:\n{r.stderr[:1500]}")
         return json.loads(r.stdout)
 

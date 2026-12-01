@@ -31,9 +31,38 @@
 //   {"rclick": "<css>"} — right click   {"press": "<css>", "ms": 650} — long finger press (touch)
 //   {"touch": true} — the page as on a touch screen (pointer: coarse, hover: none); false — the mouse again
 //   {"cpu": 6} — the page's CPU 6 times slower (as under machine load); 1 — normal, at the end of the steps — by itself
-// Prints a JSON list of results; a step error — exit code 1.
+// Prints a JSON list of results; a step error — exit code 1. A CDP call with no answer within CALL_MS (40 s times
+// HUB_TEST_SLOW above 1; env HUB_TEST_CDP_CALL_MS — another limit) is an error "timed out waiting for <method>" — exit
+// code 1 with the steps done so far: a page that stopped answering does not hold the test, and an "until" waits at most
+// its ms plus one call. The caller that waits for the helper only so long says so in HUB_TEST_CDP_RUN_MS (a little under
+// its own wait): past it the helper stops the same way with "the steps took over N ms" and the step it was at, so the
+// caller's red names the step, not only its own timeout.
 const [port, stepsJson] = process.argv.slice(2);
+const SLOW = ((k) => (Number.isFinite(k) && k > 1 ? k : 1))(Number(process.env.HUB_TEST_SLOW));   // stretches, never shrinks
+const CALL_MS = Number(process.env.HUB_TEST_CDP_CALL_MS) || 40000 * SLOW;
+const RUN_MS = Number(process.env.HUB_TEST_CDP_RUN_MS) || 0;
+const out = [];
+let at = "the start, before the first step", calling = "", cpu = 1, stopping = false;
+// The tab is shared between the test steps: a stop on a limit takes the CPU throttling off first, as the usual end does —
+// one call past the answers still owed, RESET_MS for its answer, and the exit either way (a silent tab gets no answer)
+const RESET_MS = 2000;
+const stop = (error) => {
+  if (stopping) return;
+  stopping = true;
+  out.push({ ok: false, error });
+  const leave = () => { console.log(JSON.stringify(out)); process.exit(1); };
+  if (cpu === 1 || ws.readyState !== 1) return leave();
+  const i = ++id;
+  wait.set(i, leave);
+  setTimeout(leave, RESET_MS);
+  ws.send(JSON.stringify({ id: i, method: "Emulation.setCPUThrottlingRate", params: { rate: 1 } }));
+};
+const timedOut = (what) => setTimeout(() => stop(`timed out waiting for ${what} (${CALL_MS} ms)`), CALL_MS);
+if (RUN_MS > 0) setTimeout(() => stop(`the steps took over ${RUN_MS} ms; stopped at ${at}`
+  + (calling ? `, waiting for ${calling} (a call's limit: ${CALL_MS} ms)` : "")), RUN_MS).unref();
+let fuse = timedOut("the tab list");
 const tabs = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+clearTimeout(fuse);
 const ws = new WebSocket(tabs.find((t) => t.type === "page").webSocketDebuggerUrl);
 let id = 0;
 const wait = new Map();
@@ -44,8 +73,15 @@ ws.onmessage = (m) => {
   else if (d.method === "Runtime.exceptionThrown") errs.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text);
   else if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") errs.push(d.params.args.map((a) => a.value || a.description).join(" "));
 };
+fuse = timedOut("the tab's socket");
 await new Promise((r) => (ws.onopen = r));
-const send = (method, params = {}) => new Promise((r) => { const i = ++id; wait.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+clearTimeout(fuse);
+const send = (method, params = {}) => new Promise((r) => {
+  const i = ++id, fuse = timedOut(method);
+  calling = method;
+  wait.set(i, (d) => { clearTimeout(fuse); calling = ""; r(d); });
+  ws.send(JSON.stringify({ id: i, method, params }));
+});
 // headless Chrome puts a download attachment into ~/Downloads of whoever runs the tests — do not download
 await send("Page.setDownloadBehavior", { behavior: "deny" });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -58,14 +94,14 @@ const dark = await js("matchMedia('(prefers-color-scheme: dark)').matches");
 await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
 for (const end = Date.now() + 2000; dark && Date.now() < end && await js("document.getAnimations().some((a) => a instanceof CSSTransition)");) await sleep(50);
 const text = async () => (await js("document.querySelector('main') ? document.querySelector('main').innerText : ''")) ?? "";
-const out = [];
 // a point on the element (fraction f of its height); show — first scroll it into view (if visible — do not move: a drag
 // target found before scrolling will not go off the edge)
 const spot = (sel, f = 0.5, show = false) => js(`(() => { const n = document.querySelector(${JSON.stringify(sel)}); if (!n) return null;
   ${show ? "n.scrollIntoView({ block: 'nearest' });" : ""} const r = n.getBoundingClientRect(); return [r.left + Math.min(40, r.width / 2), r.top + r.height * ${f}]; })()`);
 const fail = (what) => { out.push({ ...what, ok: false }); console.log(JSON.stringify(out)); process.exit(1); };
 let held = null;
-for (const s of JSON.parse(stepsJson)) {
+for (const [n, s] of JSON.parse(stepsJson).entries()) {
+  at = `step ${n + 1}: ${JSON.stringify(s).slice(0, 160)}`;
   if (s.sleep) {
     await sleep(s.sleep);
     out.push({ sleep: s.sleep });
@@ -237,6 +273,7 @@ for (const s of JSON.parse(stepsJson)) {
     await send("Emulation.setTouchEmulationEnabled", { enabled: !!s.touch, maxTouchPoints: 1 });
     out.push({ touch: !!s.touch });
   } else if (s.cpu) {
+    cpu = s.cpu;   // before the call: one that got no answer may still have been applied
     await send("Emulation.setCPUThrottlingRate", { rate: s.cpu });
     out.push({ cpu: s.cpu });
   } else if (s.status) {

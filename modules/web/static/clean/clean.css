@@ -602,6 +602,10 @@ html.th-clean main > .head .pill { color: var(--c-t2); background: var(--c-fill)
 html.th-clean main > .head .pill:is([data-s="idle"], .idle, .free) { color: var(--c-free); background: var(--c-free-bg); }
 html.th-clean main > .head .pill:is([data-s="busy"], [data-s="starting"]) { color: var(--c-busy); background: var(--c-busy-bg); }
 html.th-clean main > .head .pill:is([data-s="dialog"], [data-s="failed"]) { color: #fff; background: var(--c-alert); }
+/* paused by a limit — "Paused" instead of "idle" (clean.js pauseMarks); Neutral Subtle, as sleeping: it neither works nor is free.
+   After the alert rule above (the same specificity): a paused pill is never the red of "waits for you" */
+html.th-clean main > .head .pill[data-clean-pause] { font-size: 0; color: var(--c-t2); background: var(--c-fill); }
+html.th-clean main > .head .pill[data-clean-pause]::after { content: attr(data-clean-pause); font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); }
 /* Schedule: "the clock waits for the core to come up" is a normal wait at start, not an alarm: a neutral badge, not red
    (the core gives it the "dialog" tone, the same as "waits for you") */
 html.th-clean main > .head:has(> .sched-title) .pill[data-s="dialog"] { color: var(--c-t1); background: var(--c-fill); }

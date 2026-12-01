@@ -5079,6 +5079,8 @@
  "web.clean.narrow": "窄版消息流",
  "web.clean.narrow_hint": "消息流和输入框居中显示为 760 px 宽的一栏，与聊天应用相同；关闭后将铺满窗口，最宽 1104 px",
  "web.clean.new_group": "新建分组",
+ "web.clean.pause_why": "已达到用量额度",
+ "web.clean.paused": "已暂停",
  "web.clean.recent": "按最后一条消息排序",
  "web.clean.recent_hint": "每个分组中最新消息的聊天排在最前，Hub 始终第一。行不能拖动：要移到其他分组，请使用行菜单。关闭时按 Hub 自己的顺序",
  "web.clean.reset_groups": "恢复默认分组",

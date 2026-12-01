@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NODE = shutil.which("node")
 FILES = sorted((ROOT / "tests" / "clean").glob("*.test.mjs"))
 EXPECTED = ("alert-contrast", "avatars", "board-hint", "code-blocks", "composer-notice", "composer-rec-overlap", "css-balance", "feed-rows",
-            "filter-counts", "finish-sleep", "icons", "image-view", "list-look", "message-actions", "model-button", "nav-menus", "phone-header",
+            "filter-counts", "finish-sleep", "icons", "image-view", "limit-pause", "list-look", "message-actions", "model-button", "nav-menus", "phone-header",
             "question-card", "reaction-corner", "reply-tag", "rows", "screencast", "search-empty", "send-button", "settings-tab-mark",
             "settings-toggles", "status-row", "typing-perf", "usage-bars", "voice-keys")
 

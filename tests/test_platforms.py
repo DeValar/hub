@@ -1362,5 +1362,45 @@ class CutJunctions(unittest.TestCase):
         self.assertEqual(interface(posix)["cut_junctions"], interface(windows)["cut_junctions"])
 
 
+class KillTree(unittest.TestCase):
+    """A test chunk past its time (tools/test.py) is stopped with what it started; a process outside its tree stays."""
+    CHILD = ("import subprocess, sys, time\n"
+             "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+             "open(sys.argv[1], 'w').write(str(g.pid))\n"
+             "time.sleep(60)\n")   # portable: a process to be stopped, not a wait
+    PARENT = ("import subprocess, sys, time\n"
+              "c = subprocess.Popen([sys.executable, '-c', sys.argv[3], sys.argv[2]], start_new_session=True)\n"
+              "open(sys.argv[1], 'w').write(str(c.pid))\n"
+              "time.sleep(60)\n")   # portable: a process to be stopped, not a wait
+
+    def test_the_descendants_go_and_a_stranger_stays(self):
+        import platforms
+        import tempfile
+        from tests.fakes.procs import alive
+        from tests.waiting import until
+        folder = tempfile.mkdtemp()
+        self.addCleanup(platforms.current.rmtree, folder)
+        marks = [os.path.join(folder, "child.pid"), os.path.join(folder, "grandchild.pid")]
+        stranger = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.addCleanup(stranger.wait)
+        self.addCleanup(stranger.kill)
+        root = subprocess.Popen([sys.executable, "-c", self.PARENT, *marks, self.CHILD])
+        self.addCleanup(root.wait)
+        self.addCleanup(root.kill)
+        self.assertTrue(until(lambda: all(os.path.exists(m) and os.path.getsize(m) for m in marks)),
+                        "the child or the grandchild did not start")
+        pids = []
+        for m in marks:
+            with open(m) as f:
+                pids.append(int(f.read()))
+        platforms.current.kill_tree(root)
+        root.wait()
+        for pid in pids:   # the child in a session of its own, then its child
+            self.assertTrue(until(lambda: not alive(pid)), f"{pid} outlived the stop")
+        self.assertIsNone(stranger.poll())
+        platforms.current.kill_tree(root)   # collected already: nothing to stop, no error
+        self.assertEqual(interface(posix)["kill_tree"], interface(windows)["kill_tree"])
+
+
 if __name__ == "__main__":
     unittest.main()

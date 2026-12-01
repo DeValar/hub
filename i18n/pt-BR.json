@@ -5138,6 +5138,8 @@
  "web.clean.narrow": "Feed estreito",
  "web.clean.narrow_hint": "O feed e a caixa de entrada ocupam uma coluna de 760 px no centro, como nos chats; desativado, eles se estendem pela janela até 1104 px",
  "web.clean.new_group": "Novo grupo",
+ "web.clean.pause_why": "Atingiu o limite de uso",
+ "web.clean.paused": "Pausada",
  "web.clean.recent": "Ordenar pela última mensagem",
  "web.clean.recent_hint": "Em cada grupo, no topo o chat com a mensagem mais recente; o Hub sempre primeiro. As linhas não são arrastadas: para outro grupo, pelo menu da linha. Desativado, a ordem do hub",
  "web.clean.reset_groups": "Restaurar os grupos padrão",

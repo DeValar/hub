@@ -27,6 +27,14 @@ def seconds(timeout):
     return timeout * slow()
 
 
+def steps_helper(timeout=60.0):
+    """The subprocess.run arguments of a wait for the page tests' steps helper (tests/e2e/cdp.mjs): the timeout,
+    stretched by HUB_TEST_SLOW above 1 and never shrunk (many steps of real work, not one wait), and the environment
+    that tells the helper to stop by itself 3 s earlier with the step it was at — the red then names the step."""
+    wait = timeout * max(1.0, slow())
+    return {"timeout": wait, "env": {**os.environ, "HUB_TEST_CDP_RUN_MS": str(int((wait - 3) * 1000))}}
+
+
 def until(pred, timeout=20.0, step=0.05, clock=None, sleep=None):
     """Call pred until it gives something true; returns that value, or the last false one once the fuse burns out.
     The clock and sleep are looked up at the call: a test that patches time.sleep still reaches this wait."""

@@ -5079,6 +5079,8 @@
  "web.clean.narrow": "フィードを狭く",
  "web.clean.narrow_hint": "チャットのように、フィードと入力欄を中央の幅 760 px の列に表示します。オフにすると、ウィンドウいっぱい（最大 1104 px）に広がります",
  "web.clean.new_group": "新しいグループ",
+ "web.clean.pause_why": "使用量の上限に達しました",
+ "web.clean.paused": "一時停止中",
  "web.clean.recent": "最新メッセージ順に並べる",
  "web.clean.recent_hint": "各グループで最新メッセージのあるチャットが上に来ます。ハブは常に先頭です。行はドラッグできません。別のグループへは行のメニューから移動します。オフにするとハブ独自の並び順",
  "web.clean.reset_groups": "既定のグループに戻す",

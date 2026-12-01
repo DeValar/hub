@@ -5,6 +5,27 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
+## 2026-12-01
+- Clean: a session whose turn the usage limit cut reads "Paused" in the quiet grey of the other states —
+  in the chat header instead of the green "idle", in the row tooltip (with why, next to the session's own caption) and on
+  the second line of the detailed list, before the preview of the last answer, which stays. The row keeps its status dot.
+  A session that waits for your answer keeps its own status. The page does not say when it resumes: the hub continues
+  such a session by itself when it knows the reset time, otherwise on your next message or "Continue", as before.
+  No restart needed: reload the page — thanks: @visualpharm
+- For those who run core tests: one hung test no longer holds `tools/test.py` and the machine's test lock until someone
+  stops it by hand. A test with no result after 300 s is stopped with what it started, the run goes on with the rest of
+  its chunk, and ends red with the line `HUNG: <test> — over 300 s without a result` (no retry: it would hang as long
+  again; tests the stop left out are listed in a `not run: …` line). Another limit: `HUB_TEST_CASE_SECONDS=<seconds>`,
+  `0` — none (a test under a debugger); `HUB_TEST_SLOW` above 1 stretches the 300 s, and so does a raised
+  `update.tests_timeout` in the self-check before an update (2400 s — 600 s a test). With a test wrap
+  (`test-wrap.json`, a container) the stop reaches the wrap's client only, and the line says so. In the page tests a
+  tab that stops answering is a red step `timed out waiting for <call>` after 40 s (`HUB_TEST_CDP_CALL_MS`;
+  `HUB_TEST_SLOW` above 1 stretches it, and the 60 s a test waits for its steps) instead of a silent wait, and steps
+  that outlast the test's wait end with `the steps took over N ms; stopped at step …` instead of a bare timeout. No
+  restart needed — thanks: @visualpharm
+- On Windows a mini-hub that writes a file with a relative path after `cd C:/…` outside its folder now
+  gets the hint to write the full path, as on macOS and Linux, instead of a bare refusal. Needs `hub restart`
+
 ## 2026-11-30
 - A client's "Sign in" for an MCP server from the confirm list (`mcp_login_confirm`) can now tell "the owner must
   confirm first" from any other refusal: `POST /api/mcp/login` answers 409 `{error, confirm: true}` — ask, then

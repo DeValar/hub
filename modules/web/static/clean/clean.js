@@ -30,7 +30,7 @@
 //   width and nothing overlaps (fit.js).
 import { clock } from "../js/clock.js";
 import { mountFit } from "./fit.js";
-import { AGO, byRecent, detailOf, liveLine, sessionIndex } from "./rows.js";
+import { AGO, PAUSE, byRecent, detailOf, liveLine, pauseTitle, pausedByLimit, pausedPill, pausedPrev, sessionIndex } from "./rows.js";
 import { WORDS as USAGE_WORDS, emailSteps, usageModel } from "./usage.js";
 import { countsDown, pctNum, pctText } from "../js/limitpct.js";
 import { characterOf, faceByName, faceOf, hubCharacter, loadTags } from "./faces.js";
@@ -100,7 +100,7 @@ export default function register(hub) {
     if (!on()) return;
     for (const r of document.querySelectorAll("#list .srow")) {
       const nm = r.querySelector(".nm"), lb = r.querySelector(".lb")?.textContent?.trim();
-      const t = [nm?.title || nm?.textContent?.trim(), lb, r.dataset.cleanTip].filter(Boolean).join("\n");
+      const t = [nm?.title || nm?.textContent?.trim(), ...pauseTitle(r.dataset.cleanPauseTip, lb, r.dataset.cleanPausePlain), r.dataset.cleanTip].filter(Boolean).join("\n");
       if (t && r.title !== t) r.title = t;
     }
   };
@@ -774,10 +774,10 @@ export default function register(hub) {
       const s = rowSession(r, ix, firstRow);
       const d = detailOf(s, now, WORDS, liveLine(s, captionOf(r)));
       if (!d) { if (r.dataset.cleanD) clearDetail(r); continue; }
-      const txt = r.querySelector(":scope > .txt");
-      put(r, "cleanD", "1"); put(r, "cleanTip", d.cwd); put(r, "cleanAgo", d.ago); put(r, "cleanTwo", d.prev || r.parentElement?.classList.contains("has-forks") ? "1" : "");   // executors: "N ›" lives at the bottom right, so the row is two-line even without a preview
+      const txt = r.querySelector(":scope > .txt"), prev = pausedPrev(r.dataset.cleanPause, d.prev);   // paused by a limit: "Paused · " before the preview
+      put(r, "cleanD", "1"); put(r, "cleanTip", d.cwd); put(r, "cleanAgo", d.ago); put(r, "cleanTwo", prev || r.parentElement?.classList.contains("has-forks") ? "1" : "");   // executors: "N ›" lives at the bottom right, so the row is two-line even without a preview
       r.style.setProperty("--clean-ago-w", `${d.ago.length * 7 + 8}px`);
-      if (txt) put(txt, "cleanPrev", d.prev);
+      if (txt) put(txt, "cleanPrev", prev);
     }
   };
   const clearDetail = (r) => {
@@ -785,6 +785,39 @@ export default function register(hub) {
     r.style.removeProperty("--clean-ago-w");
     const txt = r.querySelector(":scope > .txt");
     if (txt) delete txt.dataset.cleanPrev;
+  };
+  // A pause by a limit (rows.js pausedByLimit): the row keeps its status dot; data-clean-pause says "Paused" — the tooltip and the screen
+  // reader add why (the core's caption stays under it, only the plain state word goes), the detailed list puts it before the preview on
+  // the second line (rowDetail, the answer stays), the pill in the head of that chat shows it instead of "idle". Not when it resumes:
+  // every paused session of one account resumes at the same moment. The marks go with the next redraw after it
+  const pauseMarks = () => {
+    const ix = sessions(), firstRow = document.querySelector("#list .sgroup.bare .srow");
+    const paused = T("web.clean.paused", PAUSE.paused), tip = `${paused} · ${T("web.clean.pause_why", PAUSE.why)}`;
+    for (const r of document.querySelectorAll("#list .srow:not(.nav, .queued)")) {
+      const s = rowSession(r, ix, firstRow), m = pausedByLimit(s), had = "cleanPause" in r.dataset;
+      put(r, "cleanPause", m && paused); put(r, "cleanPauseTip", m && tip); put(r, "cleanPausePlain", m && s.state === "idle" && s.label);
+      if (m) r.setAttribute("aria-description", tip); else if (had) r.removeAttribute("aria-description");
+    }
+    // the state pill is the one right after the name (js/main.js head): a plugin's pill before the name is not it; and only while
+    // the core shows the session's own state in it (pausedPill)
+    const pill = document.querySelector("main > .head h2 + .pill");
+    if (!pill) return;
+    if (pausedPill(ix.byName.get(document.querySelector("main > .head h2")?.title), pill.dataset.s)) {
+      if (!("cleanPause" in pill.dataset)) pauseWas.set(pill, [pill.getAttribute("aria-label"), pill.getAttribute("title")]);   // someone else's words come back
+      put(pill, "cleanPause", paused);
+      if (pill.getAttribute("aria-label") !== paused) pill.setAttribute("aria-label", paused);
+      if (pill.title !== tip) pill.title = tip;
+    } else if ("cleanPause" in pill.dataset) unPausePill(pill);
+  };
+  const pauseWas = new WeakMap();   // pill → [aria-label, title] it had before the pause mark
+  const unPausePill = (pill) => {
+    const was = pauseWas.get(pill) || [null, null];
+    pauseWas.delete(pill); delete pill.dataset.cleanPause;
+    ["aria-label", "title"].forEach((a, i) => { if (was[i] === null) pill.removeAttribute(a); else pill.setAttribute(a, was[i]); });
+  };
+  const unPause = () => {
+    for (const r of document.querySelectorAll("#list .srow[data-clean-pause]")) { delete r.dataset.cleanPause; delete r.dataset.cleanPauseTip; delete r.dataset.cleanPausePlain; r.removeAttribute("aria-description"); }
+    for (const p of document.querySelectorAll("main > .head .pill[data-clean-pause]")) unPausePill(p);
   };
   // "Chat avatars" (a "Look" option, on by default): the row type is data-clean-k (agent / exec / other / dir / hub), the picture
   // is --clean-face, drawn by clean.css. A specialist and an executor show a character (characterOf, as in the feed): of their own
@@ -930,7 +963,7 @@ export default function register(hub) {
   };
   const sweep = () => {
     if (!on()) return;
-    navTags(); tagBylines(document); splitTabs(); tabMarks(); rowTitles(); waitCounts(); chevrons(); tabsFold(); maskIcons(); searchBox(); foldButtons();
+    navTags(); tagBylines(document); splitTabs(); tabMarks(); pauseMarks(); rowTitles(); waitCounts(); chevrons(); tabsFold(); maskIcons(); searchBox(); foldButtons();
     avatars(); boardCount(); headNote(); groupTools(); placeholders(); separators(); forkCounts(); recBars(); actions(); queuePlate(); notices(); finishItem();
     boardRecap(); rowDetail(); rowFaces(); recentOrder(); keepList();
     boardHint(); fade(); feedEnd(); holdView(); foldTop();
@@ -1431,7 +1464,7 @@ export default function register(hub) {
       if (!on()) {
         for (const b of document.querySelectorAll(".lightbox.clean-tall")) b.classList.remove("clean-tall");
         for (const x of document.querySelectorAll("[data-settings-tab] .clean-att")) x.replaceWith(" ·");
-        unmaskIcons(); unAvatars(); fade(); feedEnd(); unPlaceholders(); unPlate(); fit.reset();
+        unmaskIcons(); unAvatars(); unPause(); fade(); feedEnd(); unPlaceholders(); unPlate(); fit.reset();
         for (const h of document.querySelectorAll(".chat-head[data-clean-label]")) { h.removeAttribute("aria-label"); h.removeAttribute("title"); delete h.dataset.cleanLabel; }
         tabsOff();
         for (const x of document.querySelectorAll(".search-row .clean-x, .clean-bg, .clean-fold, .clean-fold-show, .clean-bars, .ce-n, .clean-recap")) x.remove();

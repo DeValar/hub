@@ -221,6 +221,8 @@ QUOTES_HINT = ("The text of this command is in double quotes and has backticks i
                "`--file <path>` (`-` reads stdin: `<<'EOF'`).")
 FULL_PATH_HINT = ("Claude Code checks a relative path against your folder, not against where `cd` led, and refuses this write "
                   "as one into the mini-hub's folder. Write the file's full path (`/tmp/x/file`, not `file` after `cd /tmp/x`).")
+# a `cd` to a literal path: `/x`, `~/x`, and on Windows `C:/x` (an unquoted `C:\x` is `C:x` to bash: relative)
+LITERAL_DIR = re.compile(r"[/~]|[A-Za-z]:/" if current.APP_OS == "windows" else r"[/~]")
 
 
 def bare(command):
@@ -604,7 +606,7 @@ def minihub_reason(tool, tool_input, cwd, rules, shell_writes=False):
                 # path outside the folder the scan above finds it clean and Claude Code refuses with a bare "denied"
                 cds = [(re.match(r"\S+", command[m.end():]) or re.match(r"", ""))[0]
                        for m in re.finditer(AT + r"cd[ \t]+(?=\S)", masked(command))]
-                if cds and all(c.strip("\"'")[:1] in ("/", "~") and "$" not in c for c in cds) \
+                if cds and all(LITERAL_DIR.match(c.strip("\"'")) and "$" not in c for c in cds) \
                         and repo_rules.bash(command, edits, root, here, follow=False):
                     return FULL_PATH_HINT
             except Exception:  # noqa: BLE001 — what the scan cannot read (NUL in a path, cwd not a string) is no way past

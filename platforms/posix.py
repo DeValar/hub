@@ -164,6 +164,50 @@ def kill_detached(proc, hard=False):
         os.killpg(proc.pid, signal.SIGKILL if hard else signal.SIGTERM)
 
 
+def kill_tree(proc):
+    """Stop a child of ours at once with its descendants that ps still shows under it, in whatever group or session (a
+    test chunk past its time: a wrapped interpreter, a test's hub, its Chrome). A descendant whose parent has already
+    exited (a double fork, a daemon) hangs under init, not under the root: it is not in the tree and stays. The tree is
+    read from ps from the live root and each member is frozen (SIGSTOP) until a new reading finds no one new, so nobody
+    spawns or leaves the tree between the reading and SIGKILL, and only its members are hit; ps failed — the root
+    alone."""
+    if proc.poll() is not None:
+        return
+    held = []
+    for _ in range(10):
+        try:
+            rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            break
+        kids = {}
+        for row in rows.splitlines():
+            pair = row.split()
+            if len(pair) == 2 and pair[0].isdigit() and pair[1].isdigit():
+                kids.setdefault(int(pair[1]), []).append(int(pair[0]))
+        tree, todo = [], [proc.pid]
+        while todo:
+            pid = todo.pop()
+            if pid not in tree:
+                tree.append(pid)
+                todo.extend(kids.get(pid, ()))
+        new = [pid for pid in tree if pid not in held and real_pid(pid)]
+        if not new:
+            break
+        for pid in new:
+            try:
+                os.kill(pid, signal.SIGSTOP)
+            except OSError:
+                pass
+            held.append(pid)
+    proc.kill()
+    for pid in held:
+        if pid != proc.pid:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
 def stop_detached(pid, born):
     """Stop a popen_detached process another process started, by its number and the start time written with it (it
     leads a group of its own: the group gets SIGTERM). A number now another process's, or no start time — left alone.

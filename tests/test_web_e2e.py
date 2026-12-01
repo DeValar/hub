@@ -110,7 +110,7 @@ class PageInChrome(test_web.WebTest):
         if self.zone:   # its step goes first and is not among the results: the steps keep their numbers
             steps = ({"tz": self.zone}, *steps)
         r = subprocess.run(["node", CDP, str(self.cdp), json.dumps(list(steps))], capture_output=True, text=True,
-                           encoding="utf-8", timeout=60)   # node writes UTF-8; Windows' default code page garbles the page's text
+                           encoding="utf-8", **waiting.steps_helper())   # node writes UTF-8; Windows' default code page garbles the page's text
         self.assertEqual(r.returncode, 0, f"step failed: {r.stdout}\nscreen:\n{r.stderr[:1500]}")
         got = json.loads(r.stdout)
         return got[1:] if self.zone else got
@@ -25487,6 +25487,83 @@ class CleanTheme(PageInChrome):
                         bad.append((theme, scale, width, row["over"]))
         self.assertEqual(bad, [])
         self.assertEqual(seen, {True}, "the stand draws the buttons and the mark in every case")
+
+
+    def test_a_session_paused_by_the_usage_limit_reads_paused_not_idle(self):
+        # the core cut the turn of "api" by the account limit and continues it by itself when the window resets (limit_cut):
+        # the chat head said "idle" in the green of a free session, the row and the detailed list showed nothing. Now the pill
+        # reads "Paused" in the grey of the resting states, the row tooltip and the screen reader add why, the detailed list
+        # puts "Paused · " before the preview of its last answer on the second line, the answer stays. No time of the resumption:
+        # every paused session of one account resumes at the same moment, and the time would repeat in every row
+        self.ev("session.requested", "api", session_id="s-api", cwd="/w")
+        self.ev("session.started", "api", session_id="s-api")
+        e = self.j.append("message.received", None, {"to": "api", "text": "run the tests", "channel": "web", "owner": True})
+        self.ev("turn.started", "api", marker=f"m{e['seq']}")
+        self.ev("turn.result", "api", text="Tests pass on the branch")   # its last answer: the detailed list keeps it after "Paused · "
+        e = self.j.append("message.received", None, {"to": "api", "text": "go", "channel": "web", "owner": True})
+        self.ev("turn.started", "api", marker=f"m{e['seq']}")
+        self.j.append("account.limits", None, {"status": "rejected", "type": "five_hour", "channel": "cli", "owner": True,
+                                               "windows": {"five_hour": {"used": 1, "resets": 4_000_000_000}}})
+        self.ev("turn.result", "api", text="You've hit your session limit · resets 6:20am", is_error=True)
+        self.settle()
+        api = self.web.tail.reader.state["sessions"]["api"]
+        self.assertEqual((api["state"], bool(api.get("limit_cut"))), ("idle", True))
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        words = {lang: json.load(open(os.path.join(root, "i18n", f"{lang}.json"), encoding="utf-8")) for lang in ("ru", "en")}
+        paused = {w["web.clean.paused"] for w in words.values()}
+        pill = ("(() => { const p = document.querySelector('main > .head .pill'), a = getComputedStyle(p, '::after');"
+                " return [p.dataset.s, p.dataset.cleanPause || '', a.content, getComputedStyle(p).color, p.title, p.getAttribute('aria-label'),"
+                " matchMedia('(prefers-color-scheme: dark)').matches]; })()")
+        row = ("(() => { const r = document.querySelector('#list [data-s=\"api\"] .srow');"
+               " return [r?.dataset.cleanPause || '', r?.title || '', r?.getAttribute('aria-description') || '', r?.querySelector('.txt')?.dataset.cleanPrev || '']; })()")
+        shots = os.environ.get("HUB_TEST_SHOTS")   # a folder: the chat of the paused session as pictures, Classic and Clean, desktop and phone
+        pic = lambda look, width: ({"shot": os.path.join(shots, f"limit-pause-{look}-{width}.png"), "width": width, "height": 560, "theme": "light"}
+                                   if shots else {"sleep": 1})
+        got = self.page({"local": {"hub.opt.core:clean": '{"detail":true}'}}, self.go("#/s/api"), {"wait": "api"}, {"sleep": 600},
+                        pic("clean", 1440), {"eval": pill}, {"eval": row}, pic("clean", 390), {"sleep": 300}, pic("clean", 390), {"errors": 300})
+        # the same cut, but the session asks the owner (a dialog): it needs him now, so the pill keeps the core's words in the
+        # red of "waits for you" — not "Paused", grey or white on red; nor does a plugin's pill before the name get the mark
+        self.ev("session.requested", "ask", session_id="s-ask", cwd="/w")
+        self.ev("session.started", "ask", session_id="s-ask")
+        e = self.j.append("message.received", None, {"to": "ask", "text": "go", "channel": "web", "owner": True})
+        self.ev("turn.started", "ask", marker=f"m{e['seq']}")
+        self.ev("turn.result", "ask", text="You've hit your session limit · resets 6:20am", is_error=True)
+        self.ev("permission.requested", "ask", request_id="r1", tool="Bash", input={"command": "ls"})
+        self.settle()
+        ask = self.web.tail.reader.state["sessions"]["ask"]
+        self.assertEqual((ask["state"], bool(ask.get("limit_cut"))), ("dialog", True))
+        alien = ("(() => { const p = document.createElement('span'); p.className = 'pill'; p.id = 'alien'; p.textContent = 'beta';"
+                 " document.querySelector('main > .head h2').before(p); })()")
+        seen = ("(() => { const p = document.querySelector('main > .head h2 + .pill'), a = document.querySelector('#alien');"
+                " return [p.dataset.s, 'cleanPause' in p.dataset, getComputedStyle(p, '::after').content, getComputedStyle(p).backgroundColor,"
+                " getComputedStyle(p).fontSize, 'cleanPause' in a.dataset, a.title]; })()")
+        for where, s_state, marked in (("#/s/ask", "dialog", False), ("#/s/api", "idle", True)):
+            with self.subTest(where=where):
+                it = self.page(self.go(where), {"wait": where[4:]}, {"sleep": 600}, {"eval": alien}, {"sleep": 600}, {"eval": seen},
+                               *([pic("clean-dialog", 1440)] if shots and not marked else []))[5]["eval"]
+                self.assertEqual(it[:2], [s_state, marked])
+                self.assertEqual(it[5:], [False, ""])                    # the plugin's pill: no mark, no tooltip
+                if not marked:
+                    self.assertEqual(it[2], "none")                      # the core's own words, not "Paused"
+                    self.assertNotEqual(it[4], "0px")
+        if shots:   # last: Classic stays chosen in this browser
+            self.page({"go": "about:blank", "look": None}, {"local": {"hub.theme": '{"id":"core:classic"}'}},
+                      {"go": f"http://127.0.0.1:{self.port}/#/s/api"}, {"wait": "api"}, {"sleep": 600}, pic("classic", 1440), pic("classic", 390), {"sleep": 300}, pic("classic", 390))
+        state, mark, content, color, title, label, dark = got[5]["eval"]
+        self.assertEqual(state, "idle")                                  # the core's state stays: the theme only reads it differently
+        self.assertIn(mark, paused)
+        self.assertEqual(content, f'"{mark}"')                           # the pill reads "Paused", not the core's "idle"
+        self.assertEqual(label, mark)
+        self.assertNotEqual(color, "rgb(76, 212, 106)" if dark else "rgb(31, 177, 65)")   # not the green of a free session (--c-free)
+        self.assertNotRegex(title + mark, r"\d\d?:\d\d|resum", "no time of the resumption")
+        self.assertIn(mark, title)                                       # the tooltip says paused and why
+        r_mark, r_title, r_aria, r_prev = got[6]["eval"]
+        self.assertEqual(r_mark, mark)
+        self.assertEqual(r_prev, f"{mark} · Tests pass on the branch")   # the second line: "Paused · " before the preview, which stays
+        self.assertEqual(r_aria, title)
+        self.assertIn(title, r_title)
+        self.assertNotRegex(r_title, r"\d\d?:\d\d")
+        self.assertEqual(got[-1]["errors"], [])
 
 
 class InheritedWebTests(unittest.TestCase):
