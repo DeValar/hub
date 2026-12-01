@@ -112,6 +112,32 @@ class Daemon(unittest.TestCase):
         self.assertEqual(h.state["sessions"]["a"]["state"], "parked")
         self.assertEqual(host.released, ["a"])
 
+    def test_a_session_whose_background_just_ended_is_not_parked_before_its_result(self):
+        """Journal replay: free for longer than park_after_hours while its background agent ran, the list emptied
+        (session.background tasks []) and the same tick parked it; Claude Code began the turn of the task-notification
+        a moment later, and the release killed it 20 s into that turn. The free period counts from the end of the
+        background work, as for an executor's handover (executors.retiring)."""
+        state, host, now = tempfile.mkdtemp(), FakeHost(), [1000.0]
+        h = self.hub(state, host, lambda: now[0])
+        h.config["park_after_hours"] = 0.25
+        h.record("session.requested", "a", {"cwd": "/w", "session_id": "s-a", **OWNER})
+        h.record("session.started", "a", {})
+        host.living.add("a")
+        h.record("session.background", "a", {"tasks": [{"id": "t1", "kind": "agent", "title": "check"}]})
+        now[0] += 0.25 * 3600 + 60   # the agent ran past the park term
+        h.park_idle()
+        self.assertEqual(h.state["sessions"]["a"]["state"], "idle")            # waits for its background work
+        h.record("session.background", "a", {"tasks": []})                     # the agent finished
+        h.park_idle()                                                          # the same tick
+        self.assertEqual((h.state["sessions"]["a"]["state"], host.released), ("idle", []))
+        now[0] += 0.3
+        h.record("turn.started", "a", {"prompt_head": "<task-notification>"})  # the session takes the result
+        self.assertEqual(h.state["sessions"]["a"]["state"], "busy")
+        h.record("turn.stopped", "a", {})
+        now[0] += 0.25 * 3600 + 5
+        h.park_idle()                                                          # free again past the term: parked
+        self.assertEqual((h.state["sessions"]["a"]["state"], host.released), ("parked", ["a"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -71,8 +71,12 @@ def mcp_wait(sess, now):
 
 
 def idle_too_long(sess, now, hours=PARK_AFTER_HOURS):
-    """Free for longer than `hours` hours (0 or less — do not stop)."""
-    return bool(hours and hours > 0) and sess["state"] == "idle" and now - (sess.get("since") or now) >= hours * 3600
+    """Free for longer than `hours` hours (0 or less — do not stop). Counted from the end of its background work too
+    (background_done), as for an executor's handover (executors.retiring): Claude Code takes the result of a finished
+    background agent in a new turn a moment after the list empties, and parking in that moment killed the process 20 s
+    into the turn."""
+    idle = now - max(sess.get("since") or now, sess.get("background_done") or 0)
+    return bool(hours and hours > 0) and sess["state"] == "idle" and idle >= hours * 3600
 
 
 COMPACT_AFTER_MINUTES = 30      # free this long — compact a long conversation (hub.json: compact_idle.after_minutes, 0 — no)
