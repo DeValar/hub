@@ -78,7 +78,8 @@ class Rules(unittest.TestCase):
         self.assertEqual((by["critic.model"]["group"], by["critic.model"]["advanced"]), ("Critic before a decision", True))
         self.assertEqual((by["journal.rotate_mb"]["group"], by["journal.rotate_mb"]["advanced"]), ("Hub", True))
         self.assertTrue(all({"group", "advanced", "place"} <= r.keys() for r in rows))
-        self.assertTrue(all(r["place"] in ("main", "more", "hidden") or r["place"].startswith("module:") for r in rows))
+        self.assertEqual(by["question_links_days"]["place"], "look")   # on the Look tab, by the feed it shapes
+        self.assertTrue(all(r["place"] in ("main", "more", "hidden", "look") or r["place"].startswith("module:") for r in rows))
 
     def test_a_module_that_is_off_has_no_settings_group(self):
         # owner decision 2026-10-11: settings of modules that are off are not shown — a module's group exists only when it is on

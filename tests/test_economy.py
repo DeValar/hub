@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from core import budget, executors, minihub, modelrule, reducer, views
+from core import budget, executors, forms, minihub, modelrule, reducer, views
 from tests.test_minihub import OWNER, Delegating, by
 
 CORE = {"channel": "core", "owner": False}
@@ -193,6 +193,12 @@ class Core(Delegating):
         self.ev("turn.result", name, text="ok")
         self.ev("turn.stopped", name)
 
+    def held(self, name="notes-held"):
+        """A request the mode holds: the economy card goes to the hub with the first one."""
+        self.session_task_turn()
+        self.assertIsNone(self.run_task(name))
+        self.assertIsNotNone(budget.label(self.st["runs"][name]["why"], self.st["runs"][name].get("why_code")))
+
     def snapshot(self):
         r = views.Reader()
         r.state = self.st
@@ -352,8 +358,9 @@ class Economy(Core):
 
     def test_the_hub_is_not_told_of_each_waiting_request(self):
         self.session_task_turn()
-        before = len(self.hub_texts())
         self.assertIsNone(self.run_task("notes-a"))
+        before = len(self.hub_texts())
+        self.assertIsNone(self.run_task("notes-b"))
         self.assertEqual(len(self.hub_texts()), before)            # what waits for economy is in the card, not one by one
 
     def test_window_reset_raises_the_queue_in_order_within_caps(self):
@@ -522,7 +529,9 @@ class Rework(Core):
         run = self.st["runs"]["notes-ci"]
         self.assertEqual((run["state"], run["wake"]["about"]), ("queued", sub["id"]))
         self.assertIn("limit economy", run["why"])
-        self.assertEqual(len(self.hub_texts()), before)            # what waits for economy is in the card, not one by one
+        self.assertEqual(len(self.hub_texts()), before + 1)        # the card with it, not a line of its own
+        self.assertIn("Limit economy", self.hub_texts()[-1])
+        self.assertIn("notes-ci", self.hub_texts()[-1])
         self.assertEqual(executors.promotable(self.st), [])
         self.mode("normal", why="the window reset")
         self.assertEqual(executors.promotable(self.st), ["notes-ci"])
@@ -571,8 +580,95 @@ class Card(Core):
         super().setUp()
         self.eco()
 
+    def test_nothing_held_no_card_and_no_end_line(self):
+        self.mode("economy", window="five_hour", account="work", used=0.87, eta=FAR - 1)
+        self.mode("owner", why="all pool accounts at 95%")
+        self.mode("normal", why="the window reset")
+        self.assertEqual(self.hub_texts(), [])
+        self.assertNotIn("card_due", self.st["budget"])
+
+    def test_the_card_comes_with_the_first_held_request_once(self):
+        self.mode("economy", window="five_hour", account="work", used=0.87, eta=FAR - 1)
+        self.assertEqual(self.hub_texts(), [])
+        self.held("notes-a")
+        (text,) = self.hub_texts()
+        for part in ("Limit economy", "notes-a", "hub task go --queue", "forecast", "work"):
+            self.assertIn(part, text)
+        self.held("notes-b")
+        self.assertEqual(len(self.hub_texts()), 1)
+        self.mode("normal", why="the window reset")
+        self.assertEqual(len(self.hub_texts()), 2)
+        self.assertIn("withdraw it", self.hub_texts()[1])
+
+    def test_a_request_queued_for_room_before_the_mode_gets_the_card_at_once(self):
+        # nothing recounts a queued request's reason on the mode: notes-b keeps "waits until someone hands in", yet the
+        # mode holds it when room frees - put off, the card would never go
+        self.eco(n=1)
+        self.session_task_turn()
+        self.assertIsNone(self.run_task("notes-a"))
+        self.start("notes-a")
+        self.assertIsNone(self.run_task("notes-b"))
+        self.assertEqual(self.state_of("notes-b"), "queued")
+        self.mode("economy")
+        (text,) = self.hub_texts()
+        self.assertTrue(text.startswith("Limit economy"), text)
+        self.assertNotIn("card_due", self.st["budget"])
+        self.assertEqual(self.st["messages"][self.st["budget"]["card"]]["text"], text)
+
+    def test_back_at_the_limit_after_the_release_a_request_queued_meanwhile_gets_the_card(self):
+        # the pool's threshold with nothing held, the release (a gateway's fresh token to read), notes-b queued for room
+        # meanwhile; back at the limit it is the same episode (no entry) - yet the mode holds notes-b now: the card goes
+        self.eco(n=1)
+        self.session_task_turn()
+        self.assertIsNone(self.run_task("notes-a"))
+        self.start("notes-a")
+        self.mode("owner", why="all pool accounts at 95%")
+        self.mode("normal", why="a fresh token", released=True)
+        self.assertIsNone(self.run_task("notes-b"))
+        self.assertIsNone(budget.label(self.st["runs"]["notes-b"]["why"], self.st["runs"]["notes-b"].get("why_code")))
+        self.assertEqual(self.hub_texts(), [])
+        self.mode("owner", why="all pool accounts at 95%")
+        (text,) = self.hub_texts()
+        self.assertTrue(text.startswith("Pool limit"), text)
+        self.assertIn("notes-b", text)
+
+    def test_the_gate_off_since_the_put_off_card_goes_without_the_question(self):
+        self.mode("owner", why="all pool accounts at 95%")
+        self.ev("owner.settings", None, timezone="UTC", budget_gate=False, channel="core")
+        self.held("notes-a")
+        (text,) = self.hub_texts()
+        self.assertTrue(text.startswith("Pool limit"), text)
+        self.assertIn("do not ask the owner", text)
+        self.assertNotIn("card", self.st["budget"])
+
+    def test_a_put_off_forecast_already_past_is_not_said(self):
+        self.mode("economy", window="five_hour", account="work", used=0.87, eta=self.events[-1]["ts"] + 2)
+        self.held("notes-a")
+        (text,) = self.hub_texts()
+        self.assertNotIn("forecast", text)
+
+    def test_the_card_is_the_message_it_went_as(self):
+        # another message of the same event took m<seq>: the card's own id is what the hub's turn for it carries
+        self.mode("economy")
+        self.assertTrue(self.st["budget"]["card_due"])
+        self.st.setdefault("runs", {})["notes-a"] = {"state": "queued", "by": "notes", "ts": 1,
+                                                     **forms.why_fields(forms.Why("held", forms.ECONOMY))}
+        budget.queued_card(self.st, {"seq": 9, "ts": 2}, {"notify": lambda e, text: {"id": "m9x1", "text": text}})
+        self.assertEqual(self.st["budget"]["card"], "m9x1")
+        self.assertNotIn("card_due", self.st["budget"])
+
+    def test_the_put_off_card_says_the_mode_it_goes_in(self):
+        # the pool's threshold with nothing held, then economy (the daemon moves owner -> economy as the reserve comes
+        # back): the request held in economy gets the economy card, not the pool's of the earlier fact
+        self.mode("owner", why="all pool accounts at 95%")
+        self.mode("economy", window="five_hour", account="work", used=0.87, why="pool reserve 85%")
+        self.held("notes-a")
+        (text,) = self.hub_texts()
+        self.assertTrue(text.startswith("Limit economy: pool reserve 85%"), text)
+
     def test_one_card_on_entry_and_one_more_at_the_pool_threshold(self):
         self.mode("economy", window="five_hour", account="work", used=0.87, eta=FAR - 1)
+        self.held()
         self.assertEqual(len(self.hub_texts()), 1)
         self.mode("economy", window="seven_day", account="work", used=0.88)   # the same mode, a new window — no card
         self.assertEqual(len(self.hub_texts()), 1)
@@ -590,6 +686,7 @@ class Card(Core):
 
     def test_the_last_minihub_off_still_withdraws_the_card(self):
         self.mode("economy")
+        self.held()
         self.assertEqual(len(self.hub_texts()), 1)
         self.solo("notes")                                               # "solo" — no mini-hubs left
         self.assertIsNone(budget.mode(self.st))
@@ -600,6 +697,7 @@ class Card(Core):
 
     def test_no_forecast_past_the_window_reset(self):
         self.mode("economy", window="five_hour", used=0.87, resets=5000, eta=6000)
+        self.held()
         self.assertNotIn("forecast", self.hub_texts()[0])
         self.mode("normal")
         self.mode("economy", window="five_hour", used=0.87, resets=5000, eta=4000)
@@ -931,6 +1029,7 @@ class BudgetGate(Core):
         self.ev("message.received", None, to="hub", text="what about the mail?", **OWNER)
         other = self.ask_card(self.card_msg(), rid="r-other")      # another hub card — stays
         self.mode("economy")
+        self.held()
         qid = self.ask_card(self.card_msg())
         asks = lambda: [a["id"] for a in self.st["sessions"]["hub"]["asks"]]   # noqa: E731
         self.assertEqual(asks(), [other, qid])
@@ -947,6 +1046,8 @@ class BudgetGate(Core):
         # the gate does not withdraw it
         self.eco()
         self.mode("economy")
+        self.held()
+        self.end_turn()
         card = self.card_msg()
         self.ev("message.received", None, to="hub", text="what about the mail?", **OWNER)
         mail = self.card_msg()
@@ -962,6 +1063,7 @@ class BudgetGate(Core):
         # economy, then the whole-pool threshold: the owner has two open limit cards — the gate withdraws both
         self.eco()
         self.mode("economy")
+        self.held()
         first = self.ask_card(self.card_msg(), rid="r-eco")
         self.mode("owner", why="all accounts at the threshold")
         second = self.ask_card(self.card_msg(), rid="r-pool")

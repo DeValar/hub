@@ -16,6 +16,9 @@ export function isFolded(s) {
   return folded.has(s.name);
 }
 
+// open the hidden questions of a session (a link to one of them was followed)
+export function unfold(name) { folded.delete(name); }
+
 // toggle in the top-right corner of the "Waiting for you" strip (strip.js): an ordinary small button, like "To the question"
 export function foldToggle(s) {
   const hidden = isFolded(s);

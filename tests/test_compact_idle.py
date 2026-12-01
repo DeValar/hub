@@ -144,6 +144,48 @@ class Daemon(unittest.TestCase):
         self.h.compact_idle()
         self.assertEqual(self.compacted(), ["a"])                     # b — as before, after half an hour
 
+    def test_hand_written_settings_do_not_break_the_tick(self):
+        """hub.json is edited by hand: a number as a string is that number, junk (a word, null, a bool, a list) is the
+        default, a section that is no object is no section; a plain number is read as before."""
+        for ci, compacts in (({"after_minutes": "30"}, True), ({"after_minutes": "abc"}, True), ({"after_minutes": None}, True),
+                             ({"after_minutes": True}, True), ({"after_minutes": [5]}, True), ({"after_minutes": "0"}, False),
+                             ({"after_minutes": 0}, False), ({"after_minutes": -1}, False),
+                             ({"min_tokens": "200000"}, True), ({"min_tokens": "abc"}, True), ({"min_tokens": None}, True),
+                             ({"min_tokens": False}, True), ({"min_tokens": {}}, True), ({"min_tokens": "300000"}, False),
+                             ({"min_tokens": 300000}, False), ("x", True), (["a"], True), (None, True)):
+            with self.subTest(ci=ci):
+                self.setUp()
+                self.h.config["compact_idle"] = ci
+                self.turn("a", 250000)
+                self.now[0] += 31 * MIN
+                self.h.compact_idle()
+                self.assertEqual(self.compacted(), ["a"] if compacts else [])
+
+    def test_hand_written_settings_reach_the_hub_and_the_host_as_numbers(self):
+        import json
+        import os
+        from unittest import mock
+        cfg = os.path.join(tempfile.mkdtemp(prefix="cidle-cfg-"), "hub.json")
+        for ci, want in (({"min_tokens": "300000"}, 300000), ({"min_tokens": "abc"}, 200000), ({"min_tokens": True}, 200000),
+                         ({"min_tokens": [1]}, 200000), ({"min_tokens": 300000}, 300000), ({"min_tokens": 0}, 200000), ({}, 200000)):
+            with self.subTest(ci=ci):
+                with open(cfg, "w", encoding="utf-8") as f:
+                    json.dump({"compact_idle": ci}, f)
+                with mock.patch.dict(os.environ, {"HUB_CONFIG": cfg}):
+                    self.h.load_catalog()
+                self.assertEqual((self.h.state["owner"]["compact_min"], self.h.host.compact_limit), (want, want))
+
+    def test_a_woken_session_over_a_junk_threshold_in_the_journal_is_compacted_by_the_default(self):
+        """owner.settings of an older core may hold the raw value: waking a session must not compare it with a string."""
+        from core import reducer
+        for raw, compacts in (("abc", True), ("300000", False), (None, True), (True, True)):
+            with self.subTest(raw=raw):
+                st = reducer.empty()
+                st["owner"]["compact_min"] = raw
+                sess = {"name": "a", "context": 250000}
+                reducer._compact_on_wake(st, sess)
+                self.assertEqual(bool(sess.get("compact")), compacts)
+
     def test_switched_off_in_settings(self):
         self.h.config["compact_idle"] = {"after_minutes": 0}
         self.turn("a", 400000)

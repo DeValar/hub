@@ -10,7 +10,7 @@ import time
 import unicodedata
 import uuid
 from core import appwatch, budget, coretext, corewrite, deputies, deputyroute, executors, flow, forms, hubrun, i18n, journal, minihub, modprompt, reducer, schedule, tools
-from core import langdata, limitresume, machines, mcpwatch, owner, parking, refusals, specmode, system
+from core import langdata, limitresume, machines, mcpwatch, owner, parking, questions, refusals, specmode, system
 # getattr: a process of v1.4.0 ("Files" during the update's self-check) imports this file with its own core.machines
 # in memory, without these names (tests/test_old_page_server)
 ENDED = getattr(machines, "ENDED", ("done", "archived"))
@@ -708,6 +708,8 @@ class Reader:
             # the core modules' own state (core/modstate.py) — only when there is any; which modules are loaded is decided by
             # the page (modstate.view)
             **({"mods": st["mods"]} if st.get("mods") else {}),
+            # the cards by number (core/questions.py): a qN in a text becomes the card's title with a link
+            **({"questions": questions.view(st)} if st.get("questions") else {}),
             # modules with core.write that wrote to the core state (core/corewrite.py) — "About the hub"; the key is present only for such hubs
             **({"core_written": corewrite.marks(st)} if st.get("core_written") else {}),
             # the app's code layer (core/appwatch.py): what is edited, the release put back — "About the hub"; only on such hubs

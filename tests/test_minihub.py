@@ -709,15 +709,17 @@ class With(Delegating):
         self.assertEqual([m for m in self.to("hub", mark) if "is in the queue" in m["text"]], [])
         self.assertEqual([m for m in self.to("notes", mark) if "notes-b" in m["text"]], [])   # the number is in the output
         self.assertEqual(self.state_of("notes-b"), "queued")
-        # with mini-hubs the budget is economy mode (slice 4, tests/test_economy.py): the hub gets one card on entering
-        # the mode, not a line for every waiting request
+        # with mini-hubs the budget is economy mode (slice 4, tests/test_economy.py): the hub gets one card with the
+        # first request the mode holds (here notes-b, queued for room before it), not a line for every waiting request
         mark = self.seq
         self.ev("budget.mode", None, mode="economy", why="window 5 h 90%", until=10 ** 10, channel="core")
+        self.assertIn("limit economy", self.st["runs"]["notes-b"]["why"])
         self.ev("turn.started", "notes", marker=None)
         self.assertIsNone(self.run_task("notes-c"))
         self.assertIn("limit economy", self.st["runs"]["notes-c"]["why"])
-        self.assertEqual([m for m in self.to("hub", mark) if "notes-c" in m["text"]], [])
-        self.assertEqual(len([m for m in self.to("hub", mark) if "Limit economy" in m["text"]]), 1)
+        (card,) = [m["text"] for m in self.to("hub", mark)]
+        self.assertIn("Limit economy", card)
+        self.assertIn("notes-b", card)
 
     def test_a_specialists_queue_note_still_goes_to_the_hub(self):
         self.ev("owner.settings", None, timezone="UTC", executors={"max_per_agent": 1}, channel="core")

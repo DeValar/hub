@@ -72,8 +72,9 @@ class Box:
     """The Windows machine as pr_stands sees it over ssh: its files and the scheduled task, which plays the suite's outcome."""
 
     def __init__(self, groups=STANDARD, token="fltmc 1", log=GREEN, starts=True, finishes=True, up=True,
-                 user="hub", runas=True, late=False, fltmc=DENIED):
+                 user="hub", runas=True, late=False, fltmc=DENIED, logon=0):
         self.groups, self.token, self.log, self.user, self.fltmc = groups, token, log, user, fltmc
+        self.logon = logon   # `query user` answers "no session" this many times first (None — always): autologon is slow
         self.starts, self.finishes, self.runas, self.late = starts, finishes, runas, late
         self.up = up
         self.files, self.commands, self.got = {}, [], {}
@@ -85,6 +86,13 @@ class Box:
         self.commands.append(command)
         if command == "echo %USERNAME%":
             return 0, self.user + "\r\n"
+        if command == "query user":
+            if self.logon is None or self.logon > 0:
+                self.logon = None if self.logon is None else self.logon - 1
+                return 1, "No User exists for *\r\n"
+            # winstand, live: the exit code of `query user` over ssh is 1 even when it lists the session
+            return 1, (" USERNAME             SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME\r\n"
+                       f" {self.user:<21} console             1  Active      none   12/1/2026 9:00 AM\r\n")
         m = re.fullmatch(r'type "([^"]+)"', command)
         if m:
             return (0, self.files[m.group(1)].decode()) if m.group(1) in self.files else (1, "cannot find the file")
@@ -210,6 +218,46 @@ class Windows(unittest.TestCase):
         self.assertLessEqual(res["seconds"], pr_stands.START_WAIT + 30)
         name = self.name(box)
         self.assertTrue(any(c.startswith("del ") and f"{name}.bundle" in c for c in box.commands), box.commands)
+
+    def test_the_task_waits_for_the_users_session_after_waking_not_only_for_ssh(self):
+        # a woken Windows answers ssh before autologon puts the user into a session: a /it task made then stays Ready
+        # and the run failed after 600 s
+        box = Box(logon=3)
+        res = self.windows(box)
+        self.assertEqual((res["status"], res["ran"]), (pr_stands.OK, 7038))
+        asked = [i for i, c in enumerate(box.commands) if c == "query user"]
+        self.assertEqual(len(asked), 4, box.commands)
+        created = next(i for i, c in enumerate(box.commands) if "schtasks /create" in c)
+        self.assertLess(asked[-1], created)
+
+    def test_no_session_of_the_user_is_said_at_once_and_nothing_is_created(self):
+        box = Box(logon=None)
+        res = self.windows(box)
+        self.assertEqual(res["status"], pr_stands.ERROR)
+        self.assertIn("not logged in", res["detail"])
+        self.assertIn("hub", res["detail"])
+        self.assertLessEqual(res["seconds"], pr_stands.LOGON_WAIT + pr_stands.LOGON_POLL)
+        self.assertFalse(any("schtasks" in c for c in box.commands), box.commands)
+        self.assertFalse(any(k.endswith(".bundle") for k in box.files), list(box.files))
+
+    def test_a_windows_without_query_exe_is_not_held_up(self):
+        box = Box()
+        run = box.run
+        box.run = lambda c, timeout=120: ((1, "'query' is not recognized as an internal or external command\r\n")
+                                          if c == "query user" else run(c, timeout))
+        self.assertEqual(self.windows(box)["status"], pr_stands.OK)
+
+    def test_a_run_cut_short_takes_its_task_away(self):
+        class Cut(Box):
+            def run(self, command, timeout=120):
+                if command.startswith("type") and command.endswith('.status"'):
+                    raise KeyboardInterrupt
+                return super().run(command, timeout)
+        box = Cut(finishes=False)
+        with self.assertRaises(KeyboardInterrupt):
+            self.windows(box)
+        name = self.name(box)
+        self.assertTrue(any(c.startswith(f"schtasks /delete /tn {name} /f") for c in box.commands), box.commands)
 
     def test_a_run_that_started_just_as_its_task_was_given_up_on_is_waited_for(self):
         res = self.windows(Box(starts=False, late=True), timeout=3600, poll=30)

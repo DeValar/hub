@@ -103,7 +103,18 @@ let pluginBox = null, pluginSig = "", feedBox = null, themesBox = null;
 
 let rowsSig = "";
 // rebuild when the settings rows change
-const generalRows = () => (S.snap.settings || []).filter((r) => !r.place?.startsWith("module:") && r.place !== "hidden");
+const generalRows = () => (S.snap.settings || []).filter((r) => !r.place?.startsWith("module:") && !["hidden", "look"].includes(r.place));
+// the hub's settings of how texts look (place "look", e.g. how long card links live) — on "Look", after the feed
+const lookRows = () => (S.snap.settings || []).filter((r) => r.place === "look");
+const lookFields = new Map();
+let lookBox = null, lookSig = "";
+function buildLookRows() {
+  lookSig = JSON.stringify(lookRows().map(({ value, ...row }) => row));
+  lookFields.clear();
+  const list = el("div", "feed-opts");
+  for (const r of lookRows()) { const f = settingRow(r); lookFields.set(r.key, f); list.append(f.node); }
+  lookBox.replaceChildren(...(list.children.length ? [list] : []));
+}
 const sigOf = () => JSON.stringify(generalRows().map(({ value, ...row }) => row));   // options, labels and limits change without a key change
 // a snapshot without place (core older than the page) — main fields by name, the rest under "Advanced"
 const MAIN = ["title", "timezone", "executors.parallel", "permissions.auto_allow"];
@@ -170,6 +181,9 @@ function lookSection() {
     (k) => (k === "shortPaths" ? S.shortPaths : k === "atEnd" ? S.feedAtEnd : k === "resolved" ? foldOn() : S.brief[k]),
     (k, on) => { if (k === "shortPaths") setShortPaths(on); else if (k === "atEnd") setFeedAtEnd(on); else setBrief(k, on); render(); }));
   feedBox = wrap.lastChild;
+  lookBox = el("section", "settings-sec");
+  buildLookRows();
+  wrap.append(lookBox);
   pluginBox = el("div", "settings-groups");
   pluginSig = "";
   wrap.append(pluginBox);
@@ -179,6 +193,8 @@ function lookSection() {
 function refreshLook() {
   feedBox?.sync();
   themesBox?.sync();
+  if (lookBox && JSON.stringify(lookRows().map(({ value, ...row }) => row)) !== lookSig && !lookBox.contains(document.activeElement)) buildLookRows();
+  for (const r of lookRows()) lookFields.get(r.key)?.set(r.value);
   const groups = pluginOptions(), sig = JSON.stringify(groups.map((g) => [g.ext, g.sig]));
   if (pluginBox && sig !== pluginSig) {   // plugins load after the page — their groups appear later
     pluginSig = sig;

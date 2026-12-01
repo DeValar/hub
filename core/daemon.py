@@ -22,7 +22,7 @@ import platforms
 from core import admit, appwatch, askexpired, board, budget, busd, busstate, catalog, codexslot, configwatch, coretext, corewrite, cutout, delegations, executors, forms, i18n, journal, limitresume, lock, mcplogin, \
     mcpwatch, minihub, modrun, modstate, modules, news, oldlayout, owner, parking, profcap, profiles, providers, redact, reducer, restart, specmode, spool, \
     statemark, system, taskrec, workspace, zones
-from core import machines, ownclaude, runjobs
+from core import machines, ownclaude, questions, runjobs
 from core.machines import LIVE
 # getattr: a process of v1.4.0 (the stats report, the watchdog) may import this file during the update's self-check with
 # its own core.machines in memory, without SLEEP (tests/test_old_page_server)
@@ -1231,7 +1231,7 @@ class Hub:
         # module slices go right after want: hub-up starts modules by it, and their first read is already a slice of this life
         try:
             for step in (self.modules.sync, self.modules.publish, self.codex_mark, self.ingest, self.ensure_hub, self.ensure_dev,
-                         self.reap, self.reconcile):
+                         self.reap, self.sweep_orphans, self.reconcile):
                 if self.stopping:
                     return
                 self.beat()
@@ -1282,6 +1282,15 @@ class Hub:
             keep = tree.get("keep") if isinstance(tree, dict) else None
             self.host.keep = tuple(k.strip() for k in keep if isinstance(k, str) and k.strip()) \
                 if isinstance(keep, list) else ()
+            # hub.json -> tree.end_orphans: only `true` turns it on (a string, a number, null — off, as without the key)
+            self.host.orphans = isinstance(tree, dict) and tree.get("end_orphans") is True
+
+    def sweep_orphans(self):
+        """hubd start, after reap: what the claudes of the previous life left behind (tree.end_orphans)."""
+        sweep = getattr(self.host, "end_orphans", None)
+        n = sweep() if sweep else "off"
+        if n not in ("off", "ended 0"):
+            print(f"hubd: stopped leftover servers of earlier sessions ({n})", flush=True)
 
     def record_kept(self):
         """Processes the tree cleanup spared (hosts/common.Trees, also from the release thread): tree.kept facts, one per
@@ -1328,9 +1337,9 @@ class Hub:
         self.tree_keep()
         known, self.settings_known = self.settings_known, True
         tz = self.config.get("timezone") or "UTC"
-        ci = self.config.get("compact_idle") if isinstance(self.config.get("compact_idle"), dict) else {}
+        ci = parking.compact_section(self.config)
         want = {"timezone": tz, "compact_wake": ci.get("on_wake") is not False,
-                "compact_min": ci.get("min_tokens") or parking.COMPACT_MIN_TOKENS}
+                "compact_min": parking.compact_min(ci.get("min_tokens")) or parking.COMPACT_MIN_TOKENS}
         # non-working hours (hub.json quiet_review, core/owner.py): off - no field, the journal stays as it was
         review = self.review_setting()
         if review or self.state.get("owner", {}).get("review"):
@@ -1354,10 +1363,14 @@ class Hub:
         hold = self.config.get("mcp_reconnect_hold") is True
         if hold or own.get("mcp_reconnect_hold"):
             want["mcp_reconnect_hold"] = hold
-        if (own.get("tz"), own.get("compact_wake", True), own.get("compact_min") or parking.COMPACT_MIN_TOKENS,
+        # how long a closed card's number stays a link (core/questions.py): only when changed, the journal stays as it was
+        days = questions.days_of(self.config.get("question_links_days"))
+        if days or "question_days" in own:
+            want["question_links_days"] = days
+        if (own.get("question_days", 0), own.get("tz"), own.get("compact_wake", True), own.get("compact_min") or parking.COMPACT_MIN_TOKENS,
                 own.get("executors") or {}, own.get("parallel"), budget.gate(self.state), own.get("mcp_confirm") or [],
                 own.get("drop_tools") or {}, owner.review_of(own.get("review")), bool(own.get("mcp_reconnect_hold"))) != \
-                (tz, want["compact_wake"], want["compact_min"], caps, want["parallel"], want["budget_gate"],
+                (days, tz, want["compact_wake"], want["compact_min"], caps, want["parallel"], want["budget_gate"],
                  want["mcp_confirm"], drops, owner.review_of(want.get("quiet_review")), hold):
             self.record("owner.settings", data=want)
         env = getattr(self.host, "env", None)
@@ -1457,7 +1470,7 @@ class Hub:
 
     def park_idle(self):
         """Idle for longer than park_after_hours with no work — the process is stopped, the conversation stays (owner decision 2026-10-07)."""
-        hours = self.config.get("park_after_hours", parking.PARK_AFTER_HOURS)
+        hours = parking.park_hours(self.config.get("park_after_hours"))
         now = self.clock()
         for name, sess in list(self.state["sessions"].items()):
             if parking.idle_too_long(sess, now, hours) and parking.parkable(self.state, sess, now=now):
@@ -1715,7 +1728,7 @@ class Hub:
 
     def compact_idle(self):
         """A long conversation of an idle session — compact it while the cache is warm (core/parking.compactable)."""
-        cfg, now = self.config.get("compact_idle") or {}, self.clock()
+        cfg, now = parking.compact_section(self.config), self.clock()
         for name, sess in list(self.state["sessions"].items()):
             if parking.compactable(self.state, sess, now, cfg):
                 self.record("session.compact_requested", name, {"channel": "core", "why": "idle"})

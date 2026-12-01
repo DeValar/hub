@@ -11,7 +11,7 @@ import re
 import traceback
 
 from core import (appcode, appwatch, askexpired, backbone, board, budget, busstate, catalog, chain, chats, codeedits, configwatch, coretext, corewrite, delegations, deputies, deputyroute, executors, gitaccess, guards, hubrun, identity, journal, layout,
-                  langdata, i18n, lessons, liaison, forms, limitresume, mcpwatch, minihub, modelrule, modprompt, modrun, modstate, news, owner, parking, pathmap, profcap, redact, refusals, restart, schedule, specmode, system,
+                  langdata, i18n, lessons, liaison, forms, limitresume, mcpwatch, minihub, modelrule, modprompt, modrun, modstate, news, owner, parking, pathmap, profcap, questions, redact, refusals, restart, schedule, specmode, system,
                   tools)
 from core.coretext import T
 from core.guards import checker
@@ -186,6 +186,8 @@ def reduce(state, event, known=None):
                                                                                               reason=f.get("reason")))
         if f is None or f.get("mode") != "replace":
             _apply(new, event, actions)
+            if (new.get("budget") or {}).get("card_due"):   # a request may wait on the mode by any path: run, wake, recount
+                budget.queued_card(new, event, {"notify": lambda e, text, **kw: _notify_hub(new, e, text, **kw)})
             if liaison.from_liaison(new, event.get("data") or {}):
                 busstate.echo_mark(new, event)   # what the liaison's turn did: is its result only an echo (_merged_into)
         if f is not None or "by" in event or event.get("type") == "core.rejected":
@@ -196,6 +198,7 @@ def reduce(state, event, known=None):
             actions.append({"do": "task_note", "session": None, **n})
         for fact in new.pop("_facts", []):   # a fact the daemon writes after this one (schedule._drop: a milestone the core removed)
             actions.append({"session": None, **fact})
+        questions.settle(new, event)   # the cards that left their session: answered or closed (core/questions.py)
         _closing_after_turn(new, event, actions)
         _pump(new, event, actions)
         hubrun.follow(new, event)   # the runs (`hub run`) of a session that went stop with it
@@ -524,6 +527,8 @@ def _apply(st, ev, actions):
                 owner.review_release(st, ev["ts"])
         # compaction on wake (owner decision 2026-10-11), the shared executor ceiling and parallelism (15.10) come from
         # hub.json; minihub_default in old journals affects nothing (core/minihub.py)
+        if "question_links_days" in data:   # how long a closed card's number stays a link, 0 is off (core/questions.py)
+            questions.configure(st, questions.days_of(data["question_links_days"]))
         before = _modes(st)
         for k in ("compact_wake", "compact_min", "executors"):
             if k in data:
@@ -675,7 +680,7 @@ def _apply(st, ev, actions):
         if wait and (minihub.on(st, me) and not held or held and mode):
             pass   # a mini-hub raises many: room frees up by itself, nothing for the hub to decide (the queue number is
             #        in the hub task run output); those waiting on limit economy go in a card to the owner
-            #        (budget.mode), not one by one
+            #        (budget.queued_card), not one by one
         elif wait:
             _notify_hub(st, ev, RUN_QUEUED.format(name=name, by=raiser or WHO_OWNER_OF, n=executors.position(st, name),
                                                   wait=wait, task=run["task"][:200]))
@@ -1245,6 +1250,8 @@ def _apply(st, ev, actions):
             _reflect(st, sess, ev)
         if sess:   # the turn result (usually after Stop): thumbs-up means it answered; interrupted, failed or asked the owner: no badge
             _settle(st, sess, data, ev)
+        if sess and data.get("turns") != 0:   # a built-in command (/compact) is no end of the turn
+            sess.pop("turn_worded", None)
         if sess and not blocked and profile_of(sess):
             # the size cap of its own CLAUDE.md: the daemon looks at the file after the agent's turn, not every tick
             actions.append({"do": "profile_check", "session": sess["name"], "profile": profile_of(sess)})
@@ -2590,6 +2597,14 @@ def _session_event(st, ev, data, actions):
         actions.append({"do": "respond", "session": name, "request_id": data.get("request_id"), "response": {
             "behavior": "deny", "message": minihub.ASK_REFUSED.format(boss=minihub.boss(st, sess))}})
         return
+    if kind == "permission.requested" and sess and data.get("tool") == "AskUserQuestion" and sess.get("turn_worded") \
+            and not liaison.is_liaison(st, name):
+        # the owner answered its card in their own words in this turn: an answer in text, a choice as a line "A or B?"
+        # (PR #21); refused with no card, as a mini-hub executor's form above. Not the liaison's: its
+        # "Send" card is the gate of the bus, what goes out waits for it
+        actions.append({"do": "respond", "session": name, "request_id": data.get("request_id"), "response": {
+            "behavior": "deny", "message": CARD_AFTER_WORDS.format(qid=sess["turn_worded"])}})
+        return
     if kind == "permission.requested" and data.get("auto") == "allow" and ev.get("src") == "host" and sess:
         # the core allows a confirmation request by itself, as enabled in the settings (permissions.auto_allow; the
         # host marked the request, and does not mark form questions; a mark not from the host takes the usual path to
@@ -2874,6 +2889,12 @@ def _session_event(st, ev, data, actions):
         # the turn is on the owner's own words: his message, his answer to a card, words passed on (`--for`); a notice
         # inserted mid-turn does not take it away (_merged_into)
         sess["turn_his"] = _his_words(took) or bool(not fresh and sess.get("turn_his"))
+        # the card the owner answered in their own words in what this turn took: no new card until its result
+        worded = [m["worded"] for m in took if m.get("worded")]
+        if worded:
+            sess["turn_worded"] = worded[-1]
+        elif fresh:
+            sess.pop("turn_worded", None)
         # a turn only on the core's notes about another session's hand-in (lessons): its result is not one for the
         # owner (turn.result); anything else taken in, an insertion mid-turn too, makes it an ordinary turn. A new turn
         # without a marker (Claude Code woke it: a background job of some earlier turn ended) is ordinary: its result may
@@ -3002,6 +3023,7 @@ def _session_event(st, ev, data, actions):
                                             **({"bus_from": hubs} if hubs else {}),
                                             # the economy card: removed when the budget gate is switched off
                                             **({"budget_card": True} if budget.card_of(st, sess) else {})})
+        questions.asked(st, ev, sess, sess["asks"][-1])   # its number in a text is its title with a link
         if liaison.is_liaison(st, name):   # its form on one incoming item: that item waits for the owner (no 30-min mark)
             busstate.liaison_asked(st, sess, data.get("request_id"), ts)
         own_why = _owners_own(st, sess, sess["asks"][-1])
@@ -3789,6 +3811,9 @@ def _rename(st, ev, data, actions):
     for link in (st.get("badge_links") or {}).values():   # the thumb leads to the row under the session's new name
         if link["session"] == old:
             link["session"] = new
+    for q in (st.get("questions") or {}).values():   # a card's link leads to the session under its new name
+        if q["session"] == old:
+            q["session"] = new
     for d in st["delegations"].values():
         for k in ("session", "for_session", "by"):
             if d.get(k) == old:
@@ -4419,7 +4444,7 @@ def _compact_on_wake(st, sess):
     asked = sess.pop("compact_wake", None)   # compaction was requested while it slept
     if asked:
         sess["compact"] = asked
-    elif own.get("compact_wake", True) and (sess.get("context") or 0) >= (own.get("compact_min") or parking.COMPACT_MIN_TOKENS):
+    elif own.get("compact_wake", True) and (sess.get("context") or 0) >= (parking.compact_min(own.get("compact_min")) or parking.COMPACT_MIN_TOKENS):
         sess["compact"] = True
 
 
@@ -5112,12 +5137,22 @@ def _received(st, ev, data, actions=None, queued=None):
                 sess["asks"].remove(ask)
                 st["owner"]["reminders"].pop(f"q:{name}:{ask['request_id']}", None)
                 msg["answers_question"] = ask["id"]
+                _worded(msg, ask, {"": msg["text"]})
                 # the raw answer: the feed shows it on one line, without the "answer to question ..." prefix
                 msg["answer_body"] = msg["text"]
                 if ask.get("delegation"):
                     msg["for_delegation"] = ask["delegation"]
                 q = owner.question_text(ask)
                 coretext.prepend(msg, ANSWER_HEAD.format(id=ask["id"], question=q[:120]) + " ")
+        if not msg.get("answers_question") and not (data.get("redirected") or typed or msg.get("action") or fyi):
+            # words that answer no card by the rule above (a reply to a line, a quote, files, two cards open) are still
+            # theirs on its open card: the turn on them puts up no new card either. An option of any open card is a
+            # pick; words aimed at one card (its card, even one already gone) are about that one only
+            sess, aimed = st["sessions"][name], (ev.get("data") or {}).get("card")
+            held = [a for a in owner.open_asks(sess, ev["ts"]) if owner.before(a, ev["ts"]) and not busstate.is_card(a)
+                    and (not aimed or a["id"] == aimed)]
+            if held and all(owner.own_words(a, {"": msg["text"]}) for a in held):
+                msg["worded"] = held[-1]["id"]
         if minihub.runner(st["sessions"][name]) and not (data.get("redirected") or msg.get("action")):
             # the owner's words reached the executor itself (not redirected, not a page button): it is the owner's
             # interlocutor, not a handed-in task, so it does not leave on the remove_after_hours deadline
@@ -5236,6 +5271,7 @@ def _delegated_words_answer_form(st, ev, d, actions):
         sess["asks"].remove(ask)
         st["owner"]["reminders"].pop(f"q:{sess['name']}:{ask['request_id']}", None)
         msg["answers_question"] = ask["id"]
+        _worded(msg, ask, {"": src["text"]})
         coretext.prepend(msg, coretext.join(YOUR_ANSWER_HEAD.format(id=ask["id"], question=owner.question_head(ask)),
                                             ".\n"))
         return
@@ -5276,6 +5312,7 @@ def _relayed_answer(st, msg, word, ev, card=None):
     sess["asks"].remove(ask)
     st["owner"]["reminders"].pop(f"q:{sess['name']}:{ask['request_id']}", None)
     msg["answers_question"] = ask["id"]
+    _worded(msg, ask, {"": word["text"]})
     if ask.get("delegation"):
         msg["for_delegation"] = ask["delegation"]
     delegations.trail(st, ask.get("delegation"), delegations.BY_OWNER,
@@ -5650,7 +5687,23 @@ def _answer_ask(st, ev, data, sess):
                    and (notes := owner.chosen_notes(ask, data.get("picked"))) else {}),
                 **({"card_declined": True} if data.get("behavior") != "allow" else {}),
                 **({"for_delegation": ask["delegation"]} if ask.get("delegation") else {}))
+    if data.get("behavior") == "allow":
+        _worded(st["messages"][f"m{ev['seq']}"], ask, answers)
     return True
+
+
+CARD_AFTER_WORDS = T("core.msg.card_after_words",
+                     "The owner has just answered your card {qid} in their own words, not with one of its options: in this "
+                     "turn answer them in text, not with a new card. If a choice is still needed, put it as one line at the "
+                     "end, \"A or B?\", and they will answer with a word.")
+
+
+def _worded(msg, ask, answers):
+    """The owner's answer to card ask (msg) is in their own words, not a pick of its options or "Need more context":
+    the turn that takes it puts up no new card (turn_worded; PR #21, 30.11: a question or a remark of
+    theirs got the next card on the same matter, chains of 2–7 cards)."""
+    if owner.own_words(ask, answers):
+        msg["worded"] = ask["id"]
 
 
 # --- the hub answers sessions' cards while the owner is away (spec d2549241) -----------------------------------------
@@ -7385,16 +7438,18 @@ def _notify_hub(st, ev, text, fyi=False, **extra):
     mini-hub executor's task bypasses the hub (the bus): whoever raised it already got REPLIED and STOPPED (the result,
     the STOPPED line), and the rest (TIMEOUT, silence) goes to it.
     fyi: the hub has nothing to do about it (an account switch, "hub restarted", a stop it made itself): an aside, it
-    wakes nothing and rides with the hub's next message (_ride)."""
+    wakes nothing and rides with the hub's next message (_ride). Returns the message, None if there was none."""
     d = st["delegations"].get(extra.get("task") or "") or {}
     up = minihub.boss(st, st["sessions"].get(d.get("session") or ""))
     if up and d.get("for_session") == up:
         if not text.startswith(("REPLIED", "STOPPED")):
-            new_message(st, f"m{ev['seq']}", up, text, ev["ts"], origin=forms.ORIGIN_CORE, **extra)
-        return
+            return new_message(st, f"m{ev['seq']}", up, text, ev["ts"], origin=forms.ORIGIN_CORE, **extra)
+        return None
     hub = _hub(st)
     if hub:
-        new_message(st, f"m{ev['seq']}", hub, text, ev["ts"], origin=forms.ORIGIN_CORE, **({"fyi": True} if fyi else {}), **extra)
+        return new_message(st, f"m{ev['seq']}", hub, text, ev["ts"], origin=forms.ORIGIN_CORE,
+                           **({"fyi": True} if fyi else {}), **extra)
+    return None
 
 
 PAUSES_KEEP = 86400   # s; how far back the hub remembers the time it did not live (paused): the watchdog's terms are minutes

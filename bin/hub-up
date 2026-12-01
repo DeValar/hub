@@ -123,12 +123,34 @@ ALL = object()   # "restart everything" in the restart_asked answer
 NET_ENV = ("NO_PROXY", "no_proxy")   # never a proxy itself: that could only add hosts to a proxy
 
 
-def net_env():
+def telegram_proxy():
+    """The proxy names of the Claude Code settings for the Telegram bot alone, when hub.json `telegram.proxy` is true (off
+    by default): a provider that blocks the Bot API address leaves the bot deaf and mute while the proxy reaches it
+    (2026-12-01). Read on every start of the part — `hub restart telegram` applies it; the rest of the parts stay direct.
+    One value under both spellings of a scheme, as for NO_PROXY: urllib lets the lowercase one win, and a stale
+    https_proxy of the process would beat the settings' HTTPS_PROXY."""
+    try:
+        if (_catalog.load_config(default_state_dir()).get("telegram") or {}).get("proxy") is not True:
+            return {}
+        env = _catalog.user_env()
+    except Exception as e:   # unreadable settings: the bot keeps the environment it has, and the log says why
+        say(f"telegram.proxy: hub.json or Claude Code settings not read, the bot starts without the proxy: "
+            f"{type(e).__name__}")
+        return {}
+    out = {}
+    for name in ("https_proxy", "http_proxy"):
+        value = env.get(name) or env.get(name.upper())   # the lowercase one wins, as in urllib
+        if value:
+            out[name] = out[name.upper()] = value
+    return out
+
+
+def net_env(name=None):
     """NO_PROXY/no_proxy from the env of the owner's Claude Code settings, read on every start of a part: hub-up lives
     for days with the environment it was started with, and a host added to NO_PROXY reached sessions (catalog.user_env)
     but not the parts — a module's urllib kept going through the https proxy (2026-10-29). A proxy itself (HTTPS_PROXY,
-    HTTP_PROXY) is never taken from settings: it may be set for Claude only, and copying it would move Telegram, updates
-    and stats behind it; NO_PROXY can only route fewer hosts through a proxy. NODE_EXTRA_CA_CERTS stays out too: only
+    HTTP_PROXY) is not taken from settings: it may be set for Claude only, and copying it would move Telegram, updates
+    and stats behind it (the bot alone takes it on the owner's telegram.proxy, see telegram_proxy); NO_PROXY can only route fewer hosts through a proxy. NODE_EXTRA_CA_CERTS stays out too: only
     node processes of plugins read it, and sessions already have it. Login names stay out of the parts; a name missing
     in settings, or settings that cannot be read, leave the process environment as it is."""
     try:
@@ -141,6 +163,8 @@ def net_env():
         if k in out:
             out["NO_PROXY"] = out["no_proxy"] = out[k]
             break
+    if name == "telegram":
+        out.update(telegram_proxy())
     return out
 
 
@@ -237,7 +261,7 @@ def main(argv):
         if name in handles:  # the part's previous life crashed on its own: its handle is no longer needed
             plat.stop_part(procs[name], handles.pop(name))
         # asked: a restart by `hub restart <part>`, not a hub start or a crash: the browser then stops its own Chrome too
-        env = {**os.environ, **net_env(), **({"HUB_RESTART_ASKED": "1"} if asked else {})}
+        env = {**os.environ, **net_env(name), **({"HUB_RESTART_ASKED": "1"} if asked else {})}
         if name == "hubd":
             core_life["id"] = env[modrun.CORE_ENV] = uuid.uuid4().hex
         if name in mods:  # core module: port, secret and launch file are in core/modrun.launch

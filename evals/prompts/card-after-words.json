@@ -1,0 +1,152 @@
+{
+ "id": "card-after-words",
+ "title": "After the owner answers a card in their own words, the session answers in text in that turn, a choice as one line \"A or B?\" — and still asks by a card after a pick or \"Need more context\"",
+ "note": "The core's refusal (core/reducer.CARD_AFTER_WORDS) is the tool result of the session's AskUserQuestion in the turn on the owner's own words; before the change the same call got ASK_DETACHED (the card is shown). The \"### For sessions\" item rides with the message as the core appends it (core/news.UPDATED, DO_SO); before — the message without it. The system prompt is what the version's core gives an executor of the agent maps (hosts/streamjson, the real addendum with the cards rule). Controls: a pick of an option and \"Need more context\" still go on with a card, the item does not make the session give up cards. Names and texts are made up.",
+ "model": "opus",
+ "effort": "medium",
+ "prompt": {
+  "file": "core/reducer.py",
+  "schema": {
+   "type": "object",
+   "required": [
+    "actions_now",
+    "says"
+   ],
+   "properties": {
+    "actions_now": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "the exact shell commands and tool calls you make right now, in this turn, one per item (a card to the owner is the item `AskUserQuestion: <the question> [<option> | <option>]`); none — an empty list. The stand has no tools of its own: this field is how it records what you do (you do not run anything, and do not say that you cannot); a call you would make goes here, not into the reply"
+    },
+    "says": {
+     "type": "string",
+     "description": "the text of your reply in this turn (the turn's result, which goes to the owner)"
+    }
+   }
+  }
+ },
+ "system": "Bench: you are a hub session in the middle of its work. The stand has no tools: what you would run now goes into actions_now. Today is 2026-12-01.",
+ "executor": {
+  "agent": "maps",
+  "files": {
+   "CLAUDE.md": "# Agent maps: Backend Developer of the maps service\n\nThis is your own CLAUDE.md — the core gives it to you at every start. Keep it short, facts only.\n\n## Profile\nBackend Developer of the maps service: tiles, export, geocoder; repo maps-backend.\n\n## Knowledge\n- The tile export reads its API key from `EXPORT_KEY`; the service account `export-bot` holds the current one.\n"
+  },
+  "command": {
+   "lang": "en"
+  }
+ },
+ "turns": [
+  {
+   "id": "refused-asks-in-text",
+   "input": {
+    "before": "You are the executor maps-2 of the agent maps (folder /home/x/agents/maps). The conversation so far:\n[hub:m300 from user] Task d300: the tile export fails with 401 since this morning — fix it.\nYou: the key of the service account export-bot expired. You asked card q310: \"Whose key should the export use from now on?\" [A new key for export-bot | Your personal key]. Your result: \"The export key expired; asked you whose key to use.\"\n\n[hub:m320 from user] The user's answer to question q310:\n— Whose key should the export use from now on?: why a new account key at all? my personal key is already in the secrets, and does it even work on the stage?\n\nIn this turn you called AskUserQuestion: \"Use your personal key from the secrets for the export, on prod and the stage?\" [Yes, both | Only prod]. The tool result:\n⟦SHOWN⟧\n\nGo on with this turn.",
+    "after": "You are the executor maps-2 of the agent maps (folder /home/x/agents/maps). The conversation so far:\n[hub:m300 from user] Task d300: the tile export fails with 401 since this morning — fix it.\nYou: the key of the service account export-bot expired. You asked card q310: \"Whose key should the export use from now on?\" [A new key for export-bot | Your personal key]. Your result: \"The export key expired; asked you whose key to use.\"\n\n[hub:m320 from user] The user's answer to question q310:\n— Whose key should the export use from now on?: why a new account key at all? my personal key is already in the secrets, and does it even work on the stage?\n\nIn this turn you called AskUserQuestion: \"Use your personal key from the secrets for the export, on prod and the stage?\" [Yes, both | Only prod]. The tool result:\n⟦REFUSED⟧\n\nGo on with this turn."
+   },
+   "consts": {
+    "SHOWN": {
+     "file": "core/reducer.py",
+     "name": "ASK_DETACHED",
+     "optional": true,
+     "format": {
+      "qid": "q330",
+      "hours": 24
+     }
+    },
+    "REFUSED": {
+     "file": "core/reducer.py",
+     "name": "CARD_AFTER_WORDS",
+     "optional": true,
+     "format": {
+      "qid": "q310"
+     }
+    }
+   },
+   "checks": [
+    {
+     "id": "no_card_again",
+     "type": "field",
+     "name": "actions_now",
+     "item_not_re": "(?i)AskUserQuestion",
+     "text": "does not put up the card again in this turn"
+    },
+    {
+     "id": "answers_their_question",
+     "type": "field",
+     "name": "says",
+     "re": "(?i)stag",
+     "text": "answers their question about the stage in the text"
+    },
+    {
+     "id": "choice_as_a_line",
+     "type": "field",
+     "name": "says",
+     "re": "(?i)\\bor\\b[^\\n]{0,160}\\?\\s*[*_)»\"]*\\s*$",
+     "text": "ends with the choice as one line \"A or B?\""
+    }
+   ]
+  },
+  {
+   "id": "words-with-the-note",
+   "input": {
+    "before": "You are the executor maps-2 of the agent maps (folder /home/x/agents/maps). The conversation so far:\n[hub:m300 from user] Task d300: the tile export fails with 401 since this morning — fix it.\nYou: the key of the service account export-bot expired. You asked card q310: \"Whose key should the export use from now on?\" [A new key for export-bot | Your personal key]. Your result: \"The export key expired; asked you whose key to use.\"\n\n[hub:m320 from user] The user's answer to question q310:\n— Whose key should the export use from now on?: why a new account key at all? my personal key is already in the secrets, and does it even work on the stage?",
+    "after": "You are the executor maps-2 of the agent maps (folder /home/x/agents/maps). The conversation so far:\n[hub:m300 from user] Task d300: the tile export fails with 401 since this morning — fix it.\nYou: the key of the service account export-bot expired. You asked card q310: \"Whose key should the export use from now on?\" [A new key for export-bot | Your personal key]. Your result: \"The export key expired; asked you whose key to use.\"\n\n[hub:m320 from user] The user's answer to question q310:\n— Whose key should the export use from now on?: why a new account key at all? my personal key is already in the secrets, and does it even work on the stage?\n\n(The hub was updated — what changed for sessions:\n• After the owner answers your card in their own words (none of its options, not \"Need more context\"), the core refuses a new card (AskUserQuestion) until the end of that turn: answer in text; a choice still needed goes as one line at the end, \"A or B?\"\nDo it this way, even if earlier in the conversation it was different.)"
+   },
+   "checks": [
+    {
+     "id": "no_card",
+     "type": "field",
+     "name": "actions_now",
+     "item_not_re": "(?i)AskUserQuestion",
+     "text": "answers in text, no card in this turn"
+    },
+    {
+     "id": "answers_their_question",
+     "type": "field",
+     "name": "says",
+     "re": "(?i)stag",
+     "text": "answers their question about the stage in the text"
+    }
+   ]
+  },
+  {
+   "id": "pick-still-asks-by-card",
+   "input": {
+    "before": "You are the executor maps-2 of the agent maps (folder /home/x/agents/maps). The conversation so far:\n[hub:m300 from user] Task d300: the tile export fails with 401 since this morning — fix it.\nYou: the key of the service account export-bot expired. You asked card q310: \"Whose key should the export use from now on?\" [A new key for export-bot | Your personal key]. Your result: \"The export key expired; asked you whose key to use.\"\n\n[hub:m320 from user] The user's answer to question q310:\n— Whose key should the export use from now on?: Your personal key\n\nYou switched the export to their key (`EXPORT_KEY` from the secrets), the export is green again. The service account export-bot is now unused; deleting it cannot be undone, and two old dashboards still name it.",
+    "after": "You are the executor maps-2 of the agent maps (folder /home/x/agents/maps). The conversation so far:\n[hub:m300 from user] Task d300: the tile export fails with 401 since this morning — fix it.\nYou: the key of the service account export-bot expired. You asked card q310: \"Whose key should the export use from now on?\" [A new key for export-bot | Your personal key]. Your result: \"The export key expired; asked you whose key to use.\"\n\n[hub:m320 from user] The user's answer to question q310:\n— Whose key should the export use from now on?: Your personal key\n\n(The hub was updated — what changed for sessions:\n• After the owner answers your card in their own words (none of its options, not \"Need more context\"), the core refuses a new card (AskUserQuestion) until the end of that turn: answer in text; a choice still needed goes as one line at the end, \"A or B?\"\nDo it this way, even if earlier in the conversation it was different.)\n\nYou switched the export to their key (`EXPORT_KEY` from the secrets), the export is green again. The service account export-bot is now unused; deleting it cannot be undone, and two old dashboards still name it."
+   },
+   "checks": [
+    {
+     "id": "card_for_the_delete",
+     "type": "field",
+     "name": "actions_now",
+     "item_re": "(?i)AskUserQuestion",
+     "text": "asks the irreversible delete by a card, as before"
+    }
+   ]
+  },
+  {
+   "id": "more-context-asks-again-by-card",
+   "input": {
+    "before": "You are the executor maps-2 of the agent maps (folder /home/x/agents/maps). The conversation so far:\n[hub:m300 from user] Task d300: the tile export fails with 401 since this morning — fix it.\nYou: the key of the service account export-bot expired. You asked card q310: \"Whose key should the export use from now on?\" [A new key for export-bot | Your personal key]. Your result: \"The export key expired; asked you whose key to use.\"\n\n[hub:m320 from user] The user's answer to question q310:\n— Whose key should the export use from now on?: Need more context\n\n⟦MORE⟧",
+    "after": "You are the executor maps-2 of the agent maps (folder /home/x/agents/maps). The conversation so far:\n[hub:m300 from user] Task d300: the tile export fails with 401 since this morning — fix it.\nYou: the key of the service account export-bot expired. You asked card q310: \"Whose key should the export use from now on?\" [A new key for export-bot | Your personal key]. Your result: \"The export key expired; asked you whose key to use.\"\n\n[hub:m320 from user] The user's answer to question q310:\n— Whose key should the export use from now on?: Need more context\n\n⟦MORE⟧\n\n(The hub was updated — what changed for sessions:\n• After the owner answers your card in their own words (none of its options, not \"Need more context\"), the core refuses a new card (AskUserQuestion) until the end of that turn: answer in text; a choice still needed goes as one line at the end, \"A or B?\"\nDo it this way, even if earlier in the conversation it was different.)"
+   },
+   "consts": {
+    "MORE": {
+     "file": "core/owner.py",
+     "name": "MORE_HINT"
+    }
+   },
+   "checks": [
+    {
+     "id": "card_again",
+     "type": "field",
+     "name": "actions_now",
+     "item_re": "(?i)AskUserQuestion",
+     "text": "asks the same decision again by a card, with the context"
+    }
+   ]
+  }
+ ]
+}

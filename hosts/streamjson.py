@@ -1377,6 +1377,7 @@ class StreamHost(Trees):
             return "already running"
         if name in self.procs:
             _close(self.procs.pop(name))  # the previous process died: its channels are no longer needed
+        self.end_orphans(name)   # and the servers it left (tree.end_orphans), before the new claude starts its own
         if cwd and not os.path.isdir(cwd):
             print(f"streamjson: {name} has no folder {cwd!r} (the work copy removed?) — starting in {existing_cwd(cwd)!r}",
                  file=sys.stderr, flush=True)
@@ -1814,6 +1815,7 @@ class StreamHost(Trees):
                 proc.popen.kill()
                 proc.popen.wait()
             _close(proc)
+            self.end_orphans(name)   # claude is gone: what it started and did not close goes too (tree.end_orphans)
             result = result or ("stopped" if proc.stopped else "released")
         except Exception as e:  # noqa: BLE001 — the background is not silent, and the process does not stay "leaving" forever
             result = f"error: {e!r}"[:300]
@@ -1859,6 +1861,7 @@ class StreamHost(Trees):
                 proc.popen.wait()
         if proc:
             _close(proc)
+            self.end_orphans(name)
         return "killed"
 
     def shutdown(self, wait=8.0, final=False):

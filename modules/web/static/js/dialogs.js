@@ -1,6 +1,6 @@
 // Confirmations: put to sleep, fire, remove. One <dialog> on the page, the text is filled in.
 import { $ } from "./dom.js";
-import { S, RESTING, isRunner, resting, sessionName } from "./state.js";
+import { S, RESTING, isRunner, render, resting, sessionName } from "./state.js";
 import { banner, post } from "./api.js";
 import { t } from "./i18n.js";
 
@@ -25,6 +25,14 @@ export function numberDlg(title, text, field, onOk) {
 }
 
 export function go(name) { location.hash = name ? "#/s/" + encodeURIComponent(name) : "#/"; }
+// a session at one of its cards (qN): #/s/<session>/qN, main.js lands on the card; at that very address — no hashchange,
+// the page is asked again
+export function goCard(name, id) {
+  const to = `#/s/${encodeURIComponent(name)}/${id}`;
+  if (location.hash !== to) { location.hash = to; return; }
+  S.card = { name, id, busy: false };
+  render();
+}
 // "All sessions": the session list (a separate screen on a phone, on a wide screen the hub feed sits next to the list)
 export function toList() { location.hash = "#/sessions"; }
 

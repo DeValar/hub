@@ -1,13 +1,14 @@
 // Entry point: the address, session rendering (header, feed, bottom), keys, the spinner and the turn stopwatch.
 import { $, el, icon, elapsed, SPIN, ago, avatarNode, dayTime, lookSig, placeNodes, stepText, unticked, OWN } from "./dom.js";
 import { S, isRunner, resting, onRender, render, renderLive, setCompact, setScroll, ownerScrolled, crewOf, crewNote, notDelivered, sessionLabel, sessionName } from "./state.js";
+import { isFolded, unfold } from "./askfold.js";
 import { banner, connect, post } from "./api.js";
 import { adopt, foldTall, item as feedItem, items as feedItems, jump, keyOf, textBlock, textsIn } from "./feed.js";
 import { quoteSource } from "./quotefind.js";
 import { isOpen as searching, open as openSearch, painted, setup as setupSearch, toggle as toggleSearch, trimmed as searchTrimmed } from "./feedsearch.js";
 import { dock, dockKey, ownerCards, refreshTodosAndStatus } from "./dock.js";
 import { dismissAsk } from "./cards.js";
-import { askTrain, interrupt, lifeItems, STOPPABLE, stopExecutor, stoppedExecutor, stopping, stoppingExecutor } from "./dialogs.js";
+import { askTrain, goCard, interrupt, lifeItems, STOPPABLE, stopExecutor, stoppedExecutor, stopping, stoppingExecutor } from "./dialogs.js";
 import { avatar, awayTitle, bindSearch, renderList, shortName } from "./sidebar.js";
 import { bindAttachments } from "./attachments.js";
 import { scheduleView, inTime, jobOf } from "./schedule.js";
@@ -23,6 +24,7 @@ import { failed, loaded, nextTry, olderKnown, retry, sync } from "./timeline.js"
 import { waiting as waitingOut } from "./outgoing.js";
 import { showWait } from "./backoff.js";
 import { moreMenu } from "./menu.js";
+import { toAsk } from "./strip.js";
 import { modelTitle } from "./modelpicker.js";
 import { t, dir as pageDir } from "./i18n.js";
 import { iconButton } from "./groups.js";
@@ -36,6 +38,7 @@ import "./msgkeys.js";   // ⌘↑/⌘↓ reply, Esc drops the quote, typing out
 import registerClean from "../clean/clean.js";   // the Clean theme's page code: acts only under html.th-clean
 
 const readHash = () => {
+  S.card = null;
   themeFromLink();
   // schedule: everything is #/schedule, one session's is #/schedule/<session> (the URL says where you are)
   const sch = location.hash.match(/^#\/schedule(?:\/(.+))?$/);
@@ -51,7 +54,10 @@ const readHash = () => {
   if (hb) return ":hub:" + decodeURIComponent(hb[1]);
   const bd = location.hash.match(/^#\/board\/(.+)$/);   // a direction board (hub direction board <slug>)
   if (bd) { markOpen(decodeURIComponent(bd[1])); return decodeURIComponent(bd[1]); }
-  const m = location.hash.match(/^#\/s\/(.+)$/); return m ? decodeURIComponent(m[1]) : null;
+  // a session, with a card of it: #/s/<session>/q<id> — the page shows the card once the session is on it (landCard)
+  const m = location.hash.match(/^#\/s\/(.+?)(?:\/(q\d+))?$/);
+  if (m?.[2]) S.card = { name: decodeURIComponent(m[1]), id: m[2], busy: false };
+  return m ? decodeURIComponent(m[1]) : null;
 };
 
 // what has already been asked from the board: the header is redrawn on every snapshot, and the "Asked" label on a button
@@ -421,23 +427,67 @@ function seekRow(msg, pick) {
   jump.note.set(msg.id, "seek");
   render();
   (async () => {
-    let pages = 0, waits = 0, why = "none", x = null;
-    while (alive()) {
-      const st = await loadOlder(name);
-      if (!alive() || (x = find())) break;
-      if (st === "end" || st === "fail") { why = st === "end" ? "none" : "fail"; break; }
-      if (st === "ok" && ++pages >= SEEK_PAGES) { why = "limit"; break; }
-      if (st !== "ok") {   // the archive is being parsed, another request or a trim — wait and retry
-        if (++waits > WAITS) { why = "fail"; break; }
-        await nap(st === "building" ? 3000 : 250);
-      }
-    }
+    const { x, why } = await seekOlder(name, find, alive);
     if (alive()) landOn(name, msg, x, why);
     else if (mine === jumps) jump.note.delete(msg.id);   // left the session; if a new press cancelled it, that press already cleared "searching"
   })();
   return true;
 }
 const stopClock = (id) => { clearTimeout(noteClocks.get(id)); noteClocks.delete(id); };
+// looks for a row with find() in the loaded feed, then in the past page by page until alive() lets go; why: none — there is
+// nothing earlier, limit — SEEK_PAGES pages did not have it, fail — the network or the archive
+async function seekOlder(name, find, alive) {
+  let pages = 0, waits = 0, why = "none", x = null;
+  while (alive()) {
+    const st = await loadOlder(name);
+    if (!alive() || (x = find())) break;
+    if (st === "end" || st === "fail") { why = st === "end" ? "none" : "fail"; break; }
+    if (st === "ok" && ++pages >= SEEK_PAGES) { why = "limit"; break; }
+    if (st !== "ok") {   // the archive is being parsed, another request or a trim — wait and retry
+      if (++waits > WAITS) { why = "fail"; break; }
+      await nap(st === "building" ? 3000 : 250);
+    }
+  }
+  return { x, why };
+}
+// The card is done with (landed on, or there is none): the address loses its "/qN", so a reload does not land on it
+// again and whatever reads #/s/<session> sees the session's own address
+function cardDone(c) {
+  S.card = null;
+  if (location.hash.endsWith("/" + c.id)) history.replaceState(history.state, "", location.hash.slice(0, -(c.id.length + 1)));
+}
+// The address's card (S.card), once its session is on the page with its feed: an open card — in the dock (the strip's
+// button does the same), briefly highlighted; one that was answered or withdrawn — its question in the feed, searched in
+// the past too, highlighted, with the answer under it in view; no such card — just the session
+function landCard() {
+  const c = S.card, s = S.cur;
+  if (!c || c.busy || !s || s.name !== c.name || $("main").dataset.for !== c.name || !loaded(c.name)) return;
+  const q = (s.pending || []).find((x) => x.id === c.id && x.tool === "AskUserQuestion");
+  if (q) {
+    if (isFolded(s)) { unfold(s.name); render(); return; }   // its card is not in the dock while the questions are hidden
+    cardDone(c);
+    const card = toAsk(s, q);
+    if (card?.matches(".ask-card")) {
+      card.classList.add("flash");
+      setTimeout(() => card.classList.remove("flash"), FLASH_MS);
+    }
+    return;
+  }
+  if ((S.snap.questions || {})[c.id]?.[0] !== c.name) { cardDone(c); return; }   // a card the core does not know here: not sought
+  c.busy = true;
+  const seq = Number(c.id.slice(1));
+  const all = () => { const live = S.snap.timelines[c.name] || []; return olderOf(c.name, live).concat(live); };
+  const find = () => all().find((it) => it.kind === "ask" && it.seq === seq) || null;
+  (async () => {
+    const { x } = find() ? { x: find() } : await seekOlder(c.name, find, () => S.card === c);
+    if (S.card !== c) return;   // the reader went elsewhere meanwhile
+    cardDone(c);
+    // the answer: the form's (a row with the card's request) or the owner's words that answered it
+    const answer = x && all().find((it) => it.seq > x.seq && ((it.kind === "answer" && it.request_id === x.request_id)
+      || (it.kind === "in" && it.answer_to === c.id)));
+    if (x) showRow(c.name, x, answer);
+  })();
+}
 function landOn(name, msg, x, why) {
   stopClock(msg.id);
   if (!x) {
@@ -454,8 +504,9 @@ function landOn(name, msg, x, why) {
   jump.note.delete(msg.id);
   showRow(name, x);
 }
-// to row x of the session feed: expand it (turn steps, long text, a step with output), let go of the bottom, center it in the window, highlight it
-function showRow(name, x) {
+// to row x of the session feed: expand it (turn steps, long text, a step with output), let go of the bottom, center it in
+// the window, highlight it; with row y below it (a card's answer) — both in view when they fit, else x at the top
+function showRow(name, x, y) {
   const key = keyOf(x);
   if (x.kind === "tool" && x.id) S.expanded.add(x.id);   // a search match can be inside a step's output
   jump.reveal = new Set([key]);   // a row inside a turn's steps — its steps row is in view (the last one jumped to)
@@ -473,10 +524,13 @@ function showRow(name, x) {
   render();
   jump.open.clear();
   const f = document.querySelector("main .feed");
-  const n = f && [...f.querySelectorAll(`[data-key]${OWN}`)].find((y) => y.dataset.key === key);
+  const n = f && [...f.querySelectorAll(`[data-key]${OWN}`)].find((z) => z.dataset.key === key);
   if (!n) { away[name] = was; if (held && newMark[name]) newMark[name].hold = true; return; }   // the row is not on screen (a direction board instead of the feed) — the position stays as it was
   const r = n.getBoundingClientRect(), top = f.getBoundingClientRect().top;
-  setScroll(f, f.scrollTop + r.top - top - Math.max(0, (f.clientHeight - r.height) / 2));
+  const m = y && [...f.querySelectorAll(`[data-key]${OWN}`)].find((z) => z.dataset.key === keyOf(y));
+  const bottom = m ? Math.max(r.bottom, m.getBoundingClientRect().bottom) : r.bottom;
+  const span = bottom - r.top;
+  setScroll(f, f.scrollTop + r.top - top - (m && span > f.clientHeight ? 0 : Math.max(0, (f.clientHeight - span) / 2)));
   // remove the highlight with a background redraw: it waits for the owner's selection and scrolling
   setTimeout(() => { if (jump.flash === key && Date.now() >= jump.until) { jump.flash = null; renderLive(); } }, FLASH_MS + 50);
 }
@@ -1320,7 +1374,16 @@ function renderMain0() {
   }
 }
 
-onRender(() => { renderMain(); renderList(); busNews(); });
+onRender(() => { renderMain(); renderList(); busNews(); landCard(); });
+// a card link in the text (markdown.js:linkCards) at the address the page is already at: no hashchange, land on it anew
+document.addEventListener("click", (e) => {
+  const a = e.target.closest?.("a.card-ref[data-card]");
+  if (!a || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.hash !== location.hash) return;
+  const m = a.hash.match(/^#\/s\/([^/]+)\/(q\d+)$/);
+  if (!m) return;
+  e.preventDefault();
+  goCard(decodeURIComponent(m[1]), m[2]);
+});
 
 window.addEventListener("hub-theme", () => { if (S.snap) render(); });
 window.addEventListener("hub-kit", () => { if (S.snap && S.selected === ":kit") render(); });   // "Skills and MCP" answered   // theme icons and avatars — redraw

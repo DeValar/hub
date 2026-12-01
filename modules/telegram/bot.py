@@ -865,16 +865,28 @@ class Bot:
         """html → html with the links of a message to the owner: with cwd (the session folder) paths in `code` and in plain
         text become links into "Files"; a session name in `code` — to its tab; a Jira task number — to the task."""
         files = self.files_url() if cwd else None
-        web, names, cfg = self.web_url(), set(self.reader.state["sessions"]), self.hub_config()
+        web, names, cfg, cards = self.web_url(), set(self.reader.state["sessions"]), self.hub_config(), self.card_links()
 
         def link(h):
             if cwd:
                 h = fmt.link_text(fmt.link_paths(h, files, cwd, session=who), files, cwd, session=who)
-            return jira.link_html(fmt.link_sessions(h, web, names), cfg)
+            h = fmt.link_sessions(h, web, names)
+            titled = fmt.link_cards(h, web, cards)
+            # the part was cut to fmt.LIMIT before the titles were added: past Telegram's limit it would be refused for
+            # good and the bot would skip the event — the numbers then stay text
+            return jira.link_html(titled if self.fits(titled) else h, cfg)
         return link
 
+    def card_links(self):
+        """qN → (session, title) of the cards the core keeps (core/questions.py: open ones and those answered or closed in
+        the kept days): the number in a message is its title and a link to it."""
+        if self.group() is not None:   # in a group every member reads the chat: a card's title stays out of it
+            return {}
+        return {k: (q["session"], q["title"]) for k, q in (self.reader.state.get("questions") or {}).items()}
+
     def linked(self, msgs):
-        """The ready HTML parts of a message: a session name in `code` is a link to its tab, a Jira task number is a link."""
+        """The ready HTML parts of a message: a session name in `code` is a link to its tab, the number of an open card
+        is its header and a link to it, a Jira task number is a link."""
         link = self.linker()
         return [link(m) for m in msgs]
 

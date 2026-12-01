@@ -532,15 +532,64 @@ def _spared(found, keep):
     return spared, {p: procs.get(p, (None, ""))[1] for p in found}
 
 
-def end_tagged(match, grace=3.0, keep=(), kept=None):
+def _table():
+    """{pid: (parent, process group)} of every process. Linux: /proc/<pid>/stat; macOS: one `ps` call."""
+    found = {}
+    if os.path.isdir("/proc/self"):
+        for d in os.listdir("/proc"):
+            if not d.isdigit():
+                continue
+            try:
+                with open(f"/proc/{d}/stat") as f:
+                    fields = f.read().rsplit(")", 1)[1].split()
+                found[int(d)] = (int(fields[1]), int(fields[2]))
+            except (OSError, ValueError, IndexError):
+                continue
+        return found
+    try:
+        env = {k: v for k, v in os.environ.items() if k != TREE_ENV}
+        out = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid="], capture_output=True, text=True, errors="replace",
+                             timeout=20, env=env).stdout
+    except (OSError, subprocess.SubprocessError):
+        return found
+    for line in out.splitlines():
+        row = line.split()
+        if len(row) == 3 and all(x.isdigit() for x in row):
+            found[int(row[0])] = (int(row[1]), int(row[2]))
+    return found
+
+
+def _orphans(found):
+    """Of the marked processes found, those a session's claude left behind: in the process group of this process (claude
+    and the servers it starts share the hub's group; Claude Code's Bash runs a command in an OS session of its own,
+    so a background command is outside it) and no longer a descendant of this process (claude's own children are). A
+    process not in the table (born after it) is not taken."""
+    table, me, group = _table(), os.getpid(), os.getpgrp()
+    out = []
+    for p in found:
+        if p not in table or table[p][1] != group:
+            continue
+        q, seen = p, set()
+        while q in table and q not in seen and q != me:
+            seen.add(q)
+            q = table[q][0]
+        if q != me:
+            out.append(p)
+    return out
+
+
+def end_tagged(match, grace=3.0, keep=(), kept=None, orphans=False):
     """Stop the processes whose tree marker (TREE_ENV) fits match(value): SIGTERM, and after grace seconds SIGKILL for
     those still alive and still with the same marker (the pid may have gone to another process). It does not touch itself
     or its ancestors, nor shared daemons named in keep and what they started (see _spared): a session that started Colima
     passes its marker to the VM, which other sessions use too (an executor handing in its task took Docker down for
-    everyone); each one spared goes to kept as (pid, argv[0], entry, marker). -> how many processes were stopped."""
+    everyone); each one spared goes to kept as (pid, argv[0], entry, marker). orphans: only what a claude that is gone
+    left behind, not the commands of a session that goes on (see _orphans). -> how many processes were stopped."""
     skip = _parents()
     tags = _tags()
     found = [p for p, tag in tags.items() if p not in skip and real_pid(p) and match(tag)]
+    if orphans and found:
+        found = _orphans(found)
     if keep and found:
         spared, names = _spared(found, keep)
         for p in found:

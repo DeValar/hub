@@ -50,11 +50,14 @@ const stateOf = (it) => (S.snap.messages[it.id] || {});
 const clip = (text, n) => { const t = String(text || "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
 const argOf = (input = {}) => String(input.command ?? input.file_path ?? input.url ?? input.pattern ?? Object.values(input).find((v) => typeof v === "string") ?? JSON.stringify(input));
 
-function toCard(s, sel) {
+// to a card on the page (the strip's button, the address #/s/<session>/q<id>): centered, the focus on its first control
+function toCard(sel) {
   const card = document.querySelector(sel) || [...document.querySelectorAll(".feed .card")].pop();
   card?.scrollIntoView({ block: "center" });
   card?.querySelector("input, button")?.focus({ preventScroll: true });
+  return card;
 }
+export const toAsk = (s, q) => toCard(`.ask-card[data-session="${CSS.escape(s.name)}"][data-ask="${CSS.escape(q.request_id)}"]`);
 
 // "Asks permission: Bash, rm -rf build" — a short command (≤18 chars) is its own nowrap span, so an open row never breaks it
 // midway; the text (and a copy of it) stays the translated string, the 13 languages are untouched. A long one wraps as before.
@@ -230,7 +233,7 @@ function rows(s) {
       const first = ((q.input || {}).questions || [])[0] || {};
       out.push({ sig: "ask" + q.request_id, make: () => {
         const r = line("wait", t("web.strip.waiting"), t("web.strip.question", { text: clip(first.question, 90) }), first.question,
-          btn(t("web.strip.to_question"), () => toCard(s, `.ask-card[data-session="${CSS.escape(s.name)}"][data-ask="${CSS.escape(q.request_id)}"]`)));
+          btn(t("web.strip.to_question"), () => toAsk(s, q)));
         r.dataset.q = "1";   // a question row: the first one carries the "Hide" toggle (refreshStrip)
         return r;
       } });
@@ -238,11 +241,11 @@ function rows(s) {
       // a permission is decided only in the card: it has the reason field, while a one-tap approval from the strip is blind
       const arg = argOf(q.input);
       out.push({ sig: "perm" + q.request_id, make: () => line("wait", t("web.strip.waiting"), permText(q.tool, arg), arg,
-        btn(t("web.strip.to_request"), () => toCard(s, ".feed .card"))) });
+        btn(t("web.strip.to_request"), () => toCard(".feed .card"))) });
     }
   }
   for (const r of needsOwner(s)) {
-    out.push({ sig: "tool" + r.tool, make: () => line("wait", t("web.strip.waiting"), t("web.strip.asks_connect", { tool: r.tool }), r.why || "", btn(t("web.strip.view"), () => toCard(s, ".feed .card"))) });
+    out.push({ sig: "tool" + r.tool, make: () => line("wait", t("web.strip.waiting"), t("web.strip.asks_connect", { tool: r.tool }), r.why || "", btn(t("web.strip.view"), () => toCard(".feed .card"))) });
   }
   // words passed to the mini-hub (core/views.py: relayed) wait in its strip, not here: it is not this session's queue
   const live = (S.snap.timelines[s.name] || []).filter((it) => !it.relayed);

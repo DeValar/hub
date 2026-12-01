@@ -14,7 +14,8 @@ import unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 PART = """import json, os, sys, time
-names = ("NO_PROXY", "no_proxy", "HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+names = ("NO_PROXY", "no_proxy", "HTTPS_PROXY", "https_proxy", "NODE_EXTRA_CA_CERTS", "ANTHROPIC_API_KEY",
+         "CLAUDE_CODE_OAUTH_TOKEN")
 with open(sys.argv[1] + ".tmp", "w", encoding="utf-8") as f:
     json.dump({k: os.environ.get(k) for k in names}, f)
 os.replace(sys.argv[1] + ".tmp", sys.argv[1])
@@ -27,7 +28,7 @@ DROP = ("HUB_SERVICE", "INVOCATION_ID", "XPC_SERVICE_NAME", "HTTP_PROXY", "HTTPS
 
 
 class PartsTakeProxyFromSettings(unittest.TestCase):
-    def seen(self, settings_env, outer):
+    def seen(self, settings_env, outer, config=None, part_name="web"):
         tmp = tempfile.mkdtemp(prefix="parts-proxy-")
         self.addCleanup(shutil.rmtree, tmp, True)
         state, out, part = os.path.join(tmp, "state"), os.path.join(tmp, "seen"), os.path.join(tmp, "part.py")
@@ -38,12 +39,12 @@ class PartsTakeProxyFromSettings(unittest.TestCase):
             f.write(PART)
         with open(os.path.join(claude, "settings.json"), "w", encoding="utf-8") as f:
             json.dump({"env": settings_env}, f)
-        config = os.path.join(tmp, "hub.json")
+        cfg, config = config, os.path.join(tmp, "hub.json")
         with open(config, "w", encoding="utf-8") as f:
-            json.dump({}, f)
+            json.dump(cfg or {}, f)
         env = {k: v for k, v in os.environ.items() if k not in DROP}
         env.update(outer, HUB_STATE_DIR=state, HUB_CONFIG=config, CLAUDE_CONFIG_DIR=claude,
-                   HUB_UP_PARTS=json.dumps({"web": [part, out]}), HUB_UP_EXT="{}")
+                   HUB_UP_PARTS=json.dumps({part_name: [part, out]}), HUB_UP_EXT="{}")
         p = subprocess.Popen([sys.executable, os.path.join(REPO, "bin", "hub-up")], env=env, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
@@ -91,6 +92,28 @@ class PartsTakeProxyFromSettings(unittest.TestCase):
     def test_the_outer_proxy_is_not_replaced_by_the_one_in_settings(self):
         seen = self.seen({"HTTPS_PROXY": "http://settings.example:1"}, {"HTTPS_PROXY": "http://outer.example:1"})
         self.assertEqual(seen["HTTPS_PROXY"], "http://outer.example:1")
+
+    def test_telegram_proxy_on_gives_the_bot_the_settings_proxy(self):
+        # a provider that blocks the Bot API address: the owner turns telegram.proxy on, only the bot goes behind it
+        seen = self.seen({"HTTPS_PROXY": "https://settings.example:443", "NO_PROXY": "new.example"}, {},
+                         config={"telegram": {"proxy": True}}, part_name="telegram")
+        self.assertEqual(seen["HTTPS_PROXY"], "https://settings.example:443")
+        self.assertEqual(seen["NO_PROXY"], "new.example")
+
+    def test_telegram_proxy_beats_a_stale_lowercase_one_of_the_process(self):
+        # urllib lets https_proxy win over HTTPS_PROXY: the settings' value goes under both spellings
+        seen = self.seen({"HTTPS_PROXY": "https://settings.example:443"}, {"https_proxy": "http://stale.example:1"},
+                         config={"telegram": {"proxy": True}}, part_name="telegram")
+        self.assertEqual(seen["HTTPS_PROXY"], "https://settings.example:443")
+        self.assertEqual(seen["https_proxy"], "https://settings.example:443")
+
+    def test_telegram_proxy_on_leaves_other_parts_direct(self):
+        seen = self.seen({"HTTPS_PROXY": "https://settings.example:443"}, {}, config={"telegram": {"proxy": True}})
+        self.assertIsNone(seen["HTTPS_PROXY"])
+
+    def test_telegram_proxy_off_keeps_the_bot_direct(self):
+        seen = self.seen({"HTTPS_PROXY": "https://settings.example:443"}, {}, part_name="telegram")
+        self.assertIsNone(seen["HTTPS_PROXY"])
 
     def test_a_name_missing_in_settings_keeps_the_process_value(self):
         seen = self.seen({}, {"HTTPS_PROXY": "http://outer.example:1"})

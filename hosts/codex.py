@@ -425,6 +425,7 @@ class CodexHost(StreamHost):
             return "already running"
         if name in self.procs:
             _close(self.procs.pop(name))
+        self.end_orphans(name)   # tree.end_orphans: what its previous process left (StreamHost.spawn)
         cwd = existing_cwd(cwd)
         agent_file = self.agent_file(profile, name, about, ui_lang) if profile else None
         where, account = self.folder(name, account, home, hub_account)   # the Codex account pool: its CODEX_HOME

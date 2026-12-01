@@ -40,6 +40,9 @@ DEFAULTS = {
     # Sunday) cards and tool requests do not go to Telegram and push; at 10:00 of a working day they come as one batch. true is these hours, {"from": "HH:MM", "to": "HH:MM"} your own; urgent ("🚨") and a turn on
     # the owner's own word go at once
     "quiet_review": False,
+    # a card's number (qN) in a text as the card's title with a link to the card (core/questions.py): 0 is off, 1..365 is
+    # how many days it stays a link after the card was answered or closed (an open card's number is a link however old)
+    "question_links_days": 0,
     # journal.rotate_mb — the rotation threshold; journal.compact_on_rotate — rotation rewrites the archive before the
     # newest without what it repeats (its intermediate state snapshots go too); off: archives stay whole, as they were
     "journal": {"compact_on_rotate": False},

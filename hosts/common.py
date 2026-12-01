@@ -66,6 +66,7 @@ class Trees:
     keep = ()        # hub.json -> tree.keep: names of shared daemons the cleanup spares (hubd sets it with the settings)
     tree_kept = None  # [(session, pid, argv[0], entry)] spared and not yet in the journal: hubd records tree.kept
     kept_told = None  # (pid, marker) already put there: once per process
+    orphans = False  # hub.json -> tree.end_orphans: the servers a claude that is gone left behind are stopped (end_orphans)
 
     def spec_settings(self):
         """An executor in spec mode: the core's hooks plus its guard on the file edits (hooks/spec_guard.py)."""
@@ -78,15 +79,27 @@ class Trees:
         n, kept = self._end_tagged(lambda tag: tag == self.tree_tag(name))
         return f"ended {n}" + (f", kept {kept}" if kept else "")
 
+    def end_orphans(self, name=None):
+        """What the claude of a session left behind when it exited (an MCP server that did not notice the end of its
+        stdin, one that outlived a SIGKILL): the marked processes of the hub's process group that are no longer hubd's
+        descendants (platforms/posix.end_tagged, orphans). Background commands are not touched: they live in OS sessions
+        of their own, and end_tree takes them when the session is gone for good. name: one session, none: every session of
+        this hub (hubd start). Only with hub.json -> tree.end_orphans on; -> the same words as end_tree."""
+        if not self.orphans:
+            return "off"
+        tag = self.tree_tag(name) if name else None
+        n, kept = self._end_tagged(lambda t: t == tag if tag else t.endswith(f"@{self.state_dir}"), orphans=True)
+        return f"ended {n}" + (f", kept {kept}" if kept else "")
+
     def end_trees(self):
         """All sessions of this hub, parked and sleeping alike: `hub stop`, the hub leaves for good."""
         return self._end_tagged(lambda tag: tag.endswith(f"@{self.state_dir}"))[0]
 
-    def _end_tagged(self, match):
+    def _end_tagged(self, match, orphans=False):
         """end_tagged with the shared daemons of hub.json spared; each spared process goes to tree_kept once. -> (stopped,
         spared)."""
         kept = []
-        n = platforms.current.end_tagged(match, keep=tuple(self.keep or ()), kept=kept)
+        n = platforms.current.end_tagged(match, keep=tuple(self.keep or ()), kept=kept, orphans=orphans)
         if self.tree_kept is None:
             self.tree_kept, self.kept_told = [], set()
         for pid, argv0, entry, tag in kept:

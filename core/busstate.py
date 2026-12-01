@@ -2124,7 +2124,7 @@ def send_refusal(bus, oid, now):
 def _card(st, ev, request_id, card, kind):
     """A ready card of the core: an ask on the liaison (or the hub, if there is no liaison) — the page and Telegram show
     it like any form; the answer comes back to busstate.card_answered, not to the session."""
-    from core import liaison, reducer
+    from core import liaison, questions, reducer
     who = liaison.NAME if liaison.NAME in st["sessions"] else reducer._hub(st)
     sess = st["sessions"].get(who or "")
     if sess is None:
@@ -2133,6 +2133,7 @@ def _card(st, ev, request_id, card, kind):
     sess.setdefault("asks", []).append({"id": qid, "request_id": request_id, "tool": "AskUserQuestion",
                                         "input": card.get("input") or {}, "interactive": True, "since": ev["ts"],
                                         "hubbus": {"kind": kind, "labels": card.get("labels") or {}}})
+    questions.asked(st, ev, sess, sess["asks"][-1])
     return {"session": who, "id": qid, "request_id": request_id}
 
 

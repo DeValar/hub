@@ -491,9 +491,10 @@ def end_tree(tree):
         tree.close()
 
 
-def end_tagged(match, grace=3.0, keep=(), kept=None):
+def end_tagged(match, grace=3.0, keep=(), kept=None, orphans=False):
     """Session processes by the tree marker (POSIX): here the session's job took them when claude left (end_tree). keep
-    (hub.json -> tree.keep) has nothing to spare here: a shared daemon started from a session went with its job."""
+    (hub.json -> tree.keep) has nothing to spare here: a shared daemon started from a session went with its job. orphans
+    (hub.json -> tree.end_orphans): there are none to take, the job has taken them all."""
     return 0
 
 

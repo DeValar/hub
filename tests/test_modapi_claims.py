@@ -106,7 +106,11 @@ class CoreList(unittest.TestCase):
         os.makedirs(modrun.run_dir(state))
         modrun._write(os.path.join(modrun.run_dir(state), "x.want.json"),
                       {"name": "x", "cmd": ["x"], "cwd": d, "version": "1.0.0", "order": 0, "key": "k"})
+        # the card registry (core/questions.py) puts its key into the snapshot only when there are cards
+        web.tail.reader.state["questions"] = {"q1": {"session": "maps", "title": "Which tiles?", "state": "open",
+                                                     "asked_ts": 0}}
         base = web.tail.reader.snapshot()
+        self.assertIn("questions", base)
         with mock.patch.object(web.push, "settings", return_value={"key": 1}), \
                 mock.patch("modules.web.server.reactions_on", return_value=True):
             snap = web.with_clock({**base, "mods": {"x": {}}, "core_written": {}})

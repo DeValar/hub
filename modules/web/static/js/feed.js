@@ -3,7 +3,7 @@ import { fileNames, quotedBy } from "./quotefind.js";
 import { $, el, icon, time, kb, elapsed, SPIN, REASONS, CHANNELS, stamp, kit, avatarNode, stepNode, chevron, OWN } from "./dom.js";
 import { S, render, renderLive, foldOn, runningStep } from "./state.js";
 import { banner, post } from "./api.js";
-import { copyText, fileLink, md, linkAbsPaths, linkAll } from "./markdown.js";
+import { copyText, fileLink, md, linkAbsPaths, linkAll, shownCards } from "./markdown.js";
 import { diffEl, langOf, pre, readEl } from "./code.js";
 import { byline, memberOf, nameOf, paint, whoOf, whoOfMember } from "./who.js";
 import { t, CLOSED, TO, isolate } from "./i18n.js";
@@ -886,7 +886,11 @@ const textsOf = new WeakMap();
 // feed after every page
 export function textsIn(it) {
   let v = textsOf.get(it);
-  if (!v) textsOf.set(it, v = quotedBy(it, it.kind === "answer" ? answerWhat(it) : ""));
+  // a row with a card's number shows the card's title: its variants follow the registry
+  if (!v || (v.cards !== undefined && v.cards !== (S.snap?.questions ?? null))) {
+    textsOf.set(it, v = quotedBy(it, it.kind === "answer" ? answerWhat(it) : "", shownCards));
+    if (/q\d/.test(`${it.text}${it.label}`)) v.cards = S.snap?.questions ?? null;
+  }
   return v;
 }
 // what the owner chose on a card: the answers, or "allowed"/"denied" for a permission

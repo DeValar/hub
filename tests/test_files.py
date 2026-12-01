@@ -639,6 +639,296 @@ class FilesTest(unittest.TestCase):
             # a scale out of time refuses that width only: another width of the same picture is still made
             self.assertTrue(server.thumbnail(state, fast_after, 960))
 
+    def test_poster_only_of_a_video_container(self):
+        """A video's poster (thumbnail with the hub's ffmpeg): only a video by its name whose content is an mp4/mov
+        (ftyp) or webm/mkv (EBML), with that demuxer named to ffmpeg; a playlist or any other text named .mp4, an audio
+        file with the same box and a video without an ffmpeg given run nothing."""
+        state = os.path.join(self.dir, "state")
+        runs = []
+
+        def fake(cmd, **_):
+            runs.append(cmd)
+            with open(cmd[-1], "wb") as f:
+                f.write(b"\xff\xd8\xff frame")
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        def put(name, data):
+            path = os.path.join(self.dir, name)
+            with open(path, "wb") as f:
+                f.write(data)
+            return path
+        mp4 = put("a.mp4", b"\0\0\0\x18ftypisom" + b"0" * 100)
+        webm = put("b.webm", b"\x1a\x45\xdf\xa3" + b"0" * 100)
+        with mock.patch.object(files_server.subprocess, "run", side_effect=fake), \
+                mock.patch.object(files_server.shutil, "which", side_effect=lambda n: n if n == "/x/ffmpeg" else None):
+            self.assertTrue(files_server.thumbnail(state, mp4, 240, "/x/ffmpeg")[0].endswith("-240.jpg"))
+            self.assertTrue(files_server.thumbnail(state, webm, 240, "/x/ffmpeg"))
+            self.assertEqual([r[r.index("-f") + 1] for r in runs], ["mov", "matroska"])
+            for path in (put("list.mp4", b"#EXTM3U\nhttp://example.com/x.ts\n"),
+                         put("song.m4a", b"\0\0\0\x18ftypM4A " + b"0" * 100)):
+                self.assertIsNone(files_server.thumbnail(state, path, 240, "/x/ffmpeg"))
+            self.assertIsNone(files_server.thumbnail(state, put("c.mp4", b"\0\0\0\x18ftypisom1"), 240, None))
+            self.assertEqual(len(runs), 2)
+            self.assertIn("-codec_whitelist", runs[0])
+            # no such program (voice's ffmpeg is a path even on a machine without one): no run, nothing remembered
+            self.assertIsNone(files_server.thumbnail(state, put("d.mp4", b"\0\0\0\x18ftypisom2"), 240, "/none/ffmpeg"))
+            self.assertEqual(len(runs), 2)
+
+    def test_poster_is_never_wider_than_its_video(self):
+        """A video narrower than the asked width has ONE poster, of its own width, whatever wider width is asked: the
+        width is remembered with the first such frame and the next wider ones are that copy, with no run; the copy's
+        name (thumb_px) says the real width. A narrower width is a copy of its own."""
+        state = os.path.join(self.dir, "state")
+        runs = []
+
+        def jpeg(width):   # a jpeg header that says its width, as ffmpeg writes it
+            return b"\xff\xd8\xff\xe0\x00\x04JF\xff\xdb\x00\x03Q\xff\xc0\x00\x0b\x08" + (360).to_bytes(2, "big") \
+                + width.to_bytes(2, "big") + b"\x01\x01\x11\x00"
+
+        def fake(cmd, **_):   # a 640 px video: the frame is as wide as asked, never wider than 640
+            runs.append(cmd)
+            asked = int(re.search(r"min\((\d+),iw\)", cmd[cmd.index("-vf") + 1]).group(1))
+            with open(cmd[-1], "wb") as f:
+                f.write(jpeg(min(asked, 640)))
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+        clip = os.path.join(self.dir, "a.mp4")
+        with open(clip, "wb") as f:
+            f.write(b"\0\0\0\x18ftypisom" + b"0" * 100)
+        with mock.patch.object(files_server.subprocess, "run", side_effect=fake), \
+                mock.patch.object(files_server.shutil, "which", side_effect=lambda n: n if n == "/x/ffmpeg" else None):
+            copies = [files_server.thumbnail(state, clip, w, "/x/ffmpeg")[0] for w in (960, 1920, 2048, 960)]
+            self.assertEqual(len(runs), 1)
+            self.assertEqual(len(set(copies)), 1)
+            self.assertTrue(copies[0].endswith("-640.jpg"), copies[0])
+            small = files_server.thumbnail(state, clip, 240, "/x/ffmpeg")[0]
+            self.assertEqual((small.endswith("-240.jpg"), len(runs)), (True, 2))
+            self.assertEqual(files_server.thumbnail(state, clip, 1920, "/x/ffmpeg")[0], copies[0])
+            self.assertEqual(len(runs), 2)
+            self.assertEqual([files_server.thumb_px(c) for c in (copies[0], small)], [640, 240])
+        self.assertEqual((files_server.jpeg_width(copies[0]), files_server.jpeg_width(clip)), (640, None))
+        made = [n for n in os.listdir(os.path.join(state, "cache", "files-jpeg")) if n.endswith(".jpg")]
+        self.assertEqual(len(made), 2)
+
+    def test_poster_failure_of_ffmpeg_is_not_a_fact_about_the_video(self):
+        """Only what ffmpeg says of the video itself — no video stream, unreadable data — refuses its poster for good.
+        Any other failure (a broken ffmpeg that exits 1) is tried again after THUMB_RETRY and by then may work: the
+        video is not left without a poster for the cache's week."""
+        state = os.path.join(self.dir, "state")
+        runs, answer = [], [(1, b"dyld: Library not loaded: libavcodec")]
+
+        def fake(cmd, **_):
+            runs.append(cmd)
+            code, err = answer[0]
+            if not code:
+                with open(cmd[-1], "wb") as f:
+                    f.write(b"\xff\xd8\xff frame")
+            return subprocess.CompletedProcess(cmd, code, b"", err)
+
+        def put(name):
+            path = os.path.join(self.dir, name)
+            with open(path, "wb") as f:
+                f.write(b"\0\0\0\x18ftypisom" + name.encode() + b"0" * 100)
+            return path
+
+        def poster(path, w=240):
+            return files_server.thumbnail(state, path, w, "/x/ffmpeg")
+        now = [1_000_000.0]
+        clip = put("a.mp4")
+        with mock.patch.object(files_server.subprocess, "run", side_effect=fake), \
+                mock.patch.object(files_server.shutil, "which", side_effect=lambda n: n if n == "/x/ffmpeg" else None), \
+                mock.patch.object(files_server, "_known", side_effect=lambda path, known=files_server._known: (
+                    lambda what, age: (what, age + now[0] - 1_000_000.0))(*known(path))):
+            self.assertIsNone(poster(clip))
+            self.assertIsNone(poster(clip))   # within the hour: no second run at this width
+            self.assertEqual(len(runs), 1)
+            answer[0] = (0, b"")   # ffmpeg is repaired
+            now[0] += files_server.THUMB_RETRY + 1
+            self.assertTrue(poster(clip))
+            self.assertEqual(len(runs), 2)
+            for n, (name, err) in enumerate((("silent.mp4", b"Stream map '' matches no streams.\nFailed to set value"),
+                                             ("rle.mov", b"[qtrle @ 0x7a] Codec (qtrle) not on whitelist 'h264,hevc'\n[vist#0:0/qtrle @ 0x7b] [dec:qtrle @ 0x7c] Error while opening decoder: Invalid argument"),
+                                             ("cut.mp4", b"moov atom not found\nError opening input: Invalid data found when processing input"))):
+                answer[0] = (234, err)
+                path = put(name)
+                self.assertIsNone(poster(path))
+                answer[0] = (0, b"")
+                now[0] += files_server.THUMB_RETRY + 1
+                self.assertIsNone(poster(path))   # a fact about the video: not tried again
+                self.assertIsNone(poster(path, 960))
+                self.assertEqual(len(runs), 3 + n)
+
+    def test_picture_named_as_a_video_is_scaled_as_a_picture(self):
+        """A HEIC picture (an `ftyp` box, like an mp4) under a video's name is a raster picture: it goes to the picture
+        scaler as before posters, never to ffmpeg."""
+        state = os.path.join(self.dir, "state")
+        pic = os.path.join(self.dir, "photo.mp4")
+        with open(pic, "wb") as f:
+            f.write(b"\0\0\0\x18ftypheic" + b"0" * 100)
+        runs = []
+
+        def fake(cmd, **_):
+            runs.append(cmd[0])
+            return subprocess.CompletedProcess(cmd, 1, "", "")
+        with mock.patch.object(files_server.subprocess, "run", side_effect=fake), \
+                mock.patch.object(files_server.shutil, "which", side_effect=lambda n: "/x/" + os.path.basename(n)):
+            self.assertIsNone(files_server.thumbnail(state, pic, 240, "/x/ffmpeg"))
+        self.assertEqual(runs, ["/x/sips"])
+
+    def test_poster_failure_of_one_width_does_not_forget_the_videos_width(self):
+        """The video's width (`<key>.none`) and a failure of one width (`late`, `<key>-<w>.none`) are separate marks:
+        a 640 px video with its -640 copy made at w=960, then one ffmpeg failure or timeout at w=240, still answers
+        every wider w by that copy with no run — within the hour and after it — and only w=240 is tried again later."""
+        state = os.path.join(self.dir, "state")
+        runs, fail = [], [None]
+
+        def jpeg(width):
+            return b"\xff\xd8\xff\xe0\x00\x04JF\xff\xdb\x00\x03Q\xff\xc0\x00\x0b\x08" + (360).to_bytes(2, "big") \
+                + width.to_bytes(2, "big") + b"\x01\x01\x11\x00"
+
+        def fake(cmd, **_):
+            runs.append(cmd)
+            if fail[0] == "timeout":
+                raise subprocess.TimeoutExpired(cmd, 30)
+            if fail[0]:
+                return subprocess.CompletedProcess(cmd, 1, b"", b"dyld: Library not loaded")
+            asked = int(re.search(r"min\((\d+),iw\)", cmd[cmd.index("-vf") + 1]).group(1))
+            with open(cmd[-1], "wb") as f:
+                f.write(jpeg(min(asked, 640)))
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+        clip = os.path.join(self.dir, "a.mp4")
+        with open(clip, "wb") as f:
+            f.write(b"\0\0\0\x18ftypisom" + b"0" * 100)
+        now = [1_000_000.0]
+        with mock.patch.object(files_server.subprocess, "run", side_effect=fake), \
+                mock.patch.object(files_server.shutil, "which", side_effect=lambda n: n if n == "/x/ffmpeg" else None), \
+                mock.patch.object(files_server, "_known", side_effect=lambda path, known=files_server._known: (
+                    lambda what, age: (what, age + now[0] - 1_000_000.0))(*known(path))):
+            wide = files_server.thumbnail(state, clip, 960, "/x/ffmpeg")[0]
+            self.assertTrue(wide.endswith("-640.jpg"), wide)
+            for how in ("exit", "timeout"):
+                fail[0] = how
+                now[0] += files_server.THUMB_RETRY + 1
+                before = len(runs)
+                self.assertIsNone(files_server.thumbnail(state, clip, 240, "/x/ffmpeg"))
+                self.assertEqual(len(runs), before + 1)
+                for age in (0, files_server.THUMB_RETRY + 1):
+                    now[0] += age
+                    for w in (960, 1920):
+                        self.assertEqual(files_server.thumbnail(state, clip, w, "/x/ffmpeg")[0], wide, (how, age, w))
+                    self.assertEqual(len(runs), before + 1, (how, age))
+            fail[0] = None
+            self.assertTrue(files_server.thumbnail(state, clip, 240, "/x/ffmpeg")[0].endswith("-240.jpg"))   # tried again
+
+    def test_poster_audio_whitelist_line_does_not_make_a_failure_a_fact(self):
+        """The real ffmpeg prints `Codec (aac) not on whitelist` for the audio track of any ordinary video, even in a
+        run that succeeds: a transient failure (disk full, exit 228) of a video with sound stays `late` and is tried
+        again after THUMB_RETRY; only the video stream's own decoder refused (qtrle) is a fact about the video."""
+        state = os.path.join(self.dir, "state")
+        runs, answer = [], [(228, b"[aac @ 0x7a] Codec (aac) not on whitelist 'h264,hevc'\n    Last message repeated 1 times\nError writing output: No space left on device")]
+
+        def fake(cmd, **_):
+            runs.append(cmd)
+            code, err = answer[0]
+            if not code:
+                with open(cmd[-1], "wb") as f:
+                    f.write(b"\xff\xd8\xff frame")
+            return subprocess.CompletedProcess(cmd, code, b"", err)
+        clip = os.path.join(self.dir, "a.mp4")
+        with open(clip, "wb") as f:
+            f.write(b"\0\0\0\x18ftypisom" + b"0" * 100)
+        now = [1_000_000.0]
+        with mock.patch.object(files_server.subprocess, "run", side_effect=fake), \
+                mock.patch.object(files_server.shutil, "which", side_effect=lambda n: n if n == "/x/ffmpeg" else None), \
+                mock.patch.object(files_server, "_known", side_effect=lambda path, known=files_server._known: (
+                    lambda what, age: (what, age + now[0] - 1_000_000.0))(*known(path))):
+            self.assertIsNone(files_server.thumbnail(state, clip, 240, "/x/ffmpeg"))
+            answer[0] = (0, b"")   # the disk has room again
+            now[0] += files_server.THUMB_RETRY + 1
+            self.assertTrue(files_server.thumbnail(state, clip, 240, "/x/ffmpeg"))
+            self.assertEqual(len(runs), 2)
+            answer[0] = (234, b"[aac @ 0x7a] Codec (aac) not on whitelist 'h264,hevc'\n[vist#0:0/h264 @ 0x7b] [dec:h264 @ 0x7c] Error while opening decoder: Resource temporarily unavailable")
+            now[0] += files_server.THUMB_RETRY + 1
+            other = os.path.join(self.dir, "b.mp4")   # a whitelisted video codec that would not open for now: no fact
+            shutil.copy(clip, other)
+            self.assertIsNone(files_server.thumbnail(state, other, 240, "/x/ffmpeg"))
+            answer[0] = (0, b"")
+            now[0] += files_server.THUMB_RETRY + 1
+            self.assertTrue(files_server.thumbnail(state, other, 240, "/x/ffmpeg"))
+
+    def test_poster_decoder_verdict_holds_in_every_ffmpeg_version(self):
+        """A codec the whitelist rejects does not open with `Invalid argument`, in the line shape of ffmpeg 5/6.0, 6.1
+        and 7: a fact (`x`). A decoder that fails for a passing reason (EAGAIN, ENOMEM) is `late`, with or without a
+        whitelist line of the audio track; a decoder of another codec than the rejected one is no verdict either."""
+        aac = b"[aac @ 0x7a] Codec (aac) not on whitelist 'h264,hevc'\n"
+        qtrle = b"[qtrle @ 0x7a] Codec (qtrle) not on whitelist 'h264,hevc'\n"
+        shapes = (b"Error while opening decoder for input stream #0:0 : %s", b"[vist#0:0/%s @ 0x7b] Error while opening decoder: %s",
+                  b"[vist#0:0/%s @ 0x7b] [dec:%s @ 0x7c] Error while opening decoder: %s")
+        for n, (pre, codec, why, fact) in enumerate((
+                (qtrle, b"qtrle", b"Invalid argument", True), (qtrle + aac, b"qtrle", b"Invalid argument", True),
+                (aac, b"h264", b"Resource temporarily unavailable", False), (aac, b"h264", b"Cannot allocate memory", False),
+                (qtrle, b"qtrle", b"Cannot allocate memory", False),                 (b"[x @ 0x7a] Codec (libaom-av1) not on whitelist 'h264'\n", b"libaom-av1", b"Invalid argument", True))):
+            for k, shape in enumerate(shapes):
+                err = pre + shape.replace(b"%s", b"%b") % ((why,) if k == 0 else (codec, why) if k == 1 else (codec, codec, why))
+                self.assertEqual(files_server.no_decoder(err), fact, (n, k, err))
+        named = aac + b"[vist#0:0/h264 @ 0x7b] Error while opening decoder: Invalid argument"   # another codec's decoder
+        self.assertFalse(files_server.no_decoder(named))
+
+    def test_poster_decoder_verdict_when_codec_and_decoder_names_differ(self):
+        """ffmpeg's lines as they are for a DivX 3 video: the whitelist line names the decoder (msmpeg4), `vist#…/`
+        the codec (msmpeg4v3), `dec:` the decoder again; the 6.1 line has the codec only. Still a fact: `x`."""
+        off = b"[msmpeg4 @ 0x7a] Codec (msmpeg4) not on whitelist 'h264,hevc'\n"
+        for line in (b"[vist#0:0/msmpeg4v3 @ 0x7b] [dec:msmpeg4 @ 0x7c] Error while opening decoder: Invalid argument",   # 7, 8
+                     b"[vist#0:0/msmpeg4v3 @ 0x7b] Error while opening decoder: Invalid argument"):   # 6.1
+            self.assertTrue(files_server.no_decoder(off + line), line)
+            self.assertFalse(files_server.no_decoder(off + line.replace(b"Invalid argument", b"Cannot allocate memory")), line)
+        aac = b"[aac @ 0x7a] Codec (aac) not on whitelist 'h264,hevc'\n"   # a whitelisted video decoder: no verdict
+        for line in (b"[vist#0:0/h264 @ 0x7b] [dec:h264 @ 0x7c] Error while opening decoder: Invalid argument",
+                     b"[vist#0:0/av1 @ 0x7b] [dec:libdav1d @ 0x7c] Error while opening decoder: Invalid argument",
+                     b"[vist#0:0/vp9 @ 0x7b] Error while opening decoder: Invalid argument"):
+            self.assertFalse(files_server.no_decoder(aac + line), line)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_poster_of_a_real_video(self):
+        """With a real ffmpeg: the poster is a jpeg of the first frame, as wide as asked and never wider than the video."""
+        ff = shutil.which("ffmpeg")
+        clip = os.path.join(self.dir, "clip.mp4")
+        subprocess.run([ff, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=5:duration=1",
+                        "-pix_fmt", "yuv420p", "-y", clip], check=True, capture_output=True, timeout=60)
+        state = os.path.join(self.dir, "state")
+        for w, want in ((240, 240), (960, 640), (1920, 640)):
+            out, _ = files_server.thumbnail(state, clip, w, ff)
+            self.assertEqual((files_server.thumb_px(out), files_server.jpeg_width(out)), (want, want))
+            with open(out, "rb") as f:
+                data = f.read()
+            self.assertTrue(data.startswith(b"\xff\xd8\xff"))
+            sof = re.search(rb"\xff[\xc0-\xc2]..\x08(..)(..)", data, re.S)   # the frame header: precision, height, width
+            self.assertEqual(int.from_bytes(sof.group(2), "big"), want)
+        silent, cut = os.path.join(self.dir, "silent.mp4"), os.path.join(self.dir, "cut.mp4")
+        subprocess.run([ff, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=1", "-y", silent],
+                       check=True, capture_output=True, timeout=60)
+        with open(clip, "rb") as f, open(cut, "wb") as g:
+            g.write(f.read(300))
+        sound = os.path.join(self.dir, "sound.mp4")   # mpeg4 + aac: ffmpeg grumbles of the audio track, the poster is made
+        subprocess.run([ff, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=5:duration=1",
+                        "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "mpeg4", "-c:a", "aac", "-shortest", "-y", sound],
+                       check=True, capture_output=True, timeout=60)
+        self.assertEqual(files_server.thumb_px(files_server.thumbnail(state, sound, 240, ff)[0]), 64)
+        rle = os.path.join(self.dir, "rle.mov")   # a codec outside POSTER_CODECS
+        subprocess.run([ff, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=5:duration=1",
+                        "-c:v", "qtrle", "-y", rle], check=True, capture_output=True, timeout=60)
+        divx = os.path.join(self.dir, "divx.mkv")   # outside POSTER_CODECS, its decoder (msmpeg4) named unlike its codec
+        subprocess.run([ff, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=5:duration=1",
+                        "-c:v", "msmpeg4", "-y", divx], check=True, capture_output=True, timeout=60)
+        folder = os.path.join(state, "cache", "files-jpeg")
+        before = set(os.listdir(folder))
+        for path in (silent, cut, rle, divx):   # what this ffmpeg says of them is a fact about the video: remembered as `x`
+            self.assertIsNone(files_server.thumbnail(state, path, 240, ff))
+        marks = sorted(set(os.listdir(folder)) - before)
+        self.assertEqual(len(marks), 4)
+        for n in marks:
+            with open(os.path.join(folder, n)) as f:
+                self.assertEqual(json.load(f), "x")
+
     @unittest.skipUnless(shutil.which("sips"), "needs sips (macOS)")
     def test_thumbnail_of_a_transparent_picture_keeps_its_transparency(self):
         """A picture with an alpha channel (a window screenshot with its shadow, a logo) is scaled to a png: a jpeg has

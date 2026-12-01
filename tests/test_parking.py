@@ -112,6 +112,60 @@ class Daemon(unittest.TestCase):
         self.assertEqual(h.state["sessions"]["a"]["state"], "parked")
         self.assertEqual(host.released, ["a"])
 
+    def test_a_hand_written_park_after_hours_does_not_break_the_tick(self):
+        """hub.json is edited by hand: "2" is the number 2, junk (a word, null, a bool, nan) is the default, a plain
+        number (0, negative, a fraction) means what it did before."""
+        for raw, parked in (("2", True), (" 2 ", True), ("0.5", True), (2, True), (0.5, True), ("abc", True), (None, True),
+                            (True, True), (False, True), ("nan", True), (float("nan"), True), ([2], True), ({}, True),
+                            ("", True), (0, False), ("0", False), (-1, False), ("-1", False), ("inf", True)):
+            with self.subTest(raw=raw):
+                state, host, now = tempfile.mkdtemp(), FakeHost(), [1000.0]
+                h = self.hub(state, host, lambda: now[0])
+                h.config["park_after_hours"] = raw
+                h.record("session.requested", "a", {"cwd": "/w", "session_id": "s-a", **OWNER})
+                h.record("session.started", "a", {})
+                host.living.add("a")
+                now[0] += 2 * 3600 + 5
+                h.park_idle()
+                self.assertEqual(h.state["sessions"]["a"]["state"], "parked" if parked else "idle")
+
+    def test_park_hours_reads_a_setting_in_one_place(self):
+        d = parking.PARK_AFTER_HOURS
+        for raw, want in ((None, d), ("2", 2), ("1.5", 1.5), (3, 3), (0, 0), (-1, -1), ("abc", d), (True, d), (False, d),
+                          (float("nan"), d), (float("inf"), d), ("inf", d), ("", d), ("²", d), ([1], d), ({"a": 1}, d)):
+            with self.subTest(raw=raw):
+                self.assertEqual(parking.park_hours(raw), want)
+        a = {"state": "idle", "since": 1}
+        for raw in ("2", "abc", None, True, [2]):                  # direct callers are safe too
+            with self.subTest(direct=raw):
+                self.assertTrue(parking.idle_too_long(a, 2 * 3600 + 5, hours=raw))
+
+    def test_a_session_whose_background_just_ended_is_not_parked_before_its_result(self):
+        """Journal replay: free for longer than park_after_hours while its background agent ran, the list emptied
+        (session.background tasks []) and the same tick parked it; Claude Code began the turn of the task-notification
+        a moment later, and the release killed it 20 s into that turn. The free period counts from the end of the
+        background work, as for an executor's handover (executors.retiring)."""
+        state, host, now = tempfile.mkdtemp(), FakeHost(), [1000.0]
+        h = self.hub(state, host, lambda: now[0])
+        h.config["park_after_hours"] = 0.25
+        h.record("session.requested", "a", {"cwd": "/w", "session_id": "s-a", **OWNER})
+        h.record("session.started", "a", {})
+        host.living.add("a")
+        h.record("session.background", "a", {"tasks": [{"id": "t1", "kind": "agent", "title": "check"}]})
+        now[0] += 0.25 * 3600 + 60   # the agent ran past the park term
+        h.park_idle()
+        self.assertEqual(h.state["sessions"]["a"]["state"], "idle")            # waits for its background work
+        h.record("session.background", "a", {"tasks": []})                     # the agent finished
+        h.park_idle()                                                          # the same tick
+        self.assertEqual((h.state["sessions"]["a"]["state"], host.released), ("idle", []))
+        now[0] += 0.3
+        h.record("turn.started", "a", {"prompt_head": "<task-notification>"})  # the session takes the result
+        self.assertEqual(h.state["sessions"]["a"]["state"], "busy")
+        h.record("turn.stopped", "a", {})
+        now[0] += 0.25 * 3600 + 5
+        h.park_idle()                                                          # free again past the term: parked
+        self.assertEqual((h.state["sessions"]["a"]["state"], host.released), ("parked", ["a"]))
+
 
 if __name__ == "__main__":
     unittest.main()

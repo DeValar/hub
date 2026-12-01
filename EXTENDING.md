@@ -1987,7 +1987,17 @@ it answers 503 at once and closes; a connection silent for 60 s is closed (with 
   up to 120, 240, 480, 960, 1920 or 2048. The original is served instead (check the `Content-Type`) when the picture is
   not wider than `w` (it is never enlarged), has over 64 Mpx, is not a raster picture, the machine has no `sips` (macOS
   only), or both scalers stay busy for 2 s. `X-Hub-Thumb` (API 1.37) says what came: the copy's width (the rounded `w`), `0` for
-  the original; on a 304 too. Every `/api/file` answer carries an `ETag` (strong; a thumbnail's is weak, W/, of its
+  the original; on a 304 too. A video (API 1.43, `file.poster` in
+  `features`: mp4, m4v, mov or webm by its name, an MP4/QuickTime or Matroska/WebM container by its bytes) gets a
+  poster with the same `w`: its first frame as a jpeg (`.jpg`), made by the `ffmpeg` voice messages use (`voice.ffmpeg`
+  in `hub.json`, otherwise the one on `PATH`; no `sips` needed) and cached like a picture's thumbnail. A hub without
+  `file.poster` answers `w` on a video with the video itself, so `<video src="…&w=480">` plays there and gets a jpeg
+  here (200 whole, a Range or not): ask a video without `w` to play it. A poster is never wider than its video: for a
+  video narrower than `w` it is one copy of the video's own width, and `X-Hub-Thumb` and the `-w<px>` tail of the
+  `ETag` say that real width, not `w`. A video with no poster (no `ffmpeg`, no video track, a broken file, both slots
+  busy for 2 s) is served itself: check the `Content-Type` or `X-Hub-Thumb` (`0`). Only a video ffmpeg itself calls
+  unreadable or without a video track is remembered as having no poster; any other failure of ffmpeg is tried again
+  after an hour. Every `/api/file` answer carries an `ETag` (strong; a thumbnail's is weak, W/, of its
   source and width, ending in `-w<px>`: a thumbnail always comes whole, Range or not); `If-None-Match` with it is a 304
   with no body. `Cache-Control` of `/api/file` is `private, no-cache` (it was `no-store`): revalidate each time, never in a
   shared cache.
@@ -2390,6 +2400,21 @@ it answers 503 at once and closes; a connection silent for 60 s is closed (with 
   A session without `place` is in the group by kind; an executor is under whoever brought it up. To change it, use `POST /api/layout` `{layout, base}` (the whole layout and the `rev` it was computed from; the response is `{seq}`, the new
   `rev`; someone else's `base` is 409 with a reason). `own_icon` on a session is the owner's own icon (the same as in
   `icon`), `POST /api/session/icon` `{session, icon}` (empty removes it).
+
+## Session processes after claude exits: `hub.json` → `tree`
+
+Claude Code starts the MCP servers of a session, and runs its Bash commands in OS sessions of their own. The hub marks
+all of them (`HUB_TREE` in the environment: the session and the hub folder). Two settings under `tree` decide what the
+hub stops, both read with the settings (no `hub restart`), macOS and Linux:
+
+- `"keep": ["limactl", ".colima"]` — names of shared daemons the cleanup of a session's tree spares (see `CHANGES.md`).
+- `"end_orphans": true` — off unless it is exactly `true` (`"true"`, `1`, `null`, a typo — off). With it on, the hub stops
+  the servers a claude left behind when it exited without closing them (a server that ignores the end of its stdin, a
+  claude killed after the release wait, an OOM kill): when the process exits, before the same session starts its next
+  claude, and when the hub starts. It takes only marked processes of this hub that are in the hub's process group and are
+  no longer the hub's descendants. Bash commands of a session (own OS session) are not touched; they end with the session
+  as before. Servers that move to a session of their own are not matched either. `keep` is honored. No new event, no
+  Plugin API change.
 
 ## Changing the hub itself
 

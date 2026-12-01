@@ -221,6 +221,37 @@ def link_sessions(text, base, names):
     return CODE.sub(one, text)
 
 
+CARD_HEAD = 40   # a header longer than this is cut: a message holds a limited amount of text
+CARD_NO = re.compile(r"(?<![\w/=#.-])q\d{1,9}(?![\w-])", re.ASCII)   # the page's \w is ASCII too
+
+
+def link_cards(text, base, cards):
+    """The number of a card the core keeps (qN; cards — number → (session, title), core/questions.py) says what the
+    card is: its title with the number in brackets, and with the page address a link that opens the session at that
+    card. Code, links and pre stay as they were."""
+    if not cards:
+        return text
+    out, depth = [], 0
+    for part in TAG.split(text):
+        if TAG.fullmatch(part):
+            name = re.match(r"</?(\w+)", part)
+            if name and name.group(1).lower() in ("a", "code", "pre"):
+                depth += -1 if part.startswith("</") else 1
+            out.append(part)
+            continue
+
+        def one(m):
+            card = cards.get(m.group(0))
+            if not card:
+                return m.group(0)
+            session, header = card
+            shown = f"{header[:CARD_HEAD]} ({m.group(0)})" if header else m.group(0)
+            shown = html.escape(shown, quote=False)
+            return f'<a href="{html.escape(base)}/#/s/{quote(session, safe="")}/{m.group(0)}">{shown}</a>' if base else shown
+        out.append(part if depth > 0 else CARD_NO.sub(one, part))
+    return "".join(out)
+
+
 # a bare file name (without a folder) — only with a "document" extension (a name like "(inventory.md)" must be highlighted
 # so one can look at what spec it is); no js/ts — "Node.js" is not a file
 BARE_EXT = "md|markdown|txt|json|jsonl|yaml|yml|toml|csv|tsv|log|pdf|html|sql|sh|py|ini|env|xml|png|jpg|jpeg|svg|webp"

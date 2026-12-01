@@ -19,7 +19,7 @@ PLAIN = {
     "core/lessons.py", "core/limitresume.py", "core/lock.py", "core/mcpwatch.py", "core/migrate.py", "core/mine.py",
     "core/modclaims.py", "core/modcli.py", "core/modelcall.py", "core/modelrule.py", "core/modlaunch.py", "core/modpages.py",
     "core/modrun.py", "core/modsrc.py", "core/modstate.py", "core/modules.py", "core/news.py", "core/nolookup.py",
-    "core/oldlayout.py", "core/owner.py", "core/packaged.py", "core/parking.py", "core/pluginstyle.py", "core/reader_cache.py",
+    "core/oldlayout.py", "core/owner.py", "core/packaged.py", "core/parking.py", "core/pluginstyle.py", "core/questions.py", "core/reader_cache.py",
     "core/refusals.py", "core/restart.py", "core/runtime.py", "core/schedule.py", "core/shortcut.py", "core/shown.py", "core/spool.py", "core/statemark.py",
     "core/subagents.py", "core/system.py", "core/tail.py", "core/taskrec.py", "core/uninstall.py", "core/usage.py", "core/uses.py",
     "core/version.py", "core/views.py", "core/workspace.py", "core/zones.py", "hosts/__init__.py", "hosts/codex.py",

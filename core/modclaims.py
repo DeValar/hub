@@ -36,15 +36,16 @@ CORE_PATHS = frozenset("/api/" + p for p in (
 # the page compares these by string prefix: /api/flowers, /api/schedule/x are also its own
 CORE_PREFIXES = ("/api/flow", "/api/plugins/updates", "/api/plugins/search", "/api/schedule/", "/api/mod/", "/api/secrets/")
 # Core snapshot keys (core/views.py, Web.with_clock) — including those that are not always present; `_gone`, `_delta`
-# and `_n` are the stream patch's. A test checks them against the snapshot.
+# and `_n` are the stream patch's. A test checks them against the snapshot; a key present only with data reaches it
+# only if the test's state has that data (tests/test_modapi_claims.CoreList): a new one goes there too.
 CORE_KEYS = frozenset((
     "seq", "sessions", "catalog", "delegations", "owner", "messages", "schedule", "browsers", "queue", "parallel",
     "budget", "queue_paused", "mcp_waits", "mcp_logins", "reactions", "layout", "limits", "account", "updates", "update_check", "min_claude",
     "update_testing", "private_modules", "search_fields", "timelines", "epoch", "timeline_rev", "feeds", "mods", "mod_versions", "core_written", "clock", "voice", "jira",
     "files_port", "hub_title", "hub_name", "directions", "direction_tasks", "version", "features", "upload", "context_limit",
     "extensions", "plugins", "plugin_api", "accounts", "codex", "settings", "commands", "code", "_gone", "_delta", "_n", "alerts",
-    "alerts_rev", "bus", "app_code", "app_move"))
-CORE_FEATURES = frozenset(("push", "push.alerts", "reactions", "modules", "upload.raw", "accounts", "accounts.use", "send.tasks", "feed.post_by_id", "bus", "about.addresses", "about.lite", "send.app", "setup", "setup.app", "feed.on_behalf", "session.resume", "stream.delta2", "stream.feed", "page.password", "voice.raw", "file.thumb"))
+    "alerts_rev", "bus", "app_code", "app_move", "questions"))
+CORE_FEATURES = frozenset(("push", "push.alerts", "reactions", "modules", "upload.raw", "accounts", "accounts.use", "send.tasks", "feed.post_by_id", "bus", "about.addresses", "about.lite", "send.app", "setup", "setup.app", "feed.on_behalf", "session.resume", "stream.delta2", "stream.feed", "page.password", "voice.raw", "file.thumb", "file.poster"))
 
 
 def core_path(path):

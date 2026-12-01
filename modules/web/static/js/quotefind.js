@@ -36,9 +36,10 @@ const shownFiles = (x) => (!x.label && castOf(x)?.files) || x.attachments;
 
 // what a row is quoted by: its text, what is on screen (a label), what was chosen on a card (what), a file's caption; and, as a
 // whole quote only (names), a file's name and the names of the owner's files — the quotes "Reply" puts on them: a word picked
-// from a sentence ("report") does not lead to a file named "report.pdf"
-export function quotedBy(x, what = "") {
-  const v = variants(x.text, x.label, what, x.kind === "file" ? x.caption : "");
+// from a sentence ("report") does not lead to a file named "report.pdf". shown(text) — the text as the page draws it (a card's
+// number as its title): a selection across it copies that, not the raw text
+export function quotedBy(x, what = "", shown = null) {
+  const v = variants(x.text, x.label, what, x.kind === "file" ? x.caption : "", ...(shown ? [shown(x.text), shown(x.label)] : []));
   v.names = variants(x.kind === "file" ? x.name : "", x.kind === "in" ? fileNames(shownFiles(x)) : "");
   return v;
 }

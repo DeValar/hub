@@ -86,6 +86,32 @@ def asks_more(answers):
     return any(isinstance(v, str) and answer_words(v) in more_forms() for v in (answers or {}).values())
 
 
+def _picks(value, labels):
+    """value is one option's label or several joined as the page joins them (", "); a label may hold a comma itself."""
+    return value in labels or any(value.startswith(lab + ", ") and _picks(value[len(lab) + 2:], labels)
+                                  for lab in labels)
+
+
+def own_words(ask, answers):
+    """The owner answered card ask in their own words: some answer is none of its options (a pick of one or several, as
+    the page sends it) and not "Need more context" — a question, a remark, a pick with a comment. A decline or a
+    closed card has no answers, and a question with no options is answered in words. An answer not keyed by one of
+    its questions (words in the chat) is held against all of its options."""
+    qs = (ask.get("input") or {}).get("questions") or []
+    plain = lambda s: " ".join(s.split()).casefold()   # a label typed from a phone in lower case is still the label
+    labels_of = lambda q: {plain(o["label"]) for o in q.get("options") or []
+                           if isinstance(o, dict) and isinstance(o.get("label"), str) and o["label"].strip()}
+    every = set().union(*map(labels_of, qs))
+    for key, value in (answers or {}).items():
+        words = answer_words(str(value)).strip()
+        if words in more_forms():
+            continue
+        labels = next((labels_of(q) for q in qs if q.get("question") == key), every)
+        if labels and not _picks(plain(words), labels):   # a question with no options asks for words
+            return True
+    return False
+
+
 MORE_HINT = T("core.msg.more_hint",
               "The owner asks for more context. Answer right here, in detail, not with another reference: what we "
               "are deciding, why now, what happens under each option. Show, do not only retell: screenshots — `hub "

@@ -433,21 +433,21 @@ Created by Pavel Malai ([@flagman](https://github.com/flagman))
 With the pull requests, bug reports and ideas of (most first; the whole list with what it counts is in
 [CONTRIBUTORS.md](CONTRIBUTORS.md)):
 
-- [@visualpharm](https://github.com/visualpharm): 192 pull requests, 2 reports and ideas
+- [@visualpharm](https://github.com/visualpharm): 194 pull requests, 2 reports and ideas
 - [@kalimullin](https://github.com/kalimullin): 90 pull requests, 4 reports and ideas
-- [@Eugenius-S](https://github.com/Eugenius-S): 76 pull requests
-- [@ManyLattice](https://github.com/ManyLattice): 58 pull requests, 5 reports and ideas
+- [@Eugenius-S](https://github.com/Eugenius-S): 77 pull requests
+- [@ManyLattice](https://github.com/ManyLattice): 59 pull requests, 5 reports and ideas
 - [@Serjiios](https://github.com/Serjiios): 45 pull requests, 3 reports and ideas
 - [@eniwito](https://github.com/eniwito): 34 pull requests, 1 report or idea
 - [@GreatMedivack](https://github.com/GreatMedivack): 4 pull requests, 18 reports and ideas
-- [@tolaysha](https://github.com/tolaysha): 19 pull requests
+- [@tolaysha](https://github.com/tolaysha): 20 pull requests
 - [@Scremliss](https://github.com/Scremliss): 16 pull requests
 - [@Enwimo](https://github.com/Enwimo): 14 pull requests, 1 report or idea
-- [@DeValar](https://github.com/DeValar): 12 pull requests
+- [@DeValar](https://github.com/DeValar): 13 pull requests
 - [@elenalo91](https://github.com/elenalo91): 10 pull requests
-- [@sanchopanda](https://github.com/sanchopanda): 7 pull requests
+- [@sanchopanda](https://github.com/sanchopanda): 8 pull requests
 - [@libertyswift](https://github.com/libertyswift): 6 pull requests
-- [@summers-julia](https://github.com/summers-julia): 2 pull requests, 3 reports and ideas
+- [@summers-julia](https://github.com/summers-julia): 3 pull requests, 3 reports and ideas
 - [@Hunter3301](https://github.com/Hunter3301): 5 reports and ideas
 - [@gevvos](https://github.com/gevvos): 3 pull requests, 1 report or idea
 - [@bogfront](https://github.com/bogfront): 1 pull request

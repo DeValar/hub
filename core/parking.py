@@ -70,9 +70,34 @@ def mcp_wait(sess, now):
     return {"servers": list(sess.get("mcp_pending") or []), "since": sess["mcp_init"], "until": sess["mcp_init"] + MCP_WAIT}
 
 
+def number(raw, default):
+    """A numeric setting as hub.json has it: edited by hand, a number may be a string ("2"). A string that reads as a
+    finite number is that number; anything else that is not a finite number (a word, null, a bool, a list) is `default`.
+    A plain number stays as it is, so every caller keeps its own meaning of 0 and below."""
+    if isinstance(raw, str):
+        try:
+            raw = float(raw)
+        except ValueError:
+            return default
+        raw = int(raw) if raw.is_integer() else raw
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw != raw or raw in (float("inf"), float("-inf")):
+        return default
+    return raw
+
+
+def park_hours(raw):
+    """The park_after_hours setting as a number of hours (0 or less — do not stop; see number)."""
+    return number(raw, PARK_AFTER_HOURS)
+
+
 def idle_too_long(sess, now, hours=PARK_AFTER_HOURS):
-    """Free for longer than `hours` hours (0 or less — do not stop)."""
-    return bool(hours and hours > 0) and sess["state"] == "idle" and now - (sess.get("since") or now) >= hours * 3600
+    """Free for longer than `hours` hours (0 or less — do not stop; park_hours reads a hand-written value). Counted from
+    the end of its background work too (background_done), as for an executor's handover (executors.retiring): Claude
+    Code takes the result of a finished background agent in a new turn a moment after the list empties, and parking in
+    that moment killed the process 20 s into the turn."""
+    hours = park_hours(hours)
+    idle = now - max(sess.get("since") or now, sess.get("background_done") or 0)
+    return hours > 0 and sess["state"] == "idle" and idle >= hours * 3600
 
 
 COMPACT_AFTER_MINUTES = 30      # free this long — compact a long conversation (hub.json: compact_idle.after_minutes, 0 — no)
@@ -82,14 +107,25 @@ LONG_TIMES, LONG_AFTER_MINUTES = 2, 5   # twice the threshold — compact after 
                                         # with a round every 30 minutes was never free for half an hour — 450k and growing)
 
 
+def compact_section(cfg):
+    """hub.json compact_idle as an object: the section of another shape is no section (the default for everything)."""
+    section = (cfg or {}).get("compact_idle")
+    return section if isinstance(section, dict) else {}
+
+
+def compact_min(raw):
+    """compact_idle.min_tokens (a conversation longer than this is compacted) as a number; see number."""
+    return number(raw, COMPACT_MIN_TOKENS)
+
+
 def compactable(st, sess, now, cfg=None):
     """Compact a long conversation while the cache is warm (owner decision 2026-10-08): free for after_minutes but less than
     an hour, the conversation longer than min_tokens, no compaction since the last turn, nothing to do (as for parking, but a hub too)."""
-    cfg = cfg or {}
-    after = cfg.get("after_minutes", COMPACT_AFTER_MINUTES)
+    cfg = cfg if isinstance(cfg, dict) else {}
+    after = number(cfg.get("after_minutes", COMPACT_AFTER_MINUTES), COMPACT_AFTER_MINUTES)
     if not after or after <= 0 or sess["state"] != "idle" or sess.get("compact") or sess.get("idle_compacted"):
         return False
-    least = cfg.get("min_tokens", COMPACT_MIN_TOKENS)
+    least = compact_min(cfg.get("min_tokens", COMPACT_MIN_TOKENS))
     if (sess.get("context") or 0) < least:
         return False
     if (sess.get("context") or 0) >= LONG_TIMES * least:

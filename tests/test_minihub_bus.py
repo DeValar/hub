@@ -424,14 +424,16 @@ class WakeQueued(Base):
 
     def test_a_wake_held_by_the_budget_is_in_the_owners_card(self):
         # with mini-hubs the budget is economy mode (slice 4, tests/test_economy.py): rework not triggered by a live word
-        # waits for the reset; the hub gets not a line for each but one owner card on entering the mode
+        # waits for the reset; the hub gets not a line for each but one owner card with the first held request
         did, sub = self.asleep()
         mark = self.seq
         self.ev("budget.mode", None, mode="economy", why="window 5 h 90%", until=10 ** 10, channel="core")
+        self.assertEqual(self.to("hub", mark), [])
         self.assertIsNone(self.wake(sub))
         self.assertIn("limit economy", self.st["runs"]["notes-ci"]["why"])
-        self.assertEqual([m for m in self.to("hub", mark) if "notes-ci" in m["text"]], [])
-        self.assertEqual(len([m for m in self.to("hub", mark) if "Limit economy" in m["text"]]), 1)
+        (card,) = [m["text"] for m in self.to("hub", mark)]
+        self.assertIn("Limit economy", card)
+        self.assertIn("notes-ci", card)
 
     def test_owner_and_hub_wake_as_before(self):
         did, sub = self.asleep()

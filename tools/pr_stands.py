@@ -56,7 +56,9 @@ FAILED = re.compile(r"^(?:FAIL|ERROR): \S+ \(([\w.]+)\)", re.M)   # as in tools/
 # code does not; its exit code is 1, as for any other failure): only this is "standard" — any other failure of the probe
 # says nothing about the token (fail closed). An elevated token lists the filters, exit code 0 (winstand, 03.11)
 DENIED = "0x80070005"
-START_WAIT = 600   # the task starts within seconds; no start in 10 min — no user logged on, or runas refused
+LOGON_WAIT = 300   # after waking, the user's session (autologon) is up within a minute or two
+LOGON_POLL = 10
+START_WAIT = 600  # the task starts within seconds; no start in 10 min — no user logged on, or runas refused
 
 
 def tail(text, lines=3, limit=300):
@@ -244,6 +246,28 @@ def scripts(folder, name, ref, python, only):
     return task, inner
 
 
+def logged_on(remote, user, wait=None, poll=None, say=print, pause=time.sleep, clock=time.monotonic):
+    """Whether `user` has an Active session (`query user`) — within `wait` seconds: a woken machine answers ssh before
+    autologon puts the user into a session, and a task for the session (`schtasks /it`) made earlier stays Ready. A Windows
+    that has no `query` (Home) is not held up: the start deadline of the task catches it there. The state is matched by its
+    English word "Active": the machine of the stand is en-US (another language waits out `wait` and says so)."""
+    wait, poll = LOGON_WAIT if wait is None else wait, LOGON_POLL if poll is None else poll
+    mine = re.compile(rf"^\s*>?{re.escape(user)}\s.*\bActive\b", re.I | re.M)
+    end, said = clock() + wait, False
+    while True:
+        _, out = remote.run("query user", timeout=30)   # not its exit code: 1 over ssh even when it lists the session
+        if "not recognized" in out:
+            return True
+        if mine.search(out):
+            return True
+        if clock() > end:
+            return False
+        if not said:
+            say(f"waiting for the session of {user} on the machine (autologon)…", flush=True)
+            said = True
+        pause(poll)
+
+
 def windows(remote, repo, sha, folder=FOLDER, python=PYTHON, only=(), timeout=TIMEOUT, poll=30, say=print,
             pause=time.sleep, clock=time.monotonic):
     """The suite of the commit on the Windows machine as a standard user → result with ran, failed, reasons, seconds."""
@@ -257,11 +281,15 @@ def windows(remote, repo, sha, folder=FOLDER, python=PYTHON, only=(), timeout=TI
     user = said.strip().splitlines()[-1].strip() if said.strip() else ""
     if code or not SAFE_USER.fullmatch(user):
         return result(ERROR, f"could not find out the user on the machine: {tail(said)}")
+    t0 = clock()
+    if not logged_on(remote, user, say=say, pause=pause, clock=clock):
+        return result(ERROR, f"user {user} has no active session on the machine within {LOGON_WAIT} s (not logged in: "
+                      "autologon did not finish?) — a task for the user's session would stay Ready",
+                      seconds=round(clock() - t0))
     # its own name per run: a run that timed out may still go on there, and a later run of the same commit must not delete
     # its copy or read its status
     name = f"ps-{sha[:12]}-{secrets.token_hex(3)}"
     at = f"{folder}\\{name}"
-    t0 = clock()
     with tempfile.TemporaryDirectory(prefix="pr-stands-") as tmp:
         ref = bundle(repo, sha, os.path.join(tmp, "x.bundle"))
         task, inner = scripts(folder, name, ref, python, only)
@@ -279,33 +307,40 @@ def windows(remote, repo, sha, folder=FOLDER, python=PYTHON, only=(), timeout=TI
         code, said = remote.run(f'schtasks /create /tn {name} /tr "{at}.cmd" /sc once /st 23:59 /it /ru {user} /f '
                                 f'&& schtasks /run /tn {name}')
         if code:
+            remote.run(f"schtasks /delete /tn {name} /f")   # created, but not started: it would stay Ready
             return result(ERROR, f"scheduler task: {tail(said)}")
         say(f"Windows: run of {sha[:9]} in progress ({name})", flush=True)
         end, start_by = clock() + timeout, clock() + START_WAIT
         status, started = "", False
-        while True:
-            code, said = remote.run(f'type "{at}.status"')
-            if code == 0 and said.strip().startswith("done"):
-                status = said.strip()
-                break
-            if not started and remote.run(f'type "{at}.token"')[0] == 0:
-                # started: the task goes at once, so its one-time trigger (/sc once) can never start a second copy
-                started = True
-                remote.run(f"schtasks /delete /tn {name} /f")
-            if not started and clock() > start_by:
-                remote.run(f"schtasks /delete /tn {name} /f")
-                if remote.run(f'type "{at}.token"')[0] == 0:   # it started just now, before the task went: wait for it
+        try:
+            while True:
+                code, said = remote.run(f'type "{at}.status"')
+                if code == 0 and said.strip().startswith("done"):
+                    status = said.strip()
+                    break
+                if not started and remote.run(f'type "{at}.token"')[0] == 0:
+                    # started: the task goes at once, so its one-time trigger (/sc once) can never start a second copy
                     started = True
-                    continue
-                # nothing runs there: what was uploaded goes (each run has its own name, no later run removes it)
-                remote.run(f'del "{at}.bundle" "{at}.cmd" "{at}.inner.cmd" "{at}.status"')
-                return result(ERROR, f"the scheduler task did not start within {START_WAIT} s (user {user} not logged "
-                              "in to a session?)", seconds=round(clock() - t0))
-            if clock() > end:
-                remote.run(f"schtasks /delete /tn {name} /f")
-                return result(ERROR, f"the run did not finish within {timeout} s — nothing was killed on the machine, the copy {at} is left",
-                              seconds=round(clock() - t0))
-            pause(poll)
+                    remote.run(f"schtasks /delete /tn {name} /f")
+                if not started and clock() > start_by:
+                    remote.run(f"schtasks /delete /tn {name} /f")
+                    if remote.run(f'type "{at}.token"')[0] == 0:   # it started just now, before the task went: wait for it
+                        started = True
+                        continue
+                    # nothing runs there: what was uploaded goes (each run has its own name, no later run removes it)
+                    remote.run(f'del "{at}.bundle" "{at}.cmd" "{at}.inner.cmd" "{at}.status"')
+                    return result(ERROR, f"the scheduler task did not start within {START_WAIT} s (user {user} not logged "
+                                  "in to a session?)", seconds=round(clock() - t0))
+                if clock() > end:
+                    remote.run(f"schtasks /delete /tn {name} /f")
+                    return result(ERROR, f"the run did not finish within {timeout} s — nothing was killed on the machine, the copy {at} is left",
+                                  seconds=round(clock() - t0))
+                pause(poll)
+        except BaseException:   # the run was cut short (Ctrl-C, a crash): its task must not stay Ready there
+            if not started:
+                with contextlib.suppress(Exception):
+                    remote.run(f"schtasks /delete /tn {name} /f")
+            raise
         log = os.path.join(tmp, "run.log")
         ok, why = remote.get(f"{at}.log", log)
         out = ""

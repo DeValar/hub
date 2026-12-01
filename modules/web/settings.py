@@ -29,6 +29,9 @@ S = [
     ("journal.rotate_mb", "hub", "num", 50, HUB, True, "rotate_mb", True, (10, 100)),
     ("web.upload_max_mb", "hub", "num", 200, HUB, True, "upload_max_mb", True, (1, 2048)),
     ("restart_wait_minutes", "hub", "num", 20, HUB, True, "restart_wait", True, (0, 1440)),
+    # a card's number in a text as its title with a link, and for how many days after the card closed; 0 is off
+    # (core/questions.py); on "Look"
+    ("question_links_days", "hub", "num", 0, HUB, False, "question_links_days", True, (0, 365)),
     # the mailbox sender check (core/admit.py): auto refuses after a clean window; flag — the way out if a legitimate
     # writer of this hub got refused
     ("admit.mode", "hub", "enum", "auto", HUB, True, "admit_mode", True, list(admit.SETTINGS)),
@@ -136,7 +139,7 @@ _AT = next(i for i, row in enumerate(S) if row[4] == EXECUTORS)   # the main kno
 S[_AT:_AT] = [("executors.parallel", "hub", "num", minihub.DEFAULT, EXECUTORS, False, "executors_parallel_scope", True,
                (0, 20))]
 # whole numbers only: there is no such thing as 2.5 executors; the updater hands its limit to tools/test.py as a whole number
-WHOLE = {"executors.parallel", "executors.max_live", "update.tests_timeout", "agents.profile_max_kb"}
+WHOLE = {"executors.parallel", "executors.max_live", "update.tests_timeout", "agents.profile_max_kb", "question_links_days"}
 KEYS = {row[0] if row[1] == "hub" else f"watch.{row[0]}": row for row in S}
 # the pair of one agent's executors (core/modelrule.own): the agents are not known in advance, so these keys are taken by
 # shape; the name is a session name (core/reducer.NAME)
@@ -149,6 +152,7 @@ GROUP_ON = {CRITIC: "critic.enabled", VOICE: "voice_reply.enabled", UPDATE: "upd
 MAIN = {"title", "timezone", "language", "executors.parallel", "permissions.auto_allow"}
 HIDDEN = {"update.every", "update.branch",   # machine operations; they do not change session behavior
           "update.report"}   # drawn by "About the hub" beside the line of what a report holds (js/updates.js)
+LOOK = {"question_links_days"}   # how the feed shows things: on the "Look" tab beside the feed options (js/settings.js)
 MODULE_OF = {CRITIC: "critic", VOICE: "voice_reply", UPDATE: "update", TELEGRAM: "telegram", PUSH: "push"}
 
 
@@ -163,6 +167,7 @@ def texts(lang):
         "rotate_mb": (t("web.settings.rotate_mb"), t("web.settings.rotate_mb_hint")),
         "upload_max_mb": (t("web.settings.upload_max_mb"), t("web.settings.upload_max_mb_hint")),
         "restart_wait": (t("web.settings.restart_wait"), t("web.settings.restart_wait_hint")),
+        "question_links_days": (t("web.settings.question_links_days"), t("web.settings.question_links_days_hint")),
         "admit_mode": (t("web.settings.admit_mode"), t("web.settings.admit_mode_hint")),
         "model": (t("web.settings.model"), t("web.settings.model_hint")),
         "effort": (t("web.settings.effort"), t("web.settings.effort_hint")),
@@ -263,6 +268,8 @@ def label(row, lang):
 def place(key, group):
     if key in HIDDEN:
         return "hidden"
+    if key in LOOK:
+        return "look"
     if group in MODULE_OF:
         return "module:" + MODULE_OF[group]
     return "main" if key in MAIN else "more"

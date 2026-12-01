@@ -206,6 +206,110 @@ def raster(real):
         or head[4:8] == b"ftyp" and head[8:12] in (b"heic", b"heix", b"mif1", b"msf1")
 
 
+def container(real):
+    """The ffmpeg demuxer for the file's CONTENT when it is a video container a poster is taken from (mp4/mov: `ftyp`;
+    webm/mkv: EBML), else None. The demuxer is named to ffmpeg rather than guessed by it: a file named x.mp4 that is a
+    playlist or a concat list would otherwise make it open other files."""
+    try:
+        with open(real, "rb") as f:
+            head = f.read(12)
+    except OSError:
+        return None
+    return "mov" if head[4:8] == b"ftyp" else "matroska" if head[:4] == b"\x1a\x45\xdf\xa3" else None
+
+
+POSTER_CODECS = "h264,hevc,vp8,vp9,libvpx,libvpx-vp9,av1,libdav1d,mpeg4,mjpeg,prores,theora"   # the decoders a poster may run
+NO_FRAME = (b"matches no streams", b"Invalid data found when processing input")   # ffmpeg's words: no video stream; unreadable
+# A codec outside POSTER_CODECS: "not on whitelist" alone is no verdict (ffmpeg prints it for the audio track of any
+# ordinary video, a run that succeeds). A codec the whitelist rejects does not open with EINVAL; a decoder that fails
+# for a passing reason (a thread or memory limit: EAGAIN, ENOMEM) says something else and is no fact about the video.
+# The line's shape differs by version (5/6.0: `Error while opening decoder for input stream #0:0 : Invalid argument`;
+# 6.1: `[vist#0:0/qtrle @ 0x…] Error while opening decoder: …`; 7: `[vist#0:0/qtrle @ 0x…] [dec:qtrle @ 0x…] …`), so the
+# verdict is the ending. The whitelist line and `dec:` name the decoder, `vist#…/` the codec, and the two can differ
+# (DivX 3: decoder msmpeg4, codec msmpeg4v3): where the line names them, one must be outside POSTER_CODECS (a decoder
+# the whitelist rejected is; each whitelisted decoder's codec is in it under its own name).
+NOT_WHITELISTED = re.compile(rb"Codec \(([\w.-]+)\) not on whitelist")
+DECODER_REFUSED = re.compile(rb"^.*Error while opening decoder.*: Invalid argument\s*$", re.M)
+DECODER_NAMES = re.compile(rb"\[(?:dec:|vist#[\d:]+/)([\w.-]+) @")
+POSTER_NAMES = frozenset(POSTER_CODECS.encode().split(b","))
+
+
+def no_decoder(said):
+    """True when ffmpeg's stderr says a codec is off the whitelist and a decoder would not open with `Invalid
+    argument` — where the line names its decoder or codec, one outside POSTER_CODECS."""
+    if not NOT_WHITELISTED.search(said):
+        return False
+    for line in DECODER_REFUSED.finditer(said):
+        names = set(DECODER_NAMES.findall(line.group(0)))
+        if not names or names - POSTER_NAMES:
+            return True
+    return False
+
+
+def jpeg_width(path):
+    """The width in pixels a jpeg file says in its frame header, or None when it has none in its first 64 KB."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(65536)
+    except OSError:
+        return None
+    i = 2
+    while data[:2] == b"\xff\xd8" and i + 9 <= len(data) and data[i] == 0xFF:
+        if 0xC0 <= data[i + 1] <= 0xCF and data[i + 1] not in (0xC4, 0xC8, 0xCC):   # a frame header, not a table
+            return int.from_bytes(data[i + 7:i + 9], "big") or None
+        i += 2 + int.from_bytes(data[i + 2:i + 4], "big")
+    return None
+
+
+def thumb_px(copy):
+    """The width of a copy thumbnail() made: its name ends in `-<px>.jpg` or `-<px>.png`."""
+    return int(os.path.splitext(copy)[0].rsplit("-", 1)[1])
+
+
+def _frame(ff, demuxer, real, st, w, src, none, none_w, folder):
+    """thumbnail()'s poster run for a video, in a slot: (copy, st) or None. The copy is `<src>-<px>.jpg`, the first
+    frame, px wide: w, or the video's own width when it is narrower (never enlarged) — that width is then remembered in
+    `<key>.none`, so a wider w is answered by the same one copy without a run. Only what ffmpeg itself says of the
+    video (NO_FRAME: no video stream, unreadable, a video codec outside POSTER_CODECS: no_decoder()) is remembered in `<key>.none` as `x`;
+    any other failure (a broken ffmpeg, out of time) is no fact about the video: `late` for THUMB_RETRY, in
+    `<key>-<w>.none` of this width only, so the video's width in `<key>.none` stays known."""
+    tmp = os.path.join(folder, f"{src}-{w}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        try:
+            done = subprocess.run([ff, "-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file",
+                                   "-codec_whitelist", POSTER_CODECS, "-f", demuxer, "-i", "file:" + real,
+                                   "-map", "0:v:0", "-frames:v", "1", "-vf", f"scale=w='min({w},iw)':h=-2",
+                                   "-f", "image2", "-update", "1", "-c:v", "mjpeg", "-q:v", "4", "-y", tmp],
+                                  capture_output=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            catalog.write_private(none_w, "late")
+            return None
+        except OSError:
+            return None   # no ffmpeg at that path: nothing about the video, the next request tries again
+        now = os.stat(real)
+        if (now.st_mtime_ns, now.st_size, now.st_ino) != (st.st_mtime_ns, st.st_size, st.st_ino):
+            return None   # rewritten while the frame was taken: the copy is of the old video
+        if done.returncode == 0 and os.path.isfile(tmp) and os.path.getsize(tmp):
+            px = min(jpeg_width(tmp) or w, w)
+            if px < w:
+                catalog.write_private(none, px)   # the video's width: asked for wider, it is this copy
+            out = os.path.join(folder, f"{src}-{px}.jpg")
+            os.replace(tmp, out)
+            _drop_older(folder, JPEG_DAYS * 86400, keep=out)
+            return out, st
+        said = done.stderr or b""
+        if any(words in said for words in NO_FRAME) or no_decoder(said):
+            catalog.write_private(none, "x")
+        else:
+            catalog.write_private(none_w, "late")
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    return None
+
+
 def thumb_width(raw):
     """The asked width rounded UP to one of THUMB_STEPS (a few sizes: the cache does not fill with every width a
     client may ask), or None when it is not a positive number."""
@@ -272,7 +376,7 @@ def _scale(sips, real, st, w, stem, none, none_w, folder):
     return None
 
 
-def thumbnail(state_dir, real, w):
+def thumbnail(state_dir, real, w, ff=None):
     """(copy, st): a copy of the picture `real`, w wide — a png (`.png`) when the picture has an alpha channel, else a
     jpeg (`.jpg`) — in the same private cache as the HEIC copies (cache/files-jpeg), and the os.stat of the source the
     copy was made from (the page's ETag is of THIS stat, so the
@@ -284,9 +388,15 @@ def thumbnail(state_dir, real, w):
     its source refuses that width (`<key>-<w>.none`); sips failed or out of time (`late`: a busy machine is no fact
     about the picture) refuse the picture (reading the header) or the width (scaling) for THUMB_RETRY. At most THUMB_SLOTS
     scalers run at once; a request waits for one at most THUMB_WAIT (then None: the page serves the original) and
-    looks into the cache again once it has it."""
+    looks into the cache again once it has it.
+    A video (video/* by its name, mp4/mov or webm/mkv by its content, not a raster picture) gets a poster instead — its
+    first frame as a jpeg (_frame), when ff, the hub's ffmpeg (voice's: modules/voice/transcribe.ffmpeg), is given; the
+    same cache, slots and waits. A video narrower than w has one copy, of its own width, for every such w.
+    The copy's name ends in its width (thumb_px)."""
     sips = shutil.which("sips")
-    if not sips or not raster(real):
+    video = ff and (mime_of(real) or "").startswith("video/") and not raster(real) and container(real)
+    demuxer = video and shutil.which(ff) and video   # no such program (voice's ffmpeg is a path even without one): no slot, no run
+    if not demuxer and (not sips or not raster(real)):
         return None
     try:
         st = os.stat(real)
@@ -302,6 +412,18 @@ def thumbnail(state_dir, real, w):
                 if os.path.isfile(out):
                     os.utime(out)   # a copy in use is kept: the week counts from its last view
                     return out, st
+            if demuxer:   # a poster: `x` is of the video, `late` of this width; the video's width names the one copy for a wider w
+                known, age = _known(none)
+                if known == "x":
+                    raise LookupError
+                full = os.path.join(folder, f"{src}-{known}.jpg") if type(known) is int and known <= w else None
+                if full and os.path.isfile(full):
+                    os.utime(full)
+                    return full, st
+                late, age = _known(none_w)
+                if late == "late" and age < THUMB_RETRY:
+                    raise LookupError
+                return None
             for mark, too_wide in ((none, True), (none_w, False)):
                 known, age = _known(mark)
                 if known == "x" or too_wide and type(known) is int and known <= w or known == "late" and age < THUMB_RETRY:
@@ -330,6 +452,8 @@ def thumbnail(state_dir, real, w):
                         found = cached()   # the one we waited for may have made it
                     except LookupError:
                         return None
+                    if demuxer:
+                        return found or _frame(ff, demuxer, real, st, w, src, none, none_w, folder)
                     return found or _scale(sips, real, st, w, stem, none, none_w, folder)
                 finally:
                     _thumb_slots.release()

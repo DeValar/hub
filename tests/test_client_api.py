@@ -30,13 +30,13 @@ class Features(unittest.TestCase):
         from modules.web.server import Web
         web = Web(tempfile.mkdtemp(prefix="hubweb-"))
         web.config = lambda: {}
-        self.assertEqual(web.with_clock({})["features"], ["upload.raw", *POOL, "send.tasks", "feed.post_by_id", "bus", "about.addresses", "about.lite", "send.app", "setup", "feed.on_behalf", "session.resume", "stream.delta2", "stream.feed", "page.password", "file.thumb"])
+        self.assertEqual(web.with_clock({})["features"], ["upload.raw", *POOL, "send.tasks", "feed.post_by_id", "bus", "about.addresses", "about.lite", "send.app", "setup", "feed.on_behalf", "session.resume", "stream.delta2", "stream.feed", "page.password", "file.thumb", "file.poster"])
         key = {"key_file": "/k.p8", "key_id": "K", "team_id": "T", "topic": "app.x"}
         web.config = lambda: {"push": key}                       # key present, module off — same as absent
-        self.assertEqual(web.with_clock({})["features"], ["upload.raw", *POOL, "send.tasks", "feed.post_by_id", "bus", "about.addresses", "about.lite", "send.app", "setup", "feed.on_behalf", "session.resume", "stream.delta2", "stream.feed", "page.password", "file.thumb"])
+        self.assertEqual(web.with_clock({})["features"], ["upload.raw", *POOL, "send.tasks", "feed.post_by_id", "bus", "about.addresses", "about.lite", "send.app", "setup", "feed.on_behalf", "session.resume", "stream.delta2", "stream.feed", "page.password", "file.thumb", "file.poster"])
         web.config = lambda: {"push": {**key, "enabled": True}}
         # push.alerts (API 1.26): the snapshot carries alerts with push keys and alerts_rev — the client reconciles banners by them
-        self.assertEqual(web.with_clock({})["features"], ["push", "push.alerts", "upload.raw", *POOL, "send.tasks", "feed.post_by_id", "bus", "about.addresses", "about.lite", "send.app", "setup", "feed.on_behalf", "session.resume", "stream.delta2", "stream.feed", "page.password", "file.thumb"])
+        self.assertEqual(web.with_clock({})["features"], ["push", "push.alerts", "upload.raw", *POOL, "send.tasks", "feed.post_by_id", "bus", "about.addresses", "about.lite", "send.app", "setup", "feed.on_behalf", "session.resume", "stream.delta2", "stream.feed", "page.password", "file.thumb", "file.poster"])
         from core import modclaims
         self.assertIn("push.alerts", modclaims.CORE_FEATURES)
 

@@ -23,8 +23,70 @@ attaches to each session's next message only what it has not seen yet; the page 
   `HUB_TEST_SLOW` above 1 stretches it, and the 60 s a test waits for its steps) instead of a silent wait, and steps
   that outlast the test's wait end with `the steps took over N ms; stopped at step …` instead of a bare timeout. No
   restart needed — thanks: @visualpharm
+- With mini-hubs and the budget gate on (the default), the limit economy card (and the pool limit card) no longer asks
+  you whether to raise an empty queue: when the limit comes with nothing waiting, the hub hears nothing; the card comes
+  with the first request the limit holds and names it (later ones add no card), and the "limit economy is over" line
+  comes only if a card went. With requests already waiting at the limit, as before. Needs `hub restart` — thanks:
+  @ManyLattice
 - On Windows a mini-hub that writes a file with a relative path after `cd C:/…` outside its folder now
   gets the hint to write the full path, as on macOS and Linux, instead of a bare refusal. Needs `hub restart`
+- When you answer a session's card in your own words (a question back, a remark, an instruction, a pick with a
+  comment), the session answers you in text in that turn instead of putting up the next card on the same matter. If a
+  choice is still needed, it ends its answer with one line such as "A or B?", and a single word from you settles it.
+  Before, a question back on a card often got another card, and a few rounds made a chain of up to seven cards. A pick
+  of an option and "Need more context" work as before (the second one asks again by a card), and so does the next
+  turn. Other words of yours to a session while its card is open (a reply to a line, a quote, a message with files, a
+  message while two of its cards are open) count as words on that card too, unless they are one of the open cards'
+  options. Not for the liaison: its
+  "Send" card stays the gate of the hub bus. Needs `hub restart` — thanks: @summers-julia
+- A session that waited for its background agent longer than `park_after_hours` is no longer parked in the very tick
+  the agent finishes, which killed the process in the middle of the turn that takes the agent's result and stopped the
+  work until someone woke the session. Its free time now counts from the end of the background work, so it takes the
+  result first and is parked only after a new full term. A session whose background work just ended holds its process
+  up to one more term. Needs `hub restart` — thanks: @DeValar
+- New setting `tree.end_orphans` in `hub.json` (`true` turns it on; off by default): when a session's claude exits —
+  released, stopped, killed, crashed, SIGKILL after the release wait, killed by the OS for memory — the hub stops the MCP
+  servers it left behind. Before, a server that did not notice the end of its stdin (or lost its parent) lived on as an
+  orphan with the session's mark, a few hundred megabytes each, one more set on every restart of a long-living session;
+  on a hub with many sessions they piled up until memory ran out. Now they are stopped when the process exits, before
+  the same session starts its next claude, and when the hub starts. A background command of a session keeps running
+  (it lives in an OS session of its own): only what is in the hub's process group, carries this hub's mark and is no
+  longer the hub's descendant is stopped; `tree.keep` is honored. macOS and Linux; Windows has the session's job. Read with
+  the settings, no `hub restart` needed — thanks: @sanchopanda
+- Card links, off by default: with Settings → Look, "Card links, days (0 — off)" set to 1–365 (`question_links_days` in
+  `hub.json`; 0 is off), a card's number in a session's text (q and digits) reads as the card's title, a link to the card,
+  on the page and in Telegram: while the card is open, and for that many days after it was answered or closed. The
+  tooltip on the page says what became of the card: open, the answer, or closed without one. A press opens the card's
+  session at the card: an open one in the bottom panel, briefly lit, with the focus on it; an answered one at its place in
+  the feed, found in the past too, lit, with the answer under it in view. The address of a card is
+  `#/s/<session>/q<number>` until the page has landed on it, then just `#/s/<session>`. An older or unknown number, and
+  one in code, stays text; in a group chat the bot names no cards. A card answered after it went stale still shows its
+  answer. A quote selected across a card's title still finds its row for "Reply" and the jump. While it is off the
+  core keeps no registry of cards and numbers stay text. To turn it on: set the days in Settings → Look. A long Telegram
+  message whose card titles would take it past Telegram's limit keeps the numbers as text instead. Needs `hub restart` —
+  thanks: @tolaysha, @visualpharm
+- Hand-edited values in hub.json no longer break the daemon's tick: `park_after_hours` and `compact_idle`
+  (`after_minutes`, `min_tokens`, or the section itself) written as a string number (`"2"`) count as that number,
+  anything that is not a finite number (a word, null, true/false, a list) is the default (2 hours, 30 minutes, 200000
+  tokens), and a section that is not an object is ignored. A plain number behaves as before (0 or less — never put a
+  free session to sleep, `after_minutes` 0 — no idle compaction). Needs `hub restart`.
+- For those who edit the core: `tools/pr_stands.py` on a Windows machine that was just woken waits for the user's session
+  (`query user`, up to 5 minutes) before it makes its task, instead of failing after 10 minutes with "stand failure"
+  because autologon was not done yet; a run cut short, or one whose task did not start, takes its task away. Nothing to do.
+- Telegram behind a proxy: if your provider blocks the Telegram Bot API (the bot stops receiving and sending, the log
+  shows `getUpdates: timed out`) while your Claude Code proxy reaches it, set `"telegram": {"proxy": true}` in hub.json
+  and run `hub restart telegram`. The bot then takes `HTTPS_PROXY`/`HTTP_PROXY` from the `env` of your Claude Code
+  settings; the rest of the hub stays direct. Off by default — thanks: @Eugenius-S
+- A video asked for as a thumbnail (`/api/file?path=…&w=…`, the way pictures are asked for at a smaller size) comes
+  as its first frame, a still picture, instead of the whole video, when the hub has `ffmpeg` (the one voice messages
+  use: the app's own or the one on the system); without it the video comes as before. The still picture is never
+  wider than the video, and the answer says its real width. For clients: `file.poster` in `features` (Plugin API 1.43)
+  says the hub does this, so ask a video without `w` to play it. Needs `hub restart` — thanks: @visualpharm
+
+### For sessions
+- After the owner answers your card in their own words (none of its options, not "Need more context"), the core refuses
+  a new card (AskUserQuestion) until the end of that turn: answer in text; a choice still needed goes as one line at the
+  end, "A or B?"
 
 ## 2026-11-30
 - A client's "Sign in" for an MCP server from the confirm list (`mcp_login_confirm`) can now tell "the owner must
