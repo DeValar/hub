@@ -35,6 +35,9 @@ class Followup(unittest.TestCase):
     def to_seo(self):
         return [m for m in self.st["messages"].values() if m["session"] == "seo"]
 
+    def to_sso(self):
+        return [m for m in self.st["messages"].values() if m["session"] == "sso"]
+
     def test_background_turn_right_after_the_task_continues_it(self):
         self.turn(None, "and also: checked prod")
         self.assertEqual(len(self.to_seo()), 2)
@@ -46,6 +49,138 @@ class Followup(unittest.TestCase):
         self.turn(None, "the group is sorted out, waiting for the other five")
         self.assertEqual(len(self.to_seo()), 1)          # only the first reply for T-1
         self.assertEqual(self.st["delegations"][self.did].get("reply"), "done")
+
+    def woke(self, tid, text):
+        """Claude Code wakes the session itself: its background task tid ended (the hook's head of that turn)."""
+        self.ev("turn.started", "fe", marker=None, prompt_head=f"<task-notification>\n<task-id>{tid}</task-id>\n"
+                                                                 "<tool-use-id>toolu_1</tool-use-id>")
+        self.ev("turn.result", "fe", text=text)
+        self.ev("turn.stopped", "fe")
+
+    def letter(self, text, bg=None):
+        """A neighbour's letter and fe's turn on it; bg: a background agent that turn starts."""
+        self.ev("message.received", None, to="fe", text=text, channel="session", owner=False, sender="sso")
+        self.ev("turn.started", "fe", marker=f"m{self.seq}")
+        if bg:
+            self.ev("session.background", "fe", id=bg, kind="agent", title="look into it")
+        self.ev("turn.result", "fe", text="on it" if bg else "fine, thanks")
+        self.ev("turn.stopped", "fe")
+
+    def test_background_of_a_task_answers_it_after_other_work(self):
+        # a task's turn starts a background agent and ends "waiting for the agent"; a neighbour's letter comes and fe
+        # answers it; then the agent ends and Claude Code wakes fe with no label. That turn is the task's: its result
+        # reaches whoever set it (before, the letter erased last_task, and the result reached nobody)
+        d2 = self.task_waits_for_its_agent()
+        self.letter("how is it going?")
+        base, sso = len(self.to_seo()), len(self.to_sso())
+        self.woke("a1", "verified: T-2 works")
+        got = self.to_seo()[base:]
+        self.assertEqual([(m["task"], m["text"]) for m in got], [(d2, "verified: T-2 works")])
+        self.assertEqual(self.st["delegations"][d2]["reply"], "verified: T-2 works")
+        self.assertEqual(len(self.to_sso()), sso)        # not to the neighbour whose letter came between
+
+    def task_waits_for_its_agent(self):
+        """Task T-2 for fe from seo: its turn starts background agent a1 and ends waiting for it."""
+        self.ev("delegation.created", None, session="fe", for_session="seo", context="T-2", **HUB)
+        did = f"d{self.seq}"
+        self.ev("turn.started", "fe", marker=f"m{self.seq}")
+        self.ev("session.background", "fe", id="a1", kind="agent", title="verify T-2")
+        self.ev("turn.result", "fe", text="waiting for the agent")
+        self.ev("turn.stopped", "fe")
+        return did
+
+    def ends_mid_turn(self, text, result, **how):
+        """A letter (how: who wrote it) and fe's turn on it; agent a1 ends in the middle of that turn (Claude Code puts
+        its notification into the running turn). A neighbour who wrote asks and waits for the answer."""
+        self.ev("message.received", None, to="fe", text=text, **how)
+        mid = f"m{self.seq}"
+        if how.get("sender"):
+            self.ev("session.waiting", how["sender"], text="answer fe", channel="session", sender=how["sender"])
+        self.ev("turn.started", "fe", marker=mid)
+        self.ev("turn.started", "fe", marker=None, prompt_head="<task-notification>\n<task-id>a1</task-id>\n")
+        self.ev("turn.result", "fe", text=result)
+        self.ev("turn.stopped", "fe")
+        return mid
+
+    def test_background_of_a_task_ending_mid_turn_on_a_letter_answers_both(self):
+        # the agent ends while fe answers a neighbour who waits (often a letter about that very agent): the turn is
+        # still the letter's, so the neighbour gets the answer as before, and the task gets the result too
+        d2 = self.task_waits_for_its_agent()
+        base, sso = len(self.to_seo()), len(self.to_sso())
+        result = "the stage uses port 8443; verified: T-2 works"
+        mid = self.ends_mid_turn("which port does the stage use?", result, channel="session", owner=False, sender="sso")
+        self.assertEqual([(m["task"], m["text"]) for m in self.to_seo()[base:]], [(d2, result)])
+        got = self.to_sso()[sso:]
+        self.assertEqual([(m.get("relay"), m["text"]) for m in got], [(True, result)])
+        self.assertIn(mid, got[0]["origin"])
+
+    def test_background_started_after_a_task_notification_mid_turn_is_the_tasks(self):
+        # the turn on a letter took the task's agent result and started the next agent for the task: its wake is the
+        # task's turn too
+        d2 = self.task_waits_for_its_agent()
+        self.ev("message.received", None, to="fe", text="your agent is quiet", channel="session", owner=False,
+                sender="sso")
+        self.ev("turn.started", "fe", marker=f"m{self.seq}")
+        self.ev("turn.started", "fe", marker=None, prompt_head="<task-notification>\n<task-id>a1</task-id>\n")
+        self.ev("session.background", "fe", id="a2", kind="agent", title="verify T-2 again")
+        self.ev("turn.result", "fe", text="the first check failed on the stage, started a second one")
+        self.ev("turn.stopped", "fe")
+        base = len(self.to_seo())
+        self.woke("a2", "verified: T-2 works")
+        self.assertEqual([(m["task"], m["text"]) for m in self.to_seo()[base:]], [(d2, "verified: T-2 works")])
+
+    def test_background_of_a_task_ending_mid_turn_on_its_assigners_letter_answers_it_once(self):
+        # the one who waits is the task's assigner itself: it gets the result once, as the task's reply
+        d2 = self.task_waits_for_its_agent()
+        base = len(self.to_seo())
+        self.ends_mid_turn("how is T-2 going?", "verified: T-2 works, nothing to fix", channel="session", owner=False,
+                           sender="seo")
+        self.assertEqual([(m["task"], m.get("relay")) for m in self.to_seo()[base:]], [(d2, None)])
+
+    def test_background_of_a_task_ending_mid_turn_on_the_owners_words_answers_both(self):
+        # the owner's words: the turn stays his (he reads its result, as before), and the task's assigner gets the
+        # result as the task's reply instead of nothing
+        d2 = self.task_waits_for_its_agent()
+        base = len(self.to_seo())
+        self.ends_mid_turn("what are you doing now?", "verified: T-2 works", **OWNER)
+        self.assertEqual([(m["task"], m["text"]) for m in self.to_seo()[base:]], [(d2, "verified: T-2 works")])
+        fe = self.st["sessions"]["fe"]
+        self.assertEqual(fe.get("owner_out"), self.seq - 1)   # the result is new output for the owner
+        self.assertNotEqual((fe.get("merged") or {}).get("seq"), self.seq - 1)   # not folded into the assigner's
+
+    def test_background_of_a_letter_is_not_the_old_task(self):
+        # the background started in a turn on a neighbour's letter is that letter's work: its wake turn goes to no old
+        # task, while the task's own background still runs (the rule as before)
+        self.task_waits_for_its_agent()
+        self.letter("sort out the authorization", bg="b2")
+        self.letter("and the logs too", bg="b3")
+        base = len(self.to_seo())
+        self.woke("b2", "the authorization is sorted out")
+        self.woke("b3", "the logs are clean")
+        self.assertEqual(len(self.to_seo()), base)
+
+    def test_a_task_background_wake_does_not_pin_the_task_for_later_wakes(self):
+        # the task's own wake attaches only its turn: the wake of a letter's background after it goes to no task
+        self.task_waits_for_its_agent()
+        self.letter("sort out the authorization", bg="b2")
+        base = len(self.to_seo())
+        self.woke("b2", "the authorization is sorted out")
+        self.woke("a1", "verified: T-2 works")
+        self.assertEqual(len(self.to_seo()), base + 1)
+        self.letter("and the logs too", bg="b3")
+        self.woke("b3", "the logs are clean")
+        self.assertEqual(len(self.to_seo()), base + 1)
+
+    def test_background_records_go_with_their_background(self):
+        # the task of a background lives while it runs or is among the recently ended (bg_gone), no longer
+        from core.reducer import BG_GONE
+        self.ev("turn.started", "fe", marker=None)
+        for i in range(BG_GONE + 5):
+            self.ev("session.background", "fe", id=f"a{i}", kind="agent", title="x")
+            self.ev("session.background", "fe", id=f"a{i}", done=True)
+        self.ev("turn.result", "fe", text="done with all")
+        self.ev("turn.stopped", "fe")
+        self.assertEqual(list(self.st["sessions"]["fe"]["bg_task"]), [f"a{i}" for i in range(5, BG_GONE + 5)])
 
     def test_subtask_reply_does_not_stick_the_parent_to_a_later_background_turn(self):
         # on task T-2, fe created a subtask (executor pe, parent=T-2); pe reported — fe's turn on its reply

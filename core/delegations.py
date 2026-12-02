@@ -509,8 +509,11 @@ def on_turn(st, name, marker, head=None, fresh=True, now=None, also=None):
         sess.pop("sent_chars", None)   # and its longest message to each (got_result)
         sess.pop("answer_to", None)   # (a notice inserted mid-turn is the same turn: it forgets neither)
         sess.pop("asked_turn", None)   # whose answers this turn read (_asked_neighbour): a new turn says nothing of them
+        sess.pop("bg_also", None)   # tasks whose background ended mid-turn (_bg_turn) were that turn's
     if marker or fresh:   # a notification inserted mid-turn does not make it a monitor turn (review 2026-10-14)
         sess["monitor_turn"] = not marker and monitor_turn(head)
+    if not marker and not sess.get("delegation") and _bg_turn(st, sess, head, fresh):
+        return
     if not marker:
         d = st["delegations"].get(sess.get("last_task") or "")
         if d and d["session"] == name and d["state"] in ("replied", "stopped", "spec"):
@@ -581,6 +584,43 @@ def on_turn(st, name, marker, head=None, fresh=True, now=None, also=None):
     _asked_neighbour(st, sess, msg, also, now)
     if not sess.get("delegation"):
         _followup(st, sess, msg)
+
+
+def bg_started(sess, ids):
+    """Background commands or agents ids started (session.background): each is work of the task the session works on
+    (the turn's delegation; one whose background ended earlier in this turn, bg_also; or the one it worked on last),
+    and the label-less turn Claude Code starts when it ends is that task's turn (_bg_turn), even if the session
+    answered someone else in between (a neighbour's letter clears last_task, and the agent's result reached nobody).
+    Background started on other work (a neighbour's letter) has no task. A record lives while its background runs or
+    is among the recently ended (bg_gone), no longer; ids []: only that cleanup."""
+    did = sess.get("delegation") or (sess.get("bg_also") or [None])[0] or sess.get("last_task")
+    own = dict(sess.get("bg_task") or {})
+    for tid in ids if did else ():
+        own.setdefault(tid, did)
+    live = {*(sess.get("background") or {}), *(sess.get("bg_gone") or {})}
+    own = {tid: d for tid, d in own.items() if tid in live}
+    if own:
+        sess["bg_task"] = own
+    else:
+        sess.pop("bg_task", None)
+
+
+def _bg_turn(st, sess, head, fresh):
+    """A label-less turn on the end of a background the session started for its task (bg_started) is that task's
+    turn, while the task is the session's and still takes a result. Inserted into a running turn on other work (a
+    neighbour's letter, the owner's words), it does not take that turn from its letter: the task gets the turn's result
+    too (bg_also, on_result), and whoever wrote and waits still gets it as before."""
+    if not (head or "").lstrip().startswith("<task-notification>"):
+        return False
+    for tid in re.findall(r"<task-id>(\w+)</task-id>", head):
+        d = st["delegations"].get((sess.get("bg_task") or {}).get(tid) or "")
+        if d and d["session"] == sess["name"] and d["state"] in ("working", "replied", "stopped", "spec"):
+            if fresh:
+                sess["delegation"] = d["id"]
+            elif d["id"] not in sess.setdefault("bg_also", []):
+                sess["bg_also"].append(d["id"])
+            return True
+    return False
 
 
 def _asked_neighbour(st, sess, msg, also=(), now=None):
@@ -849,9 +889,9 @@ def _waiters(st, sess):
             and (wait := (st["sessions"].get(w["to"]) or {}).get("waiting")) and "stale" not in wait]
 
 
-def _relay_result(st, sess, ev, data, ctx):
-    """The turn ended: the result goes to those relay_targets names."""
-    waits = relay_targets(st, sess, data)
+def _relay_result(st, sess, ev, data, ctx, skip=()):
+    """The turn ended: the result goes to those relay_targets names (not to skip: they get it as a task's reply)."""
+    waits = [w for w in relay_targets(st, sess, data) if w["to"] not in skip]
     if waits and liaison_targets(st, sess, data):
         sess["turn_relayed"] = sess.get("turn_seq") or 0   # this turn has answered its letters (liaison_targets)
     sess.pop("answer_to", None)
@@ -867,12 +907,17 @@ def on_result(st, ev, data, ctx):
     if not sess:
         return
     mine = sess.get("delegation") or sess.get("also_tasks")
+    bg = [did for did in sess.pop("bg_also", [])
+          if did != sess.get("delegation") and did not in sess.get("also_tasks", [])]
     if not mine:
-        _relay_result(st, sess, ev, data, ctx)
+        # a task whose background ended mid-turn (bg_also) gets the result as its reply: no second copy as a relay
+        _relay_result(st, sess, ev, data, ctx, skip={d["for_session"] for d in map(st["delegations"].get, bg)
+                                                     if d and reply_lands(sess, d, data, ev["ts"])})
     else:
         sess.pop("answer_to", None)   # the result is the reply to the task: it reaches the assigner (and the asker, if the same)
-    # the turn result is the reply to the turn's task and to urgent ones inserted mid-turn (`--now`)
-    for did in [sess.pop("delegation", None)] + sess.pop("also_tasks", []):
+    # the turn result is the reply to the turn's task, to urgent ones inserted mid-turn (`--now`) and to those whose
+    # background ended mid-turn
+    for did in [sess.pop("delegation", None)] + sess.pop("also_tasks", []) + bg:
         _answered(st, sess, did, ev, data, ctx)
 
 

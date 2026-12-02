@@ -1639,6 +1639,7 @@ def _apply(st, ev, actions):
                                   for t in data["tasks"] if t.get("id")}
             # not a set: the order decides which of the departed _bg_gone remembers, and it must not depend on PYTHONHASHSEED
             _bg_gone(sess, [tid for tid in old if tid not in sess["background"]], ev["ts"])
+            delegations.bg_started(sess, [tid for tid in sess["background"] if tid not in old])
             if old and not sess["background"]:
                 # background ended, the session is about to take its result: count the "free" period from here (07.10:
                 # an executor was put to sleep the same second and never read the result of its own run)
@@ -1649,11 +1650,13 @@ def _apply(st, ev, actions):
         if data.get("done"):  # finished mid-turn (a task-notification in the same turn)
             if sess.setdefault("background", {}).pop(data["id"], None):
                 _bg_gone(sess, [data["id"]], ev["ts"])
+                delegations.bg_started(sess, [])
             return
         sess.setdefault("background", {})[data["id"]] = {"id": data["id"], "kind": data.get("kind"),
                                                          "title": data.get("title") or "", "since": ev["ts"],
                                                          **_bg_model(data),
                                                          **({"output": str(data["output"])[:400]} if data.get("output") else {})}
+        delegations.bg_started(sess, [data["id"]])
         return
     if kind == "session.background_output":
         # the watchdog saw a background command print something (owner decision 2026-10-03: he could not tell what a
