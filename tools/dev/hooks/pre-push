@@ -1,0 +1,3 @@
+#!/bin/sh
+# every commit that leaves for a remote not listed as private goes through the leak gate (tools/leak_gate.py)
+exec python3 "$(dirname "$0")/../../leak_gate.py" pre-push "$1" "$2"

@@ -31,6 +31,18 @@ def listed(repo):
             if x.startswith("worktree ")}
 
 
+def old_git():
+    """git before 2.31 (Ubuntu 20.04, Debian 11): `worktree list --porcelain` names no lock (`locked …` lines)."""
+    real = worktree._git
+
+    def fake(cwd, *args, **kw):
+        code, out, err = real(cwd, *args, **kw)
+        if args[:3] == ("worktree", "list", "--porcelain"):
+            out = "\n".join(x for x in out.split("\n") if not x.startswith("locked"))
+        return code, out, err
+    return mock.patch.object(worktree, "_git", fake)
+
+
 class Prepare(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="wt-"))
@@ -116,6 +128,42 @@ class Prepare(unittest.TestCase):
         worktree.prepare(self.repo, "smm-4")
         self.assertTrue(os.path.isfile(work))
         self.assertNotIn("locked initializing", git(self.repo, "worktree", "list", "--porcelain"))
+
+    def test_a_half_copy_is_made_again_with_a_git_that_does_not_list_locks(self):
+        # git before 2.31: the "initializing" lock was looked for in the listing only, the half copy was taken as made
+        path = os.path.join(self.repo, ".claude", "worktrees", "smm-5")
+        git(self.repo, "worktree", "add", "-q", "-b", "task/smm-5", path)
+        git(self.repo, "worktree", "lock", "--reason", "initializing", path)
+        os.remove(os.path.join(git(path, "rev-parse", "--git-dir").strip(), "index"))
+        half = os.path.join(path, "half")
+        with open(half, "w") as f:
+            f.write("x")
+        with old_git():
+            cwd, info, err = worktree.prepare(self.repo, "smm-5")
+        self.assertIsNone(err)
+        self.assertFalse(os.path.exists(half))                      # made again, not taken in place
+        self.assertNotEqual(worktree._lock_reason(self.repo, path), "initializing")
+
+    def test_a_record_left_initializing_without_its_folder_is_cleared_with_a_git_that_does_not_list_locks(self):
+        path = os.path.join(self.repo, ".claude", "worktrees", "smm-6")
+        git(self.repo, "worktree", "add", "-q", "-b", "task/smm-6", path)
+        git(self.repo, "worktree", "lock", "--reason", "initializing", path)
+        platforms.current.rmtree(path)                              # the record is found without the copy's link
+        with old_git():
+            cwd, info, err = worktree.prepare(self.repo, "smm-6")
+        self.assertIsNone(err)
+        self.assertTrue(all(ok for _, ok in info["checks"]), info["checks"])
+
+    def test_a_record_with_a_relative_gitdir_is_found_without_its_folder(self):
+        # worktree.useRelativePaths (git 2.48+): the record's gitdir is relative to the record itself
+        path = os.path.join(self.repo, ".claude", "worktrees", "smm-7")
+        r = subprocess.run(["git", "-C", self.repo, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q",
+                            "-b", "task/smm-7", path], capture_output=True, text=True)
+        if r.returncode != 0:
+            self.skipTest(f"git without worktree.useRelativePaths: {r.stderr.strip()}")
+        git(self.repo, "worktree", "lock", "--reason", "initializing", path)
+        platforms.current.rmtree(path)
+        self.assertEqual(worktree._lock_reason(self.repo, path), "initializing")
 
     def test_a_record_left_initializing_without_its_folder_is_cleared_too(self):
         # git was killed when the entry exists but the folder does not yet: add would refuse with "missing but locked
@@ -492,14 +540,7 @@ class Prepare(unittest.TestCase):
         # git before 2.31 (Ubuntu 20.04, Debian 11) prints no `locked` line in `worktree list --porcelain`: the hub's
         # cleanup of a gone session found no lock of its own and git refused to remove the locked copy
         _, info, _ = worktree.prepare(self.repo, "a-13")
-        real = worktree._git
-
-        def old_git(cwd, *args, **kw):
-            code, out, err = real(cwd, *args, **kw)
-            if args[:3] == ("worktree", "list", "--porcelain"):
-                out = "\n".join(x for x in out.split("\n") if not x.startswith("locked"))
-            return code, out, err
-        with mock.patch.object(worktree, "_git", old_git):
+        with old_git():
             ok, why = worktree.remove(info)
         self.assertTrue(ok, why)
         self.assertFalse(os.path.exists(info["path"]))
@@ -1092,6 +1133,15 @@ class RestoreHeavy(unittest.TestCase):
         self.assertNotEqual(why, worktree.IN_PLACE)
         self.assertNotIn("initializing", "\n".join(worktree._registered(self.repo, self.path)))
         self.assertEqual(git(self.path, "status", "--porcelain"), "")
+
+    def test_a_half_copy_is_redone_with_a_git_that_does_not_list_locks(self):
+        self.real(self.repo, "worktree", "add", self.path, self.branch)
+        self.half()
+        with old_git():
+            ok, why = worktree.restore(self.info)
+        self.assertTrue(ok, why)
+        self.assertNotEqual(why, worktree.IN_PLACE)
+        self.assertNotEqual(worktree._lock_reason(self.repo, self.path), "initializing")
 
     def test_a_finished_copy_is_still_in_place(self):
         self.assertTrue(worktree.restore(self.info)[0])

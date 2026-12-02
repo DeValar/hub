@@ -53,9 +53,11 @@ OPEN_CUT = ("embed/*", "EMBED.json",   # EMBED.json: what a composed tree is mad
             "deploy/mac/Agents Hub.app/*",   # the Mac launcher signed by the company's Developer ID: OPEN_SWAP's instead
             "deliver/*")   # the delivery server of the team build (keys, installer links): the open build is given out by pages
 #   (where an earlier tree has it; since Embed API 1.2 the embed carries it, core/embed.PLACED, under embed/*)
-# what the open flavor carries in place of a team's file it cuts: (where it lies in the tree, where the open tree has it).
-# The Mac launcher bundle "Hub by Icons8.app" (deploy/mac/app.py): built from the same deploy/mac/launcher.c, universal,
-# signed ad hoc — no company's certificate in the open tree. A team layer leaves it out (LEFT_OUT)
+# what the open flavor carries in place of a team's file it cuts: (where an earlier working tree had it, where the open
+# tree has it). The Mac launcher bundle "Hub by Icons8.app" (deploy/mac/app.py): built from the same
+# deploy/mac/launcher.c, universal, signed ad hoc — no company's certificate in the open tree. The core's tree keeps it in
+# place now; a tree of an earlier commit still has it aside (moved by the cut, left out of a team layer: LEFT_OUT), and a
+# team layer whose embed lays its own launcher drops the one in place (tools/package/layer.py place)
 OPEN_SWAP = (("deploy/mac/open/Hub by Icons8.app", "deploy/mac/Hub by Icons8.app"),)
 OPEN_CUT_TESTS = ()   # the tests of an embed are in it (embed/<name>/tests): OPEN_CUT takes them
 # what tools/publish.sh never publishes (its `rm -rf` line): the open tree is cut from what is published, not from the

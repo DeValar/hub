@@ -1,0 +1,11 @@
+#!/bin/sh
+# a branch with no common commit with where it goes (a branch of a history this repository no longer continues) is
+# not rebased: git would replay every commit it has from its root. Its work comes over as a diff instead.
+upstream=$1
+branch=${2:-HEAD}
+if ! git merge-base "$upstream" "$branch" >/dev/null 2>&1; then
+    echo "pre-rebase: $branch and $upstream share no history — rebasing would replay all of it." >&2
+    echo "Take its work over as a diff (tools/dev/port_branch.py $branch)." >&2
+    exit 1
+fi
+exit 0

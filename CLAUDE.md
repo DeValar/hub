@@ -90,7 +90,8 @@ Technical decisions inside an agreed piece are yours; record them (what, why, ho
 - Commits are small, one meaning each, and the message says what and why.
 - Nothing personal in the repository: no names of people, no names of the owner's projects and tasks, no addresses, no keys.
   Examples are neutral. The one exception is the credits: the author line of README.md and the GitHub logins of
-  CONTRIBUTORS.md, built by `tools/contributors.py` from the thanks of CHANGES.md.
+  CONTRIBUTORS.md, built by `tools/contributors.py` from the thanks of CHANGES.md (and the earlier history's count it
+  keeps as links in `tools/contributors-base.json`).
 - Your own executors: collect the result and the lessons and clean up after them; do not take someone else's task, hand it
   back.
 - A report to the owner goes in the terminal: what was done, how it was verified (test output), what awaits the owner's

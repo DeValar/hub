@@ -42,8 +42,11 @@ class Allow(unittest.TestCase):
         team = marketplaces._TEAM   # a build's own catalog lives in that repository, the open one in the open repository
         repo = [x for x in publish_allow.allowed(real) if x == (team[1] if team else marketplaces.SOURCE)]
         from core import embed
-        if not repo and not embed.file("modules/private.json", ROOT):   # the core's own or an embed's
-            return   # the open tree: its allow file has no line for what only the cut code names (layer.cut_open)
+        nested = any(os.path.exists(os.path.join(top, ".git")) for _, top in embed.roots(ROOT))
+        if not repo and (nested or not embed.file("modules/private.json", ROOT)):   # the core's own or an embed's
+            # the open tree: its allow file has no line for what only the cut code names (layer.cut_open); nor has the
+            # open core with its embed nested as a repository of its own: the core's commits never name it
+            return
         self.assertEqual(len(repo), 1, repo)
         login = repo[0].split("/")[0]
         out = self.run_filter({"a.py": f'SOURCE = "{repo[0]}"\n', "b.py": f'URL = "https://github.com/{repo[0]}.git"\n',

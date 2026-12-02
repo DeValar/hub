@@ -908,6 +908,11 @@ def _port(env, key="HUB_WEB_PORT"):
     except ValueError:
         return None
 
+def disk_roots():
+    """The whole-disk roots of "Files" for a request from this machine: one tree, "/" (windows.py: every drive)."""
+    return {"/": "/"}
+
+
 def reveal_command(path, platform=sys.platform):
     """Show a file in its folder: Finder with the file selected (macOS), otherwise the folder in a file manager."""
     return ["open", "-R", path] if platform == "darwin" else ["xdg-open", os.path.dirname(path)]

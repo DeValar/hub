@@ -1,0 +1,5 @@
+#!/bin/sh
+# a new working copy gets its own working trees of the repositories nested in this one (tools/dev/nested.py lay);
+# never fails: git worktree add answers with this hook's code
+python3 "$(dirname "$0")/../nested.py" lay "$1" "$2" "$3"
+exit 0

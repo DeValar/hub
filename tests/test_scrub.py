@@ -14,7 +14,7 @@ import types
 import unittest
 from unittest import mock
 
-from core import history, journal, lock, reader_cache, redact, reducer, scrub, shown, spool, tail, usage
+from core import flow, history, journal, lock, reader_cache, redact, reducer, scrub, shown, spool, tail, usage
 from core.daemon import Hub
 from hosts.streamjson import StreamHost
 
@@ -161,7 +161,7 @@ class Archives(unittest.TestCase):
     def test_the_pages_parse_of_a_cleaned_archive_goes_and_of_a_clean_one_stays(self):
         clean = os.path.join(self.archive, "journal-5-6.jsonl")
         write(clean, [ev(5, "message.received", to="w1", text="x", **OWNER), ev(6, "session.said", "w1", text="y")])
-        sides = (history.CACHE, history.INDEX, shown.SIDE, usage.SIDECAR, history.OLD_INDEX)
+        sides = (history.CACHE, history.INDEX, shown.SIDE, usage.SIDECAR, flow.SIDE, history.OLD_INDEX)
         for path in (self.old, clean):
             for side in sides:
                 with open(path + side, "w", encoding="utf-8") as f:
@@ -169,7 +169,7 @@ class Archives(unittest.TestCase):
         scrub.run(self.state)
         self.assertTrue(os.path.exists(self.old + history.CACHE))   # counting touches nothing
         scrub.run(self.state, apply=True)
-        self.assertEqual([os.path.exists(self.old + s) for s in sides], [False, False, False, False, True])
+        self.assertEqual([os.path.exists(self.old + s) for s in sides], [False, False, False, False, False, True])
         self.assertTrue(all(os.path.exists(clean + s) for s in sides))
 
     def test_the_live_journal_is_not_rewritten_by_the_archive_pass(self):

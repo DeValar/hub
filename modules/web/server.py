@@ -3416,6 +3416,23 @@ class Web:
                         return self.send(404, self.err(self.t("web.srv.no_session", name=name[:80])))
                     got = uses.report(web.uses, st, name, days, time.time())
                     return self.send(200, json.dumps(got, ensure_ascii=False))
+                if urlparse(self.path).path == "/api/profile":
+                    # an agent's own CLAUDE.md item by item, read only (core/profcap.listing): for a page plugin that
+                    # shows the profile; the file is found as the core finds it for the cap (state -> agents/<profile>)
+                    from core import profcap, reducer
+                    name = (parse_qs(urlparse(self.path).query).get("agent") or [""])[0]
+                    with self.reading():
+                        sess = web.tail.reader.state["sessions"].get(name)
+                        prof = None if not sess or sess.get("state") == "removed" else reducer.profile_of(sess)
+                    prof = str(prof or "")
+                    if not prof or prof in (".", "..") or os.path.basename(prof) != prof:
+                        # "agent" in the refusal: a hub without this API answers an unknown GET with a bare {"error"}
+                        return self.send(404, json.dumps({"error": self.t("web.srv.no_session_agent", name=name[:80]),
+                                                          "agent": name}, ensure_ascii=False))
+                    size, its = profcap.listing(os.path.join(web.state_dir, "agents", prof))
+                    cap = profcap.cap_kb(web.config(), name)
+                    return self.send(200, json.dumps({"agent": name, "kb": round(size / 1024, 1), "cap": cap or None,
+                                                      "items": its}, ensure_ascii=False))
                 if self.path == "/api/usage":  # "Usage": session spending and limits from the journal
                     from core import usage
                     with self.reading():
@@ -3789,12 +3806,21 @@ class Web:
             except Exception as e:  # noqa: BLE001 — the check must not take the page down
                 print(f"web: heal: {e!r}", flush=True)
 
+    def prepare_flow(self):
+        """What "Flow" reads for a week is parsed into files ahead (core/flow.prepare): its first period does not wait."""
+        from core import flow
+        try:
+            flow.prepare(self.state_dir)
+        except Exception as e:  # noqa: BLE001 — a failure does not bring the page down: the request reads the journals itself
+            print(f"web: flow files: {e!r}", flush=True)
+
     def serve(self, port=8787, host="127.0.0.1"):
         server = access.Server((host, port), self.handler())
         threading.Thread(target=self.tail.run, args=(self.stop,), daemon=True).start()
         threading.Thread(target=self.heal_loop, daemon=True).start()
         threading.Thread(target=self.shown.follow, args=(self.stop,), daemon=True).start()
         threading.Thread(target=self.push.run, args=(self.stop,), daemon=True).start()
+        threading.Thread(target=self.prepare_flow, daemon=True, name="flow-files").start()
         from core import pagepass
         pagepass.new_local(self.state_dir)   # `hub secret fill` of this start (core/pagepass.py)
         from modules.web import signin   # the notice of a hub with the old link with a key: set a password

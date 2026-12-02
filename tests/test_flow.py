@@ -286,17 +286,195 @@ class History(unittest.TestCase):
         recent = write("journal-7-8.jsonl", [say(7, "w4"), say(8, "w5")], 600, job)
         return d, now, (old, days, hours, recent)
 
+    @staticmethod
+    def parsed(fn):
+        """fn() -> (its result, how many journal lines it parsed): json.loads of bytes is a journal line."""
+        from unittest import mock
+        from core import flow
+        n, real = [0], flow.json.loads
+
+        def loads(s, *a, **kw):
+            n[0] += isinstance(s, bytes)
+            return real(s, *a, **kw)
+        with mock.patch.object(flow.json, "loads", loads):
+            return fn(), n[0]
+
+    def test_a_restarted_page_does_not_parse_the_journals_again(self):
+        # 02.12: "Flow" showed "loading the log" for 50 s on the first period chosen after the page's restart — what was
+        # read lived only in its memory, and a week of archives (1.2 GB) and the current journal were parsed again
+        import json
+        import os
+        from core import flow
+        d, now, paths = self.week()
+        with open(os.path.join(d, "journal.jsonl"), "w") as f:
+            for seq, who in ((9, "w6"), (10, "w7")):
+                f.write(json.dumps({"seq": seq, "ts": now - 50, "type": "message.received", "entity": None,
+                                    "data": {"to": "hub", "text": "x", "channel": "session", "sender": who}},
+                                   separators=(",", ":")) + "\n")
+        flow._current.clear()
+        week, read = self.parsed(lambda: flow.history(d, now - flow.WINDOW, now=now))
+        self.assertGreater(read, 0)
+        flow._archive.clear()   # a new page process
+        flow._current.clear()
+        again, read = self.parsed(lambda: flow.history(d, now - flow.WINDOW, now=now))
+        # only the current journal's last lines: less than SAVE_EVERY, not written yet (the page's start writes them)
+        self.assertEqual((again, read), (week, 2))
+        self.assertEqual([s["seq"] for s in again], [4, 5, 6, 7, 8, 9, 10])
+
+    def test_a_broken_file_next_to_an_archive_is_read_anew(self):
+        import json
+        from core import flow
+        d, now, (old, days, hours, recent) = self.week()
+        want = [s["from"] for s in flow.history(d, now - 3600, now=now)]
+        with open(recent + flow.SIDE, encoding="utf-8") as f:
+            side = json.load(f)
+        with open(recent + flow.SIDE, "w", encoding="utf-8") as f:   # the right key, not events
+            json.dump({**{k: v for k, v in side.items() if k != "events"}, "events": [{"seq": 1}]}, f,
+                      ensure_ascii=False, separators=(",", ":"))
+        flow._archive.clear()
+        self.assertEqual([s["from"] for s in flow.history(d, now - 3600, now=now)], want)
+
+    def test_a_line_that_is_not_an_event_is_skipped_and_the_rest_is_kept(self):
+        from core import flow
+        d, now, (old, days, hours, recent) = self.week()
+        want = [s["from"] for s in flow.history(d, now - 3600, now=now)]
+        flow._archive.clear()
+        with open(recent, "a") as f:   # a matching type without a number, and one with data that is not an object
+            f.write('{"ts":1,"src":"core","type":"message.received","entity":null,"data":{}}\n'
+                    '{"seq":99,"ts":1,"src":"core","type":"message.received","entity":null,"data":[1]}\n')
+        self.assertEqual([s["from"] for s in flow.history(d, now - 3600, now=now)], want)
+        self.assertTrue(flow._load(recent + flow.SIDE, flow._side_key(os.stat(recent))))
+
+    def test_the_start_removes_a_write_cut_off_an_hour_ago(self):
+        from core import flow
+        d, now, (old, *_) = self.week()
+        stale, fresh = old + flow.SIDE + ".1.2.tmp", os.path.join(d, flow.CURRENT) + ".3.4.tmp"
+        os.makedirs(os.path.dirname(fresh), exist_ok=True)
+        for p, age in ((stale, 7200), (fresh, 60)):
+            with open(p, "w") as f:
+                f.write("{")
+            os.utime(p, (now - age, now - age))
+        flow.prepare(d, now=now)
+        self.assertEqual((os.path.exists(stale), os.path.exists(fresh)), (False, True))
+
+    def test_the_current_journal_file_is_written_once_enough_is_read_and_at_the_start(self):
+        # every request with a new line rewrote it whole (megabytes on a big journal)
+        import json
+        import os
+        from unittest import mock
+        from core import flow
+        d, now, _ = self.week()
+        cur = os.path.join(d, "journal.jsonl")
+        flow._current.clear()
+
+        def add(seq):
+            with open(cur, "a") as f:
+                f.write(json.dumps({"seq": seq, "ts": now - 50, "type": "message.received", "entity": None,
+                                    "data": {"to": "hub", "text": "x", "channel": "session", "sender": "w6"}},
+                                   separators=(",", ":")) + "\n")
+        for seq in (9, 10):
+            add(seq)
+            flow.history(d, now - 3600, now=now)
+        self.assertFalse(os.path.exists(os.path.join(d, flow.CURRENT)))
+        with mock.patch.object(flow, "SAVE_EVERY", os.path.getsize(cur)):
+            flow.history(d, now - 3600, now=now)
+        self.assertEqual(flow._saved(cur, os.stat(cur))["offset"], os.path.getsize(cur))
+        add(11)
+        flow.prepare(d, now=now)
+        self.assertEqual(flow._saved(cur, os.stat(cur))["offset"], os.path.getsize(cur))
+
+    def test_the_page_prepares_the_files_at_its_start_and_keeps_nothing_in_memory(self):
+        # after an update no archive has its file yet: the page's start parses them in the background, not the first request
+        import json
+        import os
+        from core import flow
+        d, now, (old, days, hours, recent) = self.week()
+        with open(os.path.join(d, "journal.jsonl"), "w") as f:
+            f.write(json.dumps({"seq": 9, "ts": now - 50, "type": "message.received", "entity": None,
+                                "data": {"to": "hub", "text": "x", "channel": "session", "sender": "w6"}},
+                               separators=(",", ":")) + "\n")
+        flow._current.clear()
+        _, read = self.parsed(lambda: flow.prepare(d, now=now))
+        self.assertGreater(read, 0)
+        self.assertEqual((flow._archive, flow._current), ({}, {}))
+        self.assertTrue(all(os.path.exists(p + flow.SIDE) for p in (old, days, hours, recent)))
+        got, read = self.parsed(lambda: flow.history(d, now - 3600, now=now))
+        self.assertEqual(([s["seq"] for s in got], read), ([7, 8, 9], 0))
+
+    def test_rotation_does_not_parse_what_was_read_as_the_current_journal(self):
+        import json
+        import os
+        from core import flow
+        d, now, paths = self.week()
+        cur = os.path.join(d, "journal.jsonl")
+
+        def say(seq, who):
+            return json.dumps({"seq": seq, "ts": now - 50 + seq, "type": "message.received", "entity": None,
+                               "data": {"to": "hub", "text": "x", "channel": "session", "sender": who}},
+                              separators=(",", ":")) + "\n"
+        with open(cur, "w") as f:
+            f.write(say(9, "w6") + say(10, "w7"))
+        flow._current.clear()
+        flow.history(d, now - 3600, now=now)
+        with open(cur, "a") as f:
+            f.write(say(11, "w8"))   # written after the last request, before rotation
+        os.rename(cur, os.path.join(d, "journal-archive", "journal-9-11.jsonl"))   # rotation: the file goes to the archive
+        with open(cur, "w") as f:
+            f.write(say(12, "w9"))
+        got, read = self.parsed(lambda: flow.history(d, now - 3600, now=now))
+        self.assertEqual([s["seq"] for s in got], [7, 8, 9, 10, 11, 12])
+        self.assertEqual(read, 2)   # the archive's line not read before and the new journal's
+        flow._archive.clear()
+        flow._current.clear()
+        self.assertEqual(flow.history(d, now - 3600, now=now), got)   # the archive's file is whole, not only its tail
+
+    def test_a_compacted_archive_is_read_again(self):
+        # compaction rewrites an archive and keeps its time: the file next to it was written from the old one
+        import os
+        from core import flow
+        d, now, (old, days, hours, recent) = self.week()
+        self.assertEqual([s["from"] for s in flow.history(d, now - 3600, now=now)], ["w4", "w5"])
+        st = os.stat(recent)
+        with open(recent, "rb") as f:
+            lines = f.readlines()
+        with open(recent, "wb") as f:
+            f.writelines(lines[:-1])   # the last message is gone
+        os.utime(recent, ns=(st.st_atime_ns, st.st_mtime_ns))   # portable: compaction keeps the time it read; the size differs
+        flow._archive.clear()
+        self.assertEqual([s["from"] for s in flow.history(d, now - 3600, now=now)], ["w4"])
+
+    def test_the_file_next_to_an_archive_keeps_no_text(self):
+        import json
+        import os
+        from core import flow
+        d, now, (old, days, hours, recent) = self.week()
+        with open(recent, "a") as f:
+            for seq, kind, who, data in (
+                    (9, "turn.started", "w4", {"marker": "m7", "prompt_head": f"{head('m7', 'w5')} secret-a\nsecret-b"}),
+                    (10, "turn.result", "w4", {"text": "secret-c"}),
+                    (11, "session.requested", "w6", {"deliver": True, "task": "secret-d", "channel": "cli",
+                                                     "owner": True})):
+                f.write(json.dumps({"seq": seq, "ts": now - 60 + seq, "type": kind, "entity": who, "data": data},
+                                   separators=(",", ":")) + "\n")
+        got = [(s["from"], s["to"]) for s in flow.history(d, now - 3600, now=now)]
+        self.assertEqual(got, [("w4", "hub-core"), ("w5", "hub-core"), ("w4", "w5"), ("owner", "w6")])
+        with open(recent + flow.SIDE, encoding="utf-8") as f:
+            side = f.read()
+        self.assertNotIn("secret", side)
+        flow._archive.clear()
+        self.assertEqual([(s["from"], s["to"]) for s in flow.history(d, now - 3600, now=now)], got)
+
     def test_switching_hours_does_not_reread_the_archive(self):
         # "Flow" 1 h / 6 h / a day: an archive within the week was evicted by the request window and re-read on every switch
         from unittest import mock
         from core import flow
         d, now, (_, _, hours, _) = self.week()
-        read, real = [], flow.signals
+        read, real = [], flow.events
 
-        def spy(lines, ctx=None, **kw):
-            read.append(lines.name)
-            return real(lines, ctx, **kw)
-        with mock.patch.object(flow, "signals", spy):
+        def spy(lines, *a, **kw):
+            read.append(getattr(lines, "name", None))
+            return real(lines, *a, **kw)
+        with mock.patch.object(flow, "events", spy):
             for h in (1, 6, 1, 6, 24):
                 flow.history(d, now - h * 3600, now=now)
         self.assertEqual(read.count(hours), 1)
@@ -319,15 +497,16 @@ class History(unittest.TestCase):
             os.utime(path, (now - (40 - n) * 86400, now - (40 - n) * 86400))
             older.append(path)
         self.assertEqual(flow.journal.archives(d)[:3], older + [old])
-        read, real = [], flow.signals
+        read, real = [], flow.events
 
-        def spy(lines, ctx=None, **kw):
-            read.append(lines.name)
-            return real(lines, ctx, **kw)
-        with mock.patch.object(flow, "signals", spy):
+        def spy(lines, *a, **kw):
+            read.append(getattr(lines, "name", None))
+            return real(lines, *a, **kw)
+        with mock.patch.object(flow, "events", spy):
             got = [(s["seq"], s["to"]) for s in flow.history(d, now - flow.WINDOW, now=now)]
         self.assertEqual(got, [(4, "hub-core"), (5, "hub-core"), (6, "w9"), (7, "hub-core"), (8, "hub-core")])
-        self.assertEqual(read, older[-1:] + [old, days, hours, recent])   # LEAD = 2 before the first in the window
+        # LEAD = 2 before the first in the window; the current journal is read too (a generator of its whole lines)
+        self.assertEqual([r for r in read if r], older[-1:] + [old, days, hours, recent])
         self.assertEqual(set(flow._archive), {older[-1], old, days, hours, recent})
         self.assertTrue(all(not isinstance(got[0][1], tuple) for got in flow._archive.values()))
 
@@ -469,13 +648,13 @@ class CurrentJournal(unittest.TestCase):
         from unittest import mock
         from core import flow
         self.add(self.say("w1"), self.say("w2"))
-        fed, real = [], flow.signals
+        fed, real = [], flow.events
 
-        def spy(lines, ctx=None):
+        def spy(lines, *a, **kw):
             lines = list(lines)
             fed.append(len(lines))
-            return real(lines, ctx)
-        with mock.patch.object(flow, "signals", spy):
+            return real(lines, *a, **kw)
+        with mock.patch.object(flow, "events", spy):
             first = flow.history(self.d, 0, now=self.now)
             self.assertEqual(flow.history(self.d, 0, now=self.now), first)
             self.add(self.say("w3"))
@@ -544,12 +723,12 @@ class CurrentJournal(unittest.TestCase):
         flow.history(self.d, 0, now=self.now)
         self.add(("turn.result", "w1", {"text": "ready"}),
                  ("turn.started", "w1", {"marker": "m3", "prompt_head": head("m3", "w2")}))
-        real = flow.signals
+        real = flow.events
 
-        def broken(lines, ctx=None):
-            real(lines, ctx)   # ctx is already touched: the next turn of w1 was started by session w2 — the previous turn's result would go to it
+        def broken(lines, *a, **kw):
+            yield from real(lines, *a, **kw)   # the lines are consumed: what was read must not count as read
             raise RuntimeError("the parse got stuck")
-        with mock.patch.object(flow, "signals", broken):
+        with mock.patch.object(flow, "events", broken):
             with self.assertRaises(RuntimeError):
                 flow.history(self.d, 0, now=self.now)
         self.assertEqual(flow.history(self.d, 0, now=self.now), self.whole())

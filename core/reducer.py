@@ -1325,6 +1325,10 @@ def _apply(st, ev, actions):
                 did = next((d["id"] for d in st["delegations"].values() if d["state"] == "replied"
                             and d["id"] not in replied and d["session"] == sess["name"]), None)
                 st["owner"]["done"] = done + [{**item, "delegation": did} if did else item]
+        if sess and not blocked and not data.get("is_error") and data.get("turns") != 0 and not sess.get("turn_service"):
+            # a model's answer, not a command's, nor the session's housekeeping on the core's notes (lessons): those
+            # leave its last real answer, as for owner_out
+            _tail_named(st, sess, shown_text(data.get("text")), ev["ts"])
         if sess and sess["state"] in ("busy", "dialog"):
             _session_event(st, {**ev, "type": "_turn_ended"}, {}, actions)
         return
@@ -2065,6 +2069,7 @@ def _apply(st, ev, actions):
     if kind == "host.done" and data.get("do") == "spawn" and data.get("conversation") == "lost" \
             and ev.get("entity") in st["sessions"]:
         refusals.lost(st["sessions"][ev["entity"]])   # a new conversation: nothing to cut, no fallback latched in it
+        st["sessions"][ev["entity"]].pop("tail_named", None)   # nor an answer of the lost one to repeat
     if kind == "host.done" and data.get("do") == "spawn" and "cut" in data and ev.get("entity") in st["sessions"]:
         refusals.spawned(st["sessions"][ev["entity"]], data)   # whether the host cut the stopped turn (core/refusals.py)
     if kind == "host.done" and data.get("do") == "spawn" and data.get("result") in ("spawned", GATEWAY_BYPASSED) \
@@ -2721,7 +2726,7 @@ def _session_event(st, ev, data, actions):
                 if tool in run.get("ask") or []:
                     hold = owner.review_hold(st, ts, [_state_text(st, "core.reducer.why_task_start")], [data.get("raised_by"), name])
                     sess["requests"].append({"tool": tool, "why": _state_text(st, "core.reducer.why_task_start"),
-                                             "state": "needs-owner",
+                                             "state": "needs-owner", "owner_card": True,
                                              "known": True, "since": ts, **({"held_until": hold} if hold else {})})
                 elif tool in st["catalog"] and tools.allowed_for(st["catalog"][tool], name):
                     tools._grant(sess, None, tool, ts, st)
@@ -2786,6 +2791,7 @@ def _session_event(st, ev, data, actions):
             mcpwatch.login_gone(st, ev, name, started=actions)
         if data.get("source") == "clear":   # a new conversation: the old one's length is not this one's (parking, /clear)
             sess.pop("context", None)
+            sess.pop("tail_named", None)   # nor its last answer: nothing to repeat from it (a compaction keeps it)
         cut = sess.pop("cut_turn", None)
         resumes = sess.pop("resume_due", None)   # a turn was cut, not just background work
         limit = sess.get("limit_cut")
@@ -2913,6 +2919,7 @@ def _session_event(st, ev, data, actions):
         if fresh:
             # which turn is running: whether the gist (session.gist) and the result to the owner (out_turn) come from one
             sess["turn_seq"] = ev["seq"]
+            sess["turn_ts"] = ev["ts"]   # what closed before it the session could know (_tail_named); since moves with a form
             sess.pop("turn_echo", None)   # what the liaison's previous turn sent and passed on (busstate.echo_of)
         if data.get("marker") or data.get("also"):
             # whose message started this turn's chain (core/chain.py): the result goes where the owner asked
@@ -6059,6 +6066,87 @@ def _reacts_note(sess):
             + "; ".join(r["emoji"] + (f" to «{r['quote']}»" if r["quote"] else "") for r in reacts.values()) + ".)")
 
 
+# a card a session named in a result that closed by its next turn (02.12: a session kept "Waits for you: qN" of
+# another session's card in three short turns after the owner had answered it; the rule "check with hub show qN"
+# is followed in one turn of five, so the core says it). Only a card that closed after the naming turn began: one
+# closed before it is mostly named as decided ("as you chose in qN"), and the session could have known it
+TAIL_CARD = re.compile(r"(?<![\w-])q\d{2,}\b")   # a card is q<seq>; "q4" is a quarter more often than a card
+TAIL_KEEP = 12   # card numbers and tools remembered from one result
+STALE_TAIL = T("core.reducer.stale_tail", {
+    "one": "(The core: a card your previous answer named is closed already — {cards}. Nothing waits on it: do not name "
+           "it in \"Waits for you\".)",
+    "other": "(The core: cards your previous answer named are closed already — {cards}. Nothing waits on them: do not "
+             "name them in \"Waits for you\".)"})
+TAIL_ANSWERED = T("core.reducer.tail_answered", "{id}, the owner answered it")
+TAIL_ANSWERED_BY = T("core.reducer.tail_answered_by", "{id}, answered by {by}")
+TAIL_DISMISSED = T("core.reducer.tail_dismissed", "{id}, the owner closed it unanswered")
+TAIL_WITHDRAWN = T("core.reducer.tail_withdrawn", "{id}, withdrawn")
+TAIL_EXPIRED = T("core.reducer.tail_expired", "{id}, expired unanswered")
+TAIL_CLOSED = T("core.reducer.tail_closed", "{id}, closed")
+TAIL_TOOL_GRANTED = T("core.reducer.tail_tool_granted", "the card to connect {tool} to {name}, connected")
+TAIL_TOOL_DENIED = T("core.reducer.tail_tool_denied", "the card to connect {tool} to {name}, refused")
+
+
+def _tail_named(st, sess, text, ts):
+    """A result named cards (qN) or tools whose connection was put to the owner as a card: kept until the session's next
+    turn, which hears which of them closed (_stale_tail). Each result replaces it: the session repeats its last
+    answer, not an older one. from — when the turn began (a result without a turn of its own, a background job's — the
+    last turn's start): what closed before, the session could know. A silent result ("—" of a quiet check, no text)
+    says nothing: the last answer stays."""
+    if not tools.answered({"text": text}):
+        return
+    cards = list(dict.fromkeys(TAIL_CARD.findall(text)))[:TAIL_KEEP]
+    named = sorted(t for t in tools.carded(st) if t in text   # a word: "spreadsheets" or "github.com" is no tool's name
+                   and re.search(r"(?<![\w@:./-])" + re.escape(t) + r"(?![\w@:/-]|\.\w)", text))[:TAIL_KEEP]
+    if cards or named:
+        sess["tail_named"] = {"cards": cards, "tools": named, "ts": ts, "from": sess.get("turn_ts") or ts}
+    else:
+        sess.pop("tail_named", None)
+
+
+def _tail_line(qid, how, by):
+    if how == "answered":
+        return TAIL_ANSWERED.format(id=qid) if by in (None, "owner") else TAIL_ANSWERED_BY.format(id=qid, by=by)
+    return {"dismissed": TAIL_DISMISSED, "withdrawn": TAIL_WITHDRAWN, "expired": TAIL_EXPIRED}.get(
+        how, TAIL_CLOSED).format(id=qid)
+
+
+def _stale_tail(st, sess, msg, ts):
+    """For the message that starts the session's turn: the cards and tool cards its last result named that are closed
+    now (none — None). Each is said once: it leaves the memory; one still open stays for a later turn. Not a card of
+    its own nor one it closed itself: the answer or the closing reaches it anyway (the message that is the answer to
+    it, the form's reply in its turn)."""
+    named = sess.get("tail_named")
+    if not named:
+        return None
+    lines, told, since = [], set(), named.get("from", named["ts"])
+    for qid in named.get("cards") or ():
+        how = None if qid == msg.get("answers_question") else questions.closed(st, qid, ts)
+        if how or qid == msg.get("answers_question"):
+            told.add(qid)
+        if how and how[2] >= since and sess["name"] not in (how[1], how[3]):
+            lines.append(_tail_line(qid, how[0], how[1]))
+    for tool in named.get("tools") or ():
+        got = tools.card_closed(st, tool)
+        if got:
+            told.add(tool)
+        if got and got[2] >= since:
+            lines.append((TAIL_TOOL_GRANTED if got[1] == "granted" else TAIL_TOOL_DENIED).format(tool=tool, name=got[0]))
+    left = {k: [x for x in named.get(k) or () if x not in told] for k in ("cards", "tools")}
+    if left["cards"] or left["tools"]:
+        sess["tail_named"] = {**named, **left}
+    else:
+        sess.pop("tail_named")
+    # a tail of the typed input, plain (as cards_note): only the session's model reads it
+    return "\n\n" + str(STALE_TAIL.format(count=len(lines), cards="; ".join(str(x) for x in lines))) if lines else None
+
+
+def _stale_text(msg):
+    """The stale-tail note of a message, for the session it was made for (a message moved to another one goes without)."""
+    told = msg.get("stale_tail")
+    return told["text"] if isinstance(told, dict) and told.get("to") == msg["session"] else ""
+
+
 DECISION_UNKNOWN = T("core.reducer.decision_unknown", "decision #{seq} is not among the last recorded ones (hub decided "
                      "list)")
 DECISION_GONE = T("core.reducer.decision_gone", "decision #{seq} is already withdrawn")
@@ -7793,6 +7881,12 @@ def _pump(st, ev, actions):
             fresh = None if msg.get("command") else news.unseen(st, sess)
             if fresh:
                 msg["news"] = fresh
+            # a requeued message keeps what it was told the first time (it left the memory then); one moved to another
+            # session (its raiser) does not carry this one's note — _typed reads it only for the session it is for
+            told = msg.get("stale_tail")
+            stale = None if msg.get("command") or (told and told.get("to") == name) else _stale_tail(st, sess, msg, ts)
+            if stale:
+                msg["stale_tail"] = {"to": name, "text": stale}
             reacts = _reacts_note(sess) if msg.get("from_owner") and not msg.get("command") else None
             if reacts:
                 msg["reacts"] = reacts
@@ -8670,7 +8764,7 @@ def _typed(msg, ts, actions, note=""):
         text = mark + note + forms.quote_labels(msg["text"])
     tail = (("\n\nThe core's service note:\n" + msg["routing_note"] if msg.get("routing_note") else "")
             + attachments_note(files) + failed_note(msg.get("attach_failed"))
-            + (msg.get("cards") or "") + (msg.get("news") or "")
+            + (msg.get("cards") or "") + (msg.get("news") or "") + _stale_text(msg)
             + (msg.get("reacts") or "") + (msg.get("fyi_note") or "")
             + ("\n\n" + (ASK_IN_THREAD if msg.get("comment") else ASK_BY_FORM)
                if msg.get("from_owner") and not msg.get("command") else ""))

@@ -400,6 +400,44 @@ class Main(unittest.TestCase):
             pr_stands.windows = orig
         return code, "\n".join(said)
 
+    def test_an_embed_of_its_own_rides_along_as_one_commit_and_the_verdict_stays_the_cores(self):
+        # the embed nested in the repository as a repository of its own (embed/<name>/.git) is not in the core's commit:
+        # the stands get a commit of a temporary repository — the core's tree with the embed's HEAD at embed/<name>, its
+        # parent the core's commit — so neither the Mac bridge (git archive of the commit it is named) nor the Windows
+        # copy (a bundle) has to know of two repositories; the result is the core commit's, the embed's commit said
+        embed = os.path.join(self.repo, "embed", "acme")
+        os.makedirs(embed)
+        with open(os.path.join(embed, "embed.json"), "w") as f:
+            f.write("{}\n")
+        for args in (["init", "-q", "-b", "main"], ["add", "-A"],
+                     ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "e"]):
+            subprocess.run(["git", *args], cwd=embed, check=True, capture_output=True)
+        esha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=embed, capture_output=True, text=True).stdout.strip()
+        seen = {}
+
+        def mac(command, repo, sha, timeout):
+            files = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", sha], capture_output=True,
+                                   text=True).stdout.split()
+            parent = subprocess.run(["git", "-C", repo, "rev-parse", f"{sha}^"], capture_output=True, text=True).stdout
+            seen.update(files=files, parent=parent.strip(), same=sha == self.sha)
+            return pr_stands.result(pr_stands.OK, "OK")
+        orig = pr_stands.mac
+        pr_stands.mac = mac
+        try:
+            code, said = self.main("--no-windows", environ={"HUB_STAND_MAC": "mac-bridge test"})
+        finally:
+            pr_stands.mac = orig
+        self.assertEqual(code, 0, said)
+        self.assertEqual(seen["files"], ["embed/acme/embed.json"])
+        self.assertEqual((seen["parent"], seen["same"]), (self.sha, False))
+        self.assertTrue(os.path.isfile(os.path.join(self.out, f"{self.sha}.json")))   # the verdict of the core's commit
+        self.assertIn(esha[:9], said)
+        # nothing of it is left in the repository: no ref, no object of the embed
+        refs = subprocess.run(["git", "-C", self.repo, "for-each-ref"], capture_output=True, text=True).stdout
+        self.assertNotIn("pr-stands", refs)
+        self.assertNotEqual(subprocess.run(["git", "-C", self.repo, "cat-file", "-e", esha], capture_output=True)
+                            .returncode, 0)
+
     def test_the_verdict_is_for_exactly_the_commit_that_ran(self):
         code, text = self.main("--no-mac")
         self.assertEqual(code, 0, text)

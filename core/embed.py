@@ -261,11 +261,14 @@ def passport(top):
 
 
 def _files(top):
-    """The files of a folder, relative with '/', without bytecode; and what is wrong with any entry (a link, not a
-    regular file)."""
+    """The files of a folder, relative with '/', without bytecode and without git's record at its top (an embed checked
+    out from its own repository: a clone's .git/, a working tree's .git file — not the embed's content, never in a
+    build's archive); and what is wrong with any entry (a link, not a regular file)."""
     out, bad = [], []
     for d, dirs, names in os.walk(top):
-        dirs[:] = sorted(x for x in dirs if x != "__pycache__")
+        dirs[:] = sorted(x for x in dirs if x != "__pycache__" and not (d == top and x == ".git"))
+        if d == top:
+            names = [x for x in names if x != ".git"]
         for n in sorted(dirs + names):
             path = os.path.join(d, n)
             rel = os.path.relpath(path, top).replace(os.sep, "/")

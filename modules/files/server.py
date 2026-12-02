@@ -515,7 +515,8 @@ class Files:
 
     # --- folders and paths -------------------------------------------------------------------------------------------
     def roots(self, local=False):
-        """Project folders; a request from the Mac itself also gets "Mac" (/): at their own Mac the owner sees everything."""
+        """Project folders; a request from the machine itself also gets its disks: "Mac" (/ or the hub's own drive) and, on
+        Windows, every other drive by its name ("D:"): at their own computer the owner sees everything."""
         cfg = self.config()
         out = {name: p.get("path") for name, p in (cfg.get("projects") or {}).items() if isinstance(p, dict)}
         out.update((cfg.get("files") or {}).get("roots") or {})
@@ -527,9 +528,20 @@ class Files:
             for wt in self.worktrees(base):
                 if wt != base and wt not in out.values():
                     out.setdefault(f"{name}@{os.path.basename(wt)}", wt)
-        if local:
-            out.setdefault(MAC, os.path.abspath(os.sep))   # Windows: the disk root ("C:\\"), not "\\"
+        if local:   # every disk of this machine (Windows: "C:\\", "D:\\"…); the process's own disk keeps the old name
+            own = os.path.normcase(os.path.abspath(os.sep))
+            for name, disk in platforms.current.disk_roots().items():
+                out.setdefault(MAC if os.path.normcase(disk) == own else name, disk)
+            if MAC not in out:   # the hub runs from a place that is no listed disk (a network folder "\\\\host\\share"): its root stays
+                out[MAC] = os.path.realpath(os.path.abspath(os.sep))
         return out
+
+    def root_name(self, root, local=False, roots=None):
+        """The name a root is listed by: a disk letter in the address may be lower case ("d:" opens "D:")."""
+        if not re.fullmatch(r"[a-z]:", root or ""):   # only a lower case letter is spelled another way than it is listed
+            return root
+        roots = self.roots(local) if roots is None else roots
+        return root.upper() if root not in roots and root.upper() in roots else root
 
     def _spec_tasks(self, real, st):
         """[(open, created, delegation, spec, spec file)] of the tasks whose spec (or its accepted copy) is the file real."""
@@ -592,7 +604,8 @@ class Files:
 
     def resolve(self, root, rel, local=False):
         """(root, inner path) -> real path or None: no way outside the root, into hidden files, or through links outside."""
-        base = self.roots(local).get(root)
+        roots = self.roots(local)
+        base = roots.get(self.root_name(root, local, roots))
         if not base or os.path.isabs(rel or ""):
             return None
         real = os.path.realpath(os.path.join(base, rel or ""))
@@ -647,7 +660,7 @@ class Files:
             st = os.lstat(full)
             entries.append({"name": name, "dir": os.path.isdir(full), "size": st.st_size, "mtime": st.st_mtime,
                             "kind": None if os.path.isdir(full) else kind_of(name) or "file"})
-        return 200, {"root": root, "path": rel or "", "entries": entries}
+        return 200, {"root": self.root_name(root, local), "path": rel or "", "entries": entries}
 
     def read(self, root, rel, local=False, lang=None):
         lang = lang or self.lang
@@ -655,6 +668,7 @@ class Files:
         if not real or not os.path.isfile(real):
             return 404, {"error": say(lang, "files.no_file")}
         size = os.path.getsize(real)
+        root = self.root_name(root, local)
         out = {"root": root, "path": real, "rel": rel, "size": size, "mtime": os.path.getmtime(real),
                "mime": mime_of(real), "kind": kind_of(real)}
         if out["kind"]:  # image, video, audio, pdf are shown by the browser via /raw, no need to read them here

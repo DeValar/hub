@@ -17,6 +17,43 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Card links, finished: a link in the text keeps the card's number beside its title ("Title (q123)", as in Telegram);
   and the setting has its own "Card links" heading on Settings → Look instead of sitting in the feed's "Advanced".
   No restart needed: reload the page — thanks: @tolaysha
+- With git older than 2.31 (Ubuntu 20.04, Debian 11) an executor's copy that a killed git left half made is made again,
+  instead of being started in as it is, and a finished copy that kept git's own "initializing" lock is cleaned up again,
+  instead of failing every cleanup. Needs `hub restart`
+- Telegram: a question card whose options have descriptions no longer loses its links. The bot adds the descriptions by
+  editing the card, and the edit turned a file path written in `code` (that the first message had made a link into
+  "Files") into plain code; the edit now links the same paths as the first message. Needs `hub restart telegram`
+  (or `hub restart`)
+- For plugin authors: `GET /api/profile?agent=<name>` gives an agent's own CLAUDE.md item by item, read only: each item
+  as written, the heading it sits under, whether it is pinned (📌), and when the core first saw it, plus the file's size
+  and its cap. A page plugin that shows an agent's profile reads it here instead of having a script post profiles into
+  the journal, where every session could read them. Nothing is written. Needs `hub restart` — thanks: @Eugenius-S
+- Windows: a link to a file on another drive than the one the hub runs from (the hub on `C:`, the file on `D:`) opens
+  in "Files" again instead of "The file is not there or is not in the hub's project folders"; pictures from such a
+  drive show in the session's steps too. From the computer itself "Files" now lists every local drive as a root (`D:`,
+  `E:`…), the hub's own drive keeps its name. Network drives, `subst` drives and optical drives are not listed (they
+  opened nothing, and listing them never waits on the network or a disc); a hub started from a network folder keeps
+  its own place as "Mac"; `d:` in a page address opens `D:`. From the phone and over the tailnet, project folders only,
+  as before. Mac and Linux are unchanged. Needs `hub restart` — thanks: @Eugenius-S
+- Flow: the first period chosen after a restart of the page (1 h, 6 h, a day) no longer sits on "loading the log" for up
+  to a minute — what was read of the journals is kept in small files next to the archives (`journal-archive/*.flow.json`)
+  and in `cache/flow-journal.json`, and the page prepares them in the background when it starts; the replay is the same
+  as before. Right after the update the page parses a week of the journal once in the background (about a minute on a
+  big hub). Needs `hub restart web`
+- The hub installed from the open release lists every contributor in its README and CONTRIBUTORS again: building it
+  counted only the changelog it ships (from the opening day on, without pull request numbers), so earlier contributors
+  went missing and pull requests showed as reports. The counts of the earlier history now come with the code
+  (`tools/contributors-base.json`), and a tree of the open repository keeps its own changelog and credits as they are.
+  Nothing to do
+- A handed-in executor's copy that holds a repository of its own in an ignored folder (a working tree of a nested
+  repository, a cloned library) is cleaned up like any finished copy once that repository has nothing unfinished: no
+  uncommitted change, no untracked file, and its commits in its main or a remote (a clone of its own — in a remote).
+  Before, such a copy counted as "an ignored file that is not build junk" and stayed for good. Needs `hub restart`
+- A card you have already answered no longer hangs on in a session's "Waits for you" line. When a session's answer named
+  a card (qN, or the card to connect a tool) and you answered it, someone withdrew it or it expired after that answer
+  was written, the hub tells the session so with its next message, once; a card that still waits is not mentioned.
+  Before, a session copied the line from its previous answer, another session's card included, for several turns
+  after your answer. Needs `hub restart`
 
 ## 2026-12-01
 - Clean: a session whose turn the usage limit cut reads "Paused" in the quiet grey of the other states —

@@ -3,15 +3,18 @@ request 2026-10-02: an animation of who wrote to whom from the journal, as anima
 
 The live flow is built by views.Reader (from the messages in state). Here is a light reading of the journals, the archive
 (journal-archive/) included, without folding: only the facts that show a sender and a recipient. An archive's events do
-not change (journal.compact keeps its time) - its signals for the last week (WINDOW) are computed once and remembered.
+not change (journal.compact keeps its time) - its signals for the last week (WINDOW) are computed once and remembered,
+and the facts read from it go to a file next to it (<archive>.flow.json): a restarted page does not read the archives again.
 """
 import copy
+import glob
 import json
 import os
 import re
 import threading
 import time
 
+import platforms
 from core import corewrite, forms, journal, langdata, tools
 # the label at line start (forms.LINE_HEAD). getattr: a process of v1.4.0 ("Files" during the update's self-check)
 # imports this file with its own core.forms in memory, without LINE_HEAD: the same pattern from HEAD
@@ -95,8 +98,65 @@ class Turns:
         return None
 
 
+_TYPE = re.compile(rb'"type":"([^"]{1,80})"')   # the type is at the start of every line: {"seq":...,"ts":...,"src":...,"type":...
+HEAD_BYTES = 300   # as core/shown; a line without a type there (a long src) is searched whole
+_KIND_BYTES = frozenset(k.encode() for k in KINDS)
+# the data fields of an event that signals() reads (besides the texts _slim turns into marks)
+_FIELDS = {"session.requested": ("kind", "deliver", "sender", "channel"),
+           "message.received": ("sender", "channel", "to"),
+           "delegation.created": ("sender", "owner", "session", "channel"),
+           "schedule.set": ("session",), "schedule.due": ("exit",), "core.rejected": ("type", "of")}
+
+
+def _slim(e):
+    """The event as signals() reads it: only the fields it takes, texts as the marks it needs (the file next to an
+    archive keeps no message text). What the fold reads changed - FORMAT + 1."""
+    kind, d = e["type"], e.get("data") or {}
+    out = {"seq": e["seq"], "ts": e["ts"], "type": kind, "entity": e.get("entity")}
+    if by := corewrite.author(e):
+        out["by"] = by
+    if kind == "core.snapshot":
+        st = d.get("state")
+        data = {"state": {"sessions": {n: {"kind": "hub"} for n, x in (st.get("sessions") or {}).items()
+                                       if x.get("kind") == "hub"},
+                          "schedule": {j: {"session": x["session"]} for j, x in (st.get("schedule") or {}).items()
+                                       if x.get("session") and not x.get("command")}}} if st else {}
+    elif kind == "turn.result":
+        data = {"text": "+"} if tools.answered(d) else {}
+    elif kind == "turn.started":   # of the turn's start only the labels at line start (_origins), not the text
+        data = {k: d[k] for k in ("marker", "also") if k in d}
+        if heads := "\n".join(m[0] for m in LINE_HEAD.finditer(d.get("prompt_head") or "")):
+            data["prompt_head"] = heads
+    else:
+        data = {k: d[k] for k in _FIELDS.get(kind, ()) if k in d}
+        if kind == "session.requested" and (task := str(d.get("task") or "").strip()[:1]):
+            data["task"] = task
+        if kind == "schedule.set" and d.get("command"):
+            data["command"] = True
+    out["data"] = data
+    return out
+
+
+def events(lines, snapshots=True):
+    """The events of journal lines (bytes) that signals() takes, slimmed (_slim); the rest are not parsed."""
+    for line in lines:
+        kind = _TYPE.search(line, 0, HEAD_BYTES) or _TYPE.search(line)
+        if not kind or kind[1] not in _KIND_BYTES or (not snapshots and kind[1] == b"core.snapshot"):
+            continue
+        try:
+            e = _slim(json.loads(line))
+        except (ValueError, KeyError, TypeError, AttributeError):   # not an event: no number, time or data
+            continue
+        yield e
+
+
 def signals(lines, ctx=None, snapshots=True):
-    """Signals {seq, ts, from, to, kind} from journal lines (bytes) - in order. ctx - what is known from earlier journals
+    """Signals from journal lines (bytes): fold() of their events."""
+    return fold(events(lines, snapshots), ctx, snapshots)
+
+
+def fold(evs, ctx=None, snapshots=True):
+    """Signals {seq, ts, from, to, kind} from journal events (events()) - in order. ctx - what is known from earlier journals
     (the hub session's name, schedule jobs, open turns, the last event read - an event up to it is a copy rotation
     carried and is skipped; a snapshot is read anyway); it is extended. snapshots=False - without the state snapshots
     (only what goes on to the next journal is needed: its own snapshot gives the hub and the jobs anew). kind "gone"
@@ -105,20 +165,14 @@ def signals(lines, ctx=None, snapshots=True):
     ctx = ctx if ctx is not None else {}
     hub, jobs, out = ctx.get("hub", "hub"), ctx.setdefault("jobs", {}), []
     turns = ctx.setdefault("turns", Turns())
-    for line in lines:
-        if not any(f'"type":"{k}"'.encode() in line for k in KINDS):
-            continue
-        if b'"type":"core.snapshot"' in line[:200]:
+    for e in evs:
+        if e["type"] == "core.snapshot":
             if not snapshots:
                 continue
-        elif (at := journal._SEQ.match(line)) and int(at[1]) <= ctx.get("seq", 0):
+        elif e["seq"] <= ctx.get("seq", 0):
             continue
-        elif at:
-            ctx["seq"] = int(at[1])
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
+        else:
+            ctx["seq"] = e["seq"]
         kind, d, who = e["type"], e.get("data") or {}, e.get("entity")
         frm = to = what = None
         if kind == "core.snapshot" and d.get("state"):  # a new journal starts with a snapshot: who the hub is, whose jobs
@@ -170,11 +224,21 @@ LEAD = 2   # archives read before the window, for what goes on into it (a turn, 
 # carried are read once (the replay showed them several times). An archive earlier than the window keeps no
 # signals, only its ctx; an archive more than LEAD before the window is not read at all
 _archive = {}
-# the current journal: {"key" - path and file, "seed" - the key of the last archive, its ctx is where reading starts,
-# "offset" - how far it is read in whole lines, "at" and "head" - where the last read line starts and its first bytes
-# (event number and time), "ctx", "signals"} - a request reads only the tail (a journal of a hundred MB was parsed anew
-# on every "Flow" request: tens of seconds under load)
+# the current journal: {"key" - path and file, "offset" - how far it is read in whole lines, "at" and "head" - where the
+# last read line starts and its first bytes (event number and time), "events" - what was read (events())} - a request
+# reads only the tail (a journal of a hundred MB was parsed anew on every "Flow" request: tens of seconds under load) and
+# folds the events from what the archives left
 _current = {}
+# what was read goes to files: an archive's events next to it (an archive does not change), the current journal's into
+# cache/ - a restarted page does not read a week of journals again (02.12: 50 s of "loading the log" on the first period
+# chosen after a restart, 1.2 GB of archives and a journal of 65 MB); the label pattern is in the key: the labels of a
+# turn's start are kept as _origins reads them
+SIDE = ".flow.json"
+CURRENT = os.path.join("cache", "flow-journal.json")
+FORMAT = [1, LINE_HEAD.pattern]
+# the current journal's file is written again once this much more of the journal is read (each new event rewrote it
+# whole) and at the page's start: a restart parses at most this tail
+SAVE_EVERY = 4 << 20
 PROBE = 64   # bytes of the last line's start for checking: the snapshot line is tens of MB, we neither hold it whole nor reread it
 _current_lock = threading.Lock()
 _archive_lock = threading.Lock()
@@ -187,22 +251,54 @@ def history(state_dir, since_ts, now=None):
     now = time.time() if now is None else now
     keep = min(since_ts, now - WINDOW)
     with _archive_lock:   # the page's threads: one reads what is not read yet, the others wait for it
-        out, ctx, prev = _archives(state_dir, since_ts, keep)
-    current = _current_signals(os.path.join(state_dir, "journal.jsonl"), ctx, prev)
+        out, ctx = _archives(state_dir, since_ts, keep)
+    current = _current_signals(os.path.join(state_dir, "journal.jsonl"), ctx)
     return out + [s for s in current if s["ts"] >= since_ts]
 
 
-def _archives(state_dir, since_ts, keep):
-    """The archives' signals since since_ts, what the last one left and its key. Reading starts LEAD archives before the
-    first one in the window, from an empty ctx: the archives of months (tens of GB) are not read for a week."""
+def prepare(state_dir, now=None):
+    """The page's start, in the background: the files of what "Flow" reads for a week (the archives' events next to them,
+    the current journal's in cache/) are written ahead, so the first period chosen does not wait for the journals to be
+    parsed (after an update - a week of archives, a minute under load). Nothing stays in memory."""
+    now = time.time() if now is None else now
+    for tmp in glob.glob(os.path.join(glob.escape(state_dir), journal.ARCHIVE, "*" + SIDE + ".*.tmp")) + \
+            glob.glob(os.path.join(glob.escape(state_dir), glob.escape(CURRENT) + ".*.tmp")):
+        try:   # a write cut off by a stop of the page: an hour old - not of a neighbouring process
+            if os.path.getmtime(tmp) < now - 3600:
+                os.remove(tmp)
+        except OSError:
+            pass
+    listed, first = _listed(state_dir, now - WINDOW)
+    for p, _ in listed[max(0, first - LEAD):]:
+        with _archive_lock:   # a request reading the same archive meanwhile waits for one archive, not for all
+            try:
+                if not _starts(p + SIDE, _side_key(os.stat(p))):   # a written file is not parsed to be checked
+                    _events_of(p)
+            except FileNotFoundError:
+                continue
+    with _current_lock:
+        held = bool(_current)
+        _current_events(os.path.join(state_dir, "journal.jsonl"), save=True)
+        if not held:
+            _current.clear()
+
+
+def _listed(state_dir, keep):
+    """The archives with their mtime, oldest first, and the index of the first one in the window from keep."""
     listed = []
     for p in journal.archives(state_dir):
         try:
             listed.append((p, os.path.getmtime(p)))
         except OSError:   # removed while we were looking
             continue
-    first = next((i for i, (_, mtime) in enumerate(listed) if mtime >= keep), len(listed))
-    out, ctx, prev, seen = [], {}, None, set()
+    return listed, next((i for i, (_, mtime) in enumerate(listed) if mtime >= keep), len(listed))
+
+
+def _archives(state_dir, since_ts, keep):
+    """The archives' signals since since_ts and what the last one left. Reading starts LEAD archives before the
+    first one in the window, from an empty ctx: the archives of months (tens of GB) are not read for a week."""
+    listed, first = _listed(state_dir, keep)
+    out, ctx, seen = [], {}, set()
     for i, (p, mtime) in enumerate(listed):
         if i < first - LEAD:
             continue
@@ -218,11 +314,11 @@ def _archives(state_dir, since_ts, keep):
             got = (key, keep, [s for s in got[2] if s["ts"] >= keep], got[3])
         _archive[p] = got   # the dict is shared by the page's threads
         seen.add(p)
-        ctx, prev = got[3], key
+        ctx = got[3]
         out += [s for s in got[2] if s["ts"] >= since_ts]
     for gone in [k for k in list(_archive) if k not in seen]:   # removed or before the reading starts
         _archive.pop(gone, None)
-    return out, ctx, prev
+    return out, ctx
 
 
 def _signals_of(path, ctx, key, keep, full=True):
@@ -230,48 +326,154 @@ def _signals_of(path, ctx, key, keep, full=True):
     keep on and what is known after it. full=False - the archive is earlier than the window: no signals are needed, the
     state snapshots are not read."""
     ctx = copy.deepcopy(ctx)
-    with open(path, "rb") as f:
-        got = signals(f, ctx, snapshots=full)
+    got = fold(_events_of(path), ctx, snapshots=full)
     ctx.pop("rejected", None)   # a rejection follows its fact in the same journal
     return key, keep, [s for s in got if s["ts"] >= keep] if full else [], ctx
 
 
-def _current_signals(path, seed=None, seed_key=None):
-    """Signals of the current journal - the same as reading it whole from seed (what the archives left; seed_key - the
-    last archive's key): what was read is remembered, new whole lines are read on (a half-written one - next time). A
-    different file (rotation), another seed or a file shorter than what was read - from the start."""
-    with _current_lock:   # the cache is shared by the page's threads
-        try:
-            f = open(path, "rb")
-        except FileNotFoundError:
-            _current.clear()
-            return []
-        with f:
-            st = os.fstat(f.fileno())
-            c, head = _current, _current.get("head") or b""
-            key = (path, st.st_dev, st.st_ino)
-            if c.get("key") != key or c.get("seed") != seed_key or st.st_size < c.get("offset", 0) or (
-                    head and (f.seek(c["at"]), f.read(len(head)))[1] != head):
-                c.clear()   # a different file, or what was read is no longer the same (the file was shortened and appended to)
-                c.update(key=key, seed=seed_key, offset=0, at=0, head=b"", ctx=copy.deepcopy(seed or {}), signals=[])
-            f.seek(c["offset"])
-            read = [0, c["at"], c["head"]]
+def _events_of(path):
+    """An archive's events (events()): from the file next to it (<archive>.flow.json) if it was written from this same
+    archive (size and time: compaction keeps the time, scrub removes the file), otherwise by reading the archive - and
+    the file is written for later. The journal that rotation has just made this archive was read as the current one:
+    only the rest is read."""
+    st = os.stat(path)   # the archive is gone - FileNotFoundError, as when reading it
+    if saved := _load(path + SIDE, _side_key(st)):
+        return saved["events"]
+    with open(path, "rb") as f:
+        st = os.fstat(f.fileno())   # what is read is this file: replaced meanwhile (compaction) - the next request reads anew
+        got = _read_before(os.path.join(os.path.dirname(os.path.dirname(path)), "journal.jsonl"), f, st)
+        got = got + list(events(f))
+    _write(path + SIDE, {**_side_key(st), "events": got})
+    return got
 
-            def whole():
-                for line in f:
-                    if not line.endswith(b"\n"):
-                        return   # a half-written line
-                    read[1:] = c["offset"] + read[0], line[:PROBE]
-                    read[0] += len(line)
-                    yield line
-            try:
-                new = signals(whole(), c["ctx"])
-            except BaseException:
-                c.clear()   # parsing stopped on a line mid-chunk: ctx is already touched - read from the start, not on top of it
-                raise
-            gone = c["ctx"].pop("rejected", None)
-            old = [s for s in c["signals"] if s["seq"] not in gone] if gone else c["signals"]
-            c["signals"] = old + new
+
+def _side_key(st):
+    """What the file next to an archive is written from: the archive's size and time (and the format)."""
+    return {"format": FORMAT, "size": st.st_size, "mtime": st.st_mtime_ns}
+
+
+def _current_key(st):
+    return {"format": FORMAT, "file": [st.st_dev, st.st_ino]}
+
+
+def _starts(path, key):
+    """Whether the file written by _write starts with key (its small fields go before the events): checked without
+    parsing the events."""
+    want = json.dumps(key, ensure_ascii=False, separators=(",", ":"))[:-1].encode() + b","
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(want)) == want
+    except OSError:
+        return False
+
+
+def _load(path, key):
+    """The file written by _write from key, if its events are whole events (a broken one is read anew), or None."""
+    if not _starts(path, key):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        return None
+    evs = saved.get("events") if isinstance(saved, dict) else None
+    if isinstance(evs, list) and all(isinstance(e, dict) and isinstance(e.get("seq"), int)
+                                     and isinstance(e.get("ts"), (int, float)) and isinstance(e.get("type"), str)
+                                     and isinstance(e.get("data"), dict) for e in evs):
+        return saved
+    return None
+
+
+def _read_before(journal_path, f, st):
+    """The events of archive file f (st) read while it was the current journal journal_path (rotation renames the file):
+    f is left where they end; nothing read - [], f at its start."""
+    with _current_lock:
+        c = _current if _current.get("key") == (journal_path, st.st_dev, st.st_ino) else _saved(journal_path, st)
+        if c and _same(f, st.st_size, c):
+            f.seek(c["offset"])
+            return c["events"]
+    f.seek(0)
+    return []
+
+
+def _current_signals(path, seed=None):
+    """Signals of the current journal - the same as reading it whole from seed (what the archives left): what was read is
+    remembered, new whole lines are read on (a half-written one - next time)."""
+    with _current_lock:   # the cache is shared by the page's threads
+        evs = _current_events(path)
+    return fold(evs, copy.deepcopy(seed or {}))
+
+
+def _same(f, size, c):
+    """What c read of a file is still in it: not shorter, the last read line's start is the same."""
+    return size >= c["offset"] and (f.seek(c["at"]), f.read(len(c["head"])))[1] == c["head"]
+
+
+def _current_events(path, save=False):
+    """The current journal's events (under _current_lock): what was read (this process, or an earlier one - the file in
+    cache/) and the new whole lines. A different file (rotation) or one shorter than what was read - from the start.
+    The file in cache/ is written when SAVE_EVERY more is read, save - whenever something is."""
+    try:
+        f = open(path, "rb")
+    except FileNotFoundError:
+        _current.clear()
+        return []
+    with f:
+        st = os.fstat(f.fileno())
+        c, key = _current, (path, st.st_dev, st.st_ino)
+        if c.get("key") != key:
+            c.clear()
+            c.update(_saved(path, st) or {})
+        if c.get("key") != key or not _same(f, st.st_size, c):
+            c.clear()   # a different file, or what was read is no longer the same (the file was shortened and appended to)
+            c.update(key=key, offset=0, at=0, head=b"", events=[], saved=0)
+        f.seek(c["offset"])
+        read = [0, c["at"], c["head"]]
+
+        def whole():
+            for line in f:
+                if not line.endswith(b"\n"):
+                    return   # a half-written line
+                read[1:] = c["offset"] + read[0], line[:PROBE]
+                read[0] += len(line)
+                yield line
+        new = list(events(whole()))
+        if read[0]:
+            c["events"] = c["events"] + new   # a new list: a neighbouring request may be folding the previous one
             c["offset"] += read[0]
             c["at"], c["head"] = read[1:]
-            return c["signals"]
+        if c["offset"] != c["saved"] and (save or c["offset"] - c["saved"] >= SAVE_EVERY):
+            _write(os.path.join(os.path.dirname(path), CURRENT),
+                   {**_current_key(st), "offset": c["offset"], "at": c["at"], "head": c["head"].decode("latin-1"),
+                    "events": c["events"]})
+            c["saved"] = c["offset"]
+        return c["events"]
+
+
+def _saved(path, st):
+    """What a page process read of journal file st (its cache/ file), or None."""
+    saved = _load(os.path.join(os.path.dirname(path), CURRENT), _current_key(st))
+    if not saved or not isinstance(saved.get("offset"), int) or not isinstance(saved.get("at"), int) \
+            or not isinstance(saved.get("head"), str):
+        return None
+    try:
+        head = saved["head"].encode("latin-1")
+    except UnicodeEncodeError:
+        return None
+    return {"key": (path, st.st_dev, st.st_ino), "offset": saved["offset"], "at": saved["at"], "head": head,
+            "events": saved["events"], "saved": saved["offset"]}
+
+
+def _write(path, data):
+    """data to path through a temporary file; a read-only folder - read again next time."""
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+        platforms.current.replace(tmp, path)
+    except (OSError, ValueError, TypeError):
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass

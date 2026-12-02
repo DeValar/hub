@@ -112,7 +112,7 @@ class Logo(unittest.TestCase):
         self.assertAlmostEqual(y, x, places=3)
 
 
-# the open flavor's launcher: in place in the open tree, in deploy/mac/open/ of a team's (core/appcode.OPEN_SWAP)
+# the open flavor's launcher: in place (deploy/mac/), in deploy/mac/open/ of an earlier tree (core/appcode.OPEN_SWAP)
 OPEN_BUNDLE = next((p for p in (os.path.join(app.HERE, app.OPEN_NAME + ".app"),
                                 os.path.join(app.HERE, "open", app.OPEN_NAME + ".app")) if os.path.isdir(p)), None)
 # the team's, signed by the company: in its embed in the working tree (core/embed.PLACED), in place in a team layer
@@ -124,7 +124,7 @@ TEAM_BUNDLE = next((p for p in [os.path.join(app.HERE, app.NAME + ".app")] + [
 
 
 class Shipped(unittest.TestCase):
-    def test_the_ready_bundle_in_place_first_then_the_embeds(self):
+    def test_the_teams_bundle_first_in_place_or_in_an_embed_then_the_open_one(self):
         tmp = tempfile.mkdtemp()
         self.addCleanup(platforms.current.rmtree, tmp)
         here = os.path.join(tmp, "deploy", "mac")
@@ -136,8 +136,16 @@ class Shipped(unittest.TestCase):
         with open(os.path.join(tmp, "embed", "acme", "embed.json"), "w") as f:
             f.write('{"embed": 1, "api": "1.2"}')
         self.assertEqual(app.shipped(here), team)          # a tree from git: the embed's
+        # the open core keeps its own launcher in place (deploy/mac/Hub by Icons8.app): a checkout of it with a
+        # company's embed (its nested repository) still runs the team's — a change of bundle would make macOS ask for
+        # the folder access and the login item again
         os.makedirs(os.path.join(here, app.OPEN_NAME + ".app"))
-        self.assertEqual(app.shipped(here), os.path.join(here, app.OPEN_NAME + ".app"))   # a layer: the one in place
+        self.assertEqual(app.shipped(here), team)
+        os.makedirs(os.path.join(here, app.NAME + ".app"))
+        self.assertEqual(app.shipped(here), os.path.join(here, app.NAME + ".app"))   # a team layer: the one in place
+        platforms.current.rmtree(os.path.join(tmp, "embed"))
+        platforms.current.rmtree(os.path.join(here, app.NAME + ".app"))
+        self.assertEqual(app.shipped(here), os.path.join(here, app.OPEN_NAME + ".app"))   # the open tree: its own
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS only")
@@ -163,7 +171,7 @@ class ShippedBundle(unittest.TestCase):
 
 @unittest.skipUnless(OPEN_BUNDLE, "a tree without the open flavor's launcher")
 class OpenBundle(unittest.TestCase):
-    """The open flavor's launcher (built here from launcher.c, app.py build - "deploy/mac/open/Hub by Icons8.app" --id
+    """The open flavor's launcher (built here from launcher.c, app.py build - "deploy/mac/Hub by Icons8.app" --id
     com.icons8.hub): macOS shows the folder's name, so the folder, the executable and Info.plist say "Hub by Icons8";
     its own identifier — an ad-hoc signature is not the team's Developer ID, macOS keeps folder access by both."""
 

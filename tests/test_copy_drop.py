@@ -15,6 +15,7 @@ import platforms
 from core import executors, journal
 from core.daemon import Hub
 from hosts import worktree
+from tests.test_worktree import old_git
 
 OWNER = {"channel": "cli", "owner": True}
 HOUR = 3600
@@ -316,6 +317,19 @@ class Drop(unittest.TestCase):
         git(self.repo, "worktree", "lock", "--reason", "initializing", path)
         self.retire("maps-x", 3)
         self.clean()
+        self.assertFalse(os.path.exists(path))
+        (f,) = self.facts("session.worktree_dropped")
+        self.assertTrue(f["data"]["ok"], f)
+
+    def test_a_finished_copy_left_locked_initializing_goes_with_a_git_that_does_not_list_locks(self):
+        # git before 2.31 (Ubuntu 20.04, Debian 11) names no lock in `worktree list --porcelain`: the lock was not seen
+        x = self.raise_("maps-x")
+        path = x["worktree"]["path"]
+        git(self.repo, "worktree", "unlock", path)
+        git(self.repo, "worktree", "lock", "--reason", "initializing", path)
+        self.retire("maps-x", 3)
+        with old_git():
+            self.clean()
         self.assertFalse(os.path.exists(path))
         (f,) = self.facts("session.worktree_dropped")
         self.assertTrue(f["data"]["ok"], f)
@@ -661,6 +675,61 @@ class Unfinished(unittest.TestCase):
 
     def test_a_missing_folder_is_not_a_copy(self):
         self.assertIsNotNone(worktree.unfinished({**self.info, "path": os.path.join(self.tmp, "nope")}))
+
+    def nested(self):
+        """A repository nested in the repo's folder (ignored by it: an embed in its own repository) and its own working
+        tree in the copy on a branch of the copy's name — as a repo's post-checkout hook lays it."""
+        top = os.path.join(self.repo, "embed", "acme")
+        os.makedirs(top)
+        git(top, "init", "-q", "-b", "main")
+        git(top, "config", "user.email", "x@example.test")
+        git(top, "config", "user.name", "x")
+        with open(os.path.join(top, "embed.json"), "w") as f:
+            f.write("{}\n")
+        git(top, "add", "-A")
+        git(top, "commit", "-q", "-m", "e")
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
+            f.write("/embed/\n")
+        mine = os.path.join(self.cwd, "embed", "acme")
+        git(top, "worktree", "add", "-q", "-b", self.info["branch"], mine)
+        return top, mine
+
+    def test_a_nested_repository_holds_the_copy_only_while_its_work_is_unmerged(self):
+        # before: any nested repository was "an ignored file that is not build junk" — the copy never went, however
+        # finished; a forced drop would have taken the nested work with it
+        top, mine = self.nested()
+        self.assertIsNone(worktree.unfinished(self.info))   # clean, nothing of its own: finished
+        with open(os.path.join(mine, "embed.json"), "w") as f:
+            f.write('{"x": 1}\n')
+        self.assertIn(os.path.join("embed", "acme"), worktree.unfinished(self.info) or "")   # an edit not committed
+        git(mine, "commit", "-qam", "nested work")
+        self.assertIn("not in main", worktree.unfinished(self.info) or "")   # committed, not in the nested main
+        with open(os.path.join(mine, "notes.txt"), "w") as f:
+            f.write("x\n")
+        self.assertIsNotNone(worktree.unfinished(self.info))   # an untracked file in it
+        os.unlink(os.path.join(mine, "notes.txt"))
+        git(top, "merge", "-q", "--ff-only", self.info["branch"])
+        self.assertIsNone(worktree.unfinished(self.info))   # handed in: the nested main has it
+
+    def test_a_nested_clone_holds_the_copy_until_its_commits_are_in_a_remote(self):
+        # a clone of its own (its .git a folder): its local main goes with the copy, so only a remote counts
+        clone = os.path.join(self.cwd, "vendor", "lib")
+        os.makedirs(clone)
+        git(clone, "init", "-q", "-b", "main")
+        git(clone, "config", "user.email", "x@example.test")
+        git(clone, "config", "user.name", "x")
+        with open(os.path.join(clone, "a.txt"), "w") as f:
+            f.write("a\n")
+        git(clone, "add", "-A")
+        git(clone, "commit", "-q", "-m", "c")
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
+            f.write("/vendor/\n")
+        self.assertIn("not in", worktree.unfinished(self.info) or "")
+        remote = os.path.join(self.tmp, "lib.git")
+        git(self.tmp, "init", "-q", "--bare", remote)
+        git(clone, "push", "-q", remote, "main")
+        git(clone, "fetch", "-q", remote, "+refs/heads/*:refs/remotes/origin/*")
+        self.assertIsNone(worktree.unfinished(self.info))
 
 
 if __name__ == "__main__":

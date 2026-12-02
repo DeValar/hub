@@ -149,8 +149,11 @@ class EarlierCodeOnTheNewTree(unittest.TestCase):
 class Shims(unittest.TestCase):
     def test_each_shim_is_in_the_tree_and_cut_from_the_open_flavor(self):
         from core import appcode
+        # the open flavor has cut them with the embeds: nothing to lead into; nor does a tree whose embed is a repository
+        # of its own nested in it (the open core's history never carried them)
+        tracked = [top for _, top in embed.roots(ROOT) if not os.path.exists(os.path.join(top, ".git"))]
         for rel in embed.SHIMS:
-            if embed.roots(ROOT):   # the open flavor has cut them with the embeds: nothing to lead into
+            if tracked:
                 self.assertTrue(os.path.isfile(os.path.join(ROOT, *rel.split("/"))), rel)
             self.assertIn(rel, appcode.OPEN_CUT, rel)
 

@@ -37,6 +37,7 @@ EVICTED_HEAD = ("# Evicted from CLAUDE.md\n\nItems the core moved out of the age
 ENTRY = re.compile(r"^## (e[0-9a-f]{12}(?:-\d+)?) · ([^·\n]+?) · ?(.*)$", re.M)
 LIST_MARK = re.compile(r"^(\s*(?:[-*+]|\d+[.)])[ \t]+)")
 HEAD_MARK = re.compile(r"^(\s{0,3}#{1,6}[ \t]+)")
+COMMENTS = re.compile(r"<!--.*?-->", re.S)   # what listing() leaves out of an item to see if anything else is there
 # a date in an item: YYYY-MM-DD or DD.MM[.YY[YY]] with two-digit day and month; a version (3.12, 2.1.218) or a decimal
 # (1.5) is not one
 # (an ISO date may run on into a time: 2025-10-03T12:00); a one-digit day or month (6.11) is not read — so is "3.12"
@@ -89,6 +90,37 @@ def items(text):
         fixed = pinned or not started or _unclosed(lines[a:b])
         out.append({"a": a, "b": b, "text": body, "section": section, "fixed": fixed, "pinned": pinned, "heading": False})
     return out
+
+
+def listing(folder):
+    """The agent's file for reading (GET /api/profile, a page plugin that shows the profile): (bytes, [{h, sec, pin,
+    src, ts}]) — the items from the first "##" (or deeper) heading on as items() splits them: h the sha1 of src, sec the heading
+    without "#" and the pin, pin as items() says, src the item's text with its lines as written, ts when the core first
+    saw it (CLAUDE.ages.json) or None. The head above the first such heading and an item of comments only (<!-- … -->,
+    block markers) are left out; past the first "##" every item the cap counts is listed, a "#" heading's too. The
+    same text has the same h, under any heading. No file — (0, []). Reads only: no file of the folder is written."""
+    try:
+        with open(os.path.join(folder, AGENT), "rb") as f:
+            raw = f.read()
+    except OSError:
+        return 0, []
+    text = raw.decode("utf-8", errors="replace")
+    first = (_load_ages(folder) or {}).get("first") or {}
+    out, sec, started = [], "", False
+    for it in items(text):
+        if it["heading"]:
+            head = it["text"].split("\n")[0]
+            started = started or _level(head) >= 2   # as items() starts counting: the head above is never moved out
+            sec = head.strip().lstrip("#").replace(PIN, "").strip()
+            continue
+        src = it["text"].replace("\r\n", "\n").strip()
+        if not started or not COMMENTS.sub("", src).strip():   # a paragraph right under a comment line is one item with it
+            continue
+        ts = first.get(item_id(it["section"], it["text"]))   # the key check() writes: the item's text as read
+        ok = isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts)
+        out.append({"h": hashlib.sha1(src.encode("utf-8")).hexdigest(), "sec": sec, "pin": bool(it["pinned"]),
+                    "src": src, "ts": int(ts) if ok else None})
+    return len(raw), out
 
 
 def _unclosed(block):

@@ -238,6 +238,27 @@ def paired(state, url, embed=None):
     return got
 
 
+def embed_unpublished(root, record):
+    """Why the embed nested in root (its own repository at embed/<name>) is not what the last push published, or None.
+    A pair of snapshots (no "embed_sha" in record) changed the core's HEAD with any edit of the embed; a repository
+    of its own does not, so its main is compared with the one tools/push_main.py recorded (a branch of work checked
+    out there is not what goes out)."""
+    want = record.get("embed_sha") if isinstance(record, dict) else None
+    if not want:
+        return None
+    top = os.path.join(root, "embed")
+    for name in sorted(os.listdir(top)) if os.path.isdir(top) else []:
+        where = os.path.join(top, name)
+        if not os.path.exists(os.path.join(where, ".git")):
+            continue
+        head = subprocess.run(["git", "-C", where, "rev-parse", "refs/heads/main"], capture_output=True,
+                              text=True).stdout.strip()
+        if head != want:
+            return (f"the embed {where} is at {head[:7]}, the last push published {want[:7]}: "
+                    "push it first (tools/push_main.py), then the tag")
+    return None
+
+
 PENDING = "release-pending.json"   # a pair's release between its two pushes (the state folder)
 
 
@@ -265,6 +286,13 @@ def release(url, tag, check=False, skip_compat=False, name="", mail="", overwrit
     state = state_dir()
     snap = published(state, url, head)
     pair = paired(state, url, embed)
+    try:
+        with open(os.path.join(state, "published.json"), encoding="utf-8") as f:
+            why = embed_unpublished(ROOT, json.load(f))
+    except (OSError, ValueError):
+        why = None
+    if why:
+        raise Refused(why)
     tmp = tempfile.mkdtemp(prefix="hub-release-")
     try:
         pub = os.path.join(tmp, "pub.git")

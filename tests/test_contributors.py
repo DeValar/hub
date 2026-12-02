@@ -201,6 +201,53 @@ class Write(unittest.TestCase):
         self.assertTrue(self.get("CONTRIBUTORS.md").startswith(f"# Contributors\n\n{AUTHOR}\n"))
         self.assertEqual(c.write(self.tree), "same")
 
+    def test_the_base_counts_the_history_the_changelog_no_longer_carries(self):
+        # the repository's own CHANGES.md starts on a day (its earlier entries are not in it): what they thanked is the
+        # base file's, counted once from the whole history; a rebuild from the shorter changelog never shrinks the list
+        older = "## 2026-02-27\n- old — thanks: @bob (PR #2)\n- older — thanks: @zoe (PR #1)\n"
+        whole = CHANGES + "\n" + older
+        self.put("CHANGES.md", whole)
+        base = c.make_base(whole, "2026-03-01", "alice")
+        # a login only as its profile link: the one form the publish checks spare in a file of credits
+        self.assertEqual(base, {"until": "2026-03-01", "rows": [["[@bob](https://github.com/bob)", 1, 0],
+                                                                ["[@zoe](https://github.com/zoe)", 1, 0]]})
+        os.makedirs(os.path.join(self.tree, "tools"))
+        self.put(os.path.join("tools", c.BASE), json.dumps(base))
+        self.assertEqual(c.write(self.tree), "changed")
+        full = self.get("CONTRIBUTORS.md")
+        self.assertIn("- [@bob](https://github.com/bob): 4 pull requests\n", full)   # 3 of the day, 1 of the base
+        self.assertIn("- [@zoe](https://github.com/zoe): 1 pull request\n", full)
+        self.put("CHANGES.md", CHANGES)   # the changelog without the earlier days: the same list
+        self.assertEqual(c.write(self.tree), "same")
+        self.assertEqual(self.get("CONTRIBUTORS.md"), full)
+        # its logins pass the publish checks only as links, there and nowhere else
+        from core import appcode
+        self.put("notes.md", "ask zoe\n")
+        self.assertEqual(appcode.open_guard(self.tree, ["zoe"], spare=publish_allow.credit_file),
+                         ["notes.md: carries a forbidden string"])
+        for bad in ([["zoe", 1, 0]], [["[@zoe](https://github.com/zoe) zoe", 1, 0]], [["[@zoe](https://github.com/zoe)", -1, 0]]):
+            self.put(os.path.join("tools", c.BASE), json.dumps({"until": "2026-03-01", "rows": bad}))
+            with self.assertRaises(ValueError):
+                c.write(self.tree)
+        for bad in ([], [["[@zoe](https://github.com/zoe)", 1, 0]], "2026-03-01"):   # not an object at all
+            self.put(os.path.join("tools", c.BASE), json.dumps(bad))
+            with self.assertRaises(ValueError):
+                c.write(self.tree)
+
+    def test_the_base_of_this_repository_with_its_changelog_is_the_whole_history_count(self):
+        # the shipped base plus the entries from its day on give what the whole changelog of this tree counts
+        base = c.load_base(ROOT)
+        with open(os.path.join(ROOT, "CHANGES.md"), encoding="utf-8") as f:
+            changes = f.read()
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+            author = c.author_of(f.read())[1]
+        if c.first_day(changes) >= base["until"]:
+            self.skipTest("this changelog starts on the base's day: the earlier history is the base itself")
+        if "(PR #" not in c.days(changes, before=base["until"]):
+            # the published history: its earlier entries went out without their PR numbers, counted by the base alone
+            self.skipTest("the entries before the base's day carry no PR numbers: nothing to count them against")
+        self.assertEqual(c.rows_of(changes, author, base), c.tally(changes, author))
+
     def test_no_author_line_writes_nothing_and_the_command_refuses(self):
         self.put("README.md", "# Hub\n")
         self.assertEqual(c.write(self.tree), "no author")

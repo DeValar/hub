@@ -103,8 +103,10 @@ def constants(text):
     """Top-level constants `name = <expression of literals>` of a Python file (string concatenation, list(OTHER) of an earlier
     constant) without importing the file: top-level assignments are executed in order in an empty namespace, those
     that need more than literals are skipped. A core phrase `T(key, "English", word=…)` (core/coretext.py) is its
-    English, as the session gets it."""
-    space = {"__builtins__": SAFE, "T": lambda key, text, **fixed: text.format(**fixed) if fixed else text}
+    English, as the session gets it; one with plural forms ({"one", "other"}) is the dict — with_consts takes the form
+    by the turn's `count`."""
+    space = {"__builtins__": SAFE,
+             "T": lambda key, text, **fixed: text.format(**fixed) if fixed and isinstance(text, str) else text}
     for node in ast.parse(text).body:
         if isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets):
             try:
@@ -147,7 +149,10 @@ def optional(repo, rev, spec, before=False):
     to the system prompt: the "before" version has it as a tail instead). `suffix` — the case's own text the core puts right
     after the constant (the roster's lines after ROSTER), the same for both versions."""
     try:
-        return prompt_at(repo, rev, spec, before) + spec.get("suffix", "")
+        value = prompt_at(repo, rev, spec, before)
+        if isinstance(value, dict):   # plural forms: with_consts picks one
+            return {k: v + spec.get("suffix", "") for k, v in value.items()}
+        return value + spec.get("suffix", "")
     except SystemExit:
         if spec.get("optional"):
             return None
@@ -692,6 +697,8 @@ def with_consts(text, turn, repo, rev, was):
         value = optional(repo, rev, spec, was)
         value = "" if value is None else value   # a constant the version does not have yet: the line is not there
         fmt = by_version(spec.get("format"), was)
+        if isinstance(value, dict):   # a phrase with plural forms: English has one and other
+            value = value["one" if (fmt or {}).get("count") == 1 else "other"]
         text = text.replace(mark, value.format(**fmt) if fmt and value else value)
     if "⟦" in text:
         raise SystemExit(f"{turn['id']}: {text[text.index('⟦'):][:40]} is not in its consts")

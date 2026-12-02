@@ -1002,6 +1002,40 @@ def reveal_command(path, platform=sys.platform):
     return f'explorer /select,"{os.path.normpath(path)}"'
 
 
+def disk_roots():
+    """The local disks of this machine, {"C:": "C:\\", "D:": "D:\\"}: the whole-disk roots of "Files" for a request from
+    this machine. Nothing is read on the disks (GetLogicalDriveStrings, GetDriveType, QueryDosDevice), so a disconnected
+    network drive does not hold a request. Not listed: network drives, optical drives (an empty one has nothing to open)
+    and `subst` drives: they would be a root that opens nothing (the path of such a drive is resolved to its target, and
+    a path outside the root is refused). May be empty: Files.roots keeps the root of the hub's own place anyway."""
+    try:
+        drives = os.listdrives()
+    except OSError:
+        drives = []
+    return {d.rstrip("\\").upper(): d.upper() for d in drives if _local_disk(d)}
+
+
+_DISK_TYPES = (2, 3, 6)   # GetDriveType: removable, fixed, RAM disk (not 4 network, 5 optical, 0/1 unknown)
+
+
+def _drive_type(drive):
+    return _kernel32().GetDriveTypeW(drive)
+
+
+def _dos_device(drive):
+    """What the letter points to: "\\Device\\HarddiskVolume3" for a disk, "\\??\\C:\\folder" for a `subst` drive;
+    "" if unknown."""
+    buf = ctypes.create_unicode_buffer(1024)
+    return buf.value if _kernel32().QueryDosDeviceW(drive.rstrip("\\"), buf, len(buf)) else ""
+
+
+def _local_disk(drive):
+    """Whether the root "D:\\" is a local disk: of a disk type, and not a `subst` drive. A letter whose device name could
+    not be asked stays (an entry that opens nothing is better than a missing disk). Nothing is read on the disk: an empty
+    card reader is listed, and opens as "no such folder"."""
+    return _drive_type(drive) in _DISK_TYPES and not _dos_device(drive).startswith("\\??\\")
+
+
 def file_manager(env=None, platform=sys.platform, which=shutil.which, run=subprocess.run):
     """What the hub machine shows a folder in (the id the page turns into the button's name): always Explorer. The
     arguments are the same as on POSIX (the adapters keep one interface); nothing is asked here."""
@@ -1355,6 +1389,8 @@ def _kernel32():
                                 ("GetProcessTimes", (H, *(ctypes.POINTER(wintypes.FILETIME),) * 4), wintypes.BOOL),
                                 ("CreateFileW", (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
                                                  wintypes.DWORD, wintypes.DWORD, H), H),
+                                ("GetDriveTypeW", (wintypes.LPCWSTR,), wintypes.UINT),
+                                ("QueryDosDeviceW", (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD), wintypes.DWORD),
                                 ("CloseHandle", (H,), wintypes.BOOL)):
             fn = getattr(k32, name)
             fn.argtypes, fn.restype = args, res

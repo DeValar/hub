@@ -2976,27 +2976,33 @@ class Bot:
             qs = inp.get("questions") or []
             ask = self.st["asks"][ask_id] = {"session": name, "request_id": rid, "questions": [q.get("question", "") for q in qs],
                                              "answers": {}, "msgs": [], "labels": {}, "multi": {}, "picked": {}}
-            # paths to plans and specs in the question and options — links into "Files"
+            # paths to plans and specs in the question and options — links into "Files"; the same linker as send()
+            # uses, so the edit with the descriptions keeps the links the first message had (a path in `code` too)
             cwd = (self.reader.state["sessions"].get(name) or {}).get("cwd")
-            linked = lambda s: fmt.link_text(fmt._inline(s), self.files_url(), cwd, session=name)  # noqa: E731
+            files = self.files_url()
             for qi, q in enumerate(qs):
                 ask["labels"][str(qi)] = [o.get("label", "") for o in q.get("options") or []]
                 self.option_previews(name, q)   # before the question: the buttons stay the last thing in the chat
                 if q.get("multiSelect"):  # several options: buttons mark, "Done" answers
                     ask["multi"][str(qi)], ask["picked"][str(qi)] = True, []
                 rows = self.ask_rows(ask_id, qi, ask)
-                opts = "\n".join(f"• <b>{fmt._inline(o.get('label', ''))}</b> — {linked(o.get('description', ''))}"
-                                 for o in q.get("options") or [] if o.get("description"))
+                described = [o for o in q.get("options") or [] if o.get("description")]
                 ids = self.send(q.get("question", "") + ("\n\n<i>" + i18n.t("telegram.ask_multi_hint") + "</i>"
                                                          if q.get("multiSelect") else ""),
                                 head=i18n.t("telegram.asks", name=f"<b>{html.escape(name)}</b>"), buttons=rows,
                                 route={"ask": ask_id, "q": qi, "session": name}, cwd=cwd)
                 ask.setdefault("qmsg", {})[str(qi)] = ids[-1] if ids else None
                 ask["msgs"] += ids
-                if opts and ids:
-                    text = (i18n.t("telegram.asks", name=f"<b>{html.escape(name)}</b>") + f"\n{linked(q.get('question', ''))}\n\n{opts}\n\n"
-                            + ("<i>" + i18n.t("telegram.ask_multi_hint") + " </i>" if q.get("multiSelect") else "")
-                            + "<i>" + i18n.t("telegram.ask_own") + "</i>")
+                if described and ids:
+                    def card(link):
+                        opts = "\n".join(f"• <b>{fmt._inline(o.get('label', ''))}</b> — {link(fmt._inline(o['description']))}"
+                                         for o in described)
+                        return (i18n.t("telegram.asks", name=f"<b>{html.escape(name)}</b>") + f"\n{link(fmt._inline(q.get('question', '')))}\n\n{opts}\n\n"
+                                + ("<i>" + i18n.t("telegram.ask_multi_hint") + " </i>" if q.get("multiSelect") else "")
+                                + "<i>" + i18n.t("telegram.ask_own") + "</i>")
+                    text = card(self.linker(cwd, name))
+                    if not self.fits(text):   # the titles of cards and tasks made it too long: the paths only, as before they were added
+                        text = card(lambda h: fmt.link_text(fmt.link_paths(h, files, cwd, session=name), files, cwd, session=name) if cwd else h)
                     try:   # option descriptions; the card works without them too
                         self.api.call("editMessageText", chat_id=self.chat(), message_id=ids[-1], parse_mode="HTML",
                                       text=text, reply_markup={"inline_keyboard": rows})

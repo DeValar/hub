@@ -667,7 +667,8 @@ def hide_copies(top):
 
 
 def _registered(top, path):
-    """The lines of a copy's record in `git worktree list --porcelain` (`locked initializing` etc.) or None."""
+    """The lines of a copy's record in `git worktree list --porcelain` or None. Not for its lock: git before 2.31 names
+    none there (_lock_reason)."""
     want = os.path.realpath(path)
     for block in _git(top, "worktree", "list", "--porcelain")[1].split("\n\n"):
         lines = block.splitlines()
@@ -689,17 +690,50 @@ def _lock(top, path):
         pass
 
 
-def _own_lock(path):
-    """Whether the copy at path carries the hub's own lock: its reason read from <gitdir>/locked, the file git keeps (git
-    before 2.31 names no lock in `worktree list --porcelain`)."""
+def _record_dir(top, path):
+    """The folder of the copy's record (<git-common-dir>/worktrees/<id>) or None: from the copy's `.git` link, else — its
+    folder is gone or git was killed before it wrote the link — the record whose `gitdir` names <path>/.git."""
     folder = _copy_gitdir(path)
-    if not folder:   # not a linked copy
-        return False
+    if folder or not top:
+        return folder
+    common = common_dir(top)
+    if not common:
+        return None
+    same = lambda p: os.path.normcase(os.path.realpath(p))   # noqa: E731 — git on Windows writes "/"
+    want = same(os.path.join(path, ".git"))
+    try:
+        ids = os.listdir(os.path.join(common, "worktrees"))
+    except OSError:
+        return None
+    for name in ids:
+        record = os.path.join(common, "worktrees", name)
+        try:
+            with open(os.path.join(record, "gitdir"), encoding="utf-8") as f:
+                # relative to the record with worktree.useRelativePaths (git 2.48+)
+                if same(os.path.join(record, f.read().strip())) == want:
+                    return record
+        except (OSError, UnicodeDecodeError):
+            continue
+    return None
+
+
+def _lock_reason(top, path):
+    """The reason of git's lock on the copy's record ("" — locked without one), None — not locked or no record. Read from
+    <record>/locked, the file git keeps: git before 2.31 names no lock in `worktree list --porcelain`. top: the repo, to
+    find the record of a copy whose folder is gone (None — only by the copy's own link)."""
+    folder = _record_dir(top, path)
+    if not folder:
+        return None
     try:
         with open(os.path.join(folder, "locked"), encoding="utf-8") as f:
-            return f.read().strip() == LOCK_REASON.format(name=os.path.basename(path))
-    except (OSError, UnicodeDecodeError):   # not locked
-        return False
+            return f.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _own_lock(path):
+    """Whether the copy at path carries the hub's own lock."""
+    return _lock_reason(None, path) == LOCK_REASON.format(name=os.path.basename(path))
 
 
 def _unlock_own(top, path):
@@ -736,7 +770,7 @@ def _redo_or_unlock(top, path):
     before it unlocked it) or a session fixed a half copy with `git reset` and works in it. That one is unlocked here,
     as git would have done, and kept with whatever is in it. git did not answer: not redone, the copy stays as it is."""
     try:
-        if "locked initializing" not in (_registered(top, path) or []):
+        if _lock_reason(top, path) != "initializing":
             return False
         gitdir = _copy_gitdir(path)
         if not gitdir or not os.path.isfile(os.path.join(gitdir, "index")):
@@ -1127,9 +1161,12 @@ SAME_MAX = 16 << 20   # bytes; a bigger ignored file is not compared with the re
 
 def _same_as_repo(repo, path, rel):
     """An ignored file of the copy that the repo's own folder holds byte for byte, or a JSON file with the same data
-    (.worktreeinclude copied it, `include` and mcp_settings write it again on a restore): nothing is lost with it."""
-    mine, theirs = os.path.join(path, rel), os.path.join(repo, rel)
+    (.worktreeinclude copied it, `include` and mcp_settings write it again on a restore), or a link to the same target
+    as the repo's own (a link a repo's post-checkout hook lays in each copy): nothing is lost with it."""
+    mine, theirs = os.path.join(path, rel.rstrip("/")), os.path.join(repo, rel.rstrip("/"))
     try:
+        if os.path.islink(mine):
+            return os.path.islink(theirs) and os.readlink(mine) == os.readlink(theirs)
         if not os.path.isfile(mine) or os.path.islink(mine) or not os.path.isfile(theirs):
             return False
         size = os.path.getsize(mine)
@@ -1145,11 +1182,12 @@ def _same_as_repo(repo, path, rel):
         return False
 
 
-def unfinished(info):
+def unfinished(info, clone=False):
     """Why a handed-in executor's copy is not finished, or None — it is:
     every commit of HEAD and of its branch is in a remote or in its base (main/master), no change in tracked files, no
-    untracked or ignored file except build junk (JUNK; build and dist only when ignored) and the repo's own ignored
-    files (.env from .worktreeinclude).
+    untracked or ignored file except build junk (JUNK; build and dist only when ignored), the repo's own ignored
+    files (.env from .worktreeinclude) and repositories nested in it that are finished themselves (_nested).
+    clone — the folder is a clone of its own nested in a copy: every branch of it must be in its remotes.
     A git failure is an answer too: the copy stays."""
     path, repo, branch = info.get("path"), info.get("repo"), info.get("branch")
     if not path or not repo or not os.path.isdir(path) or not os.path.exists(os.path.join(path, ".git")):
@@ -1157,8 +1195,8 @@ def unfinished(info):
     code, top, err = _git(path, "rev-parse", "--show-toplevel")
     if code != 0 or os.path.realpath(top) != os.path.realpath(path):
         return NOT_A_COPY if code == 0 else DROP_GIT.format(error=err[:200])
-    bases = _bases(info)
-    heads = ["HEAD"] + ([f"refs/heads/{branch}"] if branch and _git(
+    bases = [] if clone else _bases(info)
+    heads = ["HEAD", "--branches"] if clone else ["HEAD"] + ([f"refs/heads/{branch}"] if branch and _git(
         repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")[0] == 0 else [])
     code, out, err = _git(path, "rev-list", *heads, "--not", "--remotes", *[f"refs/heads/{b}" for b in bases])
     if code != 0:
@@ -1179,10 +1217,51 @@ def unfinished(info):
         # only the folders that hold nothing but tools' output are junk there; ignored ones are junk in all of them
         if (JUNK if what == "!!" else JUNK - SOURCE_TOO) & set(rel.rstrip("/").split("/")):
             continue
+        if rel.endswith("/"):   # a folder git lists whole: repositories nested in it are checked as copies themselves
+            why = _nested(path, rel, what)
+            if why is False:
+                continue
+            if why:
+                return why
         if what == "!!" and _same_as_repo(repo, path, rel):
             continue
         return KEPT_DIRTY.format(path=path) if what == "??" else DROP_IGNORED.format(path=path, file=rel)
     return None
+
+
+def _nested(path, rel, what):
+    """A folder of the copy git lists whole (untracked or ignored) that holds repositories of their own (an embed in its
+    own repository, laid by the repo's post-checkout hook as a working tree of the main copy's): False — nothing in it but
+    such repositories, each finished, and build junk; the reason one of them is not finished; None — it holds something
+    else (the caller's rule for the folder stands). A working tree of another repository is finished as a copy is (its
+    commits in a remote or that repository's main); a clone of its own goes with the copy, main and all: only its
+    remotes count."""
+    top = os.path.join(path, rel.rstrip("/"))
+    found = False
+    for d, dirs, names in os.walk(top):
+        if ".git" in dirs or ".git" in names:
+            dirs[:] = []
+            found = True
+            why = _nested_unfinished(d)
+            if why:
+                return why
+            continue
+        dirs[:] = [x for x in dirs if x not in JUNK]
+        if [n for n in names if n not in JUNK]:
+            return None
+    return False if found else None
+
+
+def _nested_unfinished(top):
+    """Why the repository at top nested in a copy is not finished, or None (see _nested)."""
+    if os.path.isfile(os.path.join(top, ".git")):   # a working tree of another repository
+        code, common, err = _git(top, "rev-parse", "--git-common-dir")
+        if code != 0:
+            return DROP_GIT.format(error=err[:200])
+        repo = os.path.dirname(os.path.normpath(os.path.join(top, common)))
+        code, branch, _ = _git(top, "symbolic-ref", "--quiet", "--short", "HEAD")
+        return unfinished({"path": top, "repo": repo, "branch": branch if code == 0 else None})
+    return unfinished({"path": top, "repo": top}, clone=True)
 
 
 def cwd_folders():
@@ -1253,12 +1332,13 @@ def drop(info, owner=None, foreign=None, cwds=frozenset()):
     if any(os.path.realpath(c) == top or os.path.realpath(c).startswith(top + os.sep) for c in cwds):
         return False, DROP_IN_USE.format(path=path), 0
     repo = info.get("repo")
-    if "locked initializing" in (_registered(repo, path) or []):
+    reason = _lock_reason(repo, path)
+    if reason == "initializing":
         # git's own lock of a worktree add that was killed after the checkout (a restore before its long timeout): the
         # copy is finished (checked above), the lock is no one's will — otherwise every drop fails on it
         _git(repo, "worktree", "unlock", path)
     size = size_of(path)
-    locked, ok = _own_lock(path), False
+    locked, ok = reason == LOCK_REASON.format(name=os.path.basename(path)), False
     try:
         ok, why = remove({**info, "keep_branch": True}, owner=owner, foreign=foreign)
     finally:   # kept (git refused, a program stands in it, git raised): the session sleeps, it wakes here

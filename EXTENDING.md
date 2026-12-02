@@ -1822,6 +1822,15 @@ it answers 503 at once and closes; a connection silent for 60 s is closed (with 
   those counts (conversations that had a turn; turns). `lead` (an executor) `{name, missing}` is the skills its lead
   has and it does not. Until the archives are digested (the first ask starts it) `complete` is false and `read_from`
   says from when the history is read.
+- `GET /api/profile?agent=<name>` (API 1.43) is an agent's own CLAUDE.md item by item, read only (nothing is written and nothing goes
+  into the journal): `{agent, kb, cap, items: [{h, sec, pin, src, ts}]}`. The items are those the size cap counts
+  (`core/profcap.py`) from the first `##` or deeper heading on; the head above it and an item of comments only are left
+  out. `src` is the item's text as written (a list entry with its continuation lines), `h` its sha1 (the same text has the
+  same `h`, under any heading: not a row key), `sec` the heading above it without `#` and 📌, `pin` whether it is pinned
+  (📌 on it or on a heading above it; the core never moves it out), `ts` when the core first saw it (seconds) or `null`. `kb` is the
+  file's size, `cap` its cap in KB (`agents.profile_max_kb`, `agents.profile_max_kb_for`) or `null` with no cap; an agent
+  without a file yet has `kb: 0` and no items. Not an agent (no such session, an executor, a removed one): 404 `{error,
+  agent}` — a hub without this API answers an unknown GET with 404 `{error}` and no `agent`.
 - Actions (POST, JSON): `/api/send` `{session, text, attachments, quote, card}` is a message (with `quote` it is a reply to a
   line; with `card: "qN"` it is an answer to that session question card: another session's, a closed or a stale `qN` still has
   its words delivered to the session, but they do not become an answer to another card or form; without `card` the words

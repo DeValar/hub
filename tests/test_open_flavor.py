@@ -557,14 +557,36 @@ class Exit(Repo):
             self.layer.open_tree(self.work, "HEAD", out)
         with open(os.path.join(out, "CHANGES.md"), encoding="utf-8") as f:
             self.assertEqual(f.read(), head + "## 2026-03-02\n- new\n\n## 2026-03-01\n- opened\n")
-        tree = os.path.join(self.tmp.name, "layer-tree")   # the layer's cut does the same (its CHANGES.md is "what's new")
-        os.makedirs(tree)
+        tree = os.path.join(self.tmp.name, "layer-tree")   # the layer's cut of a working tree does the same
+        os.makedirs(os.path.join(tree, "embed", "acme"))
+        with open(os.path.join(tree, "embed", "acme", "embed.json"), "w", encoding="utf-8") as f:
+            f.write('{"embed": 1, "api": "1.0"}\n')
         with open(os.path.join(tree, "CHANGES.md"), "w", encoding="utf-8", newline="\n") as f:
             f.write(head + "## 2026-02-28\n- before\n\n## 2026-02-27 (a fix)\n- older\n")
         with mock.patch.object(appcode, "OPEN_CHANGES_FROM", "2026-03-01"):
             self.layer.cut_open(tree)
         with open(os.path.join(tree, "CHANGES.md"), encoding="utf-8") as f:
             self.assertEqual(f.read(), head.rstrip("\n") + "\n")   # the header alone, one line end
+
+    def test_an_open_tree_is_cut_as_it_is(self):
+        # a tree with nothing of the cut (the open repository's own commit, an open layer of its tag): its changelog,
+        # credits and thanks with their numbers (the open repository's own pull requests) stay byte for byte — a second
+        # count from its shorter changelog would shrink the list and take its pull requests for reports
+        tree = os.path.join(self.tmp.name, "open-tree")
+        files = {"README.md": "# Hub\n\n## Contributors\n\nCreated by Alice Smith ([@alice](https://github.com/alice))\n\n"
+                              "- [@bob](https://github.com/bob): 40 pull requests\n",
+                 "CONTRIBUTORS.md": "# Contributors\n\n- [@bob](https://github.com/bob): 40 pull requests\n",
+                 "CHANGES.md": "# What's new\n\n## 2026-03-02\n- new — thanks: @bob (PR #9)\n\n"
+                               "## 2026-02-20\n- older than the open day — thanks: @bob (PR #3)\n"}
+        for rel, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(tree, rel)), exist_ok=True)
+            with open(os.path.join(tree, rel), "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+        with mock.patch.object(appcode, "OPEN_CHANGES_FROM", "2026-03-01"):
+            self.layer.cut_open(tree)
+        for rel, text in files.items():
+            with open(os.path.join(tree, rel), encoding="utf-8", newline="") as f:
+                self.assertEqual(f.read(), text, rel)
 
     def test_the_open_thanks_name_the_person_not_the_pull_request(self):
         # owner 11.11: the open CHANGES.md thanks "@login" — the number is of a pull request of the working repository,
@@ -756,6 +778,29 @@ class MacLauncher(Repo):
         self.assertTrue(files[self.PLACED].get("x"), files[self.PLACED])   # still a program: launchd runs it
         if os.name != "nt":
             self.assertTrue(os.stat(os.path.join(self.tmp.name, "seed", *self.PLACED.split("/"))).st_mode & 0o100)
+
+    def test_the_open_launcher_in_place_and_the_teams_in_the_embed(self):
+        # the open core's own layout (its launcher where the open tree has it) with a company's embed laying the signed
+        # one: the open flavor keeps its own, a team build carries only the team's — never both
+        self.tree("OK")
+        embedded = "embed/acme/" + self.TEAM
+        self.write("embed/acme/embed.json", '{"embed": 1, "api": "1.2"}\n')
+        self.put(embedded, self.SIGNED)
+        self.put(self.PLACED, self.AD_HOC)
+        for rel in (embedded, self.PLACED):
+            os.chmod(os.path.join(self.work, *rel.split("/")), 0o755)
+        self.g("add", "-A")
+        self.g("update-index", "--chmod=+x", embedded, self.PLACED)
+        self.g("commit", "-qm", "the open launcher in place")
+        out = os.path.join(self.tmp.name, "open")
+        self.layer.open_tree(self.work, "HEAD", out)
+        self.assertEqual(self.read(out, self.PLACED), self.AD_HOC)
+        self.assertEqual(appcode.open_guard(out, tests=True), [])
+        self.layer.build(self.work, "HEAD", os.path.join(self.tmp.name, "team"), sys.executable, "team",
+                         keep=os.path.join(self.tmp.name, "seed"))
+        seed = os.path.join(self.tmp.name, "seed")
+        self.assertEqual(self.read(seed, self.TEAM), self.SIGNED)
+        self.assertFalse(os.path.exists(os.path.join(seed, "deploy", "mac", "Hub by Icons8.app")))
 
     def test_a_team_build_keeps_the_teams_bundle_as_it_was(self):
         self.bundles()

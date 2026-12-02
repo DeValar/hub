@@ -484,6 +484,7 @@ def apply(st, ev, data, ctx=None):
                 req = {"tool": tool, "why": data.get("why"), "state": "requested", "known": True, "since": ts}
                 sess["requests"].append(req)
             req["state"], req["since"] = "needs-owner", ts  # the hub is for it, the owner decides
+            req["owner_card"] = True   # a card he decides: a session that names the tool hears when it closed (card_closed)
             # non-working hours (hub.json quiet_review): the card waits for the working morning (core/owner.py)
             hold = owner.review_hold(st, ts, [req.get("why")], [data.get("sender"), name])
             if hold:
@@ -615,6 +616,27 @@ def _close_had(req, ev):
     """A request for a tool the session already has: closed without a grant. had is set by this event (CLI and feed:
     "already")."""
     req.update(state="granted", since=ev["ts"], had=ev["seq"])
+
+
+def carded(st):
+    """The tools a request of some session put to the owner as a card (owner_card): the names a result is searched for."""
+    return {r["tool"] for s in st["sessions"].values() for r in s.get("requests") or () if r.get("owner_card")}
+
+
+def card_closed(st, tool):
+    """The owner's card on connecting tool, for a session that named the tool in a result (reducer._stale_tail): None
+    while such a card still waits for him, or when none was decided; else (session, "granted" | "denied", ts) of the
+    last one decided."""
+    last = None
+    for name, sess in st["sessions"].items():
+        for req in sess.get("requests") or ():
+            if req.get("tool") != tool or not req.get("owner_card"):
+                continue
+            if req["state"] == "needs-owner":
+                return None
+            if req["state"] in ("granted", "denied") and (last is None or req["since"] >= last[2]):
+                last = (name, req["state"], req["since"])
+    return last
 
 
 def _open_request(st, sess, tool):

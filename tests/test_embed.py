@@ -183,6 +183,21 @@ class Rules(Tree):
         write(self.top, "embed/acme/profile.json", "{}")
         self.assertEqual(embed.problems(self.top, wanted=["acme"]), [])
 
+    def test_an_embed_in_its_own_repository_keeps_the_rules(self):
+        # an embed checked out from its own repository (a clone: .git/ at its top) or as a working tree of it (a .git
+        # file "gitdir: …"): git's record of the repository is not the embed's content, and a nested git keeps the rules
+        passport(self.top, "acme")
+        write(self.top, "embed/acme/modules/stats/stats.py")
+        subprocess.run(["git", "init", "-q", os.path.join(self.top, "embed", "acme")], check=True, capture_output=True)
+        passport(self.top, "beta")
+        write(self.top, "embed/beta/modules/voice/speak.py")
+        write(self.top, "embed/beta/.git", "gitdir: /home/x/beta/.git/worktrees/task-maps\n")
+        self.assertEqual(embed.problems(self.top, wanted=["acme", "beta"]), [])
+        self.assertEqual(embed.placed(self.top), [])
+        write(self.top, "embed/acme/modules/.git", "gitdir: elsewhere\n")   # deeper than its top: a file like any other
+        self.assertIn("modules/.git", embed._files(os.path.join(self.top, "embed", "acme"))[0])
+        self.assertNotIn(".git", embed._files(os.path.join(self.top, "embed", "acme"))[0])
+
     def test_each_rule(self):
         passport(self.top, "acme")
         passport(self.top, "beta")

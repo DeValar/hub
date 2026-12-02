@@ -7,8 +7,8 @@ to the repository folder (for example ~/Desktop) is granted once per bundle, the
 The bundle is built once on a machine with a Developer ID certificate and can lie in the repository ready-made: the
 company's embed carries it (embed/<name>/deploy/mac/Agents Hub.app, core/embed.PLACED), a team layer has it in place
 (deploy/mac/Agents Hub.app): colleagues need no compiler and get no "unidentified developer" mark. The open flavor
-carries instead "Hub by Icons8.app", built from the same launcher.c, universal and signed ad hoc (it lies in
-deploy/mac/open/, the open cut puts it in place of the team's: core/appcode.OPEN_SWAP). A bundle's name is its folder's:
+carries instead "Hub by Icons8.app", built from the same launcher.c, universal and signed ad hoc (it lies in place,
+deploy/mac/; a team layer whose embed lays its own leaves it out: tools/package/layer.py place). A bundle's name is its folder's:
 macOS shows the folder's name, and the executable and Info.plist carry the same one. A checkout without a ready bundle
 still installs: install.sh builds the bundle from launcher.c with an ad-hoc signature. The bundle does not
 store the paths to Python and hub-up — the launchd agent passes them, so the bundle is the same for everyone and the
@@ -20,7 +20,7 @@ signature stays intact.
                                                    has no ready bundle; BUNDLE — where to put it (its folder's name is
                                                    the app's); ID — another hub's own identifier (HUB_INSTANCE:
                                                    com.hub-<name>); the open flavor's: app.py build -
-                                                   "deploy/mac/open/Hub by Icons8.app" (its identifier OPEN_ID)
+                                                   "deploy/mac/Hub by Icons8.app" (its identifier OPEN_ID)
   app.py name                                      the name of the bundle a hub of this tree keeps in its state folder
   app.py names                                     the names of every flavor's (one a line)
   app.py shipped                                   the ready bundle of this tree (shipped()), or an empty line
@@ -60,13 +60,12 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 
 def shipped(here=HERE):
     """The bundle that lies ready in the tree (deploy/mac/<name>.app): the team's or the open flavor's, or None. A tree
-    from git keeps the team's in its embed (embed/<name>/deploy/mac/, core/embed.PLACED): a team layer has it in place."""
+    from git keeps the team's in its embed (embed/<name>/deploy/mac/, core/embed.PLACED): a team layer has it in place.
+    The team's goes first wherever it lies: a checkout of the open core (its own launcher in place) with a company's
+    embed keeps running the team's — another bundle would make macOS ask for the folder access and the login item again."""
+    tops = embeds(os.path.dirname(os.path.dirname(here)))
     for name in NAMES:
-        if os.path.isdir(os.path.join(here, name)):
-            return os.path.join(here, name)
-    for top in embeds(os.path.dirname(os.path.dirname(here))):
-        for name in NAMES:
-            path = os.path.join(top, "deploy", "mac", name)
+        for path in [os.path.join(here, name)] + [os.path.join(top, "deploy", "mac", name) for top in tops]:
             if os.path.isdir(path):
                 return path
     return None

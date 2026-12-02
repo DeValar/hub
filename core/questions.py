@@ -141,6 +141,35 @@ def _stale(ask, ts):
     return not owner.waits_return(ask) and ts - owner.ask_since(ask) >= owner.ASK_TTL
 
 
+def closed(st, qid, now):
+    """How card qid stands at now, for a session that named it in a result (reducer._stale_tail): (how, by, ts, asker) —
+    how is answered | dismissed | withdrawn | expired | closed, by who answered (the owner, a deputy, the hub; None when
+    not known), ts when it closed, asker the session whose card it is. None — the card is open, or the core does not
+    know the number: a card is never called closed by a guess. The sessions' own records (asks, the last closed in
+    answered) hold it whether the registry is on or off, read as `hub show qN` reads them (views.card_state); the
+    registry, when on, knows the older ones."""
+    stale = None
+    for name, sess in st["sessions"].items():
+        for ask in sess.get("asks") or ():
+            if ask.get("id") == qid:
+                if sess.get("state") == "removed":   # the session is gone, its card with it
+                    return "closed", None, sess.get("since") or now, name
+                if not _stale(ask, now):
+                    return None
+                stale = owner.ask_since(ask) + owner.ASK_TTL, name
+        for rec in sess.get("answered") or ():
+            if rec.get("id") == qid:
+                if rec.get("how") == "withdrawn" and rec.get("deputy"):   # closed on a deputy's answer
+                    return "answered", rec["deputy"], rec.get("ts") or now, name
+                return rec.get("how") or "closed", rec.get("by"), rec.get("ts") or now, name
+    if stale is not None:   # still among its session's cards: expired, the registry says only "closed"
+        return "expired", None, *stale
+    q = (st.get("questions") or {}).get(qid)
+    if q and q.get("state") in ("answered", "closed"):
+        return q["state"], None, q.get("closed_ts") or now, q.get("session")
+    return None
+
+
 def view(st):
     """The registry for the page: qN -> [session, title, state, answer]."""
     return {k: [q["session"], q["title"], q["state"], q.get("answer") or ""] for k, q in (st.get("questions") or {}).items()}

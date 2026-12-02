@@ -39,6 +39,11 @@ class FilesTest(unittest.TestCase):
         self.cfg = {"projects": {"proj": {"path": self.proj}}}
         json.dump({"ok": True, "ts": time.time(), "owner": "me@x", "hosts": ["100.1.2.3:8788"]},
                   open(os.path.join(self.dir, "tailnet.json"), "w"))  # as the tailnet module writes it
+        # one disk, the process's: a Windows test machine's other drives do not land in the expected root lists
+        own = mock.patch.object(platforms.current, "disk_roots", create=True,
+                                return_value={"own": os.path.abspath(os.sep)})
+        own.start()
+        self.addCleanup(own.stop)
         self.files = Files(config=lambda: self.cfg, state_dir=self.dir)
         self.server = self.files.serve(port=0)
         self.port = self.server.server_address[1]
@@ -228,6 +233,59 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(sorted(remote.roots(local=False)), ["proj"])
         self.assertIsNone(remote.resolve("Mac", inner, local=False))
         self.assertIsNone(remote.locate(secret, local=False))
+
+    def other_drive(self):
+        """A second disk of this machine (Windows "D:\\"), stood in for by a folder: the OS adapter names the disks."""
+        drive = os.path.realpath(os.path.join(self.dir, "drive-d"))
+        folder = os.path.join(drive, "My work ! 1", "αναφορές")
+        os.makedirs(folder)
+        doc = os.path.join(folder, "σχέδιο εργασιών.md")
+        with open(doc, "w", encoding="utf-8") as f:
+            f.write("# Σχέδιο")
+        disks = {"Z:": os.path.abspath(os.sep), "D:": drive}
+        return doc, drive, mock.patch.object(platforms.current, "disk_roots", create=True, return_value=disks)
+
+    def test_this_machine_sees_files_on_another_drive(self):
+        """Windows: the whole-disk root was only the drive the hub runs from ("C:\\"); a file on "D:" answered "no file"
+        in /open and /raw. From this machine every disk is a root; the process's own disk keeps the old name."""
+        doc, drive, disks = self.other_drive()
+        inner = os.path.relpath(doc, drive).replace(os.sep, "/")
+        with disks:
+            self.assertEqual([r["name"] for r in self.req("GET", "/api/roots")[1]], ["D:", "Mac", "proj"])
+            self.assertEqual(self.open_("path=" + quote(doc)), (302, "/#/" + quote("D:") + "/" + quote(inner)))
+            code, f = self.req("GET", "/api/read?root=D:&path=" + quote(inner))
+            self.assertEqual((code, f["text"]), (200, "# Σχέδιο"))
+            code, raw = self.req("GET", "/raw?path=" + quote(doc))
+            self.assertEqual((code, raw.decode("utf-8")), (200, "# Σχέδιο"))
+            # from the tailnet — projects only, no disk
+            remote = Files(config=lambda: self.cfg, state_dir=self.dir)
+            self.assertEqual(sorted(remote.roots(local=False)), ["proj"])
+            self.assertIsNone(remote.locate(doc, local=False))
+
+    def test_a_lower_case_drive_letter_opens_the_drive(self):
+        """Windows: an address typed by hand ("#/d:/...") names the drive in lower case: it opens "D:", as the list names it."""
+        doc, drive, disks = self.other_drive()
+        inner = os.path.relpath(doc, drive).replace(os.sep, "/")
+        with disks:
+            code, f = self.req("GET", "/api/read?root=d:&path=" + quote(inner))
+            self.assertEqual((code, f["root"], f["text"]), (200, "D:", "# Σχέδιο"))
+            code, listing = self.req("GET", "/api/list?root=d:&path=" + quote(os.path.dirname(inner)))
+            self.assertEqual((code, listing["root"], [e["name"] for e in listing["entries"]]),
+                             (200, "D:", ["σχέδιο εργασιών.md"]))
+            self.assertEqual(self.req("GET", "/api/list?root=e:&path=")[0], 404)   # no such disk
+            self.assertEqual(self.req("GET", "/api/list?root=proj:&path=")[0], 404)   # only a letter and a colon
+
+    def test_the_machines_own_root_stays_when_the_hub_runs_from_no_listed_disk(self):
+        """Windows: a hub started from a network folder ("\\\\host\\share\\work") or from a `subst` drive: its disk is in
+        no list of the disks, but "Mac" was its root before and stays it (a file of that place opens, not "no file")."""
+        doc, drive, _ = self.other_drive()
+        with mock.patch.object(platforms.current, "disk_roots", create=True, return_value={"D:": drive}):
+            self.assertEqual([r["name"] for r in self.req("GET", "/api/roots")[1]], ["D:", "Mac", "proj"])
+            secret = os.path.join(self.dir, "secret.txt")
+            self.assertEqual(self.open_("path=" + quote(secret)), (302, "/#/Mac/" + quote(os.path.relpath(
+                os.path.realpath(secret), os.path.realpath(os.sep)).replace(os.sep, "/"))))
+            remote = Files(config=lambda: self.cfg, state_dir=self.dir)
+            self.assertEqual(sorted(remote.roots(local=False)), ["proj"])
 
     def test_raw_by_absolute_path(self):
         """Owner request 2026-09-30 (a `Read(boards.png)` screenshot): an image a session has read is visible in its
@@ -1889,6 +1947,38 @@ class FilesTest(unittest.TestCase):
         """Who is let in from the tailnet is in tests/test_tailnet.py (AccessTest); here — that the check is in place."""
         self.assertEqual(self.req("GET", "/api/roots", host="evil.example")[0], 403)
         self.assertEqual(self.req("GET", "/api/roots", host="100.1.2.3:8788")[0], 403)  # from the Mac, but a Host from the tailnet
+
+
+class DiskRootsTest(unittest.TestCase):
+    def test_disk_roots_per_os(self):
+        from platforms import posix, windows
+        self.assertEqual(posix.disk_roots(), {"/": "/"})
+        with mock.patch("os.listdrives", create=True, return_value=["C:\\", "d:\\"]), \
+                mock.patch.object(windows, "_local_disk", return_value=True):
+            self.assertEqual(windows.disk_roots(), {"C:": "C:\\", "D:": "D:\\"})
+        if os.name == "nt":   # the real list has the disk of the temp folder (often not the hub's own disk)
+            self.assertIn(os.path.splitdrive(tempfile.gettempdir())[0].upper() + "\\", windows.disk_roots().values())
+
+    def test_only_local_disks_are_roots_and_nothing_is_read_on_the_way(self):
+        """Windows: a network drive, a `subst` drive and an optical drive are no roots: the first two would open nothing
+        (the path of such a drive is resolved to its target, outside the root), the third has no disc most of the time.
+        The type and the device name are asked of the system; nothing is read on a disk (a card reader without a card is
+        listed and opens as "no such folder"); a letter whose device name cannot be asked stays."""
+        from platforms import windows
+        kinds = {"C:\\": 3, "D:\\": 3, "E:\\": 4, "F:\\": 5, "G:\\": 2, "H:\\": 3, "I:\\": 1}
+        devices = {"C:\\": "\\Device\\HarddiskVolume3", "D:\\": "\\??\\C:\\work", "E:\\": "\\Device\\LanmanRedirector\\x",
+                   "F:\\": "\\Device\\CdRom0", "G:\\": "\\Device\\HarddiskVolume5"}   # H: the system did not tell
+        asked = []
+
+        def device(drive):
+            asked.append(drive)
+            return devices.get(drive, "")
+        with mock.patch("os.listdrives", create=True, return_value=list(kinds)), \
+                mock.patch.object(windows, "_drive_type", side_effect=kinds.get), \
+                mock.patch.object(windows, "_dos_device", side_effect=device), \
+                mock.patch("os.path.isdir", side_effect=AssertionError("a disk was read")):
+            self.assertEqual(windows.disk_roots(), {"C:": "C:\\", "G:": "G:\\", "H:": "H:\\"})
+        self.assertEqual(asked, ["C:\\", "D:\\", "G:\\", "H:\\"])   # not for the network, optical and unknown ones
 
 
 if __name__ == "__main__":

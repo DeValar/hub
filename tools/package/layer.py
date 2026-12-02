@@ -131,15 +131,34 @@ def cut_open(tree, tests=False, forbid=()):
     lines of tools/publish-allow.txt that name a forbidden string (they allow what only an embed carries) and the
     entries of CHANGES.md before appcode.OPEN_CHANGES_FROM (the open snapshot's own history) and the numbers of pull
     requests in its thanks (they are the working repository's, see thanks_open). The contributors of README.md and
-    CONTRIBUTORS.md are built first, from the whole history (tools/contributors.py)."""
+    CONTRIBUTORS.md are built first, from the whole history (tools/contributors.py). A tree with nothing of the cut (an
+    open repository's commit: carries_cut) keeps its changelog, credits and thanks as they are."""
+    working = carries_cut(tree)
     leave_out(tree, appcode.OPEN_CUT + (appcode.OPEN_CUT_TESTS if tests else ()))
     swap_open(tree)
     drop_lines(os.path.join(tree, "tools", "publish-allow.txt"), forbid)
+    if not working:   # an open tree already (the open repository's commit): its changelog and credits are its own
+        return
     from tools import contributors   # the open flavor's only: a team build needs no more than core/appcode.py
     contributors.write(tree)
     own_history(os.path.join(tree, "CHANGES.md"), appcode.OPEN_CHANGES_FROM)
     if appcode.OPEN_CHANGES_FROM:   # not opened yet: the file as it is
         thanks_open(os.path.join(tree, "CHANGES.md"))
+
+
+def carries_cut(tree):
+    """tree has anything the open cut takes or moves (OPEN_CUT, OPEN_SWAP's sources): a working tree, not an open one.
+    An open tree (the open repository's own commit) is cut as it is: a second count of its contributors from its shorter
+    changelog would shrink the list, and its thanks name its own pull requests."""
+    globs = appcode.OPEN_CUT + tuple(src + "/*" for src, _ in appcode.OPEN_SWAP)
+    import fnmatch
+    for d, dirs, names in os.walk(tree):
+        dirs[:] = [n for n in dirs if n != ".git"]
+        for n in names:
+            rel = os.path.relpath(os.path.join(d, n), tree).replace(os.sep, "/")
+            if any(fnmatch.fnmatchcase(rel, g) for g in globs):
+                return True
+    return False
 
 
 def drop_lines(path, forbid):

@@ -1992,6 +1992,47 @@ class TelegramTest(unittest.TestCase):
             self.assertEqual(got["answers"], {"Go?": head + "B"})
             self.assertNotIn("picked", got)
 
+    def test_the_edit_with_option_descriptions_keeps_the_links_of_the_first_send(self):
+        # the first send links the question's paths (`code` too) into "Files"; the edit that adds the descriptions
+        # must give the same links, not leave a plain `code` where the first message had a link
+        cwd = tempfile.mkdtemp(prefix="tg-edit-")
+        os.makedirs(os.path.join(cwd, "docs"))
+        spec = os.path.join(cwd, "docs", "spec.md")
+        open(spec, "w").close()
+        base = "http://100.9.9.9:8788"
+        self.bot.files_url = lambda: base
+        self.j.append("session.requested", "w", {"cwd": cwd, "session_id": "w"})
+        card = {"questions": [{"question": "Merge `docs/spec.md` and docs/spec.md?", "options": [
+            {"label": "Yes", "description": "as in `docs/spec.md`"}, {"label": "No", "description": "wait"}]}]}
+        self.j.append("permission.requested", "w", {"request_id": "r1", "tool": "AskUserQuestion", "input": card})
+        self.bot.tick()
+        link = f'<a href="{base}/open?path={quote(spec)}&amp;session=w">docs/spec.md</a>'
+        first = [m for m in self.fake.sent() if m.get("reply_markup")][-1]["text"]
+        edited = self.fake.sent("editMessageText")[-1]["text"]
+        self.assertEqual(first.count(link), 2)   # the first send: both forms of the path are links
+        self.assertEqual(edited.count(link), 3, edited)   # the edit: the same, and the description's path too
+        self.assertNotIn("<code>docs/spec.md</code>", edited)
+
+    def test_the_edit_with_descriptions_falls_back_to_path_links_when_titles_make_it_too_long(self):
+        # the linker adds titles of cards and tasks: an edit they push past 4096 would be refused and the descriptions lost
+        cwd = tempfile.mkdtemp(prefix="tg-edit-")
+        os.makedirs(os.path.join(cwd, "docs"))
+        spec = os.path.join(cwd, "docs", "spec.md")
+        open(spec, "w").close()
+        base = "http://100.9.9.9:8788"
+        self.bot.files_url = lambda: base
+        real = self.bot.linker
+        self.bot.linker = lambda *a, **k: (lambda h: real(*a, **k)(h) + "x" * 5000)   # titles that do not fit
+        self.j.append("session.requested", "w", {"cwd": cwd, "session_id": "w"})
+        card = {"questions": [{"question": "Merge?", "options": [
+            {"label": "Yes", "description": "as in `docs/spec.md`"}, {"label": "No", "description": "wait"}]}]}
+        self.j.append("permission.requested", "w", {"request_id": "r1", "tool": "AskUserQuestion", "input": card})
+        self.bot.tick()
+        edited = self.fake.sent("editMessageText")[-1]["text"]
+        self.assertIn(f'<a href="{base}/open?path={quote(spec)}&amp;session=w">docs/spec.md</a>', edited)
+        self.assertNotIn("xxxx", edited)
+        self.assertEqual(self.bot.st["asks"][next(iter(self.bot.st["asks"]))].get("bare"), None)   # the descriptions were shown
+
     def test_a_question_whose_descriptions_were_not_shown_is_not_picked(self):
         # the descriptions come by an edit of the question: on a long card Telegram refuses it (MESSAGE_TOO_LONG) and
         # the owner presses a bare label — that question is left out of picked, the one he saw stays in it

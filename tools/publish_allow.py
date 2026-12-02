@@ -13,11 +13,12 @@ import sys
 SKIP = ("modules/web/vendor/", "tools/publish-deny.txt", "evals/locale/ru/",
         "deploy/mac/Agents Hub.app/Contents/_CodeSignature/", "deploy/mac/Agents Hub.app/Contents/MacOS/Agents Hub")
 
-# the credits (owner decision 2026-11-17: the author and the contributors are named in the public release): in these two
-# files of the root only, the author line as a whole line and a profile link "[@login](https://github.com/login)" do not
-# count; the rest of their lines does. tools/contributors.py writes both forms; a login has no "/" or ".", so no server or
-# repository address passes this way
-CREDIT_FILES = ("README.md", "CONTRIBUTORS.md")
+# the credits (owner decision 2026-11-17: the author and the contributors are named in the public release): in these
+# files only (by their path from the root), the author line as a whole line and a profile link
+# "[@login](https://github.com/login)" do not count; the rest of their lines does. tools/contributors.py writes both forms
+# (its base of the earlier history — tools/contributors-base.json — the links only); a login has no "/" or ".", so no
+# server or repository address passes this way
+CREDIT_FILES = ("README.md", "CONTRIBUTORS.md", "tools/contributors-base.json")
 LOGIN = r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}"
 CREDIT_LINK = re.compile(rf"\[@({LOGIN})\]\(https://github\.com/\1\)")
 AUTHOR_LINE = re.compile(rf"Created by ([^\W\d_]+(?:[ '-][^\W\d_]+){{0,4}}) \(\[@({LOGIN})\]\(https://github\.com/\2\)\)")

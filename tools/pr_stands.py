@@ -77,6 +77,42 @@ def sha_of(repo, ref):
     return git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").stdout.strip()
 
 
+def with_embed(repo, sha, work):
+    """What the stands run: (repo, sha, {}) — or, when embeds of their own repositories are nested in repo
+    (embed/<name>/.git, core/embed.py) and the commit carries no embed/, a commit of a temporary repository in work: the
+    commit's tree with each embed's HEAD at embed/<name>, its parent the commit — (that repository, that commit,
+    {name: the embed's commit}). The temporary repository reads the objects of the others (alternates): nothing is
+    copied, and nothing of an embed is written into repo."""
+    top = os.path.join(repo, "embed")
+    nested = [(n, os.path.join(top, n)) for n in (sorted(os.listdir(top)) if os.path.isdir(top) else [])
+              if os.path.exists(os.path.join(top, n, ".git")) and os.path.isfile(os.path.join(top, n, "embed.json"))]
+    if not nested or git(repo, "cat-file", "-e", f"{sha}:embed", check=False).returncode == 0:
+        return repo, sha, {}
+    stand = os.path.join(work, "stand.git")
+    git(work, "init", "-q", "--bare", stand)
+
+    def objects(path):
+        common = git(path, "rev-parse", "--git-common-dir").stdout.strip()
+        return os.path.abspath(os.path.join(path, common, "objects"))
+    with open(os.path.join(stand, "objects", "info", "alternates"), "w", encoding="utf-8") as f:
+        f.write("".join(objects(p) + "\n" for p in [repo] + [p for _, p in nested]))
+    def run(*args, data=None):
+        r = subprocess.run(["git", "-C", stand, *args], capture_output=True, text=True, input=data,
+                           stdin=None if data is not None else subprocess.DEVNULL)
+        if r.returncode:
+            raise RuntimeError(f"git {' '.join(args)}: {tail(r.stderr)}")
+        return r.stdout.strip()
+    embeds = {name: git(path, "rev-parse", "HEAD").stdout.strip() for name, path in nested}
+    # the trees by hand (mktree): the core's top as it is, plus embed/ holding each embed's tree under its name
+    folder = run("mktree", data="".join(f"040000 tree {run('rev-parse', f'{s}^{{tree}}')}\t{n}\n"
+                                        for n, s in sorted(embeds.items())))
+    top_entries = run("ls-tree", f"{sha}^{{tree}}")
+    tree = run("mktree", data=(top_entries + "\n" if top_entries else "") + f"040000 tree {folder}\tembed\n")
+    made = run("-c", "user.name=pr-stands", "-c", "user.email=pr-stands@example.invalid", "commit-tree", tree, "-p", sha,
+               "-m", f"pr-stands: {sha[:12]} with " + ", ".join(f"{n} {s[:12]}" for n, s in embeds.items()))
+    return stand, made, embeds
+
+
 def bundle(repo, sha, path):
     """The commit with its history into a git bundle under refs/pr-stands/<sha>: a bundle needs a ref, and the ref is
     removed at once — the branches of the repo are not touched."""
@@ -489,32 +525,39 @@ def main(argv=None, environ=None, remote=Ssh, say=print):
     machines, jobs = {}, []
     win = "" if a.no_windows else environ.get("HUB_STAND_WIN", "")
     macs = "" if a.no_mac else environ.get("HUB_STAND_MAC", "")
-    if win:
-        def run_windows():
-            box = remote(win)
-            machines["windows"] = on_machine(
-                box, lambda: windows(box, a.repo, sha, environ.get("HUB_STAND_WIN_DIR") or FOLDER,
-                                     environ.get("HUB_STAND_WIN_PYTHON") or PYTHON, a.only, a.timeout, say=say),
-                wake=environ.get("HUB_STAND_WIN_WAKE"), sleep=environ.get("HUB_STAND_WIN_SLEEP"),
-                lock=environ.get("HUB_STAND_WIN_LOCK"), say=say)
-        jobs.append(run_windows)
-    elif not a.no_windows:
-        machines["windows"] = result(SKIPPED, "HUB_STAND_WIN is not set")
-    if macs:
-        jobs.append(lambda: machines.update(mac=mac(macs, a.repo, sha, a.timeout)))
-    elif not a.no_mac:
-        machines["mac"] = result(SKIPPED, "HUB_STAND_MAC is not set")
-    threads = [threading.Thread(target=j) for j in jobs]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    with tempfile.TemporaryDirectory(prefix="pr-stands-embed-") as work:
+        try:
+            repo, run, embeds = with_embed(a.repo, sha, work)
+        except RuntimeError as e:
+            say(f"the commit with its embed could not be made: {e}")
+            return 2
+        if win:
+            def run_windows():
+                box = remote(win)
+                machines["windows"] = on_machine(
+                    box, lambda: windows(box, repo, run, environ.get("HUB_STAND_WIN_DIR") or FOLDER,
+                                         environ.get("HUB_STAND_WIN_PYTHON") or PYTHON, a.only, a.timeout, say=say),
+                    wake=environ.get("HUB_STAND_WIN_WAKE"), sleep=environ.get("HUB_STAND_WIN_SLEEP"),
+                    lock=environ.get("HUB_STAND_WIN_LOCK"), say=say)
+            jobs.append(run_windows)
+        elif not a.no_windows:
+            machines["windows"] = result(SKIPPED, "HUB_STAND_WIN is not set")
+        if macs:
+            jobs.append(lambda: machines.update(mac=mac(macs, repo, run, a.timeout)))
+        elif not a.no_mac:
+            machines["mac"] = result(SKIPPED, "HUB_STAND_MAC is not set")
+        threads = [threading.Thread(target=j) for j in jobs]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
     for m in ("windows", "mac"):   # a stand that crashed inside its thread is a failure, not silence
         if (m == "windows" and win or m == "mac" and macs) and m not in machines:
             machines[m] = result(ERROR, "the stand crashed (see the output above)")
     path, merged = record(folder, sha, a.ref, a.only, machines)
     # what is printed and the exit code are the commit's (with a machine kept from an earlier run), as --verdict says it
-    say(f"commit {sha[:9]}{' (only ' + ' '.join(a.only) + ')' if a.only else ''}:\n{table(merged)}\nresult: {path}")
+    with_ = "".join(f" with {n} {s[:9]}" for n, s in embeds.items())   # the embed it ran with, said
+    say(f"commit {sha[:9]}{with_}{' (only ' + ' '.join(a.only) + ')' if a.only else ''}:\n{table(merged)}\nresult: {path}")
     return code_of(merged)
 
 

@@ -31,10 +31,6 @@ READY = bool(CHROME) and shutil.which("node")
 # (load 40–65) it did not come up within 15 s, 7 tests failed with ECONNREFUSED, and the auto-update rolled back
 # because of the machine, not because of the code
 CDP_WAIT = 60
-# Windows: the "Mac" root is the drive of the hub's current folder (abspath(os.sep));
-# test temp files may be on another drive
-OTHER_DRIVE = os.name == "nt" and os.path.normcase(os.path.splitdrive(tempfile.gettempdir())[0]) \
-    != os.path.normcase(os.path.splitdrive(os.path.abspath(os.sep))[0])
 
 
 def free_port():
@@ -4220,7 +4216,6 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[4]["errors"], [])
         self.assertEqual(got[-1]["eval"], got[3]["eval"])   # after reload the links are the same
 
-    @unittest.skipIf(OTHER_DRIVE, "Windows: the Mac root is the drive of the hub current folder, the temp files of the tests are on another")
     def test_short_paths_setting_shows_the_file_name_only(self):
         # owner decision: by default the full path is visible; the setting "short file name instead of the whole path" (kept
         # in this browser) shortens the visible text, and the path stays in href and title either way
@@ -4286,7 +4281,6 @@ class PageInChrome(test_web.WebTest):
                         {"until": "!document.querySelector('.path-wait')"}, {"eval": links})
         self.assertEqual(got[-1]["eval"], [["github.com/anthropics/claude-code", "https://github.com/anthropics/claude-code"]])
 
-    @unittest.skipIf(OTHER_DRIVE, "Windows: the Mac root is the drive of the hub current folder, the temp files of the tests are on another")
     def test_short_paths_setting_shortens_on_the_very_first_delivery(self):
         # review of PR #107: "with the checkbox on, the path stays long after the page loads: a link the page checks for the
         # first time appears after rendering (ask()), and its text is not shortened until the next redraw". The setting is on
@@ -4304,7 +4298,6 @@ class PageInChrome(test_web.WebTest):
                         {"eval": "[...document.querySelectorAll('.md a')].map((a) => a.textContent)"})
         self.assertEqual(got[-1]["eval"], ["plan.md"])
 
-    @unittest.skipIf(OTHER_DRIVE, "Windows: the Mac root is the drive of the hub current folder, the temp files of the tests are on another")
     def test_short_paths_setting_keeps_a_folder_and_an_extensionless_file_full(self):
         # review of PR #107: "a path with a trailing slash (modules/web/) gives an empty, invisible link" and "folders are cut
         # to the last name (bin/hub becomes hub), though the checkbox promises a file name". The short name applies only to a
@@ -4323,7 +4316,6 @@ class PageInChrome(test_web.WebTest):
                         {"eval": "[...document.querySelectorAll('.md a')].map((a) => a.textContent)"})
         self.assertEqual(got[-1]["eval"], ["modules/web/", "bin/hub"])   # not a folder and not extensionless: no truncation
 
-    @unittest.skipIf(OTHER_DRIVE, "Windows: the Mac root is the drive of the hub current folder, the temp files of the tests are on another")
     def test_short_paths_setting_adds_the_parent_folder_on_a_name_collision(self):
         # review of PR #107: "identical names are indistinguishable (modules/web/server.py and modules/files/server.py are
         # both server.py), and a phone has no hint: on a repeated name, add the parent folder"
@@ -4340,7 +4332,6 @@ class PageInChrome(test_web.WebTest):
                         {"eval": "[...document.querySelectorAll('.md a')].map((a) => a.textContent)"})
         self.assertEqual(got[-1]["eval"], ["web/server.py", "files/server.py"])
 
-    @unittest.skipIf(OTHER_DRIVE, "Windows: the Mac root is the drive of the hub current folder, the temp files of the tests are on another")
     def test_short_paths_keep_the_column_and_do_not_count_one_file_twice(self):
         # review: without the checkbox `plan.md:12:5` lost ":5" after the link was confirmed; with the checkbox one file was
         # counted twice as a name match
@@ -7981,7 +7972,6 @@ class PageInChrome(test_web.WebTest):
         self.assertIn("Liaison", got[7]["eval"][1])
         self.assertNotIn("liaison", got[7]["eval"][1])
 
-    @unittest.skipIf(OTHER_DRIVE, "Windows: the root is the drive of the hub current folder, the temporary files of the tests are on another")
     def test_file_names_in_a_question_form_are_links(self):
         # owner report: a file is not highlighted, so it is impossible to see what the spec is
         root = self.files("w/proj/inventory-secrets.md", "w/proj/docs/plan.md", "w/proj/notes.md")
@@ -8053,7 +8043,6 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[-2]["eval"], 1)   # one paragraph, not split by sentences
         self.assertEqual(got[-1]["eval"], ["How is that?"])
 
-    @unittest.skipIf(OTHER_DRIVE, "Windows: the root is the drive of the hub current folder, the temporary files of the tests are on another")
     def test_a_code_file_with_a_line_range_becomes_a_link_even_without_backticks(self):
         # owner report: SomeConverter.ts:155-166 should be a link too. A bare name with .ts is not a path by itself
         # ("Node.js"), but with a line range after it it is clearly code
