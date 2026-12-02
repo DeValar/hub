@@ -10,6 +10,10 @@ prepare(folder, executor name) -> (executor folder, details, error):
 - several hubs on one machine (slice M2): an instance's copy is <repo>/.claude/worktrees/@<instance>/<name> on
   task/@<instance>/<name>; a copy of another hub is neither taken nor removed (its owner mark, its live session); git
   of the hubs in one repo goes one at a time under the repo's file lock (repo_lock).
+- the copy is locked in git (`git worktree lock --reason "hub session <name>"`, LOCK_REASON): a cleanup from outside
+  (`git worktree prune`, `git worktree remove`, a project's own tidying of merged copies) leaves a locked copy alone,
+  while a handed-in executor sleeps with its process standing in the copy. The hub's cleanup of a deleted session
+  takes its own lock off first (remove); a lock with another reason — someone's own `git worktree lock` — is left to git.
 """
 import contextlib
 import fnmatch
@@ -107,6 +111,12 @@ LOCK_BUSY = T("core.worktree.lock_busy", "git of a hub of this machine has held 
 # fast-forwards there takes the file lock of the repo; on a machine with one hub neither file is written
 LOCK = "agents-hub.lock"
 OWNER_MARK = "agents-hub-owner.json"
+
+
+# the reason of the hub's lock on a copy (git keeps it in <gitdir>/locked; `worktree list --porcelain` shows it as
+# `locked hub session <name>` only since git 2.31, so the hub reads the file: _own_lock): by it the hub tells its own
+# lock from someone else's; outside tools read it as "in use" — plain English, not translated
+LOCK_REASON = "hub session {name}"
 
 
 def copy_path(top, name, space=None):
@@ -666,6 +676,39 @@ def _registered(top, path):
     return None
 
 
+def _lock(top, path):
+    """The hub's git lock on a copy, the session's name as the reason (the copy's folder is the name: copy_path). Best
+    effort: a copy already locked (restore of a copy in place) or git that refuses changes nothing — the lock is a
+    signal to outside cleanups, the hub's own cleanup does not rely on it: git that does not answer in time or details
+    without a repo (an old session) change nothing."""
+    if not top:
+        return
+    try:
+        _git(top, "worktree", "lock", "--reason", LOCK_REASON.format(name=os.path.basename(path)), path)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _own_lock(path):
+    """Whether the copy at path carries the hub's own lock: its reason read from <gitdir>/locked, the file git keeps (git
+    before 2.31 names no lock in `worktree list --porcelain`)."""
+    folder = _copy_gitdir(path)
+    if not folder:   # not a linked copy
+        return False
+    try:
+        with open(os.path.join(folder, "locked"), encoding="utf-8") as f:
+            return f.read().strip() == LOCK_REASON.format(name=os.path.basename(path))
+    except (OSError, UnicodeDecodeError):   # not locked
+        return False
+
+
+def _unlock_own(top, path):
+    """Take the hub's own lock off a copy (the session is gone); a lock with another reason stays, and `git worktree
+    remove` then refuses as before (a locked copy is left to git)."""
+    if _own_lock(path):
+        _git(top, "worktree", "unlock", path)
+
+
 def _drop_half(top, path, branch=None, start=None):
     """A copy that git did not finish (killed by a timeout or a hub restart: locked "initializing"): remove its record
     and folder, and the branch if it was created here, otherwise the executor's name stays taken by a half copy. The
@@ -880,6 +923,7 @@ def prepare(cwd, name, branch=None, from_main=False, with_base=False, space=None
         err += "; " + (COPY_DROPPED if _drop_half(top, path, *made) else COPY_LEFT.format(path=path))
     if own:
         _mark(path, owner)
+        _lock(top, path)
     return own, info, err
 
 
@@ -951,6 +995,7 @@ def restore(info, owner=None, foreign=None):
         # no index: that is not a copy in place, redo it (as prepare) — the branch and its commits stay
         if not (repo and os.path.isdir(repo) and _redo_or_unlock(repo, path)):
             _mark(path, owner)   # ours: a copy from before marks gets one, as in prepare
+            _lock(repo, path)    # and the lock, as in prepare
             return True, IN_PLACE
         if not _drop_half(repo, path):
             return False, HALF_LEFT.format(path=path)
@@ -971,6 +1016,7 @@ def restore(info, owner=None, foreign=None):
     include(repo, path)
     mcp_settings(repo, path)   # the details have no session folder, only the repo root
     _mark(path, owner)   # several hubs on one machine: owner — this hub (the caller holds repo_lock)
+    _lock(repo, path)
     if has_branch:
         return True, RESTORED_FROM.format(branch=branch)
     return True, RESTORED_NEW.format(base=FROM_MAIN if info.get("from_main") else FROM_HEAD, branch=branch)
@@ -1008,6 +1054,7 @@ def remove(info, owner=None, foreign=None):
     why, hub = _foreign(path, owner, foreign)
     if why:
         return False, FOREIGN_KEPT.format(path=path, hub=hub)
+    _unlock_own(repo, path)   # the session is gone: its lock goes with it, whatever becomes of the copy below
     if not os.path.exists(os.path.join(path, ".git")):
         stuck = []
         if _erase_empty(path, stuck):   # git took everything but the root (or only the files): a shell, nothing to lose
@@ -1211,7 +1258,12 @@ def drop(info, owner=None, foreign=None, cwds=frozenset()):
         # copy is finished (checked above), the lock is no one's will — otherwise every drop fails on it
         _git(repo, "worktree", "unlock", path)
     size = size_of(path)
-    ok, why = remove({**info, "keep_branch": True}, owner=owner, foreign=foreign)
+    locked, ok = _own_lock(path), False
+    try:
+        ok, why = remove({**info, "keep_branch": True}, owner=owner, foreign=foreign)
+    finally:   # kept (git refused, a program stands in it, git raised): the session sleeps, it wakes here
+        if locked and not ok and os.path.isdir(path) and not _own_lock(path):
+            _lock(repo, path)   # remove took the hub's lock off as for a gone session; a copy it had none on gets none
     return ok, why, size if ok else 0
 
 

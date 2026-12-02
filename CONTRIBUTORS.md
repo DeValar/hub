@@ -12,7 +12,7 @@ changes thank it):
 - [@Serjiios](https://github.com/Serjiios): 45 pull requests, 3 reports and ideas
 - [@eniwito](https://github.com/eniwito): 34 pull requests, 1 report or idea
 - [@GreatMedivack](https://github.com/GreatMedivack): 4 pull requests, 18 reports and ideas
-- [@tolaysha](https://github.com/tolaysha): 20 pull requests
+- [@tolaysha](https://github.com/tolaysha): 21 pull requests
 - [@Scremliss](https://github.com/Scremliss): 16 pull requests
 - [@Enwimo](https://github.com/Enwimo): 14 pull requests, 1 report or idea
 - [@DeValar](https://github.com/DeValar): 13 pull requests
@@ -22,8 +22,8 @@ changes thank it):
 - [@summers-julia](https://github.com/summers-julia): 3 pull requests, 3 reports and ideas
 - [@Hunter3301](https://github.com/Hunter3301): 5 reports and ideas
 - [@gevvos](https://github.com/gevvos): 3 pull requests, 1 report or idea
+- [@skalingclouds](https://github.com/skalingclouds): 2 pull requests
 - [@bogfront](https://github.com/bogfront): 1 pull request
-- [@skalingclouds](https://github.com/skalingclouds): 1 pull request
 - [@x6y9kax](https://github.com/x6y9kax): 1 pull request
 - [@adinwe](https://github.com/adinwe): 1 report or idea
 - [@aevitas](https://github.com/aevitas): 1 report or idea

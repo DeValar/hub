@@ -6595,6 +6595,7 @@
  "web.settings.push_enabled": "Notifications push",
  "web.settings.push_summarize": "Sujet et décision par un modèle",
  "web.settings.push_summarize_hint": "Un modèle léger (Haiku) rédige le sujet de la notification et la décision en une phrase pour chaque question, environ 0,002 $ par question ; le texte de la question est envoyé au fournisseur de modèle du hub. Désactivé : des règles reprennent l'en-tête du formulaire et la phrase de la question.",
+ "web.settings.card_links_title": "Liens vers les cartes",
  "web.settings.question_links_days": "Liens vers les cartes, jours (0 — désactivé)",
  "web.settings.question_links_days_hint": "0 — désactivé : le numéro d'une carte dans le texte d'une session reste du texte. Sinon c'est le titre de la carte avec un lien tant qu'elle est ouverte, et ce nombre de jours après la réponse ou la fermeture",
  "web.settings.reactions_enabled": "Réactions",

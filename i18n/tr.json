@@ -6561,6 +6561,7 @@
  "web.settings.push_enabled": "Anlık bildirimler",
  "web.settings.push_summarize": "Konu ve kararı model yazsın",
  "web.settings.push_summarize_hint": "Hafif bir model (Haiku) her soru için bildirim konusunu ve tek cümlelik kararı yazar, soru başına yaklaşık $0.002; soru metni hub'ın model sağlayıcısına gider. Kapalı — kurallar form başlığını ve soru cümlesini alır.",
+ "web.settings.card_links_title": "Kart bağlantıları",
  "web.settings.question_links_days": "Kart bağlantıları, gün (0 — kapalı)",
  "web.settings.question_links_days_hint": "0 — kapalı: oturum metnindeki kart numarası düz metin olarak kalır. Aksi halde kart açıkken ve yanıtlandıktan ya da kapandıktan sonra bu kadar gün boyunca bağlantılı başlığı olarak görünür",
  "web.settings.reactions_enabled": "Tepkiler",

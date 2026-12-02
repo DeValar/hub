@@ -113,7 +113,7 @@ function buildLookRows() {
   lookFields.clear();
   const list = el("div", "feed-opts");
   for (const r of lookRows()) { const f = settingRow(r); lookFields.set(r.key, f); list.append(f.node); }
-  lookBox.replaceChildren(...(list.children.length ? [list] : []));
+  lookBox.replaceChildren(...(list.children.length ? [el("h3", "day", t("web.settings.card_links_title")), list] : []));
 }
 const sigOf = () => JSON.stringify(generalRows().map(({ value, ...row }) => row));   // options, labels and limits change without a key change
 // a snapshot without place (core older than the page) — main fields by name, the rest under "Advanced"

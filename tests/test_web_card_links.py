@@ -100,8 +100,9 @@ class CardLinks(PageInChrome):
                         {"shot": f"{self.profile}/links.png", "width": 1300, "height": 900})
         links = {c: (text, title, href) for c, text, title, href in got[3]["eval"]}
         self.assertEqual(set(links), {self.live, self.done}, got)   # gone and unknown: text
-        self.assertEqual(links[self.live], (self.HEAD, f"{self.live} · {self.tr('web.cardref.open')}", f"#/s/a/{self.live}"), got)
-        self.assertEqual(links[self.done], ("Road", f"{self.done} · {self.tr('web.cardref.answered_as', answer='Northern')}",
+        # the number stays visible beside the title, as in Telegram: a phone has no tooltip
+        self.assertEqual(links[self.live], (f"{self.HEAD} ({self.live})", f"{self.live} · {self.tr('web.cardref.open')}", f"#/s/a/{self.live}"), got)
+        self.assertEqual(links[self.done], (f"Road ({self.done})", f"{self.done} · {self.tr('web.cardref.answered_as', answer='Northern')}",
                                             f"#/s/a/{self.done}"), got)
         self.assertEqual(got[4]["eval"], [[self.live, False]], got)   # code stays code
         text = got[5]["eval"][0]
@@ -167,11 +168,11 @@ class CardLinks(PageInChrome):
         self.assertEqual(got[-1]["eval"], [0, 1], got)
 
     def test_a_quote_that_spans_a_cards_title_leads_to_the_row_it_was_selected_in(self):
-        """On the page the number is the card's title, so a selection across it copies the title, not "qN"; the quote
-        jump matches it with the row's raw text all the same."""
+        """On the page the number is the card's title with the number, so a selection across it copies that, not "qN"
+        alone; the quote jump matches it with the row's raw text all the same."""
         for i in range(12):
             self.turn("b", f"filler {i}", said=f"filler answer {i}")
-        self.turn("b", "and so?", said="Understood.", quote=f"Waiting: {self.HEAD}, answered: Road, gone:")
+        self.turn("b", "and so?", said="Understood.", quote=f"Waiting: {self.HEAD} ({self.live}), answered: Road ({self.done}), gone:")
         got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/b", "feed": "compact"}, {"wait": "Understood."},
                         {"until": "document.querySelectorAll('main .feed a.card-ref').length >= 2", "ms": 5000},
                         {"eval": "(() => { const q = [...document.querySelectorAll('.feed .in-reply')]; q[q.length - 1].click(); return q.length; })()"},
@@ -211,5 +212,19 @@ class CardLinksFar(CardLinks):
         self.answered()
 
 
+class CardLinksSetting(PageInChrome):
+    def test_the_setting_has_its_own_heading_on_the_look_tab(self):
+        """The days the hub keeps a card's link are not an option of the feed: they sit under their own heading, after the
+        feed's group and outside its "Advanced"."""
+        title, label = (i18n.tr("en", k) for k in ("web.settings.card_links_title", "web.settings.question_links_days"))
+        found = r"""(() => { const h = [...document.querySelectorAll('.settings-sec > h3')].find((x) => x.textContent === %s);
+          const sec = h?.closest('.settings-sec');
+          return !sec ? null : {row: sec.textContent.includes(%s), advanced: !!h.closest('details'), input: !!sec.querySelector('input'),
+            after: !!document.querySelector('.settings-sec details.set-more') && !!(sec.compareDocumentPosition(document.querySelector('.settings-sec details.set-more')) & Node.DOCUMENT_POSITION_PRECEDING)}; })()""" % (json.dumps(title), json.dumps(label))
+        got = self.page({"local": {"hub.settingsTab": "theme"}}, {"go": f"http://127.0.0.1:{self.port}/#/settings"},
+                        {"until": f"!!({found})", "ms": 8000}, {"eval": found})
+        self.assertEqual(got[-1]["eval"], {"row": True, "advanced": False, "input": True, "after": True}, got)
+
+
 def load_tests(loader, standard, pattern):
-    return unittest.TestSuite([cls(name) for cls in (CardLinks, CardLinksFar) for name in cls.__dict__ if name.startswith("test_")])
+    return unittest.TestSuite([cls(name) for cls in (CardLinks, CardLinksFar, CardLinksSetting) for name in cls.__dict__ if name.startswith("test_")])

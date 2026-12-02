@@ -263,11 +263,56 @@ class Drop(unittest.TestCase):
         self.assertFalse(f["data"]["ok"])
         self.assertIn("bad object", f["data"]["why"])
 
+    def test_a_drop_git_could_not_finish_leaves_the_sleeping_sessions_copy_locked(self):
+        # the session is not gone, it sleeps: a copy kept after a refusal of git (a submodule in it, a timeout) is still
+        # the one it wakes in, and an outside `git worktree remove` or prune must not take it
+        x = self.raise_("maps-x")
+        path = x["worktree"]["path"]
+        self.retire("maps-x", 3)
+        real = worktree._git
+
+        def refusing(cwd, *args, **kw):
+            if args[:2] == ("worktree", "remove") and "-f" not in args:
+                return 128, "", "fatal: working trees containing submodules cannot be moved or removed"
+            return real(cwd, *args, **kw)
+        with mock.patch.object(worktree, "_git", refusing):
+            self.clean()
+        self.assertTrue(os.path.isdir(path))
+        (f,) = self.facts("session.worktree_dropped")
+        self.assertFalse(f["data"]["ok"], f)
+        self.assertIn("locked hub session maps-x", worktree._registered(self.repo, path))
+
+    def test_a_drop_whose_git_raises_after_the_unlock_leaves_the_copy_locked(self):
+        # git status in the copy does not answer in time after remove took the lock off: the session still sleeps there
+        x = self.raise_("maps-x")
+        path = x["worktree"]["path"]
+        self.retire("maps-x", 3)
+
+        def slow(info, owner=None, foreign=None):
+            worktree._unlock_own(info["repo"], info["path"])
+            raise subprocess.TimeoutExpired("git", 30)
+        with mock.patch.object(worktree, "remove", slow):
+            self.clean()
+        self.assertTrue(os.path.isdir(path))
+        self.assertIn("locked hub session maps-x", worktree._registered(self.repo, path))
+
+    def test_a_drop_refused_puts_no_lock_on_a_copy_that_had_none(self):
+        # a copy of another hub of the machine (FOREIGN_KEPT), or one from before locks: not this drop's to lock —
+        # an earlier core could not remove its own copy past the lock
+        x = self.raise_("maps-x")
+        path = x["worktree"]["path"]
+        git(self.repo, "worktree", "unlock", path)
+        self.retire("maps-x", 3)
+        with mock.patch.object(worktree, "remove", return_value=(False, "kept")):
+            self.clean()
+        self.assertFalse([x for x in worktree._registered(self.repo, path) if x.startswith("locked")])
+
     def test_a_finished_copy_left_locked_initializing_by_a_killed_git_still_goes(self):
         # a copy brought back by a worktree add that was killed halfway kept git's own lock "initializing";
         # every drop of the finished copy failed on it ("cannot remove a locked working tree") and 4 GB stayed
         x = self.raise_("maps-x")
         path = x["worktree"]["path"]
+        git(self.repo, "worktree", "unlock", path)   # the hub's own lock gives way to git's
         git(self.repo, "worktree", "lock", "--reason", "initializing", path)
         self.retire("maps-x", 3)
         self.clean()
@@ -278,6 +323,7 @@ class Drop(unittest.TestCase):
     def test_a_lock_someone_put_on_purpose_keeps_the_copy(self):
         x = self.raise_("maps-x")
         path = x["worktree"]["path"]
+        git(self.repo, "worktree", "unlock", path)   # the hub's own lock gives way to the person's
         git(self.repo, "worktree", "lock", "--reason", "on a stick", path)
         self.retire("maps-x", 3)
         self.clean()

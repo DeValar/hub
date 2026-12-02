@@ -38,13 +38,28 @@ class Restore(unittest.TestCase):
         self.assertTrue(ok, why)
         self.assertEqual(git(self.path, "branch", "--show-current"), "fork/w-2")
 
+    def test_the_restored_copy_is_locked_like_a_new_one_and_so_is_one_found_in_place(self):
+        ok, why = worktree.restore(self.info)
+        self.assertTrue(ok, why)
+        self.assertIn("locked hub session w-2", worktree._registered(self.repo, self.path))
+        git(self.repo, "worktree", "unlock", self.path)                       # a copy from before locks, still in place
+        ok, why = worktree.restore(self.info)
+        self.assertTrue(ok, why)
+        self.assertIn("locked hub session w-2", worktree._registered(self.repo, self.path))
+
+    def test_a_copy_in_place_with_no_repo_in_the_details_is_still_in_place(self):
+        os.makedirs(self.path)   # the details of an old session may lack the repo: nothing to lock it in
+        self.assertEqual(worktree.restore({"path": self.path, "branch": "fork/w-2"}), (True, worktree.IN_PLACE))
+        self.assertEqual(worktree.restore({**self.info, "repo": os.path.join(self.repo, "gone")}),
+                         (True, worktree.IN_PLACE))
+
     def test_branch_gone_new_one_from_head_or_from_main_as_the_copy_was_made(self):
         git(self.repo, "switch", "-q", "-c", "feature/other")
         git(self.repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "other")
         ok, why = worktree.restore(self.info)                               # by default — from the main copy's HEAD
         self.assertTrue(ok, why)
         self.assertEqual(git(self.path, "rev-parse", "HEAD"), git(self.repo, "rev-parse", "feature/other"))
-        git(self.repo, "worktree", "remove", self.path)
+        git(self.repo, "worktree", "remove", "--force", "--force", self.path)   # twice: the restored copy is locked
         git(self.repo, "branch", "-D", "fork/w-2")
         ok, why = worktree.restore({**self.info, "from_main": True})        # the copy was --from-main — from main
         self.assertTrue(ok, why)

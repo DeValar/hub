@@ -5,6 +5,19 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
+## 2026-12-02
+- An executor's working copy is now locked in git (`git worktree lock`, reason "hub session <name>"): a plain
+  `git worktree remove`, `git worktree prune` or a project's own tidying of merged worktrees no longer takes a handed-in
+  executor's copy from under its sleeping session; the hub's own cleanup of a deleted session takes its lock off first,
+  and a lock someone put on a copy for their own reason is left alone. Copies that already exist get the lock only when
+  the hub makes or restores them again (a new executor, a copy brought back after a drop or by `hub session revive`). If
+  you roll the hub back to an earlier version, the old cleanup cannot remove the locked copies of deleted sessions:
+  `git worktree unlock <copy>`. The hint of `hub app src` for a clone with working trees of its own now names
+  `git worktree unlock` before `remove`. Needs `hub restart` — thanks: @skalingclouds
+- Card links, finished: a link in the text keeps the card's number beside its title ("Title (q123)", as in Telegram);
+  and the setting has its own "Card links" heading on Settings → Look instead of sitting in the feed's "Advanced".
+  No restart needed: reload the page — thanks: @tolaysha
+
 ## 2026-12-01
 - Clean: a session whose turn the usage limit cut reads "Paused" in the quiet grey of the other states —
   in the chat header instead of the green "idle", in the row tooltip (with why, next to the session's own caption) and on

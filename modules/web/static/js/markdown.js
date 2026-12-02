@@ -252,8 +252,9 @@ export function linkSessions(root, names) {
   return root;
 }
 
-// A card's number in the text (qN, the core's question number) → its title, a link that opens its session at the card
-// (main.js landCard); the number and what became of the card are the tooltip. The cards come from the core's registry
+// A card's number in the text (qN, the core's question number) → its title and the number in brackets ("Title (q123)", as
+// in Telegram: a phone has no tooltip), a link that opens its session at the card (main.js landCard); what became of the
+// card is the tooltip. The cards come from the core's registry
 // (snapshot "questions", core/questions.py): open ones and those answered or closed in the last days the hub keeps; an
 // older or unknown number stays text. Not in links, pre and code: code stays code
 const CARD_NO = /(?<![\w/=#.-])q\d{1,9}(?![\w-])/g;
@@ -263,8 +264,9 @@ export function cardOf(id) {
 }
 const cardState = (c) => (c.state === "answered" ? (c.answer ? t("web.cardref.answered_as", { answer: c.answer }) : t("web.cardref.answered"))
   : c.state === "closed" ? t("web.cardref.closed") : t("web.cardref.open"));
-// a text as the page shows it: each known card number is its title (what a selection of the row copies)
-export const shownCards = (text) => (S.snap?.questions ? String(text || "").replace(CARD_NO, (n) => cardOf(n)?.title || n) : String(text || ""));
+const cardLabel = (n, c) => (c.title ? `${c.title} (${n})` : n);
+// a text as the page shows it: each known card number is its title with the number (what a selection of the row copies)
+export const shownCards = (text) => (S.snap?.questions ? String(text || "").replace(CARD_NO, (n) => { const c = cardOf(n); return c ? cardLabel(n, c) : n; }) : String(text || ""));
 export function linkCards(root) {
   if (!S.snap?.questions || !/q\d/.test(root.textContent)) return root;   // no registry (the feature is off) or no number in the text
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
@@ -282,7 +284,7 @@ export function linkCards(root) {
       a.className = "card-ref";
       a.href = `#/s/${encodeURIComponent(c.session)}/${m[0]}`;
       a.dataset.card = m[0];
-      a.textContent = c.title || m[0];
+      a.textContent = cardLabel(m[0], c);
       a.title = `${m[0]} · ${cardState(c)}`;
       parts.push(a);
       last = m.index + m[0].length;

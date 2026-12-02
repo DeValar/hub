@@ -145,7 +145,7 @@ class Folders(unittest.TestCase):
         git(self.tmp, "clone", "-q", self.repo, clone)                     # feat/x exists only on origin
         cwd, info, err = worktree.prepare(clone, "maps-x", branch="feat/x")
         self.assertIsNone(err)
-        git(clone, "worktree", "remove", info["path"])
+        git(clone, "worktree", "remove", "--force", "--force", info["path"])   # twice: the copy is locked
         git(clone, "branch", "-D", "feat/x")
         git(clone, "commit", "-q", "--allow-empty", "-m", "onward on main")   # HEAD moved ahead
         ok, why = worktree.restore(info)

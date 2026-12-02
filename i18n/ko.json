@@ -6465,6 +6465,7 @@
  "web.settings.push_enabled": "푸시 알림",
  "web.settings.push_summarize": "모델로 주제와 결정 작성",
  "web.settings.push_summarize_hint": "경량 모델(Haiku)이 질문마다 푸시 주제와 한 문장 결정을 작성합니다. 질문당 약 $0.002이며, 질문 텍스트는 허브의 모델 제공업체로 전송됩니다. 끄면 규칙에 따라 양식 제목과 질문 문장을 사용합니다.",
+ "web.settings.card_links_title": "카드 링크",
  "web.settings.question_links_days": "카드 링크, 일 (0 — 끔)",
  "web.settings.question_links_days_hint": "0 — 끔: 세션 텍스트의 카드 번호는 그대로 텍스트로 남습니다. 그 외에는 카드가 열려 있는 동안과 답변 또는 닫힌 뒤 이 일수 동안 링크가 달린 제목으로 표시됩니다",
  "web.settings.reactions_enabled": "반응",

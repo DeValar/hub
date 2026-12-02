@@ -6465,6 +6465,7 @@
  "web.settings.push_enabled": "プッシュ通知",
  "web.settings.push_summarize": "モデルでトピックと決定を作成",
  "web.settings.push_summarize_hint": "軽量モデル（Haiku）が質問ごとにプッシュのトピックと一文の決定を書きます。1問あたり約 $0.002。質問文はハブのモデル提供元に送られます。オフ：ルールでフォームの見出しと質問文を使います。",
+ "web.settings.card_links_title": "カードへのリンク",
  "web.settings.question_links_days": "カードへのリンク、日数（0 は無効）",
  "web.settings.question_links_days_hint": "0 は無効：セッションの文中のカード番号はそのままテキストです。それ以外では、カードが開いている間と、回答または終了後この日数のあいだ、リンク付きのタイトルとして表示されます",
  "web.settings.reactions_enabled": "リアクション",

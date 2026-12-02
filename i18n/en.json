@@ -6275,6 +6275,7 @@
  "web.settings.push_enabled": "Push notifications",
  "web.settings.push_summarize": "Topic and decision by a model",
  "web.settings.push_summarize_hint": "A light model (Haiku) writes the push topic and one-sentence decision for each question, about $0.002 per question; the question text goes to the model provider of the hub. Off — rules take the form header and the question sentence.",
+ "web.settings.card_links_title": "Card links",
  "web.settings.question_links_days": "Card links, days (0 — off)",
  "web.settings.question_links_days_hint": "0 — off: a card's number in a session's text stays text. Otherwise it is the card's title with a link while the card is open and for this many days after it is answered or closed",
  "web.settings.reactions_enabled": "Reactions",

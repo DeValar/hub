@@ -6465,6 +6465,7 @@
  "web.settings.push_enabled": "推送通知",
  "web.settings.push_summarize": "由模型生成主题和决定",
  "web.settings.push_summarize_hint": "轻量模型（Haiku）为每个问题写推送主题和一句话决定，每个问题约 $0.002；问题文本会发送给 Hub 的模型提供方。关闭时由规则取表单标题和问题句子。",
+ "web.settings.card_links_title": "卡片链接",
  "web.settings.question_links_days": "卡片链接天数（0 为关闭）",
  "web.settings.question_links_days_hint": "0 为关闭：会话文本中的卡片编号保持为普通文本。否则，卡片编号在卡片打开期间以及回答或关闭后的这些天内显示为带链接的标题",
  "web.settings.reactions_enabled": "表情回应",

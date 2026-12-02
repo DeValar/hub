@@ -6613,6 +6613,7 @@
  "web.settings.push_enabled": "Notificaciones push",
  "web.settings.push_summarize": "Tema y decisión por un modelo",
  "web.settings.push_summarize_hint": "Un modelo ligero (Haiku) escribe el tema del aviso push y la decisión en una frase para cada pregunta, unos $0.002 por pregunta; el texto de la pregunta va al proveedor del modelo del hub. Desactivado: las reglas toman el encabezado del formulario y la frase de la pregunta.",
+ "web.settings.card_links_title": "Enlaces a tarjetas",
  "web.settings.question_links_days": "Enlaces a tarjetas, días (0 — desactivado)",
  "web.settings.question_links_days_hint": "0 — desactivado: el número de una tarjeta en el texto de una sesión sigue siendo texto. Si no, es el título de la tarjeta con enlace mientras está abierta y estos días después de responderla o cerrarla",
  "web.settings.reactions_enabled": "Reacciones",

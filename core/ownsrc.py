@@ -181,7 +181,8 @@ def _set_aside(own, copy, meta, say):
               if line.startswith("worktree ")][1:]
     if linked:   # moved, their .git would point nowhere
         raise Refused(f"{copy} is of a tree with the embeds and has working trees of its own ({', '.join(linked)}): "
-                      "`git worktree remove` them, then `hub app src`")
+                      "`git worktree remove` them (`git worktree unlock` first for a copy of the hub's own executor: "
+                      "the hub locks it), then `hub app src`")
     base = os.path.join(own, f"{CORE}.before-{re.sub(r'[^0-9A-Za-z.+_-]', '_', str(meta.get('version') or 'x'))}")
     aside, n = base, 1
     while os.path.lexists(aside):

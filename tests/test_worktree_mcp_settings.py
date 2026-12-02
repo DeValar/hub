@@ -86,7 +86,7 @@ class WorktreeMcpSettings(unittest.TestCase):
     def test_restored_copy_gets_them_too(self):
         put(self.local, MCP)
         cwd, info, err = worktree.prepare(self.repo, "it-7")
-        git(self.repo, "worktree", "remove", "--force", info["path"])
+        git(self.repo, "worktree", "remove", "--force", "--force", info["path"])   # twice: the copy is locked
         ok, _ = worktree.restore(info)
         self.assertTrue(ok)
         self.assertEqual(read(os.path.join(info["path"], ".claude", "settings.local.json")), MCP)

@@ -102,7 +102,7 @@ class Prepare(unittest.TestCase):
         self.assertIsNone(err)
         self.assertEqual(cwd, path)
         self.assertTrue(all(ok for _, ok in info["checks"]), info["checks"])
-        self.assertNotIn("locked", git(self.repo, "worktree", "list", "--porcelain"))
+        self.assertNotIn("locked initializing", git(self.repo, "worktree", "list", "--porcelain"))
 
     def test_a_copy_locked_initializing_with_an_index_keeps_the_work_in_it(self):
         # git writes the index at the end of the checkout: with one, the copy was checked out (git killed before it
@@ -115,7 +115,7 @@ class Prepare(unittest.TestCase):
             f.write("not committed yet")
         worktree.prepare(self.repo, "smm-4")
         self.assertTrue(os.path.isfile(work))
-        self.assertNotIn("locked", git(self.repo, "worktree", "list", "--porcelain"))
+        self.assertNotIn("locked initializing", git(self.repo, "worktree", "list", "--porcelain"))
 
     def test_a_record_left_initializing_without_its_folder_is_cleared_too(self):
         # git was killed when the entry exists but the folder does not yet: add would refuse with "missing but locked
@@ -464,11 +464,75 @@ class Prepare(unittest.TestCase):
 
     def test_a_locked_copy_is_left_to_git(self):
         _, info, _ = worktree.prepare(self.repo, "a-7")
+        git(self.repo, "worktree", "unlock", info["path"])   # the hub's own lock gives way to the person's
         git(self.repo, "worktree", "lock", info["path"])
         ok, why = worktree.remove(info)
         self.assertFalse(ok)
         self.assertIn("locked", why)
         self.assertTrue(os.path.isdir(info["path"]))
+
+    def test_a_copy_is_locked_in_git_so_an_outside_cleanup_leaves_it_and_the_hubs_own_takes_it(self):
+        # a handed-in executor sleeps with its process standing in the copy; `git worktree prune` or a project's own
+        # tidying of merged copies sees a clean, detached-looking copy and would take it from under the process
+        _, info, _ = worktree.prepare(self.repo, "a-8")
+        self.assertIn("locked hub session a-8", worktree._registered(self.repo, info["path"]))
+        r = subprocess.run(["git", "-C", self.repo, "worktree", "remove", info["path"]], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue(os.path.isdir(info["path"]))
+        platforms.current.rmtree(info["path"])                      # the folder taken past git: the record survives prune
+        git(self.repo, "worktree", "prune")
+        self.assertIn(os.path.realpath(info["path"]), listed(self.repo))
+        self.assertEqual(worktree.remove(info)[0], True)            # the hub's own cleanup of the gone session takes it
+        self.assertNotIn(os.path.realpath(info["path"]), listed(self.repo))
+        _, info, _ = worktree.prepare(self.repo, "a-9")              # a copy in place: the hub's lock goes, then the copy
+        self.assertEqual(worktree.remove(info)[0], True)
+        self.assertFalse(os.path.exists(info["path"]))
+
+    def test_the_hubs_lock_comes_off_with_a_git_that_does_not_list_locks(self):
+        # git before 2.31 (Ubuntu 20.04, Debian 11) prints no `locked` line in `worktree list --porcelain`: the hub's
+        # cleanup of a gone session found no lock of its own and git refused to remove the locked copy
+        _, info, _ = worktree.prepare(self.repo, "a-13")
+        real = worktree._git
+
+        def old_git(cwd, *args, **kw):
+            code, out, err = real(cwd, *args, **kw)
+            if args[:3] == ("worktree", "list", "--porcelain"):
+                out = "\n".join(x for x in out.split("\n") if not x.startswith("locked"))
+            return code, out, err
+        with mock.patch.object(worktree, "_git", old_git):
+            ok, why = worktree.remove(info)
+        self.assertTrue(ok, why)
+        self.assertFalse(os.path.exists(info["path"]))
+
+    def test_a_lock_git_does_not_answer_in_time_does_not_fail_the_prepared_copy(self):
+        # the lock is a signal to outside tools, best effort: a timeout of its git call must not leave a copy and a
+        # branch without a session (it is outside the cleanup of a half copy)
+        real = worktree._git
+
+        def slow(cwd, *args, **kw):
+            if args[:2] == ("worktree", "lock"):
+                raise subprocess.TimeoutExpired("git", 30)
+            return real(cwd, *args, **kw)
+        with mock.patch.object(worktree, "_git", slow):
+            cwd, info, err = worktree.prepare(self.repo, "a-12")
+        self.assertIsNone(err)
+        self.assertTrue(cwd and os.path.isdir(info["path"]))
+
+    def test_a_kept_copy_of_a_gone_session_carries_no_lock_and_someone_elses_lock_is_left(self):
+        _, info, _ = worktree.prepare(self.repo, "a-10")
+        with open(os.path.join(info["path"], "draft.txt"), "w") as f:
+            f.write("uncommitted")
+        ok, why = worktree.remove(info)                             # kept for its work — but no longer "in use" by a session
+        self.assertFalse(ok)
+        self.assertIn("uncommitted", why)
+        self.assertFalse([x for x in worktree._registered(self.repo, info["path"]) if x.startswith("locked")])
+        _, info, _ = worktree.prepare(self.repo, "a-11")             # a person's own lock, their reason: not the hub's to take
+        git(self.repo, "worktree", "unlock", info["path"])
+        git(self.repo, "worktree", "lock", "--reason", "keep: reviewing", info["path"])
+        ok, why = worktree.remove(info)
+        self.assertFalse(ok)
+        self.assertIn("locked", why)
+        self.assertIn("locked keep: reviewing", worktree._registered(self.repo, info["path"]))
 
     def test_when_git_cannot_remove_the_copy_the_core_does(self):
         _, info, _ = worktree.prepare(self.repo, "a-6")

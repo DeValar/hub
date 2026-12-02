@@ -554,6 +554,7 @@ class OpenCore(Base):
         with self.assertRaises(ownsrc.Refused) as e:
             ownsrc.make(self.state, self.code(), url=self.open, say=lambda line: None)
         self.assertIn("git worktree remove", str(e.exception))
+        self.assertIn("git worktree unlock", str(e.exception))   # the hub locks its executors' copies: remove refuses them
         self.assertEqual(ownsrc.path(self.state), old)
         self.assertTrue(os.path.isdir(os.path.join(old, ".git")))
 
