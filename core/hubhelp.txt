@@ -679,7 +679,10 @@ hub tools list [<session>]
 ! there is no hub tools show or mine: the description and risk of every tool — hub tools list; what one session has — hub tools list <session>
 
 hub tools request <id> <why…>
+hub tools request --withdraw <id> [--of <executor>] [<why…>]
 : (from a session) request a tool for yourself
+--withdraw  take back a request that waits for the owner — your own, or of an executor you raised: their card goes away
+--of <executor>  the executor you raised (with --withdraw)
 @ self
 $ hub tools request browser:mac "check the layout on stage"
 ! a missing skill, MCP or access — request it this way, do not work around it

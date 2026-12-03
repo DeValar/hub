@@ -429,7 +429,11 @@ def apply(st, ev, data, ctx=None):
     # Not for a closed or crashed one
     says = from_owner(data) or (kind == "tools.granted" and bool(data.get("for")))   # his word: himself or --for mN
     asleep = not live and sess["state"] in ASLEEP and says and bool(req) and req["state"] == "needs-owner"
-    if kind == "tools.denied" and not live and not asleep:
+    # the asker takes its request back (hub tools request --withdraw): the session itself or whoever raised it, in any
+    # state — a card nobody needs any more does not hang on the owner. Anyone else's refusal still waits for him
+    own = kind == "tools.denied" and bool(data.get("withdrawn")) and not from_owner(data) and req is not None \
+        and isinstance(data.get("sender"), str) and data["sender"] in (name, sess.get("raised_by"))
+    if kind == "tools.denied" and not live and not asleep and not own:
         raise Rejected("waits for the owner" if req and req["state"] == "needs-owner" and not from_owner(data)
                        and sess["state"] in ASLEEP else "no live session")
 
@@ -530,9 +534,11 @@ def apply(st, ev, data, ctx=None):
     if kind == "tools.denied":
         if not req:
             raise Rejected("no open request")
-        if req["state"] == "needs-owner" and not from_owner(data):
+        if req["state"] == "needs-owner" and not from_owner(data) and not own:
             raise Rejected("waits for the owner")
         req["state"], req["since"], req["reason"] = "denied", ts, data.get("reason")
+        if own:
+            req["withdrawn"] = True
         if asleep:
             req["asleep_decided"] = ev["seq"]   # reducer: an "FYI" note for a session that is not up
         return

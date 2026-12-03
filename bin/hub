@@ -1264,6 +1264,15 @@ def tools_cmd(rest):
         if held:
             print(i18n.t("cli.tools.remove_held", names=held))
         return
+    if sub == "request" and len(rest) >= 3 and ME and rest[1] == "--withdraw":
+        # hub tools request --withdraw <tool> [--of <executor>] [why]: the asker takes back a request that waits for the
+        # owner — its own, or of the executor it raised; the card goes away
+        from core import identity
+        from core.tools import resolve
+        of, words = value_of(rest[3:], "--of")
+        name = (identity.address(st, of) or of) if of else ME
+        return put("tools.denied", name, {"tool": resolve(st, st["sessions"].get(name), rest[2]), "withdrawn": True,
+                                          **({"reason": " ".join(words)} if words else {})})
     if sub == "request" and len(rest) >= 3 and ME:
         from core.tools import resolve   # a name without @catalog goes to the journal as a full id if there is only one (the core checks again)
         return put("tools.requested", ME, {"tool": resolve(st, st["sessions"].get(ME), rest[1]), "why": " ".join(rest[2:])})
