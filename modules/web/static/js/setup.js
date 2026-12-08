@@ -411,7 +411,11 @@ function paintBand() {
   text.append(tx);
   if (band.device) text.append(el("code", "su-device-code setupbar-device", band.device));
   if (band.cmd) text.append(el("code", "setupbar-cmd", band.cmd));
-  if (band.why) text.append(el("span", "setupbar-why", band.why));
+  if (band.why) {
+    const why = el("span", "setupbar-why", band.why);
+    if (band.why === t("web.api.no_answer")) why.dataset.link = "";   // the connection banner says the same while the link is down (accounts.css)
+    text.append(why);
+  }
   if (Array.isArray(band.progress) && band.progress[1]) {
     const bar = progress({ progress: band.progress });
     bar.querySelector(".su-pct")?.remove();   // the line already says "4 of 11 MB"

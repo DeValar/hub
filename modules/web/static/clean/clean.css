@@ -2300,12 +2300,11 @@ html.th-clean .mcpwait-x .icon { width: 16px; height: 16px; }
 
 /* ---- the hub setup band above the window (core setup.js: .setupbar[data-level]) — the same row as MCP: 8/24, gap 12,
    14/20, a 16 icon in t2 on the left, buttons 24 on the right. The tone follows the level: hold (an action is needed) —
-   --c-busy-bg and a gear, fail — --c-alert-tint and a cross, progress (installing, waiting for a restart) — --muted and a
-   clock. Under the line: the reason 12/16 t2, the device code and the command on white plates in mono 12/18, the
+   --c-busy-bg and a gear, fail — --c-alert-tint and a cross, progress (installing, waiting for a restart) — --c-busy-bg too
+   (it is waiting; --muted sat on the window's own gray and the band merged with the page) and a clock. Under the line: the reason 12/16 t2, the device code and the command on white plates in mono 12/18, the
    progress as a 320×4 track ---- */
 html.th-clean .setupbar { border: 0; background: light-dark(var(--c-busy-bg), color-mix(in oklab, var(--c-busy-bg) 50%, var(--background))); }
 html.th-clean .setupbar[data-level="fail"] { background: var(--c-alert-tint); }
-html.th-clean .setupbar[data-level="progress"] { background: var(--muted); }
 html.th-clean .setupbar-row { min-height: 0; padding: 8px 24px; gap: 12px; font: 400 var(--c-fs)/var(--c-lh) var(--font); color: var(--c-t1); }
 html.th-clean .setupbar-row::before { content: ""; flex: none; width: 16px; height: 16px; background: var(--c-t2);
   -webkit-mask: url("settings.svg") center / 16px no-repeat; mask: url("settings.svg") center / 16px no-repeat; }
@@ -2346,12 +2345,26 @@ html.th-clean .setupbar-code input:focus, html.th-clean .setupbar-code input:foc
    Secondary 24, white on grey, at the right end. On a phone the band is a plate r12 that floats over the end of the
    feed (the feed keeps its column, "To the latest" rises above the plate), and in the session list it sits under the
    filter ---- */
-html.th-clean :is(main > .banner, .connection-side)[title].on { display: flex; align-items: center; gap: 12px; }
-html.th-clean :is(main > .banner, .connection-side)[title].on > span[aria-hidden] { flex: 1 1 auto; min-width: 0; }
+html.th-clean main > .banner[title].on { display: flex; align-items: center; gap: 12px; }
+html.th-clean main > .banner[title].on > span[aria-hidden] { flex: 1 1 auto; min-width: 0; }
 html.th-clean :is(main > .banner, .connection-side)[title].on::after { content: attr(title); flex: none; box-sizing: border-box; height: calc(24px * var(--c-rel)); padding: 4px 8px;
   border-radius: 8px; background: var(--card); color: var(--c-t1); font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); }
 @media (hover: hover) and (pointer: fine) {
   html.th-clean :is(main > .banner, .connection-side)[title].on:hover::after { background: color-mix(in oklch, var(--card) 85%, var(--foreground)); }
+}
+/* the strip in the session list is for a phone only (the core: dock.css shows it at 760 and under; the window's own banner is on screen
+   above that): the theme's flex row must not switch it on in a wide window */
+@media (min-width: 761px) { html.th-clean .connection-side.on { display: none; } }
+@media (max-width: 760px) {
+  html.th-clean .connection-side[title].on { display: flex; align-items: center; gap: 12px; }
+  html.th-clean .connection-side[title].on > span[aria-hidden] { flex: 1 1 auto; min-width: 0; }
+}
+/* a status band of the hub above the banner (an update to restart): both are about the link to the hub, so the banner goes on in the band's
+   own tone, without a corner or a gap between them, and the band's "the hub did not answer" line (setup.js marks it) is not said twice */
+@media (min-width: 761px) {
+  html.th-clean main > .top:has(> .setupbar:not([hidden])) ~ .banner.on[data-conn] { border-radius: 0; padding-block: 0 8px;
+    background: light-dark(var(--c-busy-bg), color-mix(in oklab, var(--c-busy-bg) 50%, var(--background))); }
+  html.th-clean main > .top:has(> .setupbar[data-level="fail"]:not([hidden])) ~ .banner.on[data-conn] { background: var(--c-alert-tint); }
 }
 html.th-clean :is(main > .banner, .connection-side)[title].on:focus-visible { outline: 2px solid var(--c-ring); outline-offset: -2px; }
 @media (max-width: 760px) {
