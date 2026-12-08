@@ -39,7 +39,11 @@ test("the working row and the line under the field take the comma as the sign of
   assert.match(src, /endsWith\(", "\)/, "the size of the conversation ends with one");
   assert.match(src, /slice\(0, -2\)/);
   assert.match(js, /const sep = \(\) => hub\.el\("span", "clean-sep"\);/, "the mark is drawn by CSS, it has no character");
-  assert.match(css, /html\.th-clean \.clean-sep \{[^}]*width: 1px[^}]*background: currentColor/, "a thin line");
+  assert.match(css, /html\.th-clean \.clean-sep::before \{ content: "·"; \}/, "a middle dot");
+  assert.doesNotMatch(css, /\.clean-sep[^{]*\{[^}]*width: 1px/, "no thin line");
+  assert.match(css, /--c-destructive-faint: color-mix\(in srgb, var\(--destructive\) 50%, transparent\)/, "the dot of a red line: the red at half strength");
+  assert.match(css, /\.row\.working \.clean-sep, \.status :is\(\.clean-sep[^)]*\)[^{]*\{ color: var\(--c-t3\); \}/, "the dot of a gray line is --c-t3, paler than the text");
+  assert.match(css, /\.status \.stat-ctx\[data-level="high"\] \.clean-sep \{ color: var\(--c-destructive-faint\); \}/);
 });
 
 test("the comma before \"Reply\" is the node the theme hides", () => {

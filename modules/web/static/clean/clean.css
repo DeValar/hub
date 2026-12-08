@@ -33,6 +33,7 @@ html.th-clean {
   --c-t1: light-dark(rgb(0 0 0 / 0.90), rgb(255 255 255 / 0.90));        /* text */
   --c-t2: light-dark(rgb(0 0 0 / 0.55), rgb(255 255 255 / 0.60));        /* secondary */
   --c-t3: light-dark(rgb(0 0 0 / 0.28), rgb(255 255 255 / 0.30));        /* "·" separators and unavailable content, and the times through --c-meta (2:1 against the background: whatever people read is t2) */
+  --c-destructive-faint: color-mix(in srgb, var(--destructive) 50%, transparent);   /* the "·" in a red line: paler than the red words next to it, still red */
   --c-preview: light-dark(rgb(0 0 0 / 0.55), rgb(255 255 255 / 0.50));   /* message preview in the "Detailed" list: ≥4.5:1 against the background, the card and in dark (in light the theme cannot go lighter: 50% gives 3.9:1) */
   --c-ink: light-dark(#000, #fff);                                         /* the "working" dots: this color with transparency */
   --c-alert: light-dark(#c92a2a, #cf3a3a);   /* red fill with white text: 5.5:1 in light, 4.9:1 in dark */
@@ -1241,8 +1242,10 @@ html.th-clean main > .btn.jumpnew .n { background: var(--c-alert); }
 html.th-clean .row.working { grid-template-columns: 16px minmax(0, 1fr); column-gap: 12px; align-items: center; min-height: 16px;
   font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); letter-spacing: 0; color: var(--c-t2); }
 html.th-clean .row.working > .b > .muted { color: inherit; }
-html.th-clean .clean-sep { display: inline-block; width: 1px; height: 0.9em; vertical-align: -0.1em; background: currentColor; }   /* a thin line between parts of a line (clean.js separators) */
-html.th-clean .row.working .clean-sep { margin: 0 6px; color: var(--c-t3); }
+html.th-clean .clean-sep::before { content: "·"; }   /* a middle dot between parts of a line (clean.js separators), paler than the text next to it: --c-t3, in a red line --c-destructive-faint */
+html.th-clean :is(.row.working .clean-sep, .status :is(.clean-sep, .stat-left > * + *::before, .stat-mod::after, .stat-eff::after, .stat-par::after)) { color: var(--c-t3); }
+html.th-clean .status .stat-ctx[data-level="high"] .clean-sep { color: var(--c-destructive-faint); }
+html.th-clean .row.working .clean-sep { margin: 0 6px; }
 html.th-clean .feed .steps:not(.open):has(> .steps-head > .g.spin) { display: none; }
 /* "Detailed": the agent's steps (call, output, "task … →", recap) are part of its message. The text
    column is the same as for a message with an avatar (core: 32 + 12), one scale: 12/16, mono the same size; no green dot in the avatar
@@ -1405,16 +1408,15 @@ html.th-clean .status > .stat-left > .stat-dir { order: 2; margin-inline-start: 
 @media (hover: hover) and (pointer: fine) {
   html.th-clean .status > .stat-left > .stat-dir:hover { color: var(--c-t2); }
 }
-html.th-clean .status :is(.stat-left > * + *::before, .stat-mod::after, .stat-eff::after, .clean-sep) { color: var(--c-t3); }
 html.th-clean .status { padding-inline-start: 0; }
 html.th-clean .status > :is(.stat-mod, .stat-eff) { margin-inline-end: 0; }
-html.th-clean .status > :is(.stat-mod, .stat-eff)::after { margin-inline: 4px; }
+html.th-clean .status > :is(.stat-mod, .stat-eff)::after { padding: 0 4px; }
 html.th-clean :is(.stat-par, .stat-mod, .stat-eff) > .menu-btn { height: calc(24px * var(--c-rel)); padding: 4px 4px 4px 8px; border-radius: 4px; color: inherit; }
 @media (hover: hover) and (pointer: fine) {
   html.th-clean :is(.stat-par, .stat-mod, .stat-eff) > .menu-btn:hover:not(:disabled) { background: var(--c-fill); color: var(--c-t1); }
 }
 html.th-clean .status > .stat-par { margin-inline-end: 0; }
-html.th-clean .status > .stat-par:has(+ .stat-mod)::after { content: ""; display: inline-block; width: 1px; height: 0.9em; margin-inline: 4px; vertical-align: -0.1em; background: currentColor; color: var(--c-t3); }
+html.th-clean .status > .stat-par:has(+ .stat-mod)::after { content: "·"; padding: 0 4px; }
 html.th-clean .stat-ctx .clean-sep { margin: 0 8px; }
 /* the camera of the "video feedback" plugin (slot session.composer above the field) — in the field, next to the paperclip: its space is taken on the bottom
    row of the field (line under the field 24 + gap 6 + field padding 12 at the bottom); the field row shifts by its width */
@@ -2209,8 +2211,8 @@ html.th-clean .boards-body:not(:has(> .board)) > p.hint[data-clean-kind="error"]
 html.th-clean .clean-recap { margin: 0 0 24px; font: 400 var(--c-fs-s)/var(--c-lh) var(--font); color: var(--c-t2); overflow-wrap: anywhere; text-wrap: pretty; }
 html.th-clean .clean-recap > * { margin-inline-end: 8px; }
 html.th-clean .clean-recap .dir-wait:not(.muted) { color: var(--c-t1); }
-/* the copy is not under .head: the thin line before "waiting for" (feed.css .dir-recap > .dir-wait) is drawn here again */
-html.th-clean .clean-recap > .dir-wait::before { content: ""; display: inline-block; width: 1px; height: 0.9em; margin-inline-end: 8px; vertical-align: -0.1em; background: var(--c-t3); }
+/* the copy is not under .head: the dot before "waiting for" (feed.css .dir-recap > .dir-wait) is drawn here again, in the recap's color */
+html.th-clean .clean-recap > .dir-wait::before { content: "·"; margin-inline-end: 8px; color: var(--c-t3); }
 html.th-clean .clean-recap .btn { display: inline-flex; vertical-align: top; height: calc(20px * var(--c-rel)); min-height: 0; padding: 0 8px; border-radius: 6px; font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); color: var(--c-t1); background: var(--c-fill); }
 @media (hover: hover) and (pointer: fine) {
   html.th-clean .clean-recap .btn:hover:not(:disabled) { background: var(--c-badge); }
