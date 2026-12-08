@@ -565,6 +565,39 @@ class PageInChrome(test_web.WebTest):
         self.assertTrue(got[4]["until"], got)   # pressed: now the restart is asked for, and the band says it runs
         self.assertEqual(got[5]["eval"], "Restarting for 1.9.6…")
 
+    def test_the_update_band_says_the_link_is_down_in_one_line_and_its_button_tries_the_link_again(self):
+        # No link to the hub: "the update is ready" is still true, but a press of "Restart" has nowhere to go. One line says both
+        # with the time of the next try, the one button tries the link, and the link's own banner is not shown under it. The link
+        # back: the band is as it was, with "Restart".
+        self.ev("update.checked", None, result="restarting", app=True, layer=True, version="1.9.6", have_version="1.9.5",
+                ask_restart=True)
+        down = ("(() => { window.__S.connOk = false; const b = document.getElementById('banner'); b.title = 'Retry';"
+                " b.dataset.conn = '1'; b.className = 'banner on'; dispatchEvent(new Event('hub-link')); return 1; })()")
+        read = ("(() => { const b = document.querySelector('.setupbar'), n = b.querySelector('.setupbar-line');"
+                " return {eye: (n.querySelector('[aria-hidden]') || {}).textContent, ear: (n.querySelector('.sr') || {}).textContent,"
+                " buttons: [...b.querySelectorAll('button')].map((x) => x.textContent), link: 'link' in b.dataset,"
+                " banner: getComputedStyle(document.getElementById('banner')).display}; })()")
+        buttons = "[...document.querySelectorAll('.setupbar button')].map((x) => x.textContent).join()"
+        for look in (False, True):
+            got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }), 1"}, {"sleep": 300},
+                                {"eval": down}, {"sleep": 300}, {"eval": read},
+                                {"eval": "document.querySelector('.setupbar [data-link-at]').dataset.linkAt = Date.now() + 5500, 1"},
+                                {"until": "/in [4-6] s$/.test(document.querySelector('.setupbar [data-link-at]').textContent)", "ms": 4000},
+                                {"eval": "document.querySelector('.setupbar button').click(), 1"},
+                                {"until": f"{buttons} === 'Restart'", "ms": 8000},
+                                {"eval": read}, look=look)
+            said = got[5]["eval"]   # got[0] is the band after it settles, then one result per step
+            self.assertEqual(said["eye"], "Update 1.9.6 is ready. The hub does not answer, trying again", said)
+            self.assertEqual(said["ear"], said["eye"], said)   # the words for a screen reader, once, with no seconds
+            self.assertEqual(said["buttons"], ["Retry"], said)
+            self.assertTrue(said["link"], said)
+            self.assertEqual(said["banner"], "none", said)   # the link's banner would say it a second time
+            self.assertTrue(got[7]["until"], got)   # the seconds count down in the line
+            self.assertTrue(got[9]["until"], got)   # the link is back after the press: "Restart" is on the band again
+            back = got[10]["eval"]
+            self.assertFalse(back["link"], back)
+            self.assertEqual(back["buttons"], ["Restart"], back)
+
     def test_the_app_band_says_an_update_that_broke_off_or_did_not_come_up(self):
         self.ev("update.checked", None, result="broken", app=True, layer=True, version="1.9.4", error="connection reset")
         got = self.app_band({"eval": "(() => { window.__p = []; const f = window.fetch; window.fetch = (u, o) => {"

@@ -7153,6 +7153,8 @@
  "web.setup.app_login_go": "Войти в Claude",
  "web.setup.app_more": "Подробнее",
  "web.setup.app_restart": "Перезапуск для {version}…",
+ "web.setup.app_restart_off": "Обновление {version} готово. Хаб не отвечает, пробуем снова",
+ "web.setup.app_restart_off_in": "Обновление {version} готово. Хаб не отвечает, повтор через {count} с",
  "web.setup.app_restart_ready": "Обновление {version} готово — перезапустите хаб, чтобы перейти на него",
  "web.setup.app_restart_wait": {
   "one": "Перезапуск для {version}: жду {count} занятую сессию — {names}",

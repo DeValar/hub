@@ -7398,6 +7398,8 @@
  "web.setup.app_login_go": "تسجيل الدخول إلى Claude",
  "web.setup.app_more": "التفاصيل",
  "web.setup.app_restart": "إعادة التشغيل إلى {version}…",
+ "web.setup.app_restart_off": "التحديث {version} جاهز. المركز لا يستجيب، تجري إعادة المحاولة",
+ "web.setup.app_restart_off_in": "التحديث {version} جاهز. المركز لا يستجيب، إعادة المحاولة بعد {count} ث",
  "web.setup.app_restart_ready": "التحديث {version} جاهز — أعد تشغيل المركز للانتقال إليه",
  "web.setup.app_restart_wait": {
   "few": "إعادة التشغيل إلى {version}: بانتظار {count} جلسات مشغولة — {names}",

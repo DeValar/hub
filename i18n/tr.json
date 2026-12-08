@@ -6994,6 +6994,8 @@
  "web.setup.app_login_go": "Claude'a giriş yap",
  "web.setup.app_more": "Ayrıntılar",
  "web.setup.app_restart": "{version} için yeniden başlatılıyor…",
+ "web.setup.app_restart_off": "{version} güncellemesi hazır. Hub yanıt vermiyor, yeniden deneniyor",
+ "web.setup.app_restart_off_in": "{version} güncellemesi hazır. Hub yanıt vermiyor, {count} sn sonra yeniden denenecek",
  "web.setup.app_restart_ready": "{version} güncellemesi hazır — geçmek için hub'ı yeniden başlatın",
  "web.setup.app_restart_wait": {
   "one": "{version} için yeniden başlatılıyor: {count} meşgul oturum bekleniyor — {names}",

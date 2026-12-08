@@ -7032,6 +7032,8 @@
  "web.setup.app_login_go": "Se connecter à Claude",
  "web.setup.app_more": "Détails",
  "web.setup.app_restart": "Redémarrage pour {version}…",
+ "web.setup.app_restart_off": "La mise à jour {version} est prête. Le hub ne répond pas, nouvel essai en cours",
+ "web.setup.app_restart_off_in": "La mise à jour {version} est prête. Le hub ne répond pas, nouvel essai dans {count} s",
  "web.setup.app_restart_ready": "La mise à jour {version} est prête — redémarrez le hub pour l'utiliser",
  "web.setup.app_restart_wait": {
   "many": "Redémarrage pour {version} : attente de {count} de sessions occupées — {names}",

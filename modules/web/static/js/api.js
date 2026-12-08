@@ -55,6 +55,7 @@ function connectNow(b) {
 // a snapshot arrives on every hub event: when the connection is back, clear only our own status, not someone else's error.
 // The status is "Connecting to the hub… · in N s" (backoff.js showWait): `wait.nextAt` is when the next attempt starts
 function setConn(ok) {
+  const was = S.connOk;
   S.connOk = ok;
   document.documentElement.classList.toggle("hub-down", !ok);   // the loading plates stand still while there is no hub to wait for (clean.css)
   account();
@@ -77,7 +78,12 @@ function setConn(ok) {
     connectNow(b);
   }
   else if (b.dataset.conn) banner("");
+  // the band that speaks about the link (setup.js) repaints when it goes, comes back, or the next try is set
+  if (was !== ok || ok === false) dispatchEvent(new Event("hub-link"));
 }
+
+// when the next attempt to reach the hub starts (ms), 0 — one is under way
+export const nextTryAt = () => wait.nextAt || 0;
 
 // "Settings" is the first item of the ☰ menu, with an account icon; the status light is on that item and on ☰ itself:
 // green — connected; yellow — something worth knowing (a new version, a browser not answering, a plugin with a

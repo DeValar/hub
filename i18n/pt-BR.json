@@ -7009,6 +7009,8 @@
  "web.setup.app_login_go": "Fazer login no Claude",
  "web.setup.app_more": "Detalhes",
  "web.setup.app_restart": "Reiniciando para {version}…",
+ "web.setup.app_restart_off": "A atualização {version} está pronta. O hub não responde, tentando de novo",
+ "web.setup.app_restart_off_in": "A atualização {version} está pronta. O hub não responde, nova tentativa em {count} s",
  "web.setup.app_restart_ready": "A atualização {version} está pronta — reinicie o hub para usá-la",
  "web.setup.app_restart_wait": {
   "many": "Reiniciando para {version}: aguardando {count} de sessões ocupadas — {names}",

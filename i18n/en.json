@@ -6953,6 +6953,8 @@
  "web.setup.app_login_go": "Sign in to Claude",
  "web.setup.app_more": "Details",
  "web.setup.app_restart": "Restarting for {version}…",
+ "web.setup.app_restart_off": "Update {version} is ready. The hub does not answer, trying again",
+ "web.setup.app_restart_off_in": "Update {version} is ready. The hub does not answer, trying again in {count} s",
  "web.setup.app_restart_ready": "Update {version} is ready — restart the hub to switch to it",
  "web.setup.app_restart_wait": {
   "one": "Restarting for {version}: waiting for {count} busy session — {names}",

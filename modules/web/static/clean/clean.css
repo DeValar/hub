@@ -44,6 +44,7 @@ html.th-clean {
   --c-warn-bar: light-dark(#d35d00, var(--warning));   /* the 80–95% orange of the usage block: on light --warning (#ec6e0e) gives 2.7:1 to the panel, this one 3.5:1 */
   --c-star: light-dark(#e5a100, #f2b33d);   /* the GitHub star's yellow: the star in the "Star on GitHub" card */
   --c-star-soft: light-dark(color-mix(in srgb, var(--c-star) 14%, transparent), color-mix(in srgb, var(--c-star) 16%, transparent));   /* its warm plate: 14% on light, 16% on dark */
+  --c-secondary-on-tint: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.08)); --c-secondary-on-tint-hover: light-dark(rgb(0 0 0 / 0.14), rgb(255 255 255 / 0.14));
   --c-busy: light-dark(#a35d1c, #f2b25a); --c-busy-bg: light-dark(rgb(255 200 0 / 0.08), rgb(255 190 40 / 0.14));
   --c-key: 0 0 0 1px light-dark(#18181b0d, #ffffff14), 0 1px 2px light-dark(#18181b0d, #0000004d);   /* white key */
   --c-field: 0 0 2px light-dark(#18181b12, #00000066), 0 2px 4px light-dark(#18181b0a, #0000004d), 0 8px 20px light-dark(#18181b1f, #00000080);
@@ -2323,6 +2324,20 @@ html.th-clean .setupbar-acts { gap: 8px; }
 html.th-clean .setupbar-acts .btn.quiet { color: var(--c-t2); }
 @media (hover: hover) and (pointer: fine) {
   html.th-clean .setupbar-acts .btn.quiet:hover { background: var(--c-fill); color: var(--c-t1); }
+}
+/* no white buttons on a tinted plate (owner): a Secondary on the yellow or red plates of the hub (the setup band, the MCP sign-in
+   rows, the pairing and unchecked plates of the hubs page, the plugin notices, the link banner that goes on in a band's tone) is
+   --c-secondary-on-tint, a translucent black (a translucent white in the dark theme), which reads as a soft gray on any tint.
+   Primary stays as it is, Quiet stays bare; only "Restart" of the update band is drawn as the mockup has it, a Secondary: a white
+   Primary of the dark theme would be the white button on the yellow */
+html.th-clean :is(.setupbar, .mcpwait-row, .bus-vhead .bus-code, .bus-dock .bus-unchecked, .bus-feed > .hint, .plugin-notice) .btn:not(.primary, .quiet),
+html.th-clean .setupbar[data-kind="restart_ask"] .btn.primary,
+html.th-clean main > .top:has(> .setupbar:not([hidden])) ~ .banner.on[data-conn]::after { background: var(--c-secondary-on-tint); }
+html.th-clean .setupbar[data-kind="restart_ask"] .btn.primary { color: var(--c-t1); }
+@media (hover: hover) and (pointer: fine) {
+  html.th-clean :is(.setupbar, .mcpwait-row, .bus-vhead .bus-code, .bus-dock .bus-unchecked, .bus-feed > .hint, .plugin-notice) .btn:not(.primary, .quiet):hover,
+  html.th-clean .setupbar[data-kind="restart_ask"] .btn.primary:hover,
+  html.th-clean main > .top:has(> .setupbar:not([hidden])) ~ .banner.on[data-conn]:hover::after { background: var(--c-secondary-on-tint-hover); }
 }
 /* the code field: 260×32 on --c-fill, "Send" as a Secondary 24 */
 html.th-clean .setupbar-code { flex: 0 1 auto; gap: 8px; }

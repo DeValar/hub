@@ -38,3 +38,23 @@ test("under a setup band the connection banner goes on in the band's tone, witho
   assert.match(setup, /band\.why === t\("web\.api\.no_answer"\)\) why\.dataset\.link = ""/, "the band marks its \"the hub did not answer\" line");
   assert.match(core, /\.hub-down \.setupbar-why\[data-link\] \{ display: none; \}/);
 });
+
+test("an update band that says the link is down is the only notice: one line, one Retry, no banner under it", () => {
+  assert.match(setup, /if \(S\.connOk === false\) return \{ kind: "restart_ask", level: "hold", link:/, "the band of an update to restart takes the link into account");
+  assert.match(setup, /acts: \[\{ label: t\("web\.main\.feed_retry"\), retry: true, secondary: true \}]/, "its one button tries the link again, no Restart without a link");
+  assert.match(setup, /if \(a\.retry\) return connect\(\);/);
+  assert.match(setup, /addEventListener\("hub-link", /, "the band repaints when the link goes or comes back");
+  assert.match(api, /dispatchEvent\(new Event\("hub-link"\)\)/);
+  assert.match(core, /main > \.top:has\(> \.setupbar\[data-link\]:not\(\[hidden\]\)\) ~ \.banner\.on\[data-conn\] \{ display: none; \}/, "the link's banner is hidden under it, on every width");
+});
+
+test("no white button on a tinted plate: a Secondary there is a translucent black (a translucent light in the dark theme)", () => {
+  const at = css.indexOf("no white buttons on a tinted plate");
+  assert.ok(at >= 0, "the rule is in clean.css");
+  const body = css.slice(css.indexOf("*/", at), css.indexOf("/* the code field", at));   // the rules, not the comment above them
+  for (const plate of [".setupbar", ".mcpwait-row", ".bus-vhead .bus-code", ".bus-dock .bus-unchecked", ".plugin-notice"]) assert.ok(body.includes(plate), `${plate} is a tinted plate: its Secondary is on the token`);
+  assert.match(body, /\.btn:not\(\.primary, \.quiet\)/);
+  assert.match(body, /\.banner\.on\[data-conn\]::after \{ background: var\(--c-secondary-on-tint\); \}/, "the banner's Retry on a band's tone");
+  assert.match(css, /--c-secondary-on-tint: light-dark\(rgb\(0 0 0 \/ 0\.08\), rgb\(255 255 255 \/ 0\.08\)\)/, "black 8% on light, white 8% on dark (the mockup's variable)");
+  assert.doesNotMatch(body, /var\(--card\)|#fff\b|white/, "nothing white");
+});

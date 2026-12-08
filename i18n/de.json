@@ -6994,6 +6994,8 @@
  "web.setup.app_login_go": "Bei Claude anmelden",
  "web.setup.app_more": "Details",
  "web.setup.app_restart": "Neustart für {version}…",
+ "web.setup.app_restart_off": "Update {version} ist bereit. Der Hub antwortet nicht, neuer Versuch läuft",
+ "web.setup.app_restart_off_in": "Update {version} ist bereit. Der Hub antwortet nicht, neuer Versuch in {count} s",
  "web.setup.app_restart_ready": "Update {version} ist bereit – starten Sie den Hub neu, um es zu verwenden",
  "web.setup.app_restart_wait": {
   "one": "Neustart für {version}: warte auf {count} beschäftigte Sitzung – {names}",

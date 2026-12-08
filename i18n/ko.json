@@ -6893,6 +6893,8 @@
  "web.setup.app_login_go": "Claude 로그인",
  "web.setup.app_more": "자세히",
  "web.setup.app_restart": "{version}(으)로 재시작 중…",
+ "web.setup.app_restart_off": "업데이트 {version} 준비 완료. 허브가 응답하지 않아 다시 시도하는 중",
+ "web.setup.app_restart_off_in": "업데이트 {version} 준비 완료. 허브가 응답하지 않아 {count}초 후 다시 시도",
  "web.setup.app_restart_ready": "업데이트 {version} 준비 완료 — 적용하려면 허브를 재시작하세요",
  "web.setup.app_restart_wait": {
   "other": "{version}(으)로 재시작: 작업 중인 세션 {count}개 대기 중 — {names}"

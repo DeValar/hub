@@ -7048,6 +7048,8 @@
  "web.setup.app_login_go": "Iniciar sesión en Claude",
  "web.setup.app_more": "Detalles",
  "web.setup.app_restart": "Reiniciando para {version}…",
+ "web.setup.app_restart_off": "La actualización {version} está lista. El hub no responde, reintentando",
+ "web.setup.app_restart_off_in": "La actualización {version} está lista. El hub no responde, reintento en {count} s",
  "web.setup.app_restart_ready": "La actualización {version} está lista: reinicie el hub para pasar a ella",
  "web.setup.app_restart_wait": {
   "many": "Reiniciando para {version}: esperando a {count} sesiones ocupadas: {names}",

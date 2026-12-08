@@ -6893,6 +6893,8 @@
  "web.setup.app_login_go": "Claude にサインイン",
  "web.setup.app_more": "詳細",
  "web.setup.app_restart": "{version} のため再起動中…",
+ "web.setup.app_restart_off": "更新 {version} の準備ができました。ハブが応答しません、再試行しています",
+ "web.setup.app_restart_off_in": "更新 {version} の準備ができました。ハブが応答しません、{count} 秒後に再試行します",
  "web.setup.app_restart_ready": "更新 {version} の準備ができました — ハブを再起動すると切り替わります",
  "web.setup.app_restart_wait": {
   "other": "{version} のため再起動中：処理中のセッション {count} 件を待っています — {names}"

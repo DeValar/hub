@@ -6893,6 +6893,8 @@
  "web.setup.app_login_go": "登录 Claude",
  "web.setup.app_more": "详情",
  "web.setup.app_restart": "正在重启以切换到 {version}…",
+ "web.setup.app_restart_off": "更新 {version} 已就绪。Hub 没有响应，正在重试",
+ "web.setup.app_restart_off_in": "更新 {version} 已就绪。Hub 没有响应，{count} 秒后重试",
  "web.setup.app_restart_ready": "更新 {version} 已就绪 — 请重启 Hub 以切换到新版本",
  "web.setup.app_restart_wait": {
   "other": "正在重启以切换到 {version}：等待 {count} 个忙碌的会话——{names}"
