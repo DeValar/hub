@@ -6,6 +6,12 @@ The "### For sessions" subsection under a date is what changed for the sessions 
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
 ## 2026-12-11
+- The hub's status bands read as one family. The "Connecting to the hub…" strip no longer shows up in the session list of
+  a wide window (it is for a phone), the link banner continues the update band as one plate instead of two backings under
+  each other (Clean), the "Restart for …" band has its own tone instead of the page's gray (Clean), and while the hub
+  does not answer, the update band is one line ("Update 1.14.0 is ready. The hub does not answer, trying again in 5 s")
+  with one Retry; this one line is the same in Classic. Buttons on these tinted bands are translucent black, never
+  white. Reload the page, no restart needed — thanks: @kalimullin (PR #97)
 - The phone app has one bar instead of two. A chat's header in the app keeps the session's name whole, with its status and
   chips under it. The list is headed by one row: the hub's name with ▾ (it opens the app's menu of hubs and "Add a hub", with
   one hub too), the account's limits and the ☰, whose menu opens as a sheet from below with "Settings" last; the app's own
