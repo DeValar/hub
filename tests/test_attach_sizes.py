@@ -11,6 +11,7 @@ import zlib
 
 import platforms
 
+from core import jpegframe
 from modules.web import attach
 
 
@@ -146,6 +147,24 @@ class ImageSize(unittest.TestCase):
                 got, read = self.measured(name, data)
                 self.assertEqual(got, size)
                 self.assertLessEqual(read, 70 * 1024, f"{read} bytes read of {len(data)}")
+
+    def test_an_exif_block_claiming_more_entries_than_it_holds_is_not_walked_to_the_claimed_count(self):
+        # the count is 16 bits (up to 65535) and comes from the file: the walk stops where the block's bytes do
+        looked = [0]
+
+        class Counting(bytes):
+            def __getitem__(self, k):
+                looked[0] += 1
+                return bytes.__getitem__(self, k)
+        tiff = b"II" + struct.pack("<HIH", 42, 8, 65535)   # the header and a count, no entries
+        self.assertFalse(jpegframe._turned(Counting(tiff)))
+        self.assertLess(looked[0], 100, "the claimed 65535 entries are not looked at one by one")
+
+    def test_many_small_exif_blocks_in_the_head_do_not_slow_the_reading_and_the_size_is_right(self):
+        # 3000 blocks of 20 bytes fill the head; each claims 65535 entries and holds none
+        block = b"\xff\xe1" + struct.pack(">H", 18) + b"Exif\0\0" + b"II" + struct.pack("<HIH", 42, 8, 65535)
+        data = b"\xff\xd8" + block * 3000 + b"\xff\xc0" + struct.pack(">HBHHB", 11, 8, 300, 400, 1) + b"\0\0\0"
+        self.assertEqual(jpegframe.frame(data), (400, 300, False))
 
     def test_a_jpeg_frame_beyond_the_head_that_is_read_has_no_size(self):
         # the same window as the thumbnails': a frame header after more than 64 KB of profile is "no size", not a longer read

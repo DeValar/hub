@@ -46,6 +46,8 @@ def _turned(tiff):
         at = int.from_bytes(tiff[4:8], order)
         for n in range(int.from_bytes(tiff[at:at + 2], order)):
             entry = tiff[at + 2 + 12 * n:at + 14 + 12 * n]
+            if len(entry) < 12:   # the block ends before the count it claims (up to 65535): nothing more to read
+                break
             if int.from_bytes(entry[:2], order) == 0x0112:
                 return int.from_bytes(entry[8:10], order) in (5, 6, 7, 8)
     except (ValueError, IndexError):
