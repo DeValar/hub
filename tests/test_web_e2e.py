@@ -32319,14 +32319,14 @@ class CleanTheme(PageInChrome):
                         self.go("#/settings"), {"wait": "Classic"}, {"sleep": 800},
                         {"eval": "[document.body.innerText.includes('Detailed session list'), document.querySelectorAll('.theme-opts').length]"},
                         {"mclick": row % 1}, {"until": f"!!document.querySelector('{block}')?.innerText.includes('Detailed session list') && "
-                                  f"document.querySelector('{row % 1}').getAttribute('aria-pressed') === 'true'"},
+                                  f"document.querySelector('{row % 1}').getAttribute('aria-checked') === 'true'"},
                         {"eval": f"[[...document.querySelectorAll('{block} label.opt')].find((l) => l.textContent.startsWith('Detailed'))"
                                  "?.querySelector('input').checked, document.documentElement.classList.contains('th-clean-detail')]"},
                         # another Clean below the open block: the block moves under it, the pressed row stays where it was
                         {"eval": f"(document.querySelector('{row % 3}').scrollIntoView({{block: 'center'}}), {top})"},
                         {"mclick": row % 3},
                         {"until": f"!!document.querySelector('{block}') && document.querySelectorAll('.theme-opts').length === 1 && "
-                                  f"document.querySelector('{row % 3}').getAttribute('aria-pressed') === 'true'"},
+                                  f"document.querySelector('{row % 3}').getAttribute('aria-checked') === 'true'"},
                         {"eval": top},
                         {"mclick": row % 4}, {"until": "!document.querySelector('.theme-opts')"},
                         {"eval": "document.body.innerText.includes('Detailed session list')"}, {"errors": 300})
