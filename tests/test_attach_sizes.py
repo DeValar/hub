@@ -204,6 +204,16 @@ class ImageSize(unittest.TestCase):
         self.assertEqual(len(calls), 1, calls)
         self.assertEqual(len(calls[0]), 4, "a picture shown twice is asked about once")
 
+    def test_rows_with_no_picture_do_not_ask_the_index_at_all(self):
+        # a text chat is answered on every poll: asking about no paths still reads the journal on (a lock and two stats)
+        rows = [{"kind": "out", "text": "hi"}, {"kind": "in", "attachments": [{"path": self.file("d.pdf", b"%PDF"), "mime": "application/pdf"}]},
+                {"kind": "file", "image": False, "path": "/x/y.zip"}]
+
+        def never(paths):
+            raise AssertionError(f"asked about {paths}")
+        got = attach.sized(rows, never)
+        self.assertEqual(got, rows)
+
     def test_the_size_follows_the_file_when_it_is_replaced(self):
         path = self.file("a.png", png(10, 20))
         self.assertEqual(attach.image_size(path), (10, 20))

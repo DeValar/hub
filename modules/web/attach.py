@@ -202,7 +202,8 @@ def sized(items, servable_many):
     every image or video of a message's attachments. Only what /api/file serves is opened: servable_many(paths) answers {path: real
     path | None} for all the paths of the rows at once (the journal is read on once per answer, not once per picture), so a path a
     row names but the page does not show is never read. The rows are copies where they change, the lists the caller passed are left alone."""
-    real = servable_many(sorted({p for it in items if isinstance(it, dict) for p in _pictures(it) if isinstance(p, str)}))
+    paths = sorted({p for it in items if isinstance(it, dict) for p in _pictures(it) if isinstance(p, str)})
+    real = servable_many(paths) if paths else {}   # no picture in the rows: nothing to ask (an ask reads the journal on: a lock and stats)
 
     def measure(path):
         return image_size(real.get(path)) if isinstance(path, str) and real.get(path) else None

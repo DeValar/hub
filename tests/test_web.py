@@ -2167,6 +2167,28 @@ class WebTest(unittest.TestCase):
         self.assertEqual(sum(1 for it in past if it.get("w") == 4), 6)
         self.assertLessEqual(len(reads), 2, "one read of the journal per answer, not one per picture")
 
+    def test_the_feed_answer_of_a_chat_with_no_pictures_does_not_read_the_journal_on_at_all(self):
+        # every poll of a text chat is an answer: with no picture in it there is nothing to ask the shown-files index, and an ask is
+        # a lock and two stats
+        from core import shown
+        self.seed()
+        self.j.append("session.said", "a", {"text": "only words"})
+        self.settle()
+        reads, real = [], shown.Index.refresh
+
+        def counted(index):
+            frame = sys._getframe(1)
+            while frame and frame.f_code.co_name != "follow":   # the page's own follower thread reads on a timer: not the answer's
+                frame = frame.f_back
+            if frame is None:
+                reads.append(1)
+            return real(index)
+        with mock.patch.object(shown.Index, "refresh", counted):
+            rows = json.loads(self.req("GET", "/api/timeline?session=a")[1])["items"]
+            json.loads(self.req("GET", "/api/history?session=a&before=1000000&n=50")[1])
+        self.assertTrue(rows, "the chat has rows")
+        self.assertEqual(reads, [], "no picture, no read of the journal")
+
     def test_answer_question(self):
         self.seed()
         q = {"questions": [{"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]}]}
