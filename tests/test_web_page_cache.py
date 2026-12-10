@@ -65,6 +65,24 @@ class PageCache(WebTest):
         code, _, head = self.get("/static/clean/a/../rest.js")
         self.assertEqual((code, head["cache-control"]), (200, "no-cache"))
 
+    def test_a_head_kept_for_a_day_is_never_changed_under_its_name(self):
+        # the day's cache holds on "a new head is a new file name": a browser that has hub.png will not ask for it again for a day, so a
+        # file of clean/a/ with other bytes under the same name stays the old picture there. tests/golden/clean_heads.json lists the
+        # files and their hashes; a head that must look different goes under a new name (and into the list of faces, faces.js)
+        heads = os.path.join(server.STATIC, "clean", "a")
+        with open(os.path.join(os.path.dirname(__file__), "golden", "clean_heads.json")) as f:
+            listed = json.load(f)
+        have = {}
+        for name in sorted(os.listdir(heads)):
+            with open(os.path.join(heads, name), "rb") as f:
+                have[name] = hashlib.sha256(f.read()).hexdigest()
+        changed = sorted(n for n in listed if n in have and have[n] != listed[n])
+        self.assertEqual(changed, [], "the bytes of a head changed under its name — browsers keep the old one for a day: give the "
+                                      "new picture a new name, and keep the old file")
+        self.assertEqual(sorted(set(have) - set(listed)), [], "a new head: add its sha256 to tests/golden/clean_heads.json")
+        self.assertEqual(sorted(set(listed) - set(have)), [], "a head that was served is gone: an old page may still ask for it, "
+                                                              "keep the file or take it off tests/golden/clean_heads.json knowingly")
+
     def test_the_page_points_every_file_at_its_version_and_maps_absolute_imports(self):
         ver, page = self.versioned()
         links = re.findall(r'<link rel="stylesheet" href="([^"]+)"', page)
