@@ -5,6 +5,8 @@ import shutil
 import stat
 import uuid
 
+from core import jpegframe
+
 RAW_MAX_MB = 200   # attachment size limit, MB; hub.json web.upload_max_mb
 NAME_CHARS, NAME_BYTES = 120, 200   # name length; in UTF-8 bytes — file systems allow up to 255
 # Windows device names: a file with such a name (with any extension) cannot be created there
@@ -75,7 +77,7 @@ def keep(state_dir, path, limit):
 # --- the size of an image in pixels, for the feed: a row that shows a picture says how big it is, so the page keeps the box
 # before the file arrives (an <img> with no size is 0 high until it loads: a chat opened at its end had its tail pushed up
 # by every picture that came in) ---
-_SIZES, SIZES_MAX, HEAD_MAX, MOOV_MAX = {}, 4096, 512 * 1024, 4 << 20   # path -> ((mtime_ns, size), (w, h) | None); how much of a file is read for a JPEG's frame and for a movie's header
+_SIZES, SIZES_MAX, BOXES_MAX = {}, 4096, 1000   # path -> ((mtime_ns, size), (w, h) | None); how many boxes of one level of a movie are walked
 
 
 def _dimensions(f):
@@ -95,80 +97,70 @@ def _dimensions(f):
         if kind == b"VP8 " and len(head) >= 30 and head[23:26] == b"\x9d\x01\x2a":
             return int.from_bytes(head[26:28], "little") & 0x3FFF, int.from_bytes(head[28:30], "little") & 0x3FFF
         return None
-    if head[:2] == b"\xff\xd8":   # JPEG: segments up to the frame header (SOF0-SOF15 but DHT, JPG, DAC)
-        f.seek(2)
-        data = f.read(HEAD_MAX)
-        i, turned = 0, False
-        while i + 4 <= len(data):
-            if data[i] != 0xFF:
-                i += 1
-                continue
-            marker = data[i + 1]
-            if marker == 0xFF:
-                i += 1
-            elif marker in (0x01, 0xD8) or 0xD0 <= marker <= 0xD7:
-                i += 2
-            elif 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-                if i + 9 > len(data):
-                    return None
-                w, h = int.from_bytes(data[i + 7:i + 9], "big"), int.from_bytes(data[i + 5:i + 7], "big")
-                return (h, w) if turned else (w, h)   # a photo taken sideways is shown turned: the browser applies the EXIF mark
-            else:
-                end = i + 2 + int.from_bytes(data[i + 2:i + 4], "big")
-                if marker == 0xE1 and data[i + 4:i + 10] == b"Exif\0\0":
-                    turned = _turned(data[i + 10:end])
-                i = end
+    if head[:2] == b"\xff\xd8":   # JPEG: the head of the file, as for the "Files" thumbnails (core/jpegframe.py)
+        got = jpegframe.read(f)
+        if got:
+            w, h, turned = got
+            return (h, w) if turned else (w, h)   # a photo taken sideways is shown turned: the browser applies the EXIF mark
     return None
 
 
-def _turned(tiff):
-    """Whether the EXIF block (a TIFF) says the picture is shown turned a quarter (orientation 5-8)."""
-    try:
-        order = "little" if tiff[:2] == b"II" else "big"
-        at = int.from_bytes(tiff[4:8], order)
-        for n in range(int.from_bytes(tiff[at:at + 2], order)):
-            entry = tiff[at + 2 + 12 * n:at + 14 + 12 * n]
-            if int.from_bytes(entry[:2], order) == 0x0112:
-                return int.from_bytes(entry[8:10], order) in (5, 6, 7, 8)
-    except (ValueError, IndexError):
-        pass
-    return False
-
-
-def _movie_size(f):
-    """(width, height) of the first picture track of an open MP4/MOV file, as it is shown (a track turned a quarter has them
-    swapped), or None. Only the boxes' headers are walked, then the movie box is read — whether it is at the start or the end."""
-    f.seek(0, 2)
-    end, at = f.tell(), 0
-    while at + 8 <= end:
+def _boxes(f, at, end):
+    """(kind, start, size) of the MP4 boxes of an open file between at and end; only each box's header is read, the body is skipped."""
+    for _ in range(BOXES_MAX):
+        if at + 8 > end:
+            return
         f.seek(at)
         head = f.read(16)
         if len(head) < 8:
-            return None
+            return
         size, kind = int.from_bytes(head[:4], "big"), head[4:8]
         if size == 1 and len(head) < 16:
-            return None
+            return
         if size == 1:
             size = int.from_bytes(head[8:16], "big")
         elif size == 0:
             size = end - at
         if size < 8:
-            return None
-        if kind == b"moov":
-            f.seek(at + 8)
-            body = f.read(min(size - 8, MOOV_MAX))
-            i = body.find(b"tkhd")
-            while 0 <= i < len(body) - 4:   # a "tkhd" in the last bytes has no version after it
-                v = body[i + 4]
-                m = i + 4 + (52 if v == 1 else 40)   # the matrix: after the version and flags, the times, ids, duration, layer, volume
-                if m + 44 <= len(body):
-                    fixed = lambda o: int.from_bytes(body[m + o:m + o + 4], "big")   # noqa: E731
-                    w, h = fixed(36) >> 16, fixed(40) >> 16
-                    if w and h:
-                        return (h, w) if fixed(0) == 0 and fixed(4) != 0 else (w, h)
-                i = body.find(b"tkhd", i + 4)
-            return None
+            return
+        size = min(size, end - at)   # a box said to run past its parent (a cut file) ends where the parent does
+        yield kind, at, size
         at += size
+
+
+def _shown_size(tkhd):
+    """(width, height) from the bytes of a track header box (after its own header), as the track is shown, or None for a track with
+    no picture (sound)."""
+    m = 52 if tkhd[:1] == b"\x01" else 40   # the matrix: after the version and flags, the times, ids, duration, layer, volume
+    if len(tkhd) < m + 44:
+        return None
+    fixed = lambda o: int.from_bytes(tkhd[m + o:m + o + 4], "big")   # noqa: E731
+    w, h = fixed(36) >> 16, fixed(40) >> 16
+    if w and h:
+        return (h, w) if fixed(0) == 0 and fixed(4) != 0 else (w, h)
+    return None
+
+
+def _movie_size(f):
+    """(width, height) of the first picture track of an open MP4/MOV file, as it is shown (a track turned a quarter has them
+    swapped), or None. Only the headers of the boxes down to each track's header are read, whether the movie box is at the start
+    or the end of the file and however long its sample tables are."""
+    f.seek(0, 2)
+    end = f.tell()
+    for kind, at, size in _boxes(f, 0, end):
+        if kind != b"moov":
+            continue
+        for kind, at, size in _boxes(f, at + 8, at + size):
+            if kind != b"trak":
+                continue
+            for kind, at, size in _boxes(f, at + 8, at + size):
+                if kind == b"tkhd":   # the first box of a track
+                    f.seek(at + 8)
+                    wh = _shown_size(f.read(min(size - 8, 112)))
+                    if wh:
+                        return wh
+                    break
+        return None
     return None
 
 

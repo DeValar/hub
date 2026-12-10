@@ -20,15 +20,18 @@ def png(w, h):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IEND", b"")
 
 
-def jpeg(w, h, orientation=None, order="II"):
+def jpeg(w, h, orientation=None, order="II", before=0, after=0):
+    """A JPEG head; `before` bytes of another segment (a profile, a thumbnail) ahead of the frame header, `after` bytes of picture data."""
     out = b"\xff\xd8"
+    for _ in range(0, before, 60000):   # a segment holds at most 64 KB: a long profile is several
+        out += b"\xff\xe2" + struct.pack(">H", 60002) + b"\0" * 60000
     if orientation:
         e = lambda fmt, v: struct.pack(("<" if order == "II" else ">") + fmt, v)  # noqa: E731
         tiff = order.encode() + e("H", 42) + e("I", 8) + e("H", 1) + e("H", 0x0112) + e("H", 3) + e("I", 1) + e("H", orientation) + b"\0\0" + e("I", 0)
         body = b"Exif\0\0" + tiff
         out += b"\xff\xe1" + struct.pack(">H", len(body) + 2) + body
     out += b"\xff\xdb" + struct.pack(">H", 4) + b"\0\0"   # a table first: the frame header is not at the start
-    return out + b"\xff\xc0" + struct.pack(">HBHHB", 11, 8, h, w, 1) + b"\0\0\0"
+    return out + b"\xff\xc0" + struct.pack(">HBHHB", 11, 8, h, w, 1) + b"\0\0\0" + b"\0" * after
 
 
 def gif(w, h):
@@ -45,8 +48,9 @@ def webp(kind, w, h):
     return b"RIFF" + struct.pack("<I", len(body) + 4) + b"WEBP" + body
 
 
-def movie(w, h, turned=False, early=True, big=False):
-    """An MP4: an audio track (no picture size), a picture track; the movie box before the data or after it."""
+def movie(w, h, turned=False, early=True, big=False, tables=0):
+    """An MP4: an audio track (no picture size, `tables` bytes of sample tables after its header), a picture track; the movie box
+    before the data or after it."""
     def box(kind, body):
         return struct.pack(">I", len(body) + 8) + kind + body
     def tkhd(tw, th, version=0, matrix=(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000)):
@@ -54,7 +58,7 @@ def movie(w, h, turned=False, early=True, big=False):
             matrix = (0, 0x10000, 0, 0xFFFF0000 & 0xFFFFFFFF, 0, 0, 0, 0, 0x40000000)
         head = struct.pack(">B3x", version) + (b"\0" * 32 if version else b"\0" * 20) + b"\0" * 16
         return box(b"tkhd", head + struct.pack(">9I", *matrix) + struct.pack(">II", tw << 16, th << 16))
-    moov = box(b"moov", box(b"trak", tkhd(0, 0)) + box(b"trak", tkhd(w, h, version=1 if big else 0)))
+    moov = box(b"moov", box(b"trak", tkhd(0, 0) + box(b"mdia", b"\0" * tables)) + box(b"trak", tkhd(w, h, version=1 if big else 0)))
     ftyp, data = box(b"ftyp", b"isom\0\0\0\0"), box(b"mdat", b"\0" * 5000)
     return ftyp + (moov + data if early else data + moov)
 
@@ -94,6 +98,49 @@ class ImageSize(unittest.TestCase):
         self.assertIsNone(attach.image_size(self.file("none.mp4", b"\0\0\0\x10ftypisom\0\0\0\0")))
         row = attach.sized([{"kind": "file", "video": True, "image": False, "path": self.file("r.mp4", movie(320, 200))}], self.anything)[0]
         self.assertEqual((row["w"], row["h"]), (320, 200))
+
+    def measured(self, name, data):
+        """(size, bytes read) of a file with no remembered answer: what the feed's answer would read of it."""
+        counted, real = [0], open
+
+        class Counting:
+            def __init__(self, f):
+                self.f = f
+
+            def read(self, n=-1):
+                got = self.f.read(n)
+                counted[0] += len(got)
+                return got
+
+            def __getattr__(self, name):
+                return getattr(self.f, name)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return self.f.__exit__(*exc)
+        path = self.file(name, data)
+        attach._SIZES.clear()
+        with mock.patch.object(attach, "open", lambda p, mode="r", *a, **k: Counting(real(p, mode, *a, **k)), create=True):
+            return attach.image_size(path), counted[0]
+
+    def test_only_the_head_of_a_file_is_read_to_measure_it(self):
+        # a chat of hundreds of photos is measured in one answer, with no remembered sizes: a JPEG is read as far as the same 64 KB
+        # the "Files" thumbnails look at, a movie only down to its picture track's header, however long the tables before it
+        want = {"photo.jpg": (jpeg(4000, 3000, 6, "MM", after=2 << 20), (3000, 4000)), "plain.jpg": (jpeg(640, 480, after=1 << 20), (640, 480)),
+                "film.mp4": (movie(1920, 1080, tables=3 << 20), (1920, 1080)), "late.mov": (movie(1280, 720, early=False, tables=3 << 20), (1280, 720))}
+        for name, (data, size) in want.items():
+            with self.subTest(name=name):
+                got, read = self.measured(name, data)
+                self.assertEqual(got, size)
+                self.assertLessEqual(read, 70 * 1024, f"{read} bytes read of {len(data)}")
+
+    def test_a_jpeg_frame_beyond_the_head_that_is_read_has_no_size(self):
+        # the same window as the thumbnails': a frame header after more than 64 KB of profile is "no size", not a longer read
+        got, read = self.measured("long.jpg", jpeg(640, 480, before=200000))
+        self.assertEqual((got, read <= 70 * 1024), (None, True))
+        self.assertEqual(self.measured("short.jpg", jpeg(640, 480, before=30000))[0], (640, 480))
 
     def test_what_is_not_a_known_picture_has_no_size(self):
         for name, data in (("t.png", b"\x89PNG\r\n\x1a\n" + b"\0" * 8), ("n.txt", b"hello"), ("empty.png", b""),

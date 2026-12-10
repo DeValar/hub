@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
 import platforms  # noqa: E402
-from core import catalog, coretext, delegations, i18n, journal, langdata, reducer, specmode, spool, views  # noqa: E402
+from core import catalog, coretext, delegations, i18n, jpegframe, journal, langdata, reducer, specmode, spool, views  # noqa: E402
 from core.coretext import T  # noqa: E402
 from core.reducer import NAME  # noqa: E402
 from core.daemon import default_state_dir  # noqa: E402
@@ -251,15 +251,10 @@ def jpeg_width(path):
     """The width in pixels a jpeg file says in its frame header, or None when it has none in its first 64 KB."""
     try:
         with open(path, "rb") as f:
-            data = f.read(65536)
+            got = jpegframe.read(f)
     except OSError:
         return None
-    i = 2
-    while data[:2] == b"\xff\xd8" and i + 9 <= len(data) and data[i] == 0xFF:
-        if 0xC0 <= data[i + 1] <= 0xCF and data[i + 1] not in (0xC4, 0xC8, 0xCC):   # a frame header, not a table
-            return int.from_bytes(data[i + 7:i + 9], "big") or None
-        i += 2 + int.from_bytes(data[i + 2:i + 4], "big")
-    return None
+    return got[0] or None if got else None
 
 
 def thumb_px(copy):
