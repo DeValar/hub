@@ -288,6 +288,11 @@ export function leaveSettings() {
   location.hash = !narrowScreen.matches && before && before !== "#/sessions" ? before : "#/sessions";
 }
 export const narrowScreen = matchMedia("(max-width: 760px)");
+// Esc: from the phone's own screen inside "Look" (the steps of the text size) back to "Look", from anywhere else out of Settings
+// (a wide window has the group in "Look" and no such screen)
+export function settingsEsc() { const to = settingsBackTo(); if (to === "#/settings/theme") location.hash = to; else leaveSettings(); }
+// the window crossed the phone's width: the address of the screen that is no more goes to its section (without a step in the history)
+export function settingsWidthChanged() { if (!narrowScreen.matches && location.hash === TEXT_SIZE_ADDRESS) location.replace("#/settings/theme"); }
 // a phone at #/settings shows the list of sections (the side column as its own screen), not a section
 // (#/browsers, the old address, is the Modules section)
 // where "back" leads from a section of Settings on a phone: the phone's own screen inside "Look" (text size) to its section,

@@ -4402,6 +4402,28 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[6]["eval"], ["sp-row theme-row", "1.2"])               # the steps: the same row
         self.assertEqual(got[12]["eval"], ["sp-row theme-row", "core:classic"])     # the themes: the same row
 
+    def test_esc_on_the_screen_of_the_steps_goes_to_look_and_a_wide_window_leaves_the_screen(self):
+        # Esc on the phone's screen of the text steps went out of Settings altogether; and a window made wide (a turn, a resize)
+        # kept the address of a screen it no longer has, over the ordinary "Look"
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        base = f"http://127.0.0.1:{self.port}/"
+        phone = {"shot": os.path.join(self.state, "text-size-esc.png"), "width": 390, "height": 844}
+        got = self.page({"go": base + "#/settings/theme/text-size"}, phone,
+                        {"until": "!!document.querySelector('.text-size-screen')", "ms": 8000},
+                        {"key": "Escape"},
+                        {"until": "location.hash === '#/settings/theme' && !!document.querySelector('.text-scale-link')", "ms": 5000},
+                        {"key": "Escape"},
+                        {"until": "location.hash !== '#/settings/theme'", "ms": 5000}, {"eval": "location.hash"})
+        self.assertTrue(got[4]["until"], got)                                       # Esc from the screen: to "Look"
+        self.assertEqual(got[7]["eval"], "#/sessions")                              # Esc from "Look": out of Settings, as it was
+        got = self.page({"go": base + "#/settings/theme/text-size"}, phone,
+                        {"until": "!!document.querySelector('.text-size-screen')", "ms": 8000},
+                        {"shot": os.path.join(self.state, "text-size-turn.png"), "width": 1280, "height": 800},
+                        {"until": "location.hash === '#/settings/theme' && !!document.querySelector('.text-scale')", "ms": 5000},
+                        {"eval": "[location.hash, !!document.querySelector('.text-size-screen'), history.length]"})
+        self.assertEqual(got[5]["eval"][:2], ["#/settings/theme", False])           # the wide window is in "Look" at its own address
+
     def test_settings_sections_live_in_the_side_column_and_esc_goes_back(self):
         # Settings (redesign 20A): while they are open the side column holds their sections in groups instead of the
         # sessions; a section has its own address and a page with its title. The search narrows the sections, Esc goes
