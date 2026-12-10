@@ -111,6 +111,38 @@ class ImageSize(unittest.TestCase):
                     attach._SIZES.clear()
                     self.assertEqual(attach.image_size(path), (1280, 720))
 
+    def test_a_64_bit_box_cut_by_its_parent_has_no_body_and_nothing_after_it_is_read(self):
+        # a track holds only 10 bytes of a header that says "64-bit size" (16 bytes long): the six bytes after them belong to the
+        # next box, and the size they spell is huge. The header does not fit in the parent: no body, and the rest of the file is not read
+        trak = struct.pack(">I", 18) + b"trak" + struct.pack(">I", 1) + b"tkhd" + b"\0\0"
+        moov = struct.pack(">I", 8 + len(trak)) + b"moov" + trak
+        data = struct.pack(">I", 16) + b"ftypisom\0\0\0\0" + moov + struct.pack(">I", 3 << 20) + b"mdat" + b"\0" * (3 << 20)
+        got, read = self.walked(data)
+        self.assertIsNone(got)
+        self.assertLess(read, 4096, "a box with no body is not read to the end of the file")
+
+    def test_a_box_that_runs_past_its_parent_is_read_no_further_than_the_parent(self):
+        # a tkhd that says it is a megabyte long, in a track that ends right after its first bytes
+        trak = struct.pack(">I", 8 + 8 + 20) + b"trak" + struct.pack(">I", 1 << 20) + b"tkhd" + b"\0" * 20
+        moov = struct.pack(">I", 8 + len(trak)) + b"moov" + trak
+        data = struct.pack(">I", 16) + b"ftypisom\0\0\0\0" + moov + struct.pack(">I", 3 << 20) + b"mdat" + b"\0" * (3 << 20)
+        got, read = self.walked(data)
+        self.assertIsNone(got)
+        self.assertLess(read, 4096)
+
+    @staticmethod
+    def walked(data):
+        """(size, bytes read) of _movie_size over a file-like object. Not an opened file: a negative length is an error to a buffered
+        file of one Python and "the rest of the file" to an unbuffered file or another version, and the walk must not depend on that."""
+        counted = [0]
+
+        class Counting(io.BytesIO):
+            def read(self, n=-1):
+                got = super().read(n)
+                counted[0] += len(got)
+                return got
+        return attach._movie_size(Counting(data)), counted[0]
+
     def measured(self, name, data):
         """(size, bytes read) of a file with no remembered answer: what the feed's answer would read of it."""
         counted, real = [0], open

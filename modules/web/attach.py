@@ -122,9 +122,9 @@ def _boxes(f, at, end):
             size, own = int.from_bytes(head[8:16], "big"), 16
         elif size == 0:
             size = end - at
-        if size < own:
-            return
         size = min(size, end - at)   # a box said to run past its parent (a cut file) ends where the parent does
+        if size < own:   # after the cut: a 16-byte header that does not fit in what is left of the parent has no body at all
+            return
         yield kind, at, size, own
         at += size
 
