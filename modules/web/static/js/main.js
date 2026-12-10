@@ -57,10 +57,10 @@ const readHash = () => {
   if (location.hash === "#/updates") return ":updates";
   if (location.hash === "#/sessions") return ":sessions";   // phone: the session list sits behind the "All sessions" button; on a wide screen — the hub feed
   const x = routeOf(); if (x) return ":x:" + x.id;   // a plugin view; since 1.28 also with the item's params (#/x/<id>?k=v)
-  const set = location.hash.match(/^#\/settings(?:\/([^/]+)(?:\/.+)?)?$/);   // Settings, #/settings/<section> — one section; a phone's screen inside it is #/settings/<section>/<screen> (settings.js)
+  const set = location.hash.match(/^#\/settings(?:\/(theme)\/text-size|\/([^/]+))?$/);   // Settings, #/settings/<section> — one section; the phone's one screen inside it is #/settings/theme/text-size (settings.js)
   if (set) {
     // a broken escape in a pasted link opens Settings where they were, not a page that stops on a URIError
-    if (set[1]) { try { localStorage.setItem("hub.settingsTab", decodeURIComponent(set[1])); } catch { /* keep the last section */ } }
+    if (set[1] || set[2]) { try { localStorage.setItem("hub.settingsTab", decodeURIComponent(set[1] || set[2])); } catch { /* keep the last section */ } }
     return ":settings";
   }
   if (location.hash === "#/browsers") return ":settings";

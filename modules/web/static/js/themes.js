@@ -296,12 +296,13 @@ function textScaleBlock() {
 // the name, the mark of the chosen one)
 export function textSizeScreen() {
   const list = el("div", "theme-list");
-  list.setAttribute("role", "group");
+  list.setAttribute("role", "radiogroup");
   list.setAttribute("aria-label", t("web.themes.text_size"));
-  const draw = () => { for (const b of list.children) b.setAttribute("aria-pressed", String(b.dataset.v === savedScale())); };
+  const draw = () => { for (const b of list.children) b.setAttribute("aria-checked", String(b.dataset.v === savedScale())); };
   for (const [v, label] of SCALES) {
     const b = el("button", "sp-row theme-row");
     b.type = "button";
+    b.setAttribute("role", "radio");
     b.dataset.v = v;
     const sample = el("span", "preview aa", "Aa");
     sample.style.setProperty("--aa", v);
@@ -357,6 +358,8 @@ function scroller(n) {
 export function themesSection() {
   const sec = el("div", "theme-sec");
   const list = el("div", "theme-list"), optsHost = el("div", "theme-opts-host");
+  list.setAttribute("role", "radiogroup");
+  list.setAttribute("aria-label", t("web.themes.title"));
   const find = linkRow(t("web.themes.find_more"), "#/settings/plugins");
   find.addEventListener("click", (e) => {
     e.preventDefault();
@@ -383,7 +386,8 @@ export function themesSection() {
     const b = el("button", "sp-row theme-row");
     b.type = "button";
     b.dataset.id = item.id;
-    b.setAttribute("aria-pressed", String(item.id === chosenId()));
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", String(item.id === chosenId()));
     // a preview on every row: the theme's art, otherwise its background with an accent stripe; a built-in one is drawn
     // by its class (Clean's colors are in clean/palette.css), "as in the system" — half light and half dark
     const pv = el("span", "preview" + (builtIn(item.id) ? ` ${item.id.replace("core:", "")}` : ""));
