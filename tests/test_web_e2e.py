@@ -4361,7 +4361,6 @@ class PageInChrome(test_web.WebTest):
                         {"until": "!!document.querySelector('.text-size-screen')", "ms": 5000},
                         {"eval": "[location.hash, localStorage.getItem('hub.settingsTab'), document.querySelector('main > .head.set-head h2').textContent]"},
                         {"eval": rows},
-                        {"sleep": 600},                                             # the first snapshot redraws the screen once
                         {"eval": "document.querySelector('.text-size-screen .theme-row').focus(); 1"}, {"key": "Tab"},
                         {"eval": "document.activeElement.textContent.replace('Aa', '')"},
                         {"eval": "document.activeElement.click(); 1"}, {"sleep": 300},
@@ -4373,16 +4372,35 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[3]["eval"], ["none", "block", 1, "Normal"])            # one "Text size" on the screen, not two
         self.assertEqual(got[6]["eval"], ["#/settings/theme/text-size", "theme", "Text size"])
         self.assertEqual(got[7]["eval"], [["Normal", "true"], ["Large", "false"], ["Extra large", "false"]])   # the chosen step is marked
-        self.assertEqual(got[11]["eval"], "Large")                                  # Tab goes to the next step
-        self.assertEqual(got[14]["eval"][0], "1.2")
-        self.assertEqual(got[14]["eval"][1], [["Normal", "false"], ["Large", "true"], ["Extra large", "false"]])
-        self.assertEqual(got[17]["eval"], ["none", "block", 1, "Large"])            # the line says what was chosen
-        self.assertTrue(got[19]["until"])                                          # an address opened in a new tab is the same screen
+        self.assertEqual(got[10]["eval"], "Large")                                  # Tab goes to the next step
+        self.assertEqual(got[13]["eval"][0], "1.2")
+        self.assertEqual(got[13]["eval"][1], [["Normal", "false"], ["Large", "true"], ["Extra large", "false"]])
+        self.assertEqual(got[16]["eval"], ["none", "block", 1, "Large"])            # the line says what was chosen
+        self.assertTrue(got[18]["until"])                                        # an address opened in a new tab is the same screen
         wide = self.page({"go": base + "#/settings/theme/text-size"}, {"shot": os.path.join(self.state, "text-size-wide.png"), "width": 1280, "height": 800},
                          {"until": "!!document.querySelector('.text-scale')", "ms": 8000}, {"eval": state},
                          {"eval": "!!document.querySelector('.text-size-screen')"})
         self.assertEqual(wide[3]["eval"][:2], ["block", "none"])                    # a wide screen keeps the group of three buttons
         self.assertFalse(wide[4]["eval"])                                           # and has no screen of its own
+
+    def test_a_row_of_the_steps_or_of_the_themes_keeps_the_focus_through_a_snapshot(self):
+        # the screen of the steps and the list of the themes are rebuilt with a snapshot: the focus on a row fell to the page
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        base = f"http://127.0.0.1:{self.port}/"
+        live = ("import('/static/js/state.js').then(({render}) => { for (let i = 0; i < 6; i++) render();"
+                " requestAnimationFrame(() => requestAnimationFrame(() => { window.__live = (window.__live || 0) + 1; })); }); 1")
+        held = "[document.activeElement.className, document.activeElement.dataset.v || document.activeElement.dataset.id]"
+        got = self.page({"go": base + "#/settings/theme/text-size"},
+                        {"shot": os.path.join(self.state, "text-size-focus.png"), "width": 390, "height": 844},
+                        {"until": "!!document.querySelector('.text-size-screen')", "ms": 8000},
+                        {"eval": "document.querySelector('.text-size-screen .theme-row[data-v=\"1.2\"]').focus(); 1"},
+                        {"eval": live}, {"until": "window.__live === 1", "ms": 5000}, {"eval": held},
+                        {"go": base + "#/settings/theme"}, {"until": "!!document.querySelector('.theme-list .theme-row[data-id=\"core:classic\"]')", "ms": 8000},
+                        {"eval": "document.querySelector('.theme-list .theme-row[data-id=\"core:classic\"]').focus(); 1"},
+                        {"eval": live}, {"until": "window.__live === 2", "ms": 5000}, {"eval": held})
+        self.assertEqual(got[6]["eval"], ["sp-row theme-row", "1.2"])               # the steps: the same row
+        self.assertEqual(got[12]["eval"], ["sp-row theme-row", "core:classic"])     # the themes: the same row
 
     def test_settings_sections_live_in_the_side_column_and_esc_goes_back(self):
         # Settings (redesign 20A): while they are open the side column holds their sections in groups instead of the

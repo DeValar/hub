@@ -386,10 +386,26 @@ function words(tab) {
   return [tab.title, tab.hint, SUBTITLE[tab.id]?.(), ...more].filter((x) => typeof x === "string").map((x) => x.toLocaleLowerCase());
 }
 
+// the view is put into the page after this returns: once it is there and the focus fell to the page, it goes back to the row
+let pendingRow = null;
+function restoreRowFocus(key) {
+  if (key == null) return;
+  requestAnimationFrame(() => {
+    if (pendingRow === key) pendingRow = null;
+    if (document.activeElement !== document.body) return;   // the person moved on within the frame
+    const row = [...document.querySelectorAll(".set-page .theme-row")].find((r) => (r.dataset.v ?? r.dataset.id) === key);
+    if (row) row.focus({ preventScroll: true });
+  });
+}
+
 export function settingsView() {
   const focusedTab = document.activeElement?.closest?.("[data-settings-tab]")?.dataset.settingsTab
     || (document.activeElement === document.body ? pendingTabFocus : null);
   pendingTabFocus = focusedTab;
+  // a row of the steps or of the themes is rebuilt with the page (a snapshot): the focus goes back to the row by its value
+  const heldRow = document.activeElement?.closest?.(".set-page .theme-row");
+  const heldKey = heldRow ? heldRow.dataset.v ?? heldRow.dataset.id : document.activeElement === document.body ? pendingRow : null;
+  pendingRow = heldKey;   // several rebuilds in a frame: the later ones find the focus on the page and take the key from here
   const wrap = el("div");
   const list = tabs(), cur = current(list);
   sideNav(list, cur);
@@ -409,6 +425,7 @@ export function settingsView() {
     inner.append(textSizeScreen());
     f.append(inner);
     wrap.append(h, f);
+    restoreRowFocus(heldKey);
     return wrap;
   }
   const node = cur.node || (cur.keep ? (keep[cur.id] ||= cur.make()) : cur.make());
@@ -420,6 +437,7 @@ export function settingsView() {
   inner.append(...[ph, localEditsBand(), node].filter(Boolean));
   f.append(inner);
   wrap.append(h, f);
+  restoreRowFocus(heldKey);
   // the view is moved into the page after returning: focus goes to the item that held it before the move; if the owner
   // managed to move to another field within the frame, it stays there
   if (focusedTab) requestAnimationFrame(() => {

@@ -428,7 +428,9 @@ export function themesSection() {
     for (const e of got.errors) rows.push(el("p", "hint warn", `${e.origin} (${e.id}): ${e.error}`));
     const id = chosenId(), opts = themeOptionsBlock(id, titles.get(id) || id);
     drawnSig = optionsSig(id);
+    const held = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;   // the list is drawn anew: the focus stays on its theme
     list.replaceChildren(...rows);
+    if (held) [...list.children].find((r) => r.dataset.id === held)?.focus({ preventScroll: true });
     optsHost.replaceChildren(...(opts ? [opts] : []));
   };
   sec.sync = () => {
