@@ -48,10 +48,12 @@ def webp(kind, w, h):
     return b"RIFF" + struct.pack("<I", len(body) + 4) + b"WEBP" + body
 
 
-def movie(w, h, turned=False, early=True, big=False, tables=0):
+def movie(w, h, turned=False, early=True, big=False, tables=0, wide=()):
     """An MP4: an audio track (no picture size, `tables` bytes of sample tables after its header), a picture track; the movie box
-    before the data or after it."""
+    before the data or after it. The boxes named in `wide` (b"moov", b"trak", b"tkhd") have the 16-byte header: size 1, then the size in 64 bits."""
     def box(kind, body):
+        if kind in wide:
+            return struct.pack(">I", 1) + kind + struct.pack(">Q", len(body) + 16) + body
         return struct.pack(">I", len(body) + 8) + kind + body
     def tkhd(tw, th, version=0, matrix=(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000)):
         if turned and tw:
@@ -98,6 +100,15 @@ class ImageSize(unittest.TestCase):
         self.assertIsNone(attach.image_size(self.file("none.mp4", b"\0\0\0\x10ftypisom\0\0\0\0")))
         row = attach.sized([{"kind": "file", "video": True, "image": False, "path": self.file("r.mp4", movie(320, 200))}], self.anything)[0]
         self.assertEqual((row["w"], row["h"]), (320, 200))
+
+    def test_a_box_with_a_64_bit_size_has_its_children_after_the_longer_header(self):
+        # a box of size 1 has the real size in the 8 bytes after its name: its body starts 16 bytes in, not 8
+        for wide in ((b"moov",), (b"trak",), (b"tkhd",), (b"moov", b"trak", b"tkhd")):
+            for early in (True, False):
+                with self.subTest(wide=wide, early=early):
+                    path = self.file("w.mp4", movie(1280, 720, early=early, wide=wide))
+                    attach._SIZES.clear()
+                    self.assertEqual(attach.image_size(path), (1280, 720))
 
     def measured(self, name, data):
         """(size, bytes read) of a file with no remembered answer: what the feed's answer would read of it."""

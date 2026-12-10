@@ -106,7 +106,8 @@ def _dimensions(f):
 
 
 def _boxes(f, at, end):
-    """(kind, start, size) of the MP4 boxes of an open file between at and end; only each box's header is read, the body is skipped."""
+    """(kind, start, size, head) of the MP4 boxes of an open file between at and end; head is the length of the box's own header (8
+    bytes, 16 when the size is written in 64 bits), so its body starts at start + head. Only the headers are read, the bodies are skipped."""
     for _ in range(BOXES_MAX):
         if at + 8 > end:
             return
@@ -114,17 +115,17 @@ def _boxes(f, at, end):
         head = f.read(16)
         if len(head) < 8:
             return
-        size, kind = int.from_bytes(head[:4], "big"), head[4:8]
+        size, kind, own = int.from_bytes(head[:4], "big"), head[4:8], 8
         if size == 1 and len(head) < 16:
             return
         if size == 1:
-            size = int.from_bytes(head[8:16], "big")
+            size, own = int.from_bytes(head[8:16], "big"), 16
         elif size == 0:
             size = end - at
-        if size < 8:
+        if size < own:
             return
         size = min(size, end - at)   # a box said to run past its parent (a cut file) ends where the parent does
-        yield kind, at, size
+        yield kind, at, size, own
         at += size
 
 
@@ -147,16 +148,16 @@ def _movie_size(f):
     or the end of the file and however long its sample tables are."""
     f.seek(0, 2)
     end = f.tell()
-    for kind, at, size in _boxes(f, 0, end):
+    for kind, at, size, own in _boxes(f, 0, end):
         if kind != b"moov":
             continue
-        for kind, at, size in _boxes(f, at + 8, at + size):
+        for kind, at, size, own in _boxes(f, at + own, at + size):
             if kind != b"trak":
                 continue
-            for kind, at, size in _boxes(f, at + 8, at + size):
+            for kind, at, size, own in _boxes(f, at + own, at + size):
                 if kind == b"tkhd":   # the first box of a track
-                    f.seek(at + 8)
-                    wh = _shown_size(f.read(min(size - 8, 112)))
+                    f.seek(at + own)
+                    wh = _shown_size(f.read(min(size - own, 112)))
                     if wh:
                         return wh
                     break
