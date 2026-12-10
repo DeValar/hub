@@ -136,6 +136,11 @@ attaches to each session's next message only what it has not seen yet; the page 
   its fullest window ("Claude 48%  Codex 41%"), coloured as before; every window stays in the tooltip. On a narrow screen only
   the engine with the larger share stays. There are 12 between the chips and the limits on every width. Nothing to enable:
   update the hub and the app — thanks: @kalimullin (PR #139, #140)
+- Settings, Look: the focus stays on a row of the text steps or of the themes when the page redraws (it used to fall to the
+  page and the keyboard started over); on the phone's screen of the steps Esc goes back to Look instead of leaving Settings,
+  and a window made wide (a turn, a resize) leaves that screen; the rows are a radio group for screen readers (a choice
+  among rows, the chosen one "checked"); an address with a tail that is no screen (`#/settings/hubs/x`) no longer opens the
+  section of its head. Nothing to enable: reload the page — thanks: @kalimullin (PR #117)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap
