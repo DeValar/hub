@@ -65,8 +65,8 @@ class ImageSize(unittest.TestCase):
         self.addCleanup(platforms.current.rmtree, self.dir)
 
     @staticmethod
-    def anything(path):
-        return path
+    def anything(paths):
+        return {p: p for p in paths}
 
     def file(self, name, data):
         path = os.path.join(self.dir, name)
@@ -126,10 +126,25 @@ class ImageSize(unittest.TestCase):
         shot, secret, film = self.file("s.png", png(864, 204)), self.file("secret.png", png(10, 10)), self.file("f.mp4", movie(320, 200))
         rows = [{"kind": "file", "image": True, "path": shot}, {"kind": "file", "image": True, "path": secret},
                 {"kind": "in", "attachments": [{"path": secret, "mime": "image/png"}, {"path": film, "mime": "video/mp4"}]}]
-        got = attach.sized(rows, lambda path: path if path in (shot, film) else None)
+        got = attach.sized(rows, lambda paths: {p: p for p in paths if p in (shot, film)})
         self.assertEqual((got[0]["w"], got[0]["h"]), (864, 204))
         self.assertNotIn("w", got[1])
         self.assertEqual([f.get("w") for f in got[2]["attachments"]], [None, 320])   # a message's video is measured too (a screen recording)
+
+    def test_every_picture_of_an_answer_is_asked_about_in_one_call(self):
+        # what the page may show is asked of the journal's index once per answer, not once per picture: each ask reads the journal on
+        shot = self.file("s.png", png(864, 204))
+        rows = [{"kind": "file", "image": True, "path": shot}, {"kind": "file", "image": True, "path": shot},
+                {"kind": "in", "attachments": [{"path": self.file(f"m{n}.png", png(5, 5)), "mime": "image/png"} for n in range(3)]},
+                {"kind": "out", "text": "hi"}]
+        calls = []
+
+        def many(paths):
+            calls.append(list(paths))
+            return {p: p for p in paths}
+        attach.sized(rows, many)
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(len(calls[0]), 4, "a picture shown twice is asked about once")
 
     def test_the_size_follows_the_file_when_it_is_replaced(self):
         path = self.file("a.png", png(10, 20))
@@ -145,7 +160,8 @@ class ImageSize(unittest.TestCase):
         plain = {"kind": "out", "text": "hi"}
         rows = [sent, mine, plain, {"kind": "file", "image": False, "path": other}]
         got = attach.sized(rows, self.anything)
-        self.assertIs(got, rows)
+        self.assertIsNot(got, rows, "the caller's list is left as it was: the sized rows come back in a new one")
+        self.assertEqual(len(got), len(rows))
         self.assertEqual((got[0]["w"], got[0]["h"]), (864, 204))
         self.assertEqual([(f.get("w"), f.get("h")) for f in got[1]["attachments"]], [(864, 204), (None, None), (None, None)])
         self.assertIs(got[2], plain)

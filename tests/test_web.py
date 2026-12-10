@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import struct
+import sys
 import tempfile
 import threading
 import time
@@ -2136,6 +2137,35 @@ class WebTest(unittest.TestCase):
         self.assertEqual([(f.get("w"), f.get("h")) for f in message["attachments"]], [(250, 822), (None, None)])
         past = json.loads(self.req("GET", "/api/history?session=a&before=1000000&n=50")[1])["items"]
         self.assertEqual(sorted((it["w"], it["h"]) for it in past if it.get("kind") == "file"), [(864, 204)])
+
+    def test_the_feed_answer_reads_the_journal_on_once_for_all_its_pictures(self):
+        # the sizes of the pictures are asked of the shown-files index (core/shown.py); each ask of a picture read the journal on
+        # (a lock and two stats): a chat of hundreds of photos did that hundreds of times before one answer
+        from core import shown
+        self.seed()
+        d = tempfile.mkdtemp(prefix="sized-many-")
+        self.addCleanup(platforms.current.rmtree, d)
+        for n in range(6):
+            path = os.path.join(d, f"p{n}.png")
+            with open(path, "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">IIBBBBB", 4, 3, 8, 2, 0, 0, 0))
+            self.j.append("owner.file", None, {"path": path, "caption": "", "channel": "session", "owner": False, "sender": "a"})
+        self.settle()
+        reads, real = [], shown.Index.refresh
+
+        def counted(index):
+            frame = sys._getframe(1)
+            while frame and frame.f_code.co_name != "follow":   # the page's own follower thread reads on a timer: not the answer's
+                frame = frame.f_back
+            if frame is None:
+                reads.append(1)
+            return real(index)
+        with mock.patch.object(shown.Index, "refresh", counted):
+            rows = json.loads(self.req("GET", "/api/timeline?session=a")[1])["items"]
+            past = json.loads(self.req("GET", "/api/history?session=a&before=1000000&n=50")[1])["items"]
+        self.assertEqual(sum(1 for it in rows if it.get("w") == 4), 6)
+        self.assertEqual(sum(1 for it in past if it.get("w") == 4), 6)
+        self.assertLessEqual(len(reads), 2, "one read of the journal per answer, not one per picture")
 
     def test_answer_question(self):
         self.seed()

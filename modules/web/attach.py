@@ -195,25 +195,35 @@ def image_size(path):
     return wh
 
 
-def sized(items, servable):
-    """Feed rows (the page's /api/timeline and /api/history answers) with `w` and `h` on a sent image or video and on every image
-    or video of a message's attachments. Only what /api/file serves is opened: servable(path) answers the real path of such a
-    file or None, so a path a row names but the page does not show is never read. Rows are replaced, not edited: the lists may be
-    the reader's own."""
+def _pictures(it):
+    """The paths of the pictures and videos a feed row shows: the file it sends, or the images and videos among a message's attachments."""
+    if it.get("kind") == "file" and (it.get("image") or it.get("video")):
+        return [it.get("path")]
+    if isinstance(it.get("attachments"), list):
+        return [f.get("path") for f in it["attachments"] if isinstance(f, dict) and str(f.get("mime") or "").startswith(("image/", "video/"))]
+    return []
+
+
+def sized(items, servable_many):
+    """The feed rows (the page's /api/timeline and /api/history answers) as a new list, with `w` and `h` on a sent image or video and on
+    every image or video of a message's attachments. Only what /api/file serves is opened: servable_many(paths) answers {path: real
+    path | None} for all the paths of the rows at once (the journal is read on once per answer, not once per picture), so a path a
+    row names but the page does not show is never read. The rows are copies where they change, the lists the caller passed are left alone."""
+    real = servable_many(sorted({p for it in items if isinstance(it, dict) for p in _pictures(it) if isinstance(p, str)}))
+
     def measure(path):
-        real = servable(path) if isinstance(path, str) else None
-        return image_size(real) if real else None
-    for i, it in enumerate(items):
-        if not isinstance(it, dict):
-            continue
-        if it.get("kind") == "file" and (it.get("image") or it.get("video")):
+        return image_size(real.get(path)) if isinstance(path, str) and real.get(path) else None
+    out = []
+    for it in items:
+        if isinstance(it, dict) and it.get("kind") == "file" and (it.get("image") or it.get("video")):
             wh = measure(it.get("path"))
             if wh:
-                items[i] = {**it, "w": wh[0], "h": wh[1]}
-        elif isinstance(it.get("attachments"), list) and it["attachments"]:
+                it = {**it, "w": wh[0], "h": wh[1]}
+        elif isinstance(it, dict) and isinstance(it.get("attachments"), list) and it["attachments"]:
             files = []
             for f in it["attachments"]:
                 wh = measure(f.get("path")) if isinstance(f, dict) and str(f.get("mime") or "").startswith(("image/", "video/")) else None
                 files.append({**f, "w": wh[0], "h": wh[1]} if wh else f)
-            items[i] = {**it, "attachments": files}
-    return items
+            it = {**it, "attachments": files}
+        out.append(it)
+    return out
