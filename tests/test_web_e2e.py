@@ -10281,6 +10281,51 @@ class PageInChrome(test_web.WebTest):
                         {"eval": "document.querySelectorAll('.ask-card').length"})
         self.assertEqual(got[-1]["eval"], 0)
 
+    def test_a_frozen_card_the_hub_shows_for_another_session_stays_answered_when_the_page_lets_go_of_that_feed(self):
+        # the card of another session's question, shown by the hub, finds its answer row in THAT session's feed; the page keeps only the
+        # last ten chats' feeds, so after eleven other chats it found none and the card said "Question closed" instead of "Already
+        # answered". The mark, once found, stays on the card
+        self.ev("session.requested", "hub", session_id="s-h", cwd="/h", kind="hub", channel="cli", owner=True)
+        self.ev("session.started", "hub", session_id="s-h")
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("turn.started", "a", marker=None, prompt_head="x")
+        ask = {"questions": [{"question": "Which option?", "options": [{"label": "A"}, {"label": "B"}]}]}
+        self.ev("permission.requested", "a", request_id="r1", tool="AskUserQuestion", interactive=True, input=ask)
+        others = [f"o{n:02d}" for n in range(11)]
+        for n in others:
+            self.ev("session.requested", n, session_id=f"id-{n}", cwd="/w", channel="cli", owner=True)
+            self.ev("session.started", n, session_id=f"id-{n}")
+            self.ev("session.said", n, text=f"feed of {n}")
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/hub"}, {"eval": self.PREP},
+                        {"until": "(window.__m.S.snap?.sessions || []).some((x) => x.name == 'a' && (x.pending || []).length)", "ms": 5000},
+                        {"eval": "window.__m.S.snap.sessions.find((x) => x.name == 'a').pending[0].id"})
+        self.ev("question.shown", "a", id=got[-1]["eval"], channel="session", owner=False, sender="hub")
+        typed = ("(() => { const t = document.querySelector('.ask-card [name=other0]'); t.value = 'my own answer'; "
+                 "t.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()")
+        note = "document.querySelector('.ask-card.frozen .frozen-note')?.textContent || ''"
+
+        def feed_of(n):   # the chat is open and its feed is on the page
+            return [{"eval": f"location.hash = '#/s/{n}'; 1"},
+                    {"until": f"(document.querySelector('main .feed')?.innerText || '').includes('feed of {n}') && "
+                              "!document.querySelector('main .feed-loading')", "ms": 8000}]
+        self.page({"until": "!!document.querySelector('.ask-card')", "ms": 5000}, {"eval": typed})
+        self.ev("permission.answered", "a", request_id="r1", behavior="allow", answers={"Which option?": "A"}, channel="telegram", owner=True)
+        # the feed of "a" is not loaded yet: nothing says it was answered
+        got = self.page({"until": f"{note}.startsWith('Question closed')", "ms": 8000})
+        self.assertTrue(got[0]["until"])
+        # "a" is opened — its feed has the answer — and the owner is back at the hub: the card knows
+        self.page({"eval": "location.hash = '#/s/a'; 1"},
+                  {"until": "(window.__m.S.snap.timelines?.a || []).some((x) => x.kind == 'answer' && x.request_id == 'r1')", "ms": 8000},
+                  {"eval": "location.hash = '#/s/hub'; 1"}, {"until": f"{note}.startsWith('Already')", "ms": 8000})
+        # eleven other chats are opened: the feed of "a" is let go of, the card still says so
+        steps = []
+        for n in others:
+            steps += feed_of(n)
+        got = self.page(*steps, {"eval": "location.hash = '#/s/hub'; 1"}, {"until": f"{note}.length > 0", "ms": 8000}, {"sleep": 300},
+                        {"eval": "[window.__m.S.snap.timelines?.a === undefined, " + note + "]"})
+        self.assertEqual(got[-1]["eval"], [True, "Already answered — your text is kept"])
+
     def test_hide_button_folds_cards_and_strip_rows_together(self):
         # owner request: with several open questions the cards and the "Waiting for you" rows get in the way of writing to
         # the session. One "Hide/Show" button (askfold.js) hides the cards and folds the rows into a compact panel (counter,
