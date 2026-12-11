@@ -394,6 +394,37 @@ class Prepare(unittest.TestCase):
         self.assertTrue(self.reachable(sha))
         self.assertFalse(os.path.exists(info["path"]))
 
+    def test_a_slow_or_failed_look_at_the_commits_keeps_the_copy_for_a_later_try(self):
+        # the look at HEAD is a git call like the status: a timeout or an error is "ask again", never a removal
+        real = worktree._git
+
+        def failing(how):
+            def fake(cwd, *args, **kw):
+                if args[:2] == ("rev-list", "HEAD"):
+                    if how == "timeout":
+                        raise subprocess.TimeoutExpired("git", 1)
+                    return 128, "", "fatal: broken"
+                return real(cwd, *args, **kw)
+            return fake
+
+        for how, text in (("timeout", "did not answer"), ("error", "could not check")):
+            _, info, _ = worktree.prepare(self.repo, f"dt-6{how[0]}")
+            with mock.patch.object(worktree, "_git", failing(how)):
+                ok, why = worktree.remove(info)
+            self.assertIsNone(ok, how)
+            self.assertIn(text, why)
+            self.assertTrue(os.path.isdir(info["path"]), how)
+            self.assertEqual(worktree.remove(info), (True, "the working copy and the branch were removed"))
+
+    def test_a_copy_with_no_commit_yet_is_removed(self):
+        # an unborn HEAD (an empty repo's copy) holds nothing to lose
+        empty = os.path.join(self.tmp, "empty")
+        git(self.tmp, "init", "-q", empty)
+        _, info, _ = worktree.prepare(empty, "dt-7")
+        if info is None or not os.path.isdir(info["path"]):
+            self.skipTest("git makes no copy of an empty repo")
+        self.assertIsNone(worktree._only_in_head(info["path"]))
+
     def test_only_compiled_bytecode_untracked_does_not_hold_the_copy(self):
         # 05.11: a copy with an untracked tools/__pycache__/ (a test run, no .gitignore entry) was never removed
         def untracked(name, files):

@@ -1344,8 +1344,8 @@ def remove(info, owner=None, foreign=None):
         return False, NOT_A_COPY
     why = _only_in_head(path)   # a clean copy whose HEAD is detached with commits no ref holds: the copy is their only holder
     if why:
-        return (None if _key(why) == DROP_GIT.key else False), why
-    junk = _bytecode_junk(path, dirty)
+        return (None if _key(why) in (DROP_GIT.key, STATUS_SLOW.key) else False), why
+    junk =_bytecode_junk(path, dirty)
     if junk is None:
         return False, KEPT_DIRTY.format(path=path)
     for name in junk:   # git worktree remove refuses untracked files; only compiled bytecode is deleted here
@@ -1800,7 +1800,11 @@ def _only_in_head(path):
     the copy's own branch, of main, of a remote are in a ref: not counted. None — nothing to lose; DROP_GIT — git did not answer."""
     if _git(path, "rev-parse", "--verify", "--quiet", "HEAD")[0] != 0:
         return None   # an unborn branch: no commit yet
-    code, out, err = _git(path, "rev-list", "HEAD", "--not", "--branches", "--remotes", "--tags")
+    try:   # as status: a big repo's refs take longer than 30 s under load, the caller asks again later
+        code, out, err = _git(path, "rev-list", "HEAD", "--not", "--branches", "--remotes", "--tags",
+                              timeout=COPY_TIMEOUT, group=True)
+    except subprocess.TimeoutExpired:
+        return STATUS_SLOW.format(path=path, minutes=COPY_TIMEOUT // 60)
     if code != 0:
         return DROP_GIT.format(error=err[:200])
     if out:
