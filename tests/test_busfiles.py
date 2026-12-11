@@ -80,6 +80,45 @@ class Text(unittest.TestCase):
             self.assertEqual(c.verdict(), "checked")
 
 
+def check_landed(t, where, path):
+    """The landed file carries the system's own mark (macOS com.apple.quarantine; Windows the Zone.Identifier stream
+    of the Internet zone; Linux a runnable name ends with .blocked) and has no right to run."""
+    import subprocess
+    os_name = platforms.current.APP_OS
+    if os_name == "mac":
+        r = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", path], capture_output=True, text=True)
+        t.assertEqual(r.returncode, 0, r.stderr)
+        t.assertTrue(r.stdout.startswith("0081;"), r.stdout)
+    elif os_name == "windows":
+        with open(path + ":Zone.Identifier", encoding="ascii") as f:
+            t.assertIn("ZoneId=3", f.read())
+    else:
+        t.assertTrue(path.endswith("run.sh.blocked"), path)
+    if os_name != "windows":
+        t.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
+        t.assertFalse(os.access(path, os.X_OK))
+        with t.assertRaises(PermissionError):   # tried as a program: the system refuses it, nothing ran
+            subprocess.run([path], capture_output=True)
+    t.assertFalse(os.path.exists(os.path.join(where, "ran")))
+
+
+class Marks(unittest.TestCase):
+    """Probe P-7 on every system, without the bus's library: a received file as the daemon lands it."""
+
+    def test_a_landed_runnable_file_carries_the_systems_mark_and_never_runs(self):
+        state = tempfile.mkdtemp(prefix="busmark-")
+        self.addCleanup(platforms.current.rmtree, state)
+        where = os.path.join(state, "attachments", "bus-b6-1")
+        os.makedirs(where)
+        path = os.path.join(where, bf.landed_name("run.sh", None))
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)   # as busfiles.open_parts leaves it
+        with os.fdopen(fd, "wb") as f:
+            f.write(b"#!/bin/sh\necho ran > \"$(dirname \"$0\")/ran\"\n")
+        os.chmod(path, 0o600)
+        bf.mark_downloaded(path)
+        check_landed(self, where, path)
+
+
 @need_lib
 class Files(unittest.TestCase):
     def setUp(self):
@@ -184,7 +223,6 @@ class Files(unittest.TestCase):
         """Spec bus-files §5.2, probe P-7: a file another hub sent lies 0600 with the system's own mark of a file from
         the network — macOS com.apple.quarantine, Windows the Zone.Identifier stream of the Internet zone — and on Linux
         a runnable one ends with .blocked; nothing gives it the right to run."""
-        import subprocess
         script = b"#!/bin/sh\necho ran > \"$(dirname \"$0\")/ran\"\n"
         rec = bf.prepare(self.state, self.file(script, "run.sh"), name="run.sh")
         fp = self.carry(rec)
@@ -193,23 +231,7 @@ class Files(unittest.TestCase):
         self.assertEqual(got, "ready")
         path = os.path.join(where, bf.landed_name("run.sh", kind))
         os.replace(os.path.join(where, ".incoming"), path)
-        bf.mark_downloaded(path)
-        os_name = platforms.current.APP_OS
-        if os_name == "mac":
-            r = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", path], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertTrue(r.stdout.startswith("0081;"), r.stdout)
-        elif os_name == "windows":
-            with open(path + ":Zone.Identifier", encoding="ascii") as f:
-                self.assertIn("ZoneId=3", f.read())
-        else:
-            self.assertTrue(path.endswith("run.sh.blocked"), path)
-        if os_name != "windows":
-            self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
-            self.assertFalse(os.access(path, os.X_OK))
-            with self.assertRaises(PermissionError):   # tried as a program: the system refuses it, nothing ran
-                subprocess.run([path], capture_output=True)
-        self.assertFalse(os.path.exists(os.path.join(where, "ran")))
+        check_landed(self, where, path)
 
     def test_another_files_key_does_not_open_it(self):
         rec = bf.prepare(self.state, self.file(os.urandom(5000)))
