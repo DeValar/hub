@@ -32806,6 +32806,31 @@ class CleanTheme(PageInChrome):
                 self.assertTrue(got[-4]["until"])
                 self.assertLess(got[-2]["eval"], 0.001, "the swap moved something")
 
+    def test_a_chat_whose_feed_has_not_come_asks_no_earlier_rows(self):
+        # the feed of an opened chat is on its way (its timeline held): the empty feed stands at the top, and a scroll event there
+        # asked /api/history for "earlier" rows before 1e12 — the last 100 rows, drawn over the plates as the past; the timeline
+        # coming after them rebuilt the feed and moved it. Nothing earlier is asked until the feed itself is here
+        self.ev("session.requested", "quiet", session_id="s-quiet", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "quiet", session_id="s-quiet")
+        for i in range(30):
+            self.ev("message.received", None, to="quiet", text=f"line {i}", channel="web", owner=True)
+        count = ("(() => { const f = window.__fetch; window.__hist = 0; window.fetch = (u, ...r) => {"
+                 " if (String(u).startsWith('/api/history')) window.__hist++;"
+                 " return String(u).startsWith('/api/timeline') ? new Promise((go) => window.__held.push(() => go(f(u, ...r)))) : f(u, ...r); }; return 1; })()")
+        got = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank"},
+                        {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
+                        {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": self.SK_PHONE + ";" + self.SK_HOLD},
+                        {"until": "document.querySelectorAll('#list .srow').length > 1", "ms": 8000},
+                        {"eval": count}, {"eval": "(location.hash = '#/s/quiet', 1)"},
+                        {"until": "!!document.querySelector('main .feed') && window.__held.length > 0", "ms": 8000},
+                        {"eval": "document.querySelector('main .feed').dispatchEvent(new Event('scroll')), 1"}, {"sleep": 600},
+                        {"eval": "[window.__hist, !!document.querySelector('main .sk-feed')]"},
+                        {"eval": "window.__release(), 1"},
+                        {"until": "!document.querySelector('main .sk-feed')", "ms": 8000}, {"touch": False})
+        self.assertTrue(got[8]["until"])
+        self.assertEqual(got[11]["eval"], [0, True], "earlier rows asked for before the feed came")
+        self.assertTrue(got[13]["until"])
+
     def test_a_phone_chat_counts_its_300_ms_from_the_first_wait_and_again_for_the_next(self):
         # the page rebuilds the feed on every snapshot: a rebuilt plate that has waited its 300 ms shows at once, one that has not
         # keeps the rest of the wait; once the feed has come the next wait counts anew

@@ -908,7 +908,9 @@ function feed(s, live) {
   }
   inner.append(top);
   // not while a page that has arrived waits to be drawn (renderLive holds off a redraw during a scroll): inertia would ask for the next pages meanwhile
-  f.addEventListener("scroll", () => { if (f.scrollTop < 200 && anchorFor !== s.name && (older[s.name] || olderKnown(s.name) !== false)) loadOlder(s.name); },
+  // and not before the feed itself is here: an empty feed stands at the top, and "earlier than nothing" is the last 100 rows,
+  // drawn over the plates as the past and moved by the feed coming after them
+  f.addEventListener("scroll", () => { if (f.scrollTop < 200 && anchorFor !== s.name && loaded(s.name) && (older[s.name] || olderKnown(s.name) !== false)) loadOlder(s.name); },
     { passive: true });
   let stale = null;
   // the owner's messages on their way (a voice one being transcribed, a typed one before the core has it): after the
