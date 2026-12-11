@@ -58,6 +58,7 @@ UPLOAD_TRIES = 3   # this many times one file upload fails while the Bot API res
 # live feedback on the owner's message from Telegram (without extra messages: a short turn gets one result, as before)
 TYPING_EVERY = 5         # Telegram clears "typing…" itself after ~5 s — refresh it while a turn for his message runs
 FIRST_LINE_AFTER = 45    # a turn longer than this — its first line ("accepted, passing on …") goes at once, the result later
+FILE_WAIT = 60          # getFile of a voice message: a read longer than the 15 s of other calls (it can be slow)
 VOICE_SLOW_AFTER = 60    # a voice message is transcribed longer than this — one line "still transcribing" (otherwise a single 👀 for minutes)
 VOICE_NET_PAUSES = (10, 30, 60, 120, 300)   # s between downloads of a voice message while the network to Telegram is down (the last repeats)
 VOICE_NET_GIVE_UP = 15 * 60   # s without the network since the first failure — then "send it again" (the file is still on Telegram's side)
@@ -255,8 +256,9 @@ class Api:
                           retry_after=(out.get("parameters") or {}).get("retry_after"))
         return out.get("result")
 
-    def call(self, method, _once=False, **params):
-        wait = (params.get("timeout") or 0) + 15  # getUpdates holds the connection for timeout seconds
+    def call(self, method, wait=None, _once=False, **params):
+        # getUpdates holds the connection for timeout seconds; wait — a longer read for a slow method (getFile of a voice message)
+        wait = wait or (params.get("timeout") or 0) + 15
         data = json.dumps({k: v for k, v in params.items() if v is not None}).encode()
         try:
             # Telegram answers with JSON {ok:false, description} for an erroneous HTTP status too — we always read the body
@@ -270,7 +272,7 @@ class Api:
         return self.result(method, out)
 
     def download(self, file_id):
-        path = self.call("getFile", file_id=file_id)["file_path"]
+        path = self.call("getFile", wait=FILE_WAIT, file_id=file_id)["file_path"]
         try:
             status, body = self.keep_alive("GET", f"{self.base}/file/bot{self.token}/{path}", None, {}, 60,
                                            max_bytes=MAX_FILE + 1)

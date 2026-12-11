@@ -191,6 +191,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   that hands work over into another repo kept every copy on disk. Now such a commit counts as saved: the branch stays and
   `hub session wake` brings the copy back with it. A commit only in a detached HEAD, uncommitted changes and untracked files
   still keep the copy. Takes effect after a restart — thanks: @kalimullin (PR #148)
+- Telegram: a voice message or a file sent to the bot is no longer held up when Telegram is slow to say where the file is.
+  The bot waits up to 60 s for that answer instead of 15 s. Before, a slower answer counted as a network failure: "The
+  network to Telegram is flickering" and a retry, and when every answer was that slow the voice message ended in "send it
+  again" after 15 minutes. Takes effect after a restart — thanks: @kalimullin (PR #150)
 
 ### For sessions
 - `hub tools request --withdraw <id> [--of <executor>] ["<why>"]` takes back your own tool request that waits for the
