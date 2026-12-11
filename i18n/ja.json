@@ -4994,6 +4994,7 @@
  "web.bus.file_why_bad": "破損した状態で届きました",
  "web.bus.file_why_expired": "届く前に期限が切れました",
  "web.bus.file_why_withdrawn": "相手のハブが取り消しました",
+ "web.bus.file_why_no_key": "このハブでは鍵が失われました",
  "web.bus.file_out_asked": "本文と一緒に送信",
  "web.bus.file_out_sent": "相手のハブの受信待ち",
  "web.bus.file_out_taken": "受信済み",

@@ -449,10 +449,19 @@ def next_part(folder, n_parts):
     return n
 
 
-def open_parts(state_dir, fp, rec, target, budget=64 * 2 ** 20):
-    """Open the parts lying in the pipe's folder, in order, into `target` + '.part' (up to `budget` bytes this time):
+def open_parts(state_dir, fp, rec, target, budget=64 * 2 ** 20, spent_out=None):
+    """Open the parts lying in the pipe's folder, in order, into `target` + '.part' (up to `budget` bytes this time,
+    the hash's catch-up included; `spent_out` — a list the bytes read are added to):
     → ('more', None) — wait for the next parts; ('ready', kind) — the whole file is in `target`, its hash checked;
     ('bad', code) — a part does not open or the hash differs (bad_files), the key is gone (no_key)."""
+    partial = target + ".part"
+    got = _open_parts(state_dir, fp, rec, target, budget, spent_out if spent_out is not None else [])
+    if got[0] != "more":
+        _RUNNING.pop(partial, None)
+    return got
+
+
+def _open_parts(state_dir, fp, rec, target, budget, spent_out):
     fid, padded, n_parts, size = rec["id"], rec["padded"], rec["parts"], rec["size"]
     folder = pipe_dir(state_dir, fp, fid)
     key = read_secret(in_key_path(state_dir, fp, fid))
@@ -461,7 +470,10 @@ def open_parts(state_dir, fp, rec, target, budget=64 * 2 ** 20):
     aead = _aead(key, state_dir)
     os.makedirs(folder, exist_ok=True)
     partial = target + ".part"
+    spent = 0
     n = done_of(folder)
+    if n and os.path.exists(partial) and os.path.getsize(partial) < min(n * PART, rec["size"]):
+        os.unlink(partial)   # shorter than the parts opened into it (a power loss before its data reached the disk)
     if n == 0 or not os.path.exists(partial):
         if n:   # the opened bytes are gone (a clean-up, a crash): the pipe brings the file anew from its first part
             _set_done(folder, 0)
@@ -473,6 +485,7 @@ def open_parts(state_dir, fp, rec, target, budget=64 * 2 ** 20):
     start = min(n * PART, size)
     d, spent = _running(partial, start, budget)   # the hash of what is opened already, this process's or caught up
     if d is None:
+        spent_out.append(spent)
         return "more", None
     with open(partial, "r+b") as out:
         out.seek(start)
@@ -499,9 +512,9 @@ def open_parts(state_dir, fp, rec, target, budget=64 * 2 ** 20):
             _set_done(folder, n)
             gone(p)
             spent += len(blob)
+    spent_out.append(spent)
     if n < n_parts:
         return "more", None
-    _RUNNING.pop(partial, None)
     if d[0].hexdigest() != rec["sha256"] or os.path.getsize(partial) != size:
         return "bad", "bad_files"
     with open(partial, "rb") as f:

@@ -1332,7 +1332,8 @@ const FILE_OUT = () => ({ asked: t("web.bus.file_out_asked"), sent: t("web.bus.f
   refused: t("web.bus.file_out_refused"), expired: t("web.bus.file_out_expired"), withdrawn: t("web.bus.file_out_withdrawn"),
   dropped: t("web.bus.file_out_dropped") });
 const FILE_WHY = () => ({ files_full: t("web.bus.file_why_full"), files_off: t("web.bus.file_why_off"),
-  bad_files: t("web.bus.file_why_bad"), expired: t("web.bus.file_why_expired"), withdrawn: t("web.bus.file_why_withdrawn") });
+  bad_files: t("web.bus.file_why_bad"), expired: t("web.bus.file_why_expired"), withdrawn: t("web.bus.file_why_withdrawn"),
+  no_key: t("web.bus.file_why_no_key") });
 function fileWord(way, f) {
   if (way === "in") return f.state === "failed" ? t("web.bus.file_failed", { code: FILE_WHY()[f.code] || f.code || "" }) : t("web.bus.file_coming");
   const words = FILE_OUT();

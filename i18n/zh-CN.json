@@ -4994,6 +4994,7 @@
  "web.bus.file_why_bad": "收到时已损坏",
  "web.bus.file_why_expired": "送达前已过期",
  "web.bus.file_why_withdrawn": "对方 Hub 已撤回",
+ "web.bus.file_why_no_key": "其密钥已在此处丢失",
  "web.bus.file_out_asked": "随文字发送",
  "web.bus.file_out_sent": "等待对方 Hub 接收",
  "web.bus.file_out_taken": "已接收",

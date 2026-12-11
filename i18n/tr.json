@@ -5043,6 +5043,7 @@
  "web.bus.file_why_bad": "hasarlı geldi",
  "web.bus.file_why_expired": "gelmeden önce süresi doldu",
  "web.bus.file_why_withdrawn": "diğer hub onu geri çekti",
+ "web.bus.file_why_no_key": "anahtarı burada kayboldu",
  "web.bus.file_out_asked": "sözlerle birlikte gidiyor",
  "web.bus.file_out_sent": "diğer hub'ın almasını bekliyor",
  "web.bus.file_out_taken": "alındı",

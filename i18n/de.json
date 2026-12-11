@@ -5043,6 +5043,7 @@
  "web.bus.file_why_bad": "sie kam beschädigt an",
  "web.bus.file_why_expired": "die Frist lief vor dem Eingang ab",
  "web.bus.file_why_withdrawn": "der andere Hub hat sie zurückgezogen",
+ "web.bus.file_why_no_key": "ihr Schlüssel ging hier verloren",
  "web.bus.file_out_asked": "geht mit der Nachricht mit",
  "web.bus.file_out_sent": "wartet auf Abholung durch den anderen Hub",
  "web.bus.file_out_taken": "abgeholt",

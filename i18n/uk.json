@@ -5141,6 +5141,7 @@
  "web.bus.file_why_bad": "надійшов пошкодженим",
  "web.bus.file_why_expired": "термін сплив раніше, ніж він надійшов",
  "web.bus.file_why_withdrawn": "інший хаб його відкликав",
+ "web.bus.file_why_no_key": "його ключ тут втрачено",
  "web.bus.file_out_asked": "йде разом зі словами",
  "web.bus.file_out_sent": "чекає, поки інший хаб забере",
  "web.bus.file_out_taken": "забрано",

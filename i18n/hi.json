@@ -5043,6 +5043,7 @@
  "web.bus.file_why_bad": "यह खराब होकर आई",
  "web.bus.file_why_expired": "आने से पहले ही अवधि समाप्त हो गई",
  "web.bus.file_why_withdrawn": "दूसरे हब ने इसे वापस ले लिया",
+ "web.bus.file_why_no_key": "इसकी कुंजी यहाँ खो गई",
  "web.bus.file_out_asked": "संदेश के साथ जाती है",
  "web.bus.file_out_sent": "दूसरे हब के लेने की प्रतीक्षा",
  "web.bus.file_out_taken": "ली गई",

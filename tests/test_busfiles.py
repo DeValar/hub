@@ -168,6 +168,18 @@ class Files(unittest.TestCase):
         self.assertEqual(bf.done_of(folder), 0)
         self.assertEqual(bf.next_part(folder, rec["parts"]), 0)   # the transport asks from the first part again
 
+    def test_a_half_file_shorter_than_its_opened_parts_starts_from_part_zero(self):
+        rec = bf.prepare(self.state, self.file(os.urandom(3 * bf.PART)))
+        fp = self.carry(rec)
+        folder = bf.pipe_dir(self.state, fp, rec["id"])
+        target = os.path.join(self.state, "attachments", "bus-b4-1", "f.bin")
+        bf.open_parts(self.state, fp, rec, target, budget=bf.SEALED)
+        with open(target + ".part", "r+b") as f:                   # its data never reached the disk (a power loss)
+            f.truncate(100)
+        bf._RUNNING.clear()
+        self.assertEqual(bf.open_parts(self.state, fp, rec, target)[0], "more")
+        self.assertEqual(bf.next_part(folder, rec["parts"]), 0)    # asked from the first part, not stuck
+
     def test_another_files_key_does_not_open_it(self):
         rec = bf.prepare(self.state, self.file(os.urandom(5000)))
         fp = self.carry(rec)

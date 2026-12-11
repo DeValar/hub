@@ -195,6 +195,9 @@ def no_name():
     return Done("no_name", why("no_name"), command='hub bus name "<name>"')
 
 
+UNDECIDED = ("no_answer", "reader_busy")   # the core has not said yet: a request (with its files) may still be taken
+
+
 class Done:
     """What a step of the path came to: `code` "ok" or a refusal code; `text` — the words for the owner; `command` — a
     ready command the owner may run himself (a failed install); `value` — the result (the link's text); `data` — the

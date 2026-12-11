@@ -289,6 +289,13 @@ class Files(unittest.TestCase):
         tick(a)
         self.assertEqual(busfiles._book(a.h.state_dir), {})
         self.assertFalse(os.path.exists(orphan))
+        # a copy left by a request the core never took, while the daemon runs: the minute's sweep takes it
+        thumb = busfiles.thumb_dir(a.h.state_dir, "e" * 32)
+        os.makedirs(thumb)
+        os.utime(thumb, (a.now - 7200, a.now - 7200))
+        a.now += 61
+        tick(a)
+        self.assertFalse(os.path.exists(thumb))
 
     def test_the_sender_hears_not_confirmed_when_the_term_passes(self):
         a = self.a

@@ -6974,6 +6974,7 @@
  "web.bus.file_why_bad": "пришёл повреждённым",
  "web.bus.file_why_expired": "срок истёк раньше, чем он пришёл",
  "web.bus.file_why_withdrawn": "другой хаб его отозвал",
+ "web.bus.file_why_no_key": "его ключ здесь потерян",
  "web.bus.file_out_asked": "уходит вместе со словами",
  "web.bus.file_out_sent": "ждёт, пока другой хаб заберёт",
  "web.bus.file_out_taken": "забран",

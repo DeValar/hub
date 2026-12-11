@@ -6776,6 +6776,7 @@
  "web.bus.file_why_bad": "it came damaged",
  "web.bus.file_why_expired": "the term ended before it came",
  "web.bus.file_why_withdrawn": "the other hub withdrew it",
+ "web.bus.file_why_no_key": "its key was lost here",
  "web.bus.file_out_asked": "goes with the words",
  "web.bus.file_out_sent": "waits for the other hub to take it",
  "web.bus.file_out_taken": "taken",

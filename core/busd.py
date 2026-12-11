@@ -390,8 +390,9 @@ def files_tick(hub, now, budget=64 * 2 ** 20):
         if not os.path.exists(os.path.join(folder, str(done))):
             continue
         where = os.path.join(_attach_root(hub.state_dir), f"bus-{r['inbox']}-{r['n']}")
-        got, what = busfiles.open_parts(hub.state_dir, r["fp"], r, os.path.join(where, ".incoming"), budget)
-        budget -= busfiles.SEALED * max(1, busfiles.done_of(folder) - done)
+        spent = []
+        got, what = busfiles.open_parts(hub.state_dir, r["fp"], r, os.path.join(where, ".incoming"), budget, spent)
+        budget -= max(busfiles.SEALED, sum(spent))   # what it read: the parts, and a hash caught up after a restart
         if got == "more":
             continue
         busfiles.keep(hub.state_dir, f"in-{k}")
@@ -446,25 +447,39 @@ def files_start(hub, now):
     sealed copies and keys no record names any more (or names as gone) go, and so do pipe folders of files no longer
     taken."""
     b = hub.state.get("bus") or {}
-    outs, ins = b.get("files_out") or {}, b.get("files_in") or {}
+    ins = b.get("files_in") or {}
     pending = {k for k, r in ins.items() if r.get("state") == "pending"}
     busfiles.forget_promises(hub.state_dir, {f"in-{k}" for k in pending}, now=now)
-    serve = os.path.join(hub.state_dir, "bus", "serve")
-    for fid in (os.listdir(serve) if os.path.isdir(serve) else []):
-        r = outs.get(fid)
-        if r is not None and r.get("state") not in busfilesfold.GONE:
-            continue
-        try:
-            age = now - os.path.getmtime(os.path.join(serve, fid))
-        except OSError:
-            continue
-        if r is not None or age > ORPHAN_AGE:
-            busfiles.drop_out(hub.state_dir, fid)
-            busfiles.gone(busfiles.thumb_dir(hub.state_dir, fid))
+    files_sweep(hub, now)
     pipes = os.path.join(hub.state_dir, "bus", "pipes")
     for name in (os.listdir(pipes) if os.path.isdir(pipes) else []):
         if name not in pending:
             busfiles.gone(os.path.join(pipes, name))
+
+
+def files_sweep(hub, now):
+    """Our copies no record names any more (or names as gone): a sealed copy, a key, a picture's open copy — older
+    than ORPHAN_AGE when no record names them (a request a process sealed and the core never took), at once when the
+    record says gone. Every minute: a long-running hub does not keep them till its restart."""
+    b = hub.state.get("bus") or {}
+    outs = b.get("files_out") or {}
+    live = {fid for fid, r in outs.items() if r.get("state") not in busfilesfold.GONE}
+    places = ((os.path.join(hub.state_dir, "bus", "serve"), "", lambda fid: busfiles.drop_out(hub.state_dir, fid)),
+              (os.path.join(hub.state_dir, "bus", "keys"), "out-",
+               lambda fid: busfiles.gone(busfiles.out_key_path(hub.state_dir, fid))),
+              (_attach_root(hub.state_dir), "bus-out-",
+               lambda fid: busfiles.gone(busfiles.thumb_dir(hub.state_dir, fid))))
+    for folder, prefix, drop in places:
+        for name in (os.listdir(folder) if os.path.isdir(folder) else []):
+            fid = name[len(prefix):]
+            if not name.startswith(prefix) or len(fid) != 32 or fid in live:
+                continue
+            try:
+                age = now - os.path.getmtime(os.path.join(folder, name))
+            except OSError:
+                continue
+            if fid in outs or age > ORPHAN_AGE:
+                drop(fid)
 
 
 def files_drop(hub, action):
@@ -1159,6 +1174,7 @@ def tick(hub):
         hub.bus_files_at = now
         for type_, data in busfilesfold.due(hub.state, now, busstate.BASIS_AGE):
             hub.record(type_, None, data)
+        files_sweep(hub, now)
     files_tick(hub, now)
     for type_, data in busstate.due(hub.state, now):
         hub.record(type_, None, data)

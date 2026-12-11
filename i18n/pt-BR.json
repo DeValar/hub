@@ -5054,6 +5054,7 @@
  "web.bus.file_why_bad": "chegou danificado",
  "web.bus.file_why_expired": "o prazo venceu antes de ele chegar",
  "web.bus.file_why_withdrawn": "o outro hub o retirou",
+ "web.bus.file_why_no_key": "a chave dele se perdeu aqui",
  "web.bus.file_out_asked": "vai junto com o texto",
  "web.bus.file_out_sent": "aguardando o outro hub receber",
  "web.bus.file_out_taken": "recebido",

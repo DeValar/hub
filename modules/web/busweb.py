@@ -232,7 +232,7 @@ class BusWeb:
             done = flow.chat(name, text, confirm=body.get("confirm") is True, attach=records)
             # the uploads stay his attachments, as any; refused — the sealed copies go (the next press seals anew),
             # not decided in time — they may still go
-            if not done.ok and done.code not in ("no_answer", "reader_busy"):
+            if not done.ok and done.code not in busflow.UNDECIDED:
                 for r in records or []:
                     busfiles.drop_out(self.web.state_dir, r["id"])
                     busfiles.gone(busfiles.thumb_dir(self.web.state_dir, r["id"]))

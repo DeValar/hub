@@ -56,9 +56,6 @@ from core import bus, busd, busfilesfold, busflow, busrelay, busstate, catalog, 
 WAIT = 20   # seconds for the core's decision (keys are made, the card is checked)
 
 
-UNDECIDED = ("no_answer", "reader_busy")   # the core has not said yet: a request with files may still be taken
-
-
 def _opt(args, flag):
     """(value, the rest) of `--flag value`."""
     if flag not in args:
@@ -978,7 +975,7 @@ class Cli:
                 return 1   # the files stay a day for a yes said later; then the core drops them
             done = flow.chat(name, text, confirm=True, attach=attach)
         if not done.ok:
-            if done.code not in UNDECIDED:   # refused: its files go; not decided in time — they may still go
+            if done.code not in busflow.UNDECIDED:   # refused: its files go; not decided in time — they may still go
                 self.unattach(attach)
             return self.fail(done)
         print(i18n.t("cli.bus.chat_sent", name=name))

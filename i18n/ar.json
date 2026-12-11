@@ -5239,6 +5239,7 @@
  "web.bus.file_why_bad": "وصل تالفًا",
  "web.bus.file_why_expired": "انتهت المدة قبل وصوله",
  "web.bus.file_why_withdrawn": "سحبه المركز الآخر",
+ "web.bus.file_why_no_key": "فُقد مفتاحه هنا",
  "web.bus.file_out_asked": "يُرسل مع النص",
  "web.bus.file_out_sent": "بانتظار استلام المركز الآخر",
  "web.bus.file_out_taken": "استُلم",
