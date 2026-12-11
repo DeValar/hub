@@ -127,8 +127,10 @@
 .bus-ex, .bus-m { grid-template-columns: minmax(0, 1fr); }
 .bus-m .bus-foot .hint { min-width: 0; overflow-wrap: anywhere; }
 /* the files of a letter: the ones here as attachments (feed.css), the rest a line each with their fate */
-.bus-files { display: grid; gap: 4px; min-width: 0; }
-.bus-file { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; font-size: var(--text-sm); min-width: 0; }
+/* a file's fate wraps right under its name on a narrow screen: no space inside a file, a gap between files — the line
+   is read as the fate of the file above it, not of the next one */
+.bus-files { display: grid; gap: var(--space-2); min-width: 0; }
+.bus-file { display: flex; column-gap: var(--space-2); row-gap: 0; align-items: center; flex-wrap: wrap; font-size: var(--text-sm); min-width: 0; }
 .bus-file .nm { overflow-wrap: anywhere; min-width: 0; }
 .bus-file .hint { color: var(--muted-foreground); }
 .bus-file.bad .hint { color: var(--destructive); }
