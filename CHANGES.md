@@ -146,6 +146,11 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Clean on a phone loads more calmly: the grey plates that stand for the list and the chat while they load fade in instead of
   appearing in one frame, the chat's messages fade in over them, and back from a chat the list's plates are there at once
   instead of an empty list first. Nothing to enable: reload the page — thanks: @kalimullin (PR #142)
+- Settings, Look: the focus stays on a row of the text steps or of the themes when the page redraws (it used to fall to the
+  page and the keyboard started over); on the phone's screen of the steps Esc goes back to Look instead of leaving Settings,
+  and a window made wide (a turn, a resize) leaves that screen; the rows are a radio group for screen readers (a choice
+  among rows, the chosen one "checked"); an address with a tail that is no screen (`#/settings/hubs/x`) no longer opens the
+  section of its head. Nothing to enable: reload the page — thanks: @kalimullin (PR #117)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap

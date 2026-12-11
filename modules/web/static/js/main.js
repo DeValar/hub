@@ -13,7 +13,7 @@ import { avatar, awayTitle, bindSearch, renderList, shortName } from "./sidebar.
 import { findKey } from "./pullfind.js";
 import { bindAttachments } from "./attachments.js";
 import { scheduleView, inTime, jobOf } from "./schedule.js";
-import { settingsView, settingsListScreen, settingsBackTo, narrowScreen, leaveSettings, rememberBeforeSettings } from "./settings.js";
+import { settingsView, settingsListScreen, settingsBackTo, narrowScreen, settingsEsc, settingsWidthChanged, rememberBeforeSettings } from "./settings.js";
 import { hubView, busNews } from "./hubs.js";
 import { jumpDown } from "./jumpdown.js";
 import { boardChoices, boardFrame, boardOpen, boardSwitch, markOpen } from "./boards.js";
@@ -57,10 +57,10 @@ const readHash = () => {
   if (location.hash === "#/updates") return ":updates";
   if (location.hash === "#/sessions") return ":sessions";   // phone: the session list sits behind the "All sessions" button; on a wide screen — the hub feed
   const x = routeOf(); if (x) return ":x:" + x.id;   // a plugin view; since 1.28 also with the item's params (#/x/<id>?k=v)
-  const set = location.hash.match(/^#\/settings(?:\/([^/]+)(?:\/.+)?)?$/);   // Settings, #/settings/<section> — one section; a phone's screen inside it is #/settings/<section>/<screen> (settings.js)
+  const set = location.hash.match(/^#\/settings(?:\/(theme)\/text-size|\/([^/]+))?$/);   // Settings, #/settings/<section> — one section; the phone's one screen inside it is #/settings/theme/text-size (settings.js)
   if (set) {
     // a broken escape in a pasted link opens Settings where they were, not a page that stops on a URIError
-    if (set[1]) { try { localStorage.setItem("hub.settingsTab", decodeURIComponent(set[1])); } catch { /* keep the last section */ } }
+    if (set[1] || set[2]) { try { localStorage.setItem("hub.settingsTab", decodeURIComponent(set[1] || set[2])); } catch { /* keep the last section */ } }
     return ":settings";
   }
   if (location.hash === "#/browsers") return ":settings";
@@ -1733,7 +1733,7 @@ initSwipeBack(() => {
 function inSettings() { $("app").toggleAttribute("data-settings", S.selected === ":settings"); }
 inSettings();
 if (S.selected === ":settings") applyWidths();
-narrowScreen.addEventListener("change", () => { if (S.selected === ":settings") render(); });
+narrowScreen.addEventListener("change", () => { if (S.selected === ":settings") { settingsWidthChanged(); render(); } });
 
 // keys: ⌘K — find a session, ⌘I (Ctrl+I) — cursor into the hub's input field, Esc — close a question without an answer if one is open, otherwise stop the turn
 document.addEventListener("keydown", (e) => {
@@ -1758,7 +1758,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && S.selected === ":settings" && !e.defaultPrevented && !document.querySelector("dialog[open]")
       && !e.target.closest?.("input, textarea, select, [contenteditable], [role=menu], .menu, details[open] > summary")) {
     e.preventDefault();
-    leaveSettings();
+    settingsEsc();
     return;
   }
   const ask = e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]")

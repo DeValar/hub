@@ -4354,14 +4354,13 @@ class PageInChrome(test_web.WebTest):
                  " && n.getClientRects().length).length")
         state = (f"[getComputedStyle(document.querySelector('.text-scale')).display, getComputedStyle(document.querySelector('.text-scale-link')).display,"
                  f" {shown}, document.querySelector('.text-scale-link .sp-v')?.textContent]")
-        rows = ("[...document.querySelectorAll('.text-size-screen .theme-row')].map((b) => [b.textContent.replace('Aa', ''), b.getAttribute('aria-pressed')])")
+        rows = ("[...document.querySelectorAll('.text-size-screen .theme-row')].map((b) => [b.textContent.replace('Aa', ''), b.getAttribute('aria-checked')])")
         got = self.page({"go": base + "#/settings/theme"}, {"shot": os.path.join(self.state, "text-size-phone.png"), "width": 390, "height": 844},
                         {"until": "!!document.querySelector('.text-scale-link')", "ms": 8000}, {"eval": state},
                         {"eval": "document.querySelector('.text-scale-link a').click(); 1"},
                         {"until": "!!document.querySelector('.text-size-screen')", "ms": 5000},
                         {"eval": "[location.hash, localStorage.getItem('hub.settingsTab'), document.querySelector('main > .head.set-head h2').textContent]"},
                         {"eval": rows},
-                        {"sleep": 600},                                             # the first snapshot redraws the screen once
                         {"eval": "document.querySelector('.text-size-screen .theme-row').focus(); 1"}, {"key": "Tab"},
                         {"eval": "document.activeElement.textContent.replace('Aa', '')"},
                         {"eval": "document.activeElement.click(); 1"}, {"sleep": 300},
@@ -4373,16 +4372,76 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[3]["eval"], ["none", "block", 1, "Normal"])            # one "Text size" on the screen, not two
         self.assertEqual(got[6]["eval"], ["#/settings/theme/text-size", "theme", "Text size"])
         self.assertEqual(got[7]["eval"], [["Normal", "true"], ["Large", "false"], ["Extra large", "false"]])   # the chosen step is marked
-        self.assertEqual(got[11]["eval"], "Large")                                  # Tab goes to the next step
-        self.assertEqual(got[14]["eval"][0], "1.2")
-        self.assertEqual(got[14]["eval"][1], [["Normal", "false"], ["Large", "true"], ["Extra large", "false"]])
-        self.assertEqual(got[17]["eval"], ["none", "block", 1, "Large"])            # the line says what was chosen
-        self.assertTrue(got[19]["until"])                                          # an address opened in a new tab is the same screen
+        self.assertEqual(got[10]["eval"], "Large")                                  # Tab goes to the next step
+        self.assertEqual(got[13]["eval"][0], "1.2")
+        self.assertEqual(got[13]["eval"][1], [["Normal", "false"], ["Large", "true"], ["Extra large", "false"]])
+        self.assertEqual(got[16]["eval"], ["none", "block", 1, "Large"])            # the line says what was chosen
+        self.assertTrue(got[18]["until"])                                        # an address opened in a new tab is the same screen
         wide = self.page({"go": base + "#/settings/theme/text-size"}, {"shot": os.path.join(self.state, "text-size-wide.png"), "width": 1280, "height": 800},
                          {"until": "!!document.querySelector('.text-scale')", "ms": 8000}, {"eval": state},
                          {"eval": "!!document.querySelector('.text-size-screen')"})
         self.assertEqual(wide[3]["eval"][:2], ["block", "none"])                    # a wide screen keeps the group of three buttons
         self.assertFalse(wide[4]["eval"])                                           # and has no screen of its own
+
+    def test_a_row_of_the_steps_or_of_the_themes_keeps_the_focus_through_a_snapshot(self):
+        # the screen of the steps and the list of the themes are rebuilt with a snapshot: the focus on a row fell to the page
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        base = f"http://127.0.0.1:{self.port}/"
+        live = ("import('/static/js/state.js').then(({render}) => { for (let i = 0; i < 6; i++) render();"
+                " requestAnimationFrame(() => requestAnimationFrame(() => { window.__live = (window.__live || 0) + 1; })); }); 1")
+        held = "[document.activeElement.className, document.activeElement.dataset.v || document.activeElement.dataset.id]"
+        got = self.page({"go": base + "#/settings/theme/text-size"},
+                        {"shot": os.path.join(self.state, "text-size-focus.png"), "width": 390, "height": 844},
+                        {"until": "!!document.querySelector('.text-size-screen')", "ms": 8000},
+                        {"eval": "document.querySelector('.text-size-screen .theme-row[data-v=\"1.2\"]').focus(); 1"},
+                        {"eval": live}, {"until": "window.__live === 1", "ms": 5000}, {"eval": held},
+                        {"go": base + "#/settings/theme"}, {"until": "!!document.querySelector('.theme-list .theme-row[data-id=\"core:classic\"]')", "ms": 8000},
+                        {"eval": "document.querySelector('.theme-list .theme-row[data-id=\"core:classic\"]').focus(); 1"},
+                        {"eval": live}, {"until": "window.__live === 2", "ms": 5000}, {"eval": held})
+        self.assertEqual(got[6]["eval"], ["sp-row theme-row", "1.2"])               # the steps: the same row
+        self.assertEqual(got[12]["eval"], ["sp-row theme-row", "core:classic"])     # the themes: the same row
+
+    def test_esc_on_the_screen_of_the_steps_goes_to_look_and_a_wide_window_leaves_the_screen(self):
+        # Esc on the phone's screen of the text steps went out of Settings altogether; and a window made wide (a turn, a resize)
+        # kept the address of a screen it no longer has, over the ordinary "Look"
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        base = f"http://127.0.0.1:{self.port}/"
+        phone = {"shot": os.path.join(self.state, "text-size-esc.png"), "width": 390, "height": 844}
+        got = self.page({"go": base + "#/settings/theme/text-size"}, phone,
+                        {"until": "!!document.querySelector('.text-size-screen')", "ms": 8000},
+                        {"key": "Escape"},
+                        {"until": "location.hash === '#/settings/theme' && !!document.querySelector('.text-scale-link')", "ms": 5000},
+                        {"key": "Escape"},
+                        {"until": "location.hash !== '#/settings/theme'", "ms": 5000}, {"eval": "location.hash"})
+        self.assertTrue(got[4]["until"], got)                                       # Esc from the screen: to "Look"
+        self.assertEqual(got[7]["eval"], "#/sessions")                              # Esc from "Look": out of Settings, as it was
+        got = self.page({"go": base + "#/settings/theme/text-size"}, phone,
+                        {"until": "!!document.querySelector('.text-size-screen')", "ms": 8000},
+                        {"shot": os.path.join(self.state, "text-size-turn.png"), "width": 1280, "height": 800},
+                        {"until": "location.hash === '#/settings/theme' && !!document.querySelector('.text-scale')", "ms": 5000},
+                        {"eval": "[location.hash, !!document.querySelector('.text-size-screen'), history.length]"})
+        self.assertEqual(got[5]["eval"][:2], ["#/settings/theme", False])           # the wide window is in "Look" at its own address
+
+    def test_the_rows_of_the_steps_and_of_the_themes_are_a_radio_group_and_a_longer_address_is_not_a_section(self):
+        # both lists are one choice among rows: radios in a radio group, the chosen one "checked"; an address with a tail that is
+        # no screen (#/settings/hubs/x) opened the section of its head
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        base = f"http://127.0.0.1:{self.port}/"
+        radios = ("[...document.querySelectorAll('[role=radiogroup]')].map((g) => [g.getAttribute('aria-label'),"
+                  " [...g.querySelectorAll('[role=radio]')].map((r) => r.getAttribute('aria-checked')).join()])")
+        got = self.page({"go": base + "#/settings/theme/text-size"}, {"shot": os.path.join(self.state, "text-size-radio.png"), "width": 390, "height": 844},
+                        {"until": "!!document.querySelector('.text-size-screen')", "ms": 8000}, {"eval": radios},
+                        {"go": base + "#/settings/theme"}, {"until": "!!document.querySelector('.theme-list .theme-row')", "ms": 8000},
+                        {"eval": radios},
+                        {"go": base + "#/settings/hubs/x"}, {"sleep": 800},
+                        {"eval": "[document.getElementById('app').hasAttribute('data-settings'), localStorage.getItem('hub.settingsTab')]"})
+        self.assertEqual(got[3]["eval"], [["Text size", "true,false,false"]])      # the steps: "Normal" is the chosen one
+        self.assertEqual(got[6]["eval"][0][0], "Theme")                             # the themes: the group is named, one row checked
+        self.assertEqual(got[6]["eval"][0][1].count("true"), 1)
+        self.assertEqual(got[9]["eval"][0], False)                                  # not a section: Settings are not open
 
     def test_settings_sections_live_in_the_side_column_and_esc_goes_back(self):
         # Settings (redesign 20A): while they are open the side column holds their sections in groups instead of the
@@ -19900,7 +19959,7 @@ class PageInChrome(test_web.WebTest):
                         {"eval": "document.documentElement.classList.contains('has-art')"},
                         {"hash": "#/theme/bob%3Aneon%3Aneon.json"}, {"sleep": 800},
                         {"eval": "[document.documentElement.classList.contains('has-art'), location.hash, "
-                                 "document.querySelector('.theme-row[aria-pressed=true] .nm').textContent]"})
+                                 "document.querySelector('.theme-row[aria-checked=true] .nm').textContent]"})
         self.assertEqual(got[2]["eval"], False)
         self.assertEqual(got[-1]["eval"], [True, "#/settings/theme", "Neon"])   # the section's address: a phone opens it too
 
@@ -31621,7 +31680,7 @@ class CleanTheme(PageInChrome):
 
     def test_a_fresh_browser_gets_clean_before_the_first_render_and_classic_is_a_click_away(self):
         state = ("[%s, getComputedStyle(document.body).fontFamily.includes('Clean Geist'), localStorage.getItem('hub.theme'),"
-                 " document.querySelector('.theme-row[aria-pressed=true] .nm')?.firstChild.textContent, window.__same]" % self.CLASSES)
+                 " document.querySelector('.theme-row[aria-checked=true] .nm')?.firstChild.textContent, window.__same]" % self.CLASSES)
         # the rows stand in the order Clean, Clean light, Clean dark, Classic; the "default" chip of Clean is in its .nm after the name
         row = "document.querySelectorAll('.theme-row')[%d].click(), 1"
         got = self.page({"local": {"hub.settingsTab": "theme"}}, self.go("#/settings", init=self.FIRST),
@@ -32260,14 +32319,14 @@ class CleanTheme(PageInChrome):
                         self.go("#/settings"), {"wait": "Classic"}, {"sleep": 800},
                         {"eval": "[document.body.innerText.includes('Detailed session list'), document.querySelectorAll('.theme-opts').length]"},
                         {"mclick": row % 1}, {"until": f"!!document.querySelector('{block}')?.innerText.includes('Detailed session list') && "
-                                  f"document.querySelector('{row % 1}').getAttribute('aria-pressed') === 'true'"},
+                                  f"document.querySelector('{row % 1}').getAttribute('aria-checked') === 'true'"},
                         {"eval": f"[[...document.querySelectorAll('{block} label.opt')].find((l) => l.textContent.startsWith('Detailed'))"
                                  "?.querySelector('input').checked, document.documentElement.classList.contains('th-clean-detail')]"},
                         # another Clean below the open block: the block moves under it, the pressed row stays where it was
                         {"eval": f"(document.querySelector('{row % 3}').scrollIntoView({{block: 'center'}}), {top})"},
                         {"mclick": row % 3},
                         {"until": f"!!document.querySelector('{block}') && document.querySelectorAll('.theme-opts').length === 1 && "
-                                  f"document.querySelector('{row % 3}').getAttribute('aria-pressed') === 'true'"},
+                                  f"document.querySelector('{row % 3}').getAttribute('aria-checked') === 'true'"},
                         {"eval": top},
                         {"mclick": row % 4}, {"until": "!document.querySelector('.theme-opts')"},
                         {"eval": "document.body.innerText.includes('Detailed session list')"}, {"errors": 300})
