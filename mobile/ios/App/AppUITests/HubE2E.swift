@@ -602,6 +602,35 @@ final class HubE2E: XCTestCase {
         unmark("up")
     }
 
+    /// The owner's recording (11.12): the hub's stream had opened, so the page's connection mark was on and the loading
+    /// screen went — the first snapshot (the sessions) came many seconds later. The stand opens the stream at once and
+    /// holds the first snapshot 10 s (`late-snapshot`): the screen stays while the stream is open and the list is not
+    /// drawn (html[data-snap]), and goes with the list.
+    func test46bAStreamOpenSnapshotLate() throws {
+        let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
+        func mark(_ m: String) throws { try "".write(toFile: "\(dir)/\(m)", atomically: true, encoding: .utf8) }
+        defer {
+            try? FileManager.default.removeItem(atPath: "\(dir)/late-snapshot")
+            try? FileManager.default.removeItem(atPath: "\(dir)/up")
+        }
+        app.launchEnvironment["HUB_E2E_NOTHING_KEPT"] = "1"
+        launch()
+        try "10".write(toFile: "\(dir)/late-snapshot", atomically: true, encoding: .utf8)
+        try mark("up")
+        openHub()
+        XCTAssertTrue(text("Getting the hub's sessions", 120), "the page's files in, its state on its way")
+        // the stream opened before the page's load event (the connection mark is on), the snapshot is held: the screen stays
+        Thread.sleep(forTimeInterval: 4)
+        XCTAssertTrue(text("Getting the hub's sessions", 1), "the screen holds while the list is not drawn")
+        let gone = NSPredicate(format: "label CONTAINS %@", "Getting the hub's sessions")
+        let t0 = Date()
+        while Date().timeIntervalSince(t0) < 60,
+              app.descendants(matching: .any).matching(gone).firstMatch.exists { Thread.sleep(forTimeInterval: 0.25) }
+        XCTAssertFalse(app.descendants(matching: .any).matching(gone).firstMatch.exists, "the snapshot came, the screen gone")
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 30), "the list is there when the screen went")
+        back()
+    }
+
     /// The page measured in the window (perf.js, added by the stand): the person only opens the hub and waits.
     func test45Perf() {
         launch()
