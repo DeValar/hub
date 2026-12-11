@@ -828,6 +828,7 @@ def page_view(st, now=None):
             "me": {"fp": me.get("fp"), "label": me.get("label"), "code": bus.code(me["fp"])} if me.get("fp") else None,
             "name": b.get("name"),   # the hub's own name for the others (the owner's setting; none — no invitation)
             "mode": b.get("mode") or "secretary",   # remote: nobody at this page, the linked hubs run it (spec d2505378, part D, remote)
+            "files": "off" if b.get("files_off") else "on",   # files over the bus, both ways (spec bus-files)
             "relay": {"url": relay.get("url"), "bus_v": relay.get("bus_v")} if relay else None,
             "setup": b.get("setup") or None, "links": links, "joins": joins, "contacts": contacts,
             "hub_session": hub}
@@ -891,7 +892,7 @@ def _owner_words(b):
     return out
 
 
-def chat_rows(st, name, journal_path=None, most=CHAT_ROWS, said=None):
+def chat_rows(st, name, journal_path=None, most=CHAT_ROWS, said=None, state_dir=None):
     """One contact's feed (spec §8): the owner's words to the hub and its answers (a bubble each, ours with the state:
     queued, sent, delivered, out of time, refused), and the liaison's threads with this hub — what came from it, what the
     liaison did with it (passed, declined, waits for a card), what our sessions asked it to send, by thread.
@@ -921,7 +922,8 @@ def chat_rows(st, name, journal_path=None, most=CHAT_ROWS, said=None):
                      "text": o.get("text") or said.get(o.get("of")), "status": OUT_SHOWN.get(o.get("status"),
                                                                                                  o.get("status")),
                      "code": o.get("code"), "source": None if owner else o.get("source"),
-                     "agent": o.get("agent_to"), "of": o.get("of"), "basis": o.get("basis")})
+                     "agent": o.get("agent_to"), "of": o.get("of"), "basis": o.get("basis"),
+                     **({"files": _files_out(state_dir, b, o)} if o.get("files") else {})})
     for bid, x in (b.get("inbox") or {}).items():
         if x.get("contact") != name:
             continue
@@ -930,9 +932,39 @@ def chat_rows(st, name, journal_path=None, most=CHAT_ROWS, said=None):
                      "text": x.get("text") or "", "status": x.get("status"), "outcome": x.get("outcome"),
                      "passed_to": list(x.get("passed_to") or []), "agent": x.get("agent_from"),
                      "finding": bool(x.get("finding")), "thread": x.get("thread"), "reply": bool(x.get("reply")),
-                     "why": x.get("why"), "note": x.get("note")})
+                     "why": x.get("why"), "note": x.get("note"),
+                     **({"files": _files_in(b, x)} if x.get("files") else {})})
     rows.sort(key=lambda r: (r["ts"], r["id"]))
     return rows[-most:]
+
+
+def _files_out(state_dir, b, o):
+    """The files of one of our letters for the page: name, size, kind, their fate (asked, sent, taken, refused,
+    expired, withdrawn, dropped) and the open copy of a picture while we keep it."""
+    from core import busfiles
+    out = []
+    for f in o.get("files") or []:
+        r = (b.get("files_out") or {}).get(f["id"]) or {}
+        thumb = None
+        if state_dir and f.get("type") in busfiles.IMAGES:
+            folder = busfiles.thumb_dir(state_dir, f["id"])
+            names = os.listdir(folder) if os.path.isdir(folder) else []
+            thumb = os.path.join(folder, names[0]) if names else None
+        out.append({"name": f["name"], "size": f["size"], "type": f["type"], "state": r.get("state") or "gone",
+                    **({"code": r["code"]} if r.get("code") else {}), **({"path": thumb} if thumb else {})})
+    return out
+
+
+def _files_in(b, x):
+    """The files of a letter we got: name, size, kind, pending / ready (its path) / failed (why)."""
+    out = []
+    for k in x.get("files") or []:
+        r = (b.get("files_in") or {}).get(k)
+        if r:
+            out.append({"name": r["name"], "size": r["size"], "type": r.get("kind") or r.get("type"),
+                        "state": r["state"], **({"code": r["code"]} if r.get("code") else {}),
+                        **({"path": r["path"]} if r.get("path") else {})})
+    return out
 
 
 def said_in_journal(path, most=16 << 20):

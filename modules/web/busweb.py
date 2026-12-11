@@ -117,7 +117,7 @@ class BusWeb:
         and whether there are older ones; the words of ours the state no longer keeps and the journal's tail has not —
         once from the archives (core/journal.events_at: the owner's request, or the session's message a liaison's send
         named)."""
-        rows = busflow.chat_rows(st, name, most=most + 1, said=self.said())
+        rows = busflow.chat_rows(st, name, most=most + 1, said=self.said(), state_dir=self.web.state_dir)
         more = len(rows) > most and most < busflow.CHAT_ROWS_MAX   # at the cap a press would bring nothing
         rows = rows[-most:]
         lost = [r for r in rows if r["way"] == "out" and r.get("text") is None]
@@ -148,7 +148,7 @@ class BusWeb:
     # --- /api/bus/act ------------------------------------------------------------------------------------------------
 
     OPS = ("view", "preview", "history", "link_text", "revoke", "cancel", "off", "chat", "verify", "unlink", "rename",
-           "name", "people", "person", "mode")
+           "name", "people", "person", "mode", "files")
 
     def act(self, body):
         op = body.get("op")
@@ -203,6 +203,11 @@ class BusWeb:
             if not isinstance(text, str):
                 return 400, {"error": self.t("web.bus.bad_op")}
             done, _ = flow.ask("bus.name_requested", {"name": text})
+            return self.answer(done)
+        if op == "files":   # files over the bus, both ways (spec bus-files): the owner's switch
+            if type(body.get("on")) is not bool:
+                return 400, {"error": self.t("web.bus.bad_op")}
+            done, _ = flow.ask("bus.files_requested", {"on": body["on"]})
             return self.answer(done)
         if op == "mode":   # nobody sits at this hub's page: the linked hubs are its owners (spec d2505378, part D, remote)
             if body.get("mode") not in busstate.MODES:

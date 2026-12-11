@@ -152,8 +152,9 @@ def pipe_dir(state_dir, fp, fid):
     return os.path.join(state_dir, "bus", "pipes", f"{fp}-{fid}")
 
 
-def thumb_dir(state_dir, oid_or_fid):
-    return os.path.join(state_dir, "bus", "outfiles", oid_or_fid)
+def thumb_dir(state_dir, fid):
+    """The open copy of a picture we send, for our own page: an attachment of the owner's (the page shows it as one)."""
+    return os.path.join(state_dir, "attachments", f"bus-out-{fid}")
 
 
 def write_secret(path, raw):
@@ -273,8 +274,13 @@ def forget_promises(state_dir, keep_keys, older=3600, now=None):
 
 def out_used(state_dir):
     """What the hub keeps to send: the sealed files and the open copies of pictures."""
-    return folder_bytes(os.path.join(bus_dir(state_dir), "serve")) + folder_bytes(
-        os.path.join(bus_dir(state_dir), "outfiles"))
+    root = os.path.join(state_dir, "attachments")
+    try:
+        copies = [n for n in os.listdir(root) if n.startswith("bus-out-")]
+    except OSError:
+        copies = []
+    return folder_bytes(os.path.join(bus_dir(state_dir), "serve")) + sum(folder_bytes(os.path.join(root, n))
+                                                                         for n in copies)
 
 
 # --- the check of a text file ----------------------------------------------------------------------------------------
