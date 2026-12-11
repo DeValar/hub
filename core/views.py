@@ -1508,7 +1508,12 @@ def _items(st, ev):
             if req and req.get("owner_words") and data.get("for") else i18n.t("core.views.tools.granted", tool=tool),
             "tools.approved": lambda: i18n.t("core.views.tools.approved_had", tool=tool) if req and req.get("had") == ev.get("seq")
             else i18n.t("core.views.tools.approved", tool=tool),
-            "tools.denied": lambda: i18n.t("core.views.tools.denied_reason", tool=tool, reason=data["reason"])
+            # taken back by whoever asked (hub tools request --withdraw): not a refusal
+            "tools.denied": lambda: (i18n.t("core.views.tools.withdrawn_reason", tool=tool, name=data.get("sender"),
+                                            reason=data["reason"]) if data.get("reason") else
+                                     i18n.t("core.views.tools.withdrawn", tool=tool, name=data.get("sender")))
+            if data.get("withdrawn") and not tools.from_owner(data) and data.get("sender") else
+            i18n.t("core.views.tools.denied_reason", tool=tool, reason=data["reason"])
             if data.get("reason") else i18n.t("core.views.tools.denied", tool=tool),
             "tools.revoked": lambda: i18n.t("core.views.tools.revoked", tool=tool),
         }.get(kind)

@@ -689,8 +689,9 @@ hub tools request --withdraw <id> [--of <executor>] [<why…>]
   An executor: what its lead has comes at once; otherwise the request goes to the lead, not to the hub or the owner.
 --withdraw  take back a request that waits for the owner — your own, or of an executor you raised: their card goes away
 --of <executor>  the executor you raised (with --withdraw)
-@ self
+@ self — --withdraw --of: the session that raised it
 $ hub tools request browser:mac "check the layout on stage"
+$ hub tools request --withdraw browser:mac "done without it"
 ! a missing skill, MCP or access — request it this way, do not work around it
 
 hub tools grant <session> <id> [--for mN|qN]

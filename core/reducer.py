@@ -1637,7 +1637,8 @@ def _apply(st, ev, actions):
                                                                                            or WHO_HUB_HEAD)
             text = (T("core.msg.granted_asleep",
                       "{who} connected {tool} while the process was not up: it is already in your set.").format(
-                who=who, tool=data.get("tool")) if req["state"] == "granted" else _denied_text(WHO_OWNER_HEAD, data))
+                who=who, tool=data.get("tool")) if req["state"] == "granted" else _denied_text(
+                    data["sender"] if req.get("withdrawn") else WHO_OWNER_HEAD, data))   # its raiser took it back
             new_message(st, f"m{ev['seq']}", name, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True)
         return out
     if kind == "browser.reset":

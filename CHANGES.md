@@ -136,6 +136,16 @@ attaches to each session's next message only what it has not seen yet; the page 
   its fullest window ("Claude 48%  Codex 41%"), coloured as before; every window stays in the tooltip. On a narrow screen only
   the engine with the larger share stays. There are 12 between the chips and the limits on every width. Nothing to enable:
   update the hub and the app — thanks: @kalimullin (PR #139, #140)
+- A tool card nobody needs any more goes away without you. A session that asked for a risky tool, or the session that
+  raised it as an executor, can now take its request back (the task was done another way, the plan changed): the card
+  leaves the page and Telegram, where it reads "withdrawn by <session>", and the session's feed says the same. Nobody
+  else can close a card that waits for you, and your own "yes" or "no" works as before. Nothing to enable: update and
+  restart the hub — thanks: @visualpharm (issue #63)
+
+### For sessions
+- `hub tools request --withdraw <id> [--of <executor>] ["<why>"]` takes back your own tool request that waits for the
+  owner (or that of an executor you raised): its card goes away. A lead whose executor withdrew is told when its own
+  request is left with nobody waiting on it.
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap
