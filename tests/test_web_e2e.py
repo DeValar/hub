@@ -4149,6 +4149,16 @@ class PageInChrome(test_web.WebTest):
                         {"sleep": 500}, {"eval": self.DOTS})
         return got[-1]["eval"]
 
+    def test_clean_draws_the_dots_of_the_line_under_the_field_in_the_pale_text_color(self):
+        # Pseudo-elements do not stand inside :is(): the rule that gave these dots the pale color of the theme was dropped without an
+        # error, and the dots took dock.css's muted color at 60% (and the one after the executors chip, the chip's own text color)
+        for look in ("light", "dark"):
+            seen = self.clean_status_line(look)
+            dots = [m for m in seen["marks"] if m[0] in ("stat-par", "stat-mod", "stat-ctx")]   # the first part has none before it
+            self.assertEqual({m[0] for m in dots}, {"stat-par", "stat-mod", "stat-ctx"}, seen)
+            for part, side, content, color, opacity in dots:
+                self.assertEqual((color, opacity), (seen["t3"], "1"), (look, part, side, seen))
+
     def test_clean_draws_the_folder_icon_of_the_tab_at_full_strength(self):
         # the icon is the ::before of the folder; the rule of the dots before a part (opacity 0.6) must not pale it
         for look in ("light", "dark"):

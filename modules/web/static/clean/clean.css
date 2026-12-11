@@ -1243,7 +1243,8 @@ html.th-clean .row.working { grid-template-columns: 16px minmax(0, 1fr); column-
   font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); letter-spacing: 0; color: var(--c-t2); }
 html.th-clean .row.working > .b > .muted { color: inherit; }
 html.th-clean .clean-sep::before { content: "·"; }   /* a middle dot between parts of a line (clean.js separators), paler than the text next to it: --c-t3, in a red line --c-destructive-faint */
-html.th-clean :is(.row.working .clean-sep, .status :is(.clean-sep, .stat-left > * + *::before, .stat-mod::after, .stat-eff::after, .stat-par::after)) { color: var(--c-t3); }
+html.th-clean :is(.row.working, .status) .clean-sep { color: var(--c-t3); }
+html.th-clean .status { --dot-color: var(--c-t3); --dot-opacity: 1; }   /* the marks between the parts of the line under the field (dock.css reads these two) */
 html.th-clean .status .stat-ctx[data-level="high"] .clean-sep { color: var(--c-destructive-faint); }
 html.th-clean .row.working .clean-sep { margin: 0 6px; }
 html.th-clean .feed .steps:not(.open):has(> .steps-head > .g.spin) { display: none; }
@@ -1416,7 +1417,7 @@ html.th-clean :is(.stat-par, .stat-mod, .stat-eff) > .menu-btn { height: calc(24
   html.th-clean :is(.stat-par, .stat-mod, .stat-eff) > .menu-btn:hover:not(:disabled) { background: var(--c-fill); color: var(--c-t1); }
 }
 html.th-clean .status > .stat-par { margin-inline-end: 0; }
-html.th-clean .status > .stat-par:has(+ .stat-mod)::after { content: "·"; padding: 0 4px; }
+html.th-clean .status > .stat-par:has(+ .stat-mod)::after { content: "·"; padding: 0 4px; color: var(--dot-color); }
 html.th-clean .stat-ctx .clean-sep { margin: 0 8px; }
 /* the camera of the "video feedback" plugin (slot session.composer above the field) — in the field, next to the paperclip: its space is taken on the bottom
    row of the field (line under the field 24 + gap 6 + field padding 12 at the bottom); the field row shifts by its width */

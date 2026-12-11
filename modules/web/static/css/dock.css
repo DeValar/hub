@@ -309,7 +309,9 @@ html:not(.th-clean) .composer.rec:has(> .attach):not(:has(> .to-line, > .reply-b
 [dir="rtl"] .stat-dir { direction: ltr; unicode-bidi: isolate; }   /* a path reads left to right in any page */
 /* line parts: the separator (a middle dot, in the color of the text next to it) goes before a part rather than being text between parts: a part squeezed to zero leaves no dot */
 .status > .stat-left { gap: 0; }
-.stat-left > * + *::before { content: "·"; padding: 0 var(--space-2); color: var(--muted-foreground); opacity: 0.6; }
+/* the mark's look is two variables a theme may set on .status (Clean: its pale text color at full strength): a selector with a
+   pseudo-element cannot stand inside :is(), and a theme rule that has to beat these by its weight is easy to lose */
+.stat-left > * + *::before { content: "·"; padding: 0 var(--space-2); color: var(--dot-color, var(--muted-foreground)); opacity: var(--dot-opacity, 0.6); }
 .stat-left > .stat-main:empty:first-child + *::before { content: none; }   /* a hidden empty first part — no dot at the start */
 .dir-short { display: none; }   /* before the narrow rule below: that one must override */
 /* narrow (phone): effort is a section in the model menu; the model, folder and conversation size are visible (the line used to read "· · ·") */
@@ -335,7 +337,7 @@ html:not(.th-clean) .composer.rec:has(> .attach):not(:has(> .to-line, > .reply-b
    line; a middle dot between them and before the rest of the line */
 .status > :is(.stat-mod, .stat-eff) { flex: none; margin-inline-end: calc(var(--space-2) - var(--space-4)); }
 .status > .stat-mod:has(+ .stat-eff)::after,
-.status > :is(.stat-mod, .stat-eff):has(+ .stat-left > :is(.stat-dir, .stat-ctx, .stat-main:not(:empty)))::after { content: "·"; padding-inline-start: var(--space-2); color: var(--muted-foreground); opacity: 0.6; }
+.status > :is(.stat-mod, .stat-eff):has(+ .stat-left > :is(.stat-dir, .stat-ctx, .stat-main:not(:empty)))::after { content: "·"; padding-inline-start: var(--space-2); color: var(--dot-color, var(--muted-foreground)); opacity: var(--dot-opacity, 0.6); }
 :is(.stat-mod, .stat-eff) > .menu-btn:hover:not(:disabled) { color: var(--foreground); }
 :is(.stat-mod, .stat-eff) > .menu-btn:disabled { opacity: .6; cursor: progress; }
 :is(.stat-mod, .stat-eff) > .menu { min-width: min(250px, calc(100vw - 16px)); max-width: min(320px, calc(100vw - 16px)); }

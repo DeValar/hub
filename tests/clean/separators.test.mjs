@@ -42,7 +42,8 @@ test("the working row and the line under the field take the comma as the sign of
   assert.match(css, /html\.th-clean \.clean-sep::before \{ content: "·"; \}/, "a middle dot");
   assert.doesNotMatch(css, /\.clean-sep[^{]*\{[^}]*width: 1px/, "no thin line");
   assert.match(css, /--c-destructive-faint: color-mix\(in srgb, var\(--destructive\) 50%, transparent\)/, "the dot of a red line: the red at half strength");
-  assert.match(css, /\.row\.working \.clean-sep, \.status :is\(\.clean-sep[^)]*\)[^{]*\{ color: var\(--c-t3\); \}/, "the dot of a gray line is --c-t3, paler than the text");
+  assert.match(css, /html\.th-clean :is\(\.row\.working, \.status\) \.clean-sep \{ color: var\(--c-t3\); \}/, "the dot of a gray line is --c-t3, paler than the text");
+  assert.match(css, /html\.th-clean \.status \{ --dot-color: var\(--c-t3\); --dot-opacity: 1; \}/, "the marks before the parts of the line under the field read these two");
   assert.match(css, /\.status \.stat-ctx\[data-level="high"\] \.clean-sep \{ color: var\(--c-destructive-faint\); \}/);
 });
 
@@ -56,4 +57,9 @@ test("the short placeholder drops the core's \"(hold Space to record)\", whateve
   assert.match(src, /web\.voice\.space_hint/, "the phrase comes from the same catalog key as the core's");
   assert.match(src, /ph\.endsWith\(tail\)/);
   assert.doesNotMatch(src, /split\(/, "no cutting at a separator character");
+});
+
+test("no selector of the theme puts a pseudo-element inside :is() or :where(): the browser drops it without an error and the rule never applies", () => {
+  const bad = css.split("\n").filter((l) => /:(is|where)\([^)]*::?(before|after)\b/.test(l.replace(/\/\*.*?\*\//g, "")));
+  assert.deepEqual(bad, []);
 });
