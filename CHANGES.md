@@ -186,6 +186,11 @@ attaches to each session's next message only what it has not seen yet; the page 
   leaves the page and Telegram, where it reads "withdrawn by <session>", and the session's feed says the same. Nobody
   else can close a card that waits for you, and your own "yes" or "no" works as before. Nothing to enable: update and
   restart the hub — thanks: @visualpharm (issue #63)
+- The cleanup of finished executors' copies (hub.json `executors.drop_copy_after_hours`, off by default) no longer keeps a
+  copy for good when its work went elsewhere by cherry-pick. A commit on the copy's own branch counted as unsaved, so a hub
+  that hands work over into another repo kept every copy on disk. Now such a commit counts as saved: the branch stays and
+  `hub session wake` brings the copy back with it. A commit only in a detached HEAD, uncommitted changes and untracked files
+  still keep the copy. Takes effect after a restart — thanks: @kalimullin (PR #148)
 
 ### For sessions
 - `hub tools request --withdraw <id> [--of <executor>] ["<why>"]` takes back your own tool request that waits for the
