@@ -314,8 +314,9 @@ html:not(.th-clean) .composer.rec:has(> .attach):not(:has(> .to-line, > .reply-b
 .stat-left > * + *::before { content: "·"; padding: 0 var(--space-2); color: var(--dot-color, var(--muted-foreground)); opacity: var(--dot-opacity, 0.6); }
 .stat-left > .stat-main:empty:first-child + *::before { content: none; }   /* a hidden empty first part — no dot at the start */
 .dir-short { display: none; }   /* before the narrow rule below: that one must override */
-/* narrow (phone): effort is a section in the model menu; the model, folder and conversation size are visible (the line used to read "· · ·") */
-@container status (max-width: 520px) { .status > .stat-left > .stat-main { display: none; }
+/* narrow (phone): effort is a section in the model menu; the model, folder and conversation size are visible (the line used to read "· · ·").
+   The dot is about 3 px wider than the thin line was, so its padding is a little less here: the folder keeps the room it had */
+@container status (max-width: 520px) { .stat-left > * + *::before { padding: 0 6px; } .status > .stat-left > .stat-main { display: none; }
   .status > .stat-left > .stat-dir::before, .status > .stat-left > .stat-main + .stat-ctx::before { content: none; } .stat-ctx-tok, .dir-long { display: none; } .dir-short { display: inline; } }
 .stat-ctx-tok { white-space: nowrap; }
 /* narrow: the folder lost its dot above (the model is hidden before it); after the compaction note it needs one back (Clean draws the folder with an icon there) */
