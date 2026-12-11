@@ -629,6 +629,31 @@ class PageInChrome(test_web.WebTest):
         self.assertNotEqual(seen[390, "#/sessions"]["strip"], "none", seen)   # on a phone it is the one place the status is said
         self.assertFalse(seen[390, "#/sessions"]["band"], seen)   # and the band is not on that screen: nothing is hidden twice
 
+    def test_a_failed_reconnect_keeps_the_focus_on_retry_in_the_update_band(self):
+        # While the hub does not answer, every failed try announces "hub-link" with a new time for the next one. A person who got
+        # to "Retry" with the Tab key stays on that very button: the band changes its words and the time in place, it is not
+        # rebuilt (review of PR #97, second round).
+        self.ev("update.checked", None, result="restarting", app=True, layer=True, version="1.9.6", have_version="1.9.5",
+                ask_restart=True)
+        drop = "(() => { window.__S.connOk = false; dispatchEvent(new Event('hub-link')); return 1; })()"
+        # the stop before the band in the Tab order (what the band stands after does not matter, only one real Tab key)
+        before = ("(() => { const stops = [...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]"
+                  ".filter((x) => !x.disabled && x.tabIndex >= 0 && x.getClientRects().length);"
+                  " const i = stops.indexOf(document.querySelector('.setupbar button')); stops[i - 1].focus(); return i > 0; })()")
+        on_retry = "document.activeElement === document.querySelector('.setupbar button')"
+        got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }), 1"}, {"sleep": 300},
+                            {"eval": drop}, {"sleep": 300}, {"eval": before}, {"key": "Tab"}, {"sleep": 100},
+                            {"eval": on_retry + " && (window.__retry = document.activeElement, 1)"},
+                            {"eval": drop}, {"eval": "document.querySelector('.setupbar [data-link-at]').dataset.linkAt = Date.now() + 5500, 1"},
+                            {"eval": drop}, {"sleep": 300},
+                            {"eval": "[window.__retry === document.querySelector('.setupbar button'), " + on_retry + ","
+                                     " document.querySelector('.setupbar [aria-hidden]').textContent]"})
+        self.assertTrue(got[5]["eval"], got)   # there is a stop before the band
+        self.assertTrue(got[8]["eval"], got)   # Tab reached "Retry"
+        same_node, focused, words = got[13]["eval"]
+        self.assertEqual((same_node, focused), (True, True), got)   # two failed tries later: the same node, still focused
+        self.assertIn("The hub does not answer", words)
+
     def test_the_countdown_of_the_link_band_runs_only_while_that_band_is_on_the_page(self):
         # the seconds in "…trying again in 5 s" are counted by a clock of the page: it has no work, so it does not run, with no
         # band or an ordinary one; it starts with the band that says the link is down and stops when the link is back (review of PR #97)
