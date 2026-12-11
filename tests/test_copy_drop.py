@@ -770,6 +770,30 @@ class Unfinished(unittest.TestCase):
         self.commit()
         self.assertIn("not in main", worktree.unfinished(self.info))
 
+    def test_the_drop_and_the_removal_agree_on_the_own_branch_and_on_a_detached_head(self):
+        # unfinished counts the copy's own branch as saved, remove's look at HEAD (_only_in_head) counts every branch:
+        # a commit on the branch lets both go, one only in a detached HEAD above it keeps the copy in both
+        self.commit()
+        git(self.cwd, "switch", "-q", "--detach")
+        self.commit("c.txt")
+        self.assertIn("1 commit is", worktree.unfinished(self.info))
+        self.assertIn("only HEAD of", worktree._only_in_head(self.cwd))
+        ok, why, size = worktree.drop(self.info, cwds=frozenset())
+        self.assertFalse(ok, why)
+        self.assertEqual(size, 0)
+        self.assertTrue(os.path.isdir(self.cwd))
+        ok, why = worktree.remove(dict(self.info))   # a removed session's copy: the detached commit keeps it too
+        self.assertFalse(ok, why)
+        self.assertIn("only HEAD of", why)
+        self.assertTrue(os.path.isdir(self.cwd))
+        git(self.cwd, "switch", "-q", self.info["branch"])   # back on the branch: its commit is in a ref
+        self.assertIsNone(worktree._only_in_head(self.cwd))
+        head = git(self.cwd, "rev-parse", "HEAD")
+        ok, why, _ = worktree.drop(self.info, cwds=frozenset())
+        self.assertTrue(ok, why)
+        self.assertFalse(os.path.exists(self.cwd))
+        self.assertEqual(git(self.repo, "rev-parse", f"refs/heads/{self.info['branch']}"), head)
+
     def test_head_ahead_of_its_branch_keeps_the_copy(self):
         self.commit()
         git(self.cwd, "switch", "-q", "--detach")
