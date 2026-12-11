@@ -1,7 +1,11 @@
 """The owner's rule: the middle dot is not a separator in the page and in Telegram. The parts of a line are joined by a
-comma, a colon or a space, a qualifier goes into parentheses, the parts of a flex row are parted by a thin line drawn in
-CSS. This test keeps the strings and the code that build them clean; the CLI output (but the mini-hub queue row of
-`hub status`, core.minihub.) and the texts that sessions read keep their form, and the Settings sections have their own pass (the page-per-section redesign)."""
+comma, a colon or a space, a qualifier goes into parentheses. The one exception is the mark that parts the pieces of a
+status line (under the field, in the header, the filter pill): a middle dot drawn by CSS (`content: "·"`), paler than the
+text next to it, not a character in a string.
+
+This test keeps the strings and the code that build them clean. The CLI output (but the mini-hub queue row of `hub status`,
+core.minihub.) and the texts that sessions read keep their form, and the Settings sections have their own pass (the
+page-per-section redesign)."""
 import json
 import os
 import re
@@ -64,19 +68,22 @@ class NoMiddleDot(unittest.TestCase):
         bad = []
         for path in PAGE_FILES:
             for n, line in enumerate(code_of(path).splitlines(), 1):
+                if path.endswith(".css"):
+                    line = re.sub(r'content:\s*"\u00b7"', "", line)   # the drawn mark between parts (the next test)
                 if DOT in line:
                     bad.append(f"{path}:{n}: {line.strip()[:100]}")
         self.assertEqual(bad, [])
 
-    def test_the_parts_of_a_flex_row_are_parted_by_a_drawn_line(self):
+    def test_the_parts_of_a_flex_row_are_parted_by_a_paler_dot(self):
         for path, rule in (("modules/web/static/css/dock.css", ".stat-left > * + *::before"),
-                           ("modules/web/static/css/feed.css", ".head .head-meta .sep"),
-                           ("modules/web/static/css/sidebar.css", ".wpill .ws")):
+                           ("modules/web/static/css/feed.css", ".head .head-meta .sep::before"),
+                           ("modules/web/static/css/sidebar.css", ".wpill .ws::before"),
+                           ("modules/web/static/clean/clean.css", "html.th-clean .clean-sep::before")):
             css = code_of(path)
             body = re.search(re.escape(rule) + r"\s*\{([^}]*)\}", css)
             self.assertTrue(body, f"{rule} is there")
-            self.assertIn("width: 1px", body.group(1), f"{rule}: a line, not a character")
-            self.assertNotRegex(body.group(1), r'content:\s*"[^"]')
+            self.assertIn('content: "\u00b7"', body.group(1), f"{rule}: the dot is the mark")
+            self.assertNotRegex(body.group(1), r"width: 1px|background", f"{rule}: no thin line")
 
 
 if __name__ == "__main__":

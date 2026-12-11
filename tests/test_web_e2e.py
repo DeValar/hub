@@ -4320,6 +4320,41 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual([(e["type"], e["data"].get("n")) for e in self.spooled() if e["type"].startswith("session.")],
                          [("session.parallel_set", 3)])
 
+    # the marks between the parts of the line under the field (a dot before a part, after the executors chip, the model and the
+    # effort), read as drawn: [part, which side, text, color, opacity]. A part with no mark of its own still has one computed (the
+    # tab of Clean draws none of them and a browser with no anchor positioning draws them all), and that is what is checked here
+    DOTS = ("(() => { const probe = document.createElement('i'); probe.style.color = 'var(--c-t3)'; document.body.append(probe);"
+            " const t3 = getComputedStyle(probe).color; probe.remove();"
+            " const mark = (e, p) => { const c = getComputedStyle(e, p); return [c.content, c.color, c.opacity]; };"
+            " const st = document.querySelector('.dock .status'), name = (e) => e.className.split(' ').find((c) => c.startsWith('stat-'));"
+            " const own = [...st.querySelectorAll(':scope > .stat-par, :scope > .stat-mod, :scope > .stat-eff')].map((e) => [name(e), '::after', ...mark(e, '::after')]);"
+            " const parts = [...st.querySelectorAll(':scope > .stat-left > *')].map((e) => [name(e), '::before', ...mark(e, '::before')]);"
+            " return {t3, marks: [...own, ...parts]}; })()")
+
+    def clean_status_line(self, look):
+        self.maps_agent(ctx=150000)
+        got = self.page({"go": "about:blank"}, {"local": {"hub.theme": json.dumps({"id": f"core:clean-{look}"})}},
+                        {"go": f"http://127.0.0.1:{self.port}/#/s/maps"}, {"until": "!!document.querySelector('.stat-par')"},
+                        {"sleep": 500}, {"eval": self.DOTS})
+        return got[-1]["eval"]
+
+    def test_clean_draws_the_dots_of_the_line_under_the_field_in_the_pale_text_color(self):
+        # Pseudo-elements do not stand inside :is(): the rule that gave these dots the pale color of the theme was dropped without an
+        # error, and the dots took dock.css's muted color at 60% (and the one after the executors chip, the chip's own text color)
+        for look in ("light", "dark"):
+            seen = self.clean_status_line(look)
+            dots = [m for m in seen["marks"] if m[0] in ("stat-par", "stat-mod", "stat-ctx")]   # the first part has none before it
+            self.assertEqual({m[0] for m in dots}, {"stat-par", "stat-mod", "stat-ctx"}, seen)
+            for part, side, content, color, opacity in dots:
+                self.assertEqual((color, opacity), (seen["t3"], "1"), (look, part, side, seen))
+
+    def test_clean_draws_the_folder_icon_of_the_tab_at_full_strength(self):
+        # the icon is the ::before of the folder; the rule of the dots before a part (opacity 0.6) must not pale it
+        for look in ("light", "dark"):
+            seen = self.clean_status_line(look)
+            icon = next(m for m in seen["marks"] if m[0] == "stat-dir")
+            self.assertEqual((icon[2], icon[4]), ('""', "1"), (look, seen))
+
     def test_narrow_bottom_line_keeps_folder_and_context_not_dots(self):
         # phone: the row under the input field collapsed into "· · ·": model, effort and folder shrank to zero and only the
         # separators were left. Now when narrow, effort hides, while the model (the thing people change), the folder and the
