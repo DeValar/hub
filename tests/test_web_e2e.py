@@ -331,7 +331,7 @@ class PageInChrome(test_web.WebTest):
             " links: [...b.querySelectorAll('a.btn')].map((x) => x.getAttribute('href')),"
             " code: !!b.querySelector('input[name=code]'), bar: !!b.querySelector('.su-bar')}; })()")
 
-    def app_band(self, *steps, update=None, waits=None, local=False, screen=None, running=False, look=None, **items):
+    def app_band(self, *steps, update=None, waits=None, local=False, screen=None, running=False, look=None, theme=None, **items):
         """The page of an app hub whose checklist says `items` over APP_OK: [the band after it settles, *steps' results];
         self.ran — the steps the band started, self.given — the codes it sent."""
         self.ran, self.given = [], []
@@ -358,10 +358,12 @@ class PageInChrome(test_web.WebTest):
         local_ = local
         self.web._setup = Stub()
         # about:blank first: a `go` to the same address only changes the hash — the page and its band would stay
-        got = self.page({"go": "about:blank", **({"look": None} if look else {})}, {"go": f"http://127.0.0.1:{self.port}/#/"},
+        got = self.page({"go": "about:blank", **({"look": None} if look else {})},
+                        *([{"local": {"hub.theme": json.dumps({"id": theme})}}] if theme else []),   # e.g. "core:clean-light"
+                        {"go": f"http://127.0.0.1:{self.port}/#/"},
                         {"until": "!!document.querySelector('main')", "ms": 10000},
                         {"sleep": 1500}, {"eval": self.BAND}, *steps)
-        return [got[4]["eval"], *got[5:]]
+        return [got[4 + bool(theme)]["eval"], *got[5 + bool(theme):]]
 
     def test_the_app_band_holds_the_hub_for_claude_code_first(self):
         job = {"step": "claude", "state": "running", "progress": [120_000_000, 230_000_000]}
@@ -564,6 +566,100 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[3]["eval"], [["/api/restart", '{"parts":[]}']])
         self.assertTrue(got[4]["until"], got)   # pressed: now the restart is asked for, and the band says it runs
         self.assertEqual(got[5]["eval"], "Restarting for 1.9.6…")
+
+    def test_the_update_band_says_the_link_is_down_in_one_line_and_its_button_tries_the_link_again(self):
+        # No link to the hub: "the update is ready" is still true, but a press of "Restart" has nowhere to go. One line says both
+        # with the time of the next try, the one button tries the link, and the link's own banner is not shown under it. The link
+        # back: the band is as it was, with "Restart".
+        self.ev("update.checked", None, result="restarting", app=True, layer=True, version="1.9.6", have_version="1.9.5",
+                ask_restart=True)
+        down = ("(() => { window.__S.connOk = false; const b = document.getElementById('banner'); b.title = 'Retry';"
+                " b.dataset.conn = '1'; b.className = 'banner on'; dispatchEvent(new Event('hub-link')); return 1; })()")
+        read = ("(() => { const b = document.querySelector('.setupbar'), n = b.querySelector('.setupbar-line');"
+                " return {eye: (n.querySelector('[aria-hidden]') || {}).textContent, ear: (n.querySelector('.sr') || {}).textContent,"
+                " buttons: [...b.querySelectorAll('button')].map((x) => x.textContent), link: 'link' in b.dataset,"
+                " banner: getComputedStyle(document.getElementById('banner')).display}; })()")
+        buttons = "[...document.querySelectorAll('.setupbar button')].map((x) => x.textContent).join()"
+        for look in (False, True):
+            got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }), 1"}, {"sleep": 300},
+                                {"eval": down}, {"sleep": 300}, {"eval": read},
+                                {"eval": "document.querySelector('.setupbar [data-link-at]').dataset.linkAt = Date.now() + 5500, 1"},
+                                {"until": "/in [4-6] s$/.test(document.querySelector('.setupbar [data-link-at]').textContent)", "ms": 4000},
+                                {"eval": "document.querySelector('.setupbar button').click(), 1"},
+                                {"until": f"{buttons} === 'Restart'", "ms": 8000},
+                                {"eval": read}, look=look)
+            said = got[5]["eval"]   # got[0] is the band after it settles, then one result per step
+            self.assertEqual(said["eye"], "Update 1.9.6 is ready. The hub does not answer, trying again", said)
+            self.assertEqual(said["ear"], said["eye"], said)   # the words for a screen reader, once, with no seconds
+            self.assertEqual(said["buttons"], ["Retry"], said)
+            self.assertTrue(said["link"], said)
+            self.assertEqual(said["banner"], "none", said)   # the link's banner would say it a second time
+            self.assertTrue(got[7]["until"], got)   # the seconds count down in the line
+            self.assertTrue(got[9]["until"], got)   # the link is back after the press: "Restart" is on the band again
+            back = got[10]["eval"]
+            self.assertFalse(back["link"], back)
+            self.assertEqual(back["buttons"], ["Restart"], back)
+
+    def test_clean_shows_the_link_status_once_whatever_the_width(self):
+        # The strip in the session list says "Connecting to the hub…" only on a phone; the link's banner in the chat card is not
+        # shown under an update band that already says it. Read as drawn (getComputedStyle), so that a reordered selector
+        # that lets one rule beat another is caught at 1440 and at 390 (review of PR #97).
+        self.ev("update.checked", None, result="restarting", app=True, layer=True, version="1.9.6", have_version="1.9.5",
+                ask_restart=True)
+        down = ("(() => { window.__S.connOk = false; document.documentElement.classList.add('hub-down');"
+                " const b = document.getElementById('banner'); b.title = 'Retry'; b.dataset.conn = '1'; b.className = 'banner on';"
+                " const s = document.getElementById('connection-side'); s.title = 'Retry'; s.className = 'banner connection-side on';"
+                " dispatchEvent(new Event('hub-link')); return 1; })()")
+        read = ("(() => { const d = (id) => getComputedStyle(document.getElementById(id)).display;"
+                " const band = document.querySelector('.setupbar');"
+                " return {strip: d('connection-side'), banner: d('banner'), band: band.getClientRects().length > 0,"
+                " link: 'link' in band.dataset, clean: document.documentElement.classList.contains('th-clean')}; })()")
+        seen = {}
+        for width in (1440, 390):
+            for where in ("#/", "#/sessions"):
+                got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }), 1"},
+                                    {"size": [width, 844]}, {"eval": f"(location.hash = '{where}', 1)"}, {"sleep": 300},
+                                    {"eval": down}, {"sleep": 300}, {"eval": read}, theme="core:clean-light")
+                seen[width, where] = got[-1]["eval"]
+        for key, now in seen.items():
+            self.assertTrue(now["clean"] and now["link"], (key, now))
+            self.assertEqual(now["banner"], "none", (key, now))   # the update band says it; the banner would say it twice
+        self.assertEqual(seen[1440, "#/"]["strip"], "none", seen)   # the list's strip is for a phone
+        self.assertEqual(seen[1440, "#/sessions"]["strip"], "none", seen)
+        self.assertNotEqual(seen[390, "#/sessions"]["strip"], "none", seen)   # on a phone it is the one place the status is said
+        self.assertFalse(seen[390, "#/sessions"]["band"], seen)   # and the band is not on that screen: nothing is hidden twice
+
+    def test_the_countdown_of_the_link_band_runs_only_while_that_band_is_on_the_page(self):
+        # the seconds in "…trying again in 5 s" are counted by a clock of the page: it has no work, so it does not run, with no
+        # band or an ordinary one; it starts with the band that says the link is down and stops when the link is back (review of PR #97)
+        self.ev("update.checked", None, result="restarting", app=True, layer=True, version="1.9.6", have_version="1.9.5",
+                ask_restart=True)
+        ticking = "window.__m.linkTicking()"
+        flip = "(() => { window.__S.connOk = %s; dispatchEvent(new Event('hub-link')); return 1; })()"
+        got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }),"
+                                     " import('/static/js/setup.js').then((m) => { window.__m = m; }), 1"}, {"sleep": 300},
+                            {"eval": ticking}, {"eval": flip % "false"}, {"sleep": 300}, {"eval": ticking},
+                            {"eval": flip % "true"}, {"sleep": 300}, {"eval": ticking})
+        self.assertEqual((got[3]["eval"], got[6]["eval"], got[9]["eval"]), (False, True, False), got)
+
+    def test_a_failed_reconnect_does_not_redraw_a_sign_in_band_under_the_hands(self):
+        # The page announces "hub-link" on every failed try to reach the hub, and again on each Retry. A band that has nothing
+        # to say about the link keeps its elements: the code field is the same node, with its text, focus and caret, no matter
+        # how many tries fail while the person is pasting the code (review of PR #97).
+        url = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Fx&state=s"
+        login = {"id": "login", "state": "running", "job": {"step": "login", "state": "running", "url": url,
+                                                           "local_url": url.replace("platform.claude.com", "localhost")}}
+        drop = "(() => { window.__S.connOk = false; dispatchEvent(new Event('hub-link')); return 1; })()"
+        got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }), 1"}, {"sleep": 300},
+                            {"eval": "(() => { const i = document.querySelector('.setupbar input[name=code]'); i.focus();"
+                                     " i.value = 'abc#s'; i.dispatchEvent(new Event('input')); i.setSelectionRange(2, 2); return 1; })()"},
+                            {"eval": drop},   # the first text is a draft the band's model knows: this one try may repaint it
+                            {"eval": "window.__in = document.querySelector('.setupbar input[name=code]'), 1"},
+                            {"eval": drop}, {"eval": drop}, {"eval": drop}, {"sleep": 300},
+                            {"eval": "(() => { const i = document.querySelector('.setupbar input[name=code]');"
+                                     " return [i === window.__in, document.activeElement === i, i.value, i.selectionStart]; })()"},
+                            login=login)
+        self.assertEqual(got[10]["eval"], [True, True, "abc#s", 2], got)
 
     def test_the_app_band_says_an_update_that_broke_off_or_did_not_come_up(self):
         self.ev("update.checked", None, result="broken", app=True, layer=True, version="1.9.4", error="connection reset")
