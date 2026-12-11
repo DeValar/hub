@@ -3708,11 +3708,15 @@ html.th-clean.in-app .hub-switch-chev { flex: none; width: 24px; height: 24px; f
   html.th-clean:dir(rtl) .sk-shine { animation-name: sk-shine-rtl; }
   html.th-clean .sk-feed > .sk-shine { -webkit-mask-image: linear-gradient(transparent, #000 8px, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(transparent, #000 8px, #000 calc(100% - 56px), transparent); }   /* soft top and bottom, as over the list */
   html.th-clean.hub-down .sk-shine { display: none; }   /* no hub to wait for ("Connecting to the hub…"): the plates stand still */
-  html.th-clean .sk-late { opacity: 0; animation: sk-in 0.01s linear var(--sk-wait, 300ms) forwards; }
+  /* after the wait the plates come in over 200 ms (ease-out), not in one frame; a rebuilt plate goes on from where the fade was
+     (js/skeleton.js: a negative wait). The feed that takes their place comes in the same way: its rows stand where the plates stood */
+  html.th-clean .sk-late { opacity: 0; animation: sk-in 200ms var(--ease-out) var(--sk-wait, 300ms) forwards; }
+  html.th-clean .feed-inner.sk-reveal > * { animation: sk-reveal 180ms var(--ease-out) both; }
 }
 @keyframes sk-shine { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 @keyframes sk-shine-rtl { from { transform: translateX(100%); } to { transform: translateX(-250%); } }
 @keyframes sk-in { to { opacity: 1; } }
+@keyframes sk-reveal { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { html.th-clean .sk-shine { display: none; } }
 
 

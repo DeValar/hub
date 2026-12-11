@@ -143,6 +143,9 @@ attaches to each session's next message only what it has not seen yet; the page 
 - A chat opened while its messages are still on their way no longer flashes the last hundred rows as "earlier history" (with
   "Start of history" over them) and then redraws itself when its messages come: the loading plates stay until then. Most
   visible on a phone over a slow link. Nothing to enable: reload the page — thanks: @kalimullin (PR #143)
+- Clean on a phone loads more calmly: the grey plates that stand for the list and the chat while they load fade in instead of
+  appearing in one frame, the chat's messages fade in over them, and back from a chat the list's plates are there at once
+  instead of an empty list first. Nothing to enable: reload the page — thanks: @kalimullin (PR #142)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap

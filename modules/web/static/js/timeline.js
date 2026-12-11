@@ -155,7 +155,7 @@ export async function sync(name) {
     t.older = r.older;   // whether anything exists before what was served — if not, no "Show earlier" is drawn
     t.epoch = r.epoch;
     t.rev = r.rev;
-    feedSkeletonDone(name);   // the feed is here, in view or not: its next wait counts its 300 ms anew
+    feedSkeletonDone(name, true);   // the feed is here, in view or not: its next wait counts its 300 ms anew
     t.error = false;
     t.fails = 0;
     t.nextAt = 0;
