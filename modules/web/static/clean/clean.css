@@ -1498,7 +1498,7 @@ html.th-clean .dock-inner:has(form.composer.rec) form.composer .bar:not(.reply-b
   }
   /* nothing to show (no folder, no conversation size, no model words) — no tab: an empty gray strip over the field said nothing */
   html.th-clean .dock .status > .stat-left:not(:has(> :is(.stat-ctx, .stat-dir, .stat-main:not(:empty)))) { display: none; }
-  html.th-clean .dock .status > .stat-left > .stat-dir::before { content: ""; display: inline-block; width: 12px; height: 12px; margin: 0 6px 0 0; padding: 0; color: inherit; vertical-align: -1px; background: currentColor;
+  html.th-clean .dock .status > .stat-left > .stat-dir::before { content: ""; display: inline-block; width: 12px; height: 12px; margin: 0 6px 0 0; padding: 0; color: inherit; opacity: 1; vertical-align: -1px; background: currentColor;
     -webkit-mask: url("folder.svg") center / 12px no-repeat; mask: url("folder.svg") center / 12px no-repeat; }
   /* model and effort — on the card's bottom row, on the right before the mic: the status moves up a row (its place is under the card,
      6 gap + row + 12 field padding at the bottom), no "·" between the parts; "Send" and the mic are above it (card z-index 1, buttons 2) */
