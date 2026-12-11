@@ -8,8 +8,8 @@
 // A page server without /api/setup (an older one, before its restart) has no "setup" in features: no band, no cards.
 // a hub entirely on Codex has `codex` and `codex_login` instead of Claude Code
 // and its sign-in; the sign-in is Codex's device code (POST /api/codex/login, as "Settings → Codex").
-import { el } from "./dom.js";
-import { post } from "./api.js";
+import { el, OWN } from "./dom.js";
+import { post, connect, nextTryAt } from "./api.js";
 import { S } from "./state.js";
 import { t, lang } from "./i18n.js";
 import { copyText } from "./markdown.js";
@@ -30,6 +30,9 @@ const drafts = {}, mine = {};   // field drafts and the person's own refusals, k
 let pressedUntil = 0;   // a step was started here: the page looks every FAST until it shows (a run may not be "running" yet)
 let quickUntil = 0;   // "Update" pressed (updates.js says so): the band looks every FAST for a while
 addEventListener("hub-update-pressed", () => { quickUntil = Date.now() + 15 * 60000; load(); });
+// the link to the hub went, came back or got a new time for the next try: the band that speaks about it repaints. Any other
+// band is drawn by its own model (a field keeps its node, text and focus through every failed try)
+addEventListener("hub-link", () => { if (setupBar.dataset.link !== undefined) bandPainted = ""; paintBand(); });
 
 export const setupOn = () => !!S.snap?.features?.includes("setup");
 // the app (app spec §4a): its steps run by themselves (modules/setup/auto.py) and the band is their only view: what
@@ -292,7 +295,12 @@ export function appBand(status, snap) {
   if (check.layer && check.result === "restarting" && check.ask_restart && restartAsked !== check.version) {
     // installed in the background, no restart queued (modules/update/layer.py _restart_or_ask): the hub waits for the person's
     // press — the page's own restart, as on the Updates screen, not a "Restarting…" that nothing is doing
-    return { kind: "restart_ask", level: "hold", text: t("web.setup.app_restart_ready", { version: check.version || "?" }),
+    const version = check.version || "?";
+    // no link: the update is still ready, but a press of "Restart" has nowhere to go. One line says both and the one button
+    // tries the link again; the banner of the link ("Connecting to the hub…") is not shown next to it (accounts.css, clean.css)
+    if (S.connOk === false) return { kind: "restart_ask", level: "hold", link: { version, at: nextTryAt() },
+      text: linkText(version, nextTryAt()), ear: t("web.setup.app_restart_off", { version }), acts: [{ label: t("web.main.feed_retry"), retry: true, secondary: true }] };
+    return { kind: "restart_ask", level: "hold", text: t("web.setup.app_restart_ready", { version }),
       acts: [{ label: t("web.updates.restart_now"), post: ["/api/restart", { parts: [] }], primary: true,
         done: (r) => { restartAsked = r?.error ? null : check.version; } }] };
   }
@@ -312,6 +320,22 @@ export function appBand(status, snap) {
     text: t("web.setup.app_chrome_root"), cmd: ch.system, acts: [{ label: t("web.setup.copy"), copy: ch.system, primary: true },
       { label: t("web.setup.later"), hide: "chrome_root" }] };
   return null;
+}
+
+// "Update 1.14.0 is ready. The hub does not answer, trying again in 5 s": `at` — when the next attempt starts (ms), 0 or past — under way
+const linkText = (version, at) => {
+  const sec = Math.ceil((at - Date.now()) / 1000);
+  return sec > 0 ? t("web.setup.app_restart_off_in", { version, count: sec }) : t("web.setup.app_restart_off", { version });
+};
+// the seconds count down by themselves; a screen reader gets the words once (`.sr` next to them), not every second.
+// The clock runs only while a band that says the link is down is on the page
+let linkClock = 0;
+export const linkTicking = () => !!linkClock;
+function tickLink(on) {
+  if (on && !linkClock) linkClock = setInterval(() => {
+    for (const n of document.querySelectorAll(`.setupbar [data-link-at]${OWN}`)) n.textContent = linkText(n.dataset.linkVersion, Number(n.dataset.linkAt));
+  }, 1000);
+  else if (!on && linkClock) { clearInterval(linkClock); linkClock = 0; }
 }
 
 // a band the person put off ("Later") stays away in this browser
@@ -356,10 +380,11 @@ function act(a) {
     x.rel = "noopener noreferrer";
     return x;
   }
-  const b = el("button", a.primary ? "btn small primary" : "btn small quiet", a.label);
+  const b = el("button", a.primary ? "btn small primary" : a.secondary ? "btn small" : "btn small quiet", a.label);
   b.type = "button";
   b.disabled = !!(a.run && mine[a.run]?.busy) || !!(a.post && mine.band?.busy);
   b.addEventListener("click", () => {
+    if (a.retry) return connect();
     if (a.run) return a.open ? runOpening(a.run) : run(a.run);
     if (a.about) return dispatchEvent(new CustomEvent("hub-open-settings", { detail: "about", cancelable: true }));
     if (a.post) {
@@ -392,7 +417,7 @@ function act(a) {
 function paintBand() {
   const band = st ? appBand(st, S.snap || {}) : null;
   setupBar.hidden = !band;
-  if (!band) { bandPainted = ""; return; }
+  if (!band) { bandPainted = ""; tickLink(false); return; }
   if (setupBar.parentElement) setupBar.parentElement.hidden = false;
   // this tab's own press: its step's button waits, a refusal of the server is said in the band
   const steps = (band.acts || []).map((a) => a.run).filter(Boolean).concat(band.code ? ["login"] : []);
@@ -404,14 +429,27 @@ function paintBand() {
   bandPainted = model;
   setupBar.dataset.kind = band.kind;
   setupBar.dataset.level = band.level;
+  if (band.link) setupBar.dataset.link = ""; else delete setupBar.dataset.link;
+  tickLink(!!band.link);
   const row = el("div", "setupbar-row");
   const text = el("div", "setupbar-t");
   const tx = el("span", "setupbar-line", band.text);
   tx.setAttribute("role", "status");
+  if (band.link) {
+    const eye = el("span", "", band.text), ear = el("span", "sr", band.ear);
+    eye.setAttribute("aria-hidden", "true");
+    eye.dataset.linkAt = band.link.at;
+    eye.dataset.linkVersion = band.link.version;
+    tx.replaceChildren(eye, ear);
+  }
   text.append(tx);
   if (band.device) text.append(el("code", "su-device-code setupbar-device", band.device));
   if (band.cmd) text.append(el("code", "setupbar-cmd", band.cmd));
-  if (band.why) text.append(el("span", "setupbar-why", band.why));
+  if (band.why) {
+    const why = el("span", "setupbar-why", band.why);
+    if (band.why === t("web.api.no_answer")) why.dataset.link = "";   // the connection banner says the same while the link is down (accounts.css)
+    text.append(why);
+  }
   if (Array.isArray(band.progress) && band.progress[1]) {
     const bar = progress({ progress: band.progress });
     bar.querySelector(".su-pct")?.remove();   // the line already says "4 of 11 MB"

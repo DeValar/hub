@@ -45,6 +45,7 @@ html.th-clean {
   --c-warn-bar: light-dark(#d35d00, var(--warning));   /* the 80–95% orange of the usage block: on light --warning (#ec6e0e) gives 2.7:1 to the panel, this one 3.5:1 */
   --c-star: light-dark(#e5a100, #f2b33d);   /* the GitHub star's yellow: the star in the "Star on GitHub" card */
   --c-star-soft: light-dark(color-mix(in srgb, var(--c-star) 14%, transparent), color-mix(in srgb, var(--c-star) 16%, transparent));   /* its warm plate: 14% on light, 16% on dark */
+  --c-secondary-on-tint: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.08)); --c-secondary-on-tint-hover: light-dark(rgb(0 0 0 / 0.14), rgb(255 255 255 / 0.14));
   --c-busy: light-dark(#a35d1c, #f2b25a); --c-busy-bg: light-dark(rgb(255 200 0 / 0.08), rgb(255 190 40 / 0.14));
   --c-key: 0 0 0 1px light-dark(#18181b0d, #ffffff14), 0 1px 2px light-dark(#18181b0d, #0000004d);   /* white key */
   --c-field: 0 0 2px light-dark(#18181b12, #00000066), 0 2px 4px light-dark(#18181b0a, #0000004d), 0 8px 20px light-dark(#18181b1f, #00000080);
@@ -2301,12 +2302,11 @@ html.th-clean .mcpwait-x .icon { width: 16px; height: 16px; }
 
 /* ---- the hub setup band above the window (core setup.js: .setupbar[data-level]) — the same row as MCP: 8/24, gap 12,
    14/20, a 16 icon in t2 on the left, buttons 24 on the right. The tone follows the level: hold (an action is needed) —
-   --c-busy-bg and a gear, fail — --c-alert-tint and a cross, progress (installing, waiting for a restart) — --muted and a
-   clock. Under the line: the reason 12/16 t2, the device code and the command on white plates in mono 12/18, the
+   --c-busy-bg and a gear, fail — --c-alert-tint and a cross, progress (installing, waiting for a restart) — --c-busy-bg too
+   (it is waiting; --muted sat on the window's own gray and the band merged with the page) and a clock. Under the line: the reason 12/16 t2, the device code and the command on white plates in mono 12/18, the
    progress as a 320×4 track ---- */
 html.th-clean .setupbar { border: 0; background: light-dark(var(--c-busy-bg), color-mix(in oklab, var(--c-busy-bg) 50%, var(--background))); }
 html.th-clean .setupbar[data-level="fail"] { background: var(--c-alert-tint); }
-html.th-clean .setupbar[data-level="progress"] { background: var(--muted); }
 html.th-clean .setupbar-row { min-height: 0; padding: 8px 24px; gap: 12px; font: 400 var(--c-fs)/var(--c-lh) var(--font); color: var(--c-t1); }
 html.th-clean .setupbar-row::before { content: ""; flex: none; width: 16px; height: 16px; background: var(--c-t2);
   -webkit-mask: url("settings.svg") center / 16px no-repeat; mask: url("settings.svg") center / 16px no-repeat; }
@@ -2325,6 +2325,20 @@ html.th-clean .setupbar-acts { gap: 8px; }
 html.th-clean .setupbar-acts .btn.quiet { color: var(--c-t2); }
 @media (hover: hover) and (pointer: fine) {
   html.th-clean .setupbar-acts .btn.quiet:hover { background: var(--c-fill); color: var(--c-t1); }
+}
+/* no white buttons on a tinted plate (owner): a Secondary on the yellow or red plates of the hub (the setup band, the MCP sign-in
+   rows, the pairing and unchecked plates of the hubs page, the plugin notices, the link banner that goes on in a band's tone) is
+   --c-secondary-on-tint, a translucent black (a translucent white in the dark theme), which reads as a soft gray on any tint.
+   Primary stays as it is, Quiet stays bare; only "Restart" of the update band is drawn as the mockup has it, a Secondary: a white
+   Primary of the dark theme would be the white button on the yellow */
+html.th-clean :is(.setupbar, .mcpwait-row, .bus-vhead .bus-code, .bus-dock .bus-unchecked, .bus-feed > .hint, .plugin-notice) .btn:not(.primary, .quiet),
+html.th-clean .setupbar[data-kind="restart_ask"] .btn.primary,
+html.th-clean main > .top:has(> .setupbar:not([hidden])) ~ .banner.on[data-conn]::after { background: var(--c-secondary-on-tint); }
+html.th-clean .setupbar[data-kind="restart_ask"] .btn.primary { color: var(--c-t1); }
+@media (hover: hover) and (pointer: fine) {
+  html.th-clean :is(.setupbar, .mcpwait-row, .bus-vhead .bus-code, .bus-dock .bus-unchecked, .bus-feed > .hint, .plugin-notice) .btn:not(.primary, .quiet):hover,
+  html.th-clean .setupbar[data-kind="restart_ask"] .btn.primary:hover,
+  html.th-clean main > .top:has(> .setupbar:not([hidden])) ~ .banner.on[data-conn]:hover::after { background: var(--c-secondary-on-tint-hover); }
 }
 /* the code field: 260×32 on --c-fill, "Send" as a Secondary 24 */
 html.th-clean .setupbar-code { flex: 0 1 auto; gap: 8px; }
@@ -2347,12 +2361,26 @@ html.th-clean .setupbar-code input:focus, html.th-clean .setupbar-code input:foc
    Secondary 24, white on grey, at the right end. On a phone the band is a plate r12 that floats over the end of the
    feed (the feed keeps its column, "To the latest" rises above the plate), and in the session list it sits under the
    filter ---- */
-html.th-clean :is(main > .banner, .connection-side)[title].on { display: flex; align-items: center; gap: 12px; }
-html.th-clean :is(main > .banner, .connection-side)[title].on > span[aria-hidden] { flex: 1 1 auto; min-width: 0; }
+html.th-clean main > .banner[title].on { display: flex; align-items: center; gap: 12px; }
+html.th-clean main > .banner[title].on > span[aria-hidden] { flex: 1 1 auto; min-width: 0; }
 html.th-clean :is(main > .banner, .connection-side)[title].on::after { content: attr(title); flex: none; box-sizing: border-box; height: calc(24px * var(--c-rel)); padding: 4px 8px;
   border-radius: 8px; background: var(--card); color: var(--c-t1); font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); }
 @media (hover: hover) and (pointer: fine) {
   html.th-clean :is(main > .banner, .connection-side)[title].on:hover::after { background: color-mix(in oklch, var(--card) 85%, var(--foreground)); }
+}
+/* the strip in the session list is for a phone only (the core: dock.css shows it at 760 and under; the window's own banner is on screen
+   above that): the theme's flex row must not switch it on in a wide window */
+@media (min-width: 761px) { html.th-clean .connection-side.on { display: none; } }
+@media (max-width: 760px) {
+  html.th-clean .connection-side[title].on { display: flex; align-items: center; gap: 12px; }
+  html.th-clean .connection-side[title].on > span[aria-hidden] { flex: 1 1 auto; min-width: 0; }
+}
+/* a status band of the hub above the banner (an update to restart): both are about the link to the hub, so the banner goes on in the band's
+   own tone, without a corner or a gap between them, and the band's "the hub did not answer" line (setup.js marks it) is not said twice */
+@media (min-width: 761px) {
+  html.th-clean main > .top:has(> .setupbar:not([hidden])) ~ .banner.on[data-conn] { border-radius: 0; padding-block: 0 8px;
+    background: light-dark(var(--c-busy-bg), color-mix(in oklab, var(--c-busy-bg) 50%, var(--background))); }
+  html.th-clean main > .top:has(> .setupbar[data-level="fail"]:not([hidden])) ~ .banner.on[data-conn] { background: var(--c-alert-tint); }
 }
 html.th-clean :is(main > .banner, .connection-side)[title].on:focus-visible { outline: 2px solid var(--c-ring); outline-offset: -2px; }
 @media (max-width: 760px) {

@@ -140,6 +140,12 @@ attaches to each session's next message only what it has not seen yet; the page 
   HEAD and committed lost that work with the copy, and no branch pointed at it. Now such a copy stays with a note saying how
   many commits only it holds, and it goes once they are in a branch, a remote or a tag. A clean copy on its branch, or at a
   commit main already has, goes as before. Nothing to enable: update the hub
+- The hub's status bands read as one family. The "Connecting to the hub…" strip no longer shows up in the session list of
+  a wide window (it is for a phone), the link banner continues the update band as one plate instead of two backings under
+  each other (Clean), the "Restart for …" band has its own tone instead of the page's gray (Clean), and while the hub
+  does not answer, the update band is one line ("Update 1.14.0 is ready. The hub does not answer, trying again in 5 s")
+  with one Retry; this one line is the same in Classic. Buttons on these tinted bands are translucent black, never
+  white. Reload the page, no restart needed — thanks: @kalimullin (PR #97)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap
