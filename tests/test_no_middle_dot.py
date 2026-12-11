@@ -1,8 +1,11 @@
 """The owner's rule: the middle dot is not a separator in the page and in Telegram. The parts of a line are joined by a
 comma, a colon or a space, a qualifier goes into parentheses. The one exception is the mark that parts the pieces of a
-status line (under the field, in the header, the filter pill): it is a middle dot drawn by CSS (`content: "·"`) in the
-paler than the text next to it, not a character in a string. This test keeps the strings and the code that build them clean; the CLI output (but the mini-hub queue row of
-`hub status`, core.minihub.) and the texts that sessions read keep their form, and the Settings sections have their own pass (the page-per-section redesign)."""
+status line (under the field, in the header, the filter pill): a middle dot drawn by CSS (`content: "·"`), paler than the
+text next to it, not a character in a string.
+
+This test keeps the strings and the code that build them clean. The CLI output (but the mini-hub queue row of `hub status`,
+core.minihub.) and the texts that sessions read keep their form, and the Settings sections have their own pass (the
+page-per-section redesign)."""
 import json
 import os
 import re

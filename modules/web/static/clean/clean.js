@@ -529,7 +529,7 @@ export default function register(hub, core = {}) {
       delete i.dataset.cleanPh;
     }
   };
-  // the comma between parts of a line — as a separate mark (a thin line, gray 28%, 6 apart), the words — 55%: in the "working" row the
+  // the comma between parts of a line — as a separate mark (a middle dot drawn by clean.css, paler than the words, 6 apart), the words — 55%: in the "working" row the
   // core writes ", 9 min 12 s" at the start of a part (and rewrites it every second), under the field — "73k tokens, " at the end
   const sep = () => hub.el("span", "clean-sep");
   const separators = () => {
