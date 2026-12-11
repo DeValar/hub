@@ -1582,8 +1582,8 @@ def _link_request(st, ev, kind, data, actions):
             bus["out"][oid]["files"] = busfilesfold.to_out(busfilesfold.of_request(bus, oid))
         actions.append({"do": "bus_send", "session": None, "out": oid, "of": ev["seq"]})
         return None
-    if "attach" in data:
-        return T("core.busstate.attach_to_hub", "files go only with words to the hub (to_hub)")
+    if "attach" in data:   # the owners' chat of the first releases carries no files
+        return ATTACH_TO_ONLY
     # the owners' chat of the first releases (a person to a person, class `chat`): the page, the terminal and Telegram
     # no longer ask for it, a journal of those days is folded as it was
     bus["out"][oid] = {"kind": "message", "status": "requested", "contact": name, "fp": contact["fp"], "source": "owner",
