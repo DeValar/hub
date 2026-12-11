@@ -217,7 +217,10 @@ export function ownerCards(s) {
     .concat([...frozen].filter(([k]) => k.startsWith(s.name + ":")).map(([k, c]) => {
       // the mark is set on every render: the answer row arrives with the feed (/api/timeline), after the snapshot
       // without the question
-      c.querySelector(".frozen-note").textContent = answeredIn(k) ? t("web.cards.frozen_answered") : t("web.cards.frozen_closed");
+      // once a feed said "answered" the card keeps it: the page lets go of the feed of a chat not looked at for long (timeline.js
+      // evict), and the card of another session's question, shown by the hub, reads the answer row in that session's feed
+      if (answeredIn(k)) c.dataset.answered = "1";
+      c.querySelector(".frozen-note").textContent = c.dataset.answered ? t("web.cards.frozen_answered") : t("web.cards.frozen_closed");
       return c;
     }));
   const on = aimOf(s);   // the card the field is aimed at is outlined

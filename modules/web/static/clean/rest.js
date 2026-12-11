@@ -39,8 +39,10 @@ export function holds(form) {
     || !!form.closest(".dock-inner")?.querySelector(".vf-btn:is(.vf-count, .vf-rec, .vf-work)");
 }
 
-// on() — whether Clean is the theme; say(key, english) — a phrase of the page's catalogs. Returns { hook, reset }: hook is
-// called on every sweep of the page (cheap), reset — when the theme is switched off.
+// on() — whether Clean is the theme; say(key, english) — a phrase of the page's catalogs. Returns { hook, early, reset }: hook is
+// called on every sweep of the page (cheap), early — as soon as the page's DOM changes (a mutation observer, in the microtask
+// of the redraw: a dock just put in is at rest before the first frame, not after the next sweep), reset — when the theme is
+// switched off.
 export function mountRest(on, say = (k, fb) => fb) {
   let engaged = false, downAt = -Infinity, bound = false, last = null;
   const narrow = typeof matchMedia === "function" ? matchMedia(NARROW) : null;

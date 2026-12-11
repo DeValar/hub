@@ -7,6 +7,7 @@ import { el } from "./dom.js";
 import { t } from "./i18n.js";
 
 export const WAIT_MS = 300;
+const FADE_MS = 200;   // the plates' fade-in after the wait (clean.css .sk-late)
 // one sweep of the band, in ms: the one value in clean.css (--sk-sweep) that the animation runs on too
 // read once and kept (a style read on every rebuild forces a recalculation); while it reads zero (not a phone yet) it is asked again
 let sweepKept = 0;
@@ -34,12 +35,13 @@ const SHAPE = [["out", 1, 120], ["in", 3], ["out", 1, 168], ["in", 2], ["out", 2
 export function feedSkeleton(name) {
   if (!skeletonOn()) return null;
   if (!began.has(name)) began.set(name, performance.now());
-  const left = Math.max(0, WAIT_MS - (performance.now() - began.get(name)));
+  // the wait left (negative while the plates fade in: a rebuilt one goes on from where the fade is, not at full at once)
+  const left = WAIT_MS - (performance.now() - began.get(name)), late = left > -FADE_MS;
   // `feed-loading`: the class the line had, for what finds it by the class
-  const root = el("div", "feed-loading sk-feed" + (left ? " sk-late" : ""));
+  const root = el("div", "feed-loading sk-feed" + (late ? " sk-late" : ""));
   root.setAttribute("role", "status");
   root.setAttribute("aria-label", t("web.main.feed_loading"));
-  if (left) root.style.setProperty("--sk-wait", `${Math.round(left)}ms`);
+  if (late) root.style.setProperty("--sk-wait", `${Math.round(left)}ms`);
   const art = el("div", "sk-art");
   art.setAttribute("aria-hidden", "true");
   for (const [kind, lines, width] of SHAPE) {
@@ -64,5 +66,19 @@ export function feedSkeleton(name) {
   return root;
 }
 
-// the session's feed has come: the next time it waits it counts its 300 ms again
-export function feedSkeletonDone(name) { began.delete(name); }
+// the session's wait is over (its feed came — `arrived` — or it is gone): the next time it waits it counts its 300 ms again.
+// A feed that came while its plates were on the screen (past the 300 ms) comes in by a fade (clean.css .sk-reveal), not in one
+// frame over them: the next draw of that feed takes the mark (takeReveal)
+const reveal = new Set();
+export function feedSkeletonDone(name, arrived = false) {
+  const at = began.get(name);
+  began.delete(name);
+  if (arrived && at !== undefined && performance.now() - at >= WAIT_MS) reveal.add(name);
+}
+export const takeReveal = (name) => reveal.delete(name);
+
+// the list's plates (index.html) have shown once: they stay shown. A hidden list (a phone in a chat) is display: none, which
+// starts a CSS animation over when it shows again — back from a chat the list was empty for 300 ms more, then the plates popped
+document.addEventListener("animationend", (e) => {
+  if (e.animationName === "sk-in" && e.target instanceof Element && e.target.matches("#sk-list, #sk-lim")) e.target.classList.remove("sk-late");
+}, true);

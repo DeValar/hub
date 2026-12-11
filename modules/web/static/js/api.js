@@ -15,6 +15,11 @@ import { on as appCache, live as cacheGone, saveSoon } from "./appcache.js";
 // document, an earlier copy — the snapshot's page_v says when it is behind (reloadIfUpdated)
 const PAGE_V = new URL(import.meta.url).pathname.match(/\/static\/v\/([^/]+)\//)?.[1] || "";
 
+// html[data-snap] is on from the page's start, empty, and "1" from its first snapshot (take(), below). A page of an
+// earlier hub has no such attribute at all: that is how the phone app's loading screen tells a hub that has not sent
+// its state yet from one that never marks it
+document.documentElement.dataset.snap = "";
+
 let bannerTimer, bannerStays = false;
 // another banner faded or was closed while there is no connection: the connection status comes back at once, not with
 // the next attempt (a pause is up to 60 s)
@@ -60,6 +65,7 @@ function connectNow(b) {
 // a snapshot arrives on every hub event: when the connection is back, clear only our own status, not someone else's error.
 // The status is "Connecting to the hub… · in N s" (backoff.js showWait): `wait.nextAt` is when the next attempt starts
 function setConn(ok) {
+  const was = S.connOk;
   S.connOk = ok;
   document.documentElement.classList.toggle("hub-down", !ok);   // the loading plates stand still while there is no hub to wait for (clean.css)
   account();
@@ -82,7 +88,12 @@ function setConn(ok) {
     connectNow(b);
   }
   else if (b.dataset.conn) banner("");
+  // the band that speaks about the link (setup.js) repaints when it goes, comes back, or the next try is set
+  if (was !== ok || ok === false) dispatchEvent(new Event("hub-link"));
 }
+
+// when the next attempt to reach the hub starts (ms), 0 — one is under way
+export const nextTryAt = () => wait.nextAt || 0;
 
 // "Settings" is the first item of the ☰ menu, with an account icon; the status light is on that item and on ☰ itself:
 // green — connected; yellow — something worth knowing (a new version, a browser not answering, a plugin with a
@@ -251,6 +262,9 @@ function stream() {
     if (reloadIfUpdated()) return;
     saveSoon();
     renderLive();   // do not break the text selection (state.js)
+    // the list is drawn from a snapshot: the mark the phone app's loading screen waits for (the connection mark goes on
+    // when the stream opens, before its first snapshot — megabytes on a big hub); it stays through a reconnect
+    if (!document.documentElement.dataset.snap) document.documentElement.dataset.snap = "1";
     sync(S.cur?.name || S.selected);   // without #/s/... the hub is shown — load its feed (otherwise "Loading the feed..." hung forever)
   };
   me.addEventListener("snapshot", (e) => {

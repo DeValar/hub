@@ -34,6 +34,7 @@ html.th-clean {
   --c-t1: light-dark(rgb(0 0 0 / 0.90), rgb(255 255 255 / 0.90));        /* text */
   --c-t2: light-dark(rgb(0 0 0 / 0.55), rgb(255 255 255 / 0.60));        /* secondary */
   --c-t3: light-dark(rgb(0 0 0 / 0.28), rgb(255 255 255 / 0.30));        /* "·" separators and unavailable content, and the times through --c-meta (2:1 against the background: whatever people read is t2) */
+  --c-destructive-faint: color-mix(in srgb, var(--destructive) 50%, transparent);   /* the "·" in a red line: paler than the red words next to it, still red */
   --c-preview: light-dark(rgb(0 0 0 / 0.55), rgb(255 255 255 / 0.50));   /* message preview in the "Detailed" list: ≥4.5:1 against the background, the card and in dark (in light the theme cannot go lighter: 50% gives 3.9:1) */
   --c-ink: light-dark(#000, #fff);                                         /* the "working" dots: this color with transparency */
   --c-alert: light-dark(#c92a2a, #cf3a3a);   /* red fill with white text: 5.5:1 in light, 4.9:1 in dark */
@@ -45,12 +46,12 @@ html.th-clean {
   --c-warn-bar: light-dark(#d35d00, var(--warning));   /* the 80–95% orange of the usage block: on light --warning (#ec6e0e) gives 2.7:1 to the panel, this one 3.5:1 */
   --c-star: light-dark(#e5a100, #f2b33d);   /* the GitHub star's yellow: the star in the "Star on GitHub" card */
   --c-star-soft: light-dark(color-mix(in srgb, var(--c-star) 14%, transparent), color-mix(in srgb, var(--c-star) 16%, transparent));   /* its warm plate: 14% on light, 16% on dark */
+  --c-secondary-on-tint: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.08)); --c-secondary-on-tint-hover: light-dark(rgb(0 0 0 / 0.14), rgb(255 255 255 / 0.14));
   --c-busy: light-dark(#a35d1c, #f2b25a); --c-busy-bg: light-dark(rgb(255 200 0 / 0.08), rgb(255 190 40 / 0.14));
   --c-key: 0 0 0 1px light-dark(#18181b0d, #ffffff14), 0 1px 2px light-dark(#18181b0d, #0000004d);   /* white key */
   --c-field: 0 0 2px light-dark(#18181b12, #00000066), 0 2px 4px light-dark(#18181b0a, #0000004d), 0 8px 20px light-dark(#18181b1f, #00000080);
-  --c-field-bg: light-dark(var(--card), #2c2c2e);   /* the message field: the card in light; in dark one step lighter than the feed (#1c1c1f), without a border */
-  --c-field-focus: light-dark(var(--c-field-bg), #3a3a3c);   /* the field in focus and just after a file was added: the field color in light; in dark one more step lighter (the focus is shown by the fill, not by a rim) */
-  --c-field-edge: light-dark(var(--c-line-strong), transparent);   /* the field's edge in focus, flash and drag: the grey frame in light; in dark none (the field is lighter than the feed, no rim) */
+  --c-field-bg: light-dark(var(--card), #3a3a3c);   /* the message field: the card in light; in dark two steps lighter than the feed (#1c1c1f): 1.50:1 to it, 5.24:1 to the placeholder, 9.53:1 to the text. The fill does not change in focus */
+  --c-field-edge: var(--c-line-strong);   /* the field's edge in focus, flash and drag: the neutral grey frame (no blue) in both themes; at rest there is none */
   --c-queue-fill: var(--c-tab-fill);   /* the queue plate over the tokens tab: the tab's fill in both themes (light grey 5%, dark the field color), so the plate and the tab read as one piece */
   --c-tab-fill: light-dark(rgb(0 0 0 / 0.05), var(--c-field-bg));   /* the tokens tab over the field: the fill as it was in light; in dark the field's own color (opaque), so the tab and the field read as one piece */
   --ease-io: cubic-bezier(0.77, 0, 0.175, 1);
@@ -1242,8 +1243,11 @@ html.th-clean main > .btn.jumpnew .n { background: var(--c-alert); }
 html.th-clean .row.working { grid-template-columns: 16px minmax(0, 1fr); column-gap: 12px; align-items: center; min-height: 16px;
   font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); letter-spacing: 0; color: var(--c-t2); }
 html.th-clean .row.working > .b > .muted { color: inherit; }
-html.th-clean .clean-sep { display: inline-block; width: 1px; height: 0.9em; vertical-align: -0.1em; background: currentColor; }   /* a thin line between parts of a line (clean.js separators) */
-html.th-clean .row.working .clean-sep { margin: 0 6px; color: var(--c-t3); }
+html.th-clean .clean-sep::before { content: "·"; }   /* a middle dot between parts of a line (clean.js separators), paler than the text next to it: --c-t3, in a red line --c-destructive-faint */
+html.th-clean :is(.row.working, .status) .clean-sep { color: var(--c-t3); }
+html.th-clean .status { --dot-color: var(--c-t3); --dot-opacity: 1; }   /* the marks between the parts of the line under the field (dock.css reads these two) */
+html.th-clean .status .stat-ctx[data-level="high"] .clean-sep { color: var(--c-destructive-faint); }
+html.th-clean .row.working .clean-sep { margin: 0 6px; }
 html.th-clean .feed .steps:not(.open):has(> .steps-head > .g.spin) { display: none; }
 /* "Detailed": the agent's steps (call, output, "task … →", recap) are part of its message. The text
    column is the same as for a message with an avatar (core: 32 + 12), one scale: 12/16, mono the same size; no green dot in the avatar
@@ -1336,7 +1340,7 @@ html.th-clean main > .btn.jumpnew:has(~ .dock .menu-btn[aria-expanded="true"]) {
 html.th-clean .composer { border: 0; border-radius: 20px; background: var(--c-field-bg); box-shadow: var(--c-field); padding: 12px; gap: 12px; }
 /* focus — on the field itself; the plugin slot above the field is also a div.composer, it gets neither the field's border nor its shadow (otherwise the record button
    grew an r20 capsule with a border and shadow after a press) */
-html.th-clean form.composer:focus-within { background: var(--c-field-focus); box-shadow: 0 0 0 1px var(--c-field-edge), var(--c-field); }
+html.th-clean form.composer:focus-within { background: var(--c-field-bg); box-shadow: 0 0 0 1px var(--c-field-edge), var(--c-field); }
 html.th-clean .slot-host.composer:focus-within { box-shadow: none; }
 html.th-clean .composer textarea { min-height: 28px; padding: 4px; font: 400 var(--c-fs)/var(--c-lh) var(--font); letter-spacing: -0.1px; color: var(--c-t1); }
 html.th-clean .composer textarea::placeholder { color: var(--c-t2); }
@@ -1406,16 +1410,15 @@ html.th-clean .status > .stat-left > .stat-dir { order: 2; margin-inline-start: 
 @media (hover: hover) and (pointer: fine) {
   html.th-clean .status > .stat-left > .stat-dir:hover { color: var(--c-t2); }
 }
-html.th-clean .status :is(.stat-left > * + *::before, .stat-mod::after, .stat-eff::after, .clean-sep) { color: var(--c-t3); }
 html.th-clean .status { padding-inline-start: 0; }
 html.th-clean .status > :is(.stat-mod, .stat-eff) { margin-inline-end: 0; }
-html.th-clean .status > :is(.stat-mod, .stat-eff)::after { margin-inline: 4px; }
+html.th-clean .status > :is(.stat-mod, .stat-eff)::after { padding: 0 4px; }
 html.th-clean :is(.stat-par, .stat-mod, .stat-eff) > .menu-btn { height: calc(24px * var(--c-rel)); padding: 4px 4px 4px 8px; border-radius: 4px; color: inherit; }
 @media (hover: hover) and (pointer: fine) {
   html.th-clean :is(.stat-par, .stat-mod, .stat-eff) > .menu-btn:hover:not(:disabled) { background: var(--c-fill); color: var(--c-t1); }
 }
 html.th-clean .status > .stat-par { margin-inline-end: 0; }
-html.th-clean .status > .stat-par:has(+ .stat-mod)::after { content: ""; display: inline-block; width: 1px; height: 0.9em; margin-inline: 4px; vertical-align: -0.1em; background: currentColor; color: var(--c-t3); }
+html.th-clean .status > .stat-par:has(+ .stat-mod)::after { content: "·"; padding: 0 4px; color: var(--dot-color); }
 html.th-clean .stat-ctx .clean-sep { margin: 0 8px; }
 /* the camera of the "video feedback" plugin (slot session.composer above the field) — in the field, next to the paperclip: its space is taken on the bottom
    row of the field (line under the field 24 + gap 6 + field padding 12 at the bottom); the field row shifts by its width */
@@ -1497,7 +1500,7 @@ html.th-clean .dock-inner:has(form.composer.rec) form.composer .bar:not(.reply-b
   }
   /* nothing to show (no folder, no conversation size, no model words) — no tab: an empty gray strip over the field said nothing */
   html.th-clean .dock .status > .stat-left:not(:has(> :is(.stat-ctx, .stat-dir, .stat-main:not(:empty)))) { display: none; }
-  html.th-clean .dock .status > .stat-left > .stat-dir::before { content: ""; display: inline-block; width: 12px; height: 12px; margin: 0 6px 0 0; padding: 0; color: inherit; vertical-align: -1px; background: currentColor;
+  html.th-clean .dock .status > .stat-left > .stat-dir::before { content: ""; display: inline-block; width: 12px; height: 12px; margin: 0 6px 0 0; padding: 0; color: inherit; opacity: 1; vertical-align: -1px; background: currentColor;
     -webkit-mask: url("folder.svg") center / 12px no-repeat; mask: url("folder.svg") center / 12px no-repeat; }
   /* model and effort — on the card's bottom row, on the right before the mic: the status moves up a row (its place is under the card,
      6 gap + row + 12 field padding at the bottom), no "·" between the parts; "Send" and the mic are above it (card z-index 1, buttons 2) */
@@ -2210,8 +2213,8 @@ html.th-clean .boards-body:not(:has(> .board)) > p.hint[data-clean-kind="error"]
 html.th-clean .clean-recap { margin: 0 0 24px; font: 400 var(--c-fs-s)/var(--c-lh) var(--font); color: var(--c-t2); overflow-wrap: anywhere; text-wrap: pretty; }
 html.th-clean .clean-recap > * { margin-inline-end: 8px; }
 html.th-clean .clean-recap .dir-wait:not(.muted) { color: var(--c-t1); }
-/* the copy is not under .head: the thin line before "waiting for" (feed.css .dir-recap > .dir-wait) is drawn here again */
-html.th-clean .clean-recap > .dir-wait::before { content: ""; display: inline-block; width: 1px; height: 0.9em; margin-inline-end: 8px; vertical-align: -0.1em; background: var(--c-t3); }
+/* the copy is not under .head: the dot before "waiting for" (feed.css .dir-recap > .dir-wait) is drawn here again, in the recap's color */
+html.th-clean .clean-recap > .dir-wait::before { content: "·"; margin-inline-end: 8px; color: var(--c-t3); }
 html.th-clean .clean-recap .btn { display: inline-flex; vertical-align: top; height: calc(20px * var(--c-rel)); min-height: 0; padding: 0 8px; border-radius: 6px; font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); color: var(--c-t1); background: var(--c-fill); }
 @media (hover: hover) and (pointer: fine) {
   html.th-clean .clean-recap .btn:hover:not(:disabled) { background: var(--c-badge); }
@@ -2301,12 +2304,11 @@ html.th-clean .mcpwait-x .icon { width: 16px; height: 16px; }
 
 /* ---- the hub setup band above the window (core setup.js: .setupbar[data-level]) — the same row as MCP: 8/24, gap 12,
    14/20, a 16 icon in t2 on the left, buttons 24 on the right. The tone follows the level: hold (an action is needed) —
-   --c-busy-bg and a gear, fail — --c-alert-tint and a cross, progress (installing, waiting for a restart) — --muted and a
-   clock. Under the line: the reason 12/16 t2, the device code and the command on white plates in mono 12/18, the
+   --c-busy-bg and a gear, fail — --c-alert-tint and a cross, progress (installing, waiting for a restart) — --c-busy-bg too
+   (it is waiting; --muted sat on the window's own gray and the band merged with the page) and a clock. Under the line: the reason 12/16 t2, the device code and the command on white plates in mono 12/18, the
    progress as a 320×4 track ---- */
 html.th-clean .setupbar { border: 0; background: light-dark(var(--c-busy-bg), color-mix(in oklab, var(--c-busy-bg) 50%, var(--background))); }
 html.th-clean .setupbar[data-level="fail"] { background: var(--c-alert-tint); }
-html.th-clean .setupbar[data-level="progress"] { background: var(--muted); }
 html.th-clean .setupbar-row { min-height: 0; padding: 8px 24px; gap: 12px; font: 400 var(--c-fs)/var(--c-lh) var(--font); color: var(--c-t1); }
 html.th-clean .setupbar-row::before { content: ""; flex: none; width: 16px; height: 16px; background: var(--c-t2);
   -webkit-mask: url("settings.svg") center / 16px no-repeat; mask: url("settings.svg") center / 16px no-repeat; }
@@ -2325,6 +2327,20 @@ html.th-clean .setupbar-acts { gap: 8px; }
 html.th-clean .setupbar-acts .btn.quiet { color: var(--c-t2); }
 @media (hover: hover) and (pointer: fine) {
   html.th-clean .setupbar-acts .btn.quiet:hover { background: var(--c-fill); color: var(--c-t1); }
+}
+/* no white buttons on a tinted plate (owner): a Secondary on the yellow or red plates of the hub (the setup band, the MCP sign-in
+   rows, the pairing and unchecked plates of the hubs page, the plugin notices, the link banner that goes on in a band's tone) is
+   --c-secondary-on-tint, a translucent black (a translucent white in the dark theme), which reads as a soft gray on any tint.
+   Primary stays as it is, Quiet stays bare; only "Restart" of the update band is drawn as the mockup has it, a Secondary: a white
+   Primary of the dark theme would be the white button on the yellow */
+html.th-clean :is(.setupbar, .mcpwait-row, .bus-vhead .bus-code, .bus-dock .bus-unchecked, .bus-feed > .hint, .plugin-notice) .btn:not(.primary, .quiet),
+html.th-clean .setupbar[data-kind="restart_ask"] .btn.primary,
+html.th-clean main > .top:has(> .setupbar:not([hidden])) ~ .banner.on[data-conn]::after { background: var(--c-secondary-on-tint); }
+html.th-clean .setupbar[data-kind="restart_ask"] .btn.primary { color: var(--c-t1); }
+@media (hover: hover) and (pointer: fine) {
+  html.th-clean :is(.setupbar, .mcpwait-row, .bus-vhead .bus-code, .bus-dock .bus-unchecked, .bus-feed > .hint, .plugin-notice) .btn:not(.primary, .quiet):hover,
+  html.th-clean .setupbar[data-kind="restart_ask"] .btn.primary:hover,
+  html.th-clean main > .top:has(> .setupbar:not([hidden])) ~ .banner.on[data-conn]:hover::after { background: var(--c-secondary-on-tint-hover); }
 }
 /* the code field: 260×32 on --c-fill, "Send" as a Secondary 24 */
 html.th-clean .setupbar-code { flex: 0 1 auto; gap: 8px; }
@@ -2347,12 +2363,26 @@ html.th-clean .setupbar-code input:focus, html.th-clean .setupbar-code input:foc
    Secondary 24, white on grey, at the right end. On a phone the band is a plate r12 that floats over the end of the
    feed (the feed keeps its column, "To the latest" rises above the plate), and in the session list it sits under the
    filter ---- */
-html.th-clean :is(main > .banner, .connection-side)[title].on { display: flex; align-items: center; gap: 12px; }
-html.th-clean :is(main > .banner, .connection-side)[title].on > span[aria-hidden] { flex: 1 1 auto; min-width: 0; }
+html.th-clean main > .banner[title].on { display: flex; align-items: center; gap: 12px; }
+html.th-clean main > .banner[title].on > span[aria-hidden] { flex: 1 1 auto; min-width: 0; }
 html.th-clean :is(main > .banner, .connection-side)[title].on::after { content: attr(title); flex: none; box-sizing: border-box; height: calc(24px * var(--c-rel)); padding: 4px 8px;
   border-radius: 8px; background: var(--card); color: var(--c-t1); font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); }
 @media (hover: hover) and (pointer: fine) {
   html.th-clean :is(main > .banner, .connection-side)[title].on:hover::after { background: color-mix(in oklch, var(--card) 85%, var(--foreground)); }
+}
+/* the strip in the session list is for a phone only (the core: dock.css shows it at 760 and under; the window's own banner is on screen
+   above that): the theme's flex row must not switch it on in a wide window */
+@media (min-width: 761px) { html.th-clean .connection-side.on { display: none; } }
+@media (max-width: 760px) {
+  html.th-clean .connection-side[title].on { display: flex; align-items: center; gap: 12px; }
+  html.th-clean .connection-side[title].on > span[aria-hidden] { flex: 1 1 auto; min-width: 0; }
+}
+/* a status band of the hub above the banner (an update to restart): both are about the link to the hub, so the banner goes on in the band's
+   own tone, without a corner or a gap between them, and the band's "the hub did not answer" line (setup.js marks it) is not said twice */
+@media (min-width: 761px) {
+  html.th-clean main > .top:has(> .setupbar:not([hidden])) ~ .banner.on[data-conn] { border-radius: 0; padding-block: 0 8px;
+    background: light-dark(var(--c-busy-bg), color-mix(in oklab, var(--c-busy-bg) 50%, var(--background))); }
+  html.th-clean main > .top:has(> .setupbar[data-level="fail"]:not([hidden])) ~ .banner.on[data-conn] { background: var(--c-alert-tint); }
 }
 html.th-clean :is(main > .banner, .connection-side)[title].on:focus-visible { outline: 2px solid var(--c-ring); outline-offset: -2px; }
 @media (max-width: 760px) {
@@ -2427,7 +2457,7 @@ html.th-clean form.composer > p.error-text > :is(.btn.quiet, .linkbtn ~ .linkbtn
 html.th-clean form.composer.dragging { padding: 11px; border: 1px dashed var(--c-field-edge); box-shadow: none;
   background: linear-gradient(var(--c-hover), var(--c-hover)), var(--c-field-bg); }
 /* a file just added: the focus frame for a moment, not the core's accent ring */
-html.th-clean form.composer.flash { background: var(--c-field-focus); box-shadow: 0 0 0 1px var(--c-field-edge), var(--c-field); }
+html.th-clean form.composer.flash { background: var(--c-field-bg); box-shadow: 0 0 0 1px var(--c-field-edge), var(--c-field); }
 /* no composer (the session crashed or is closed): the reason in text size, grey */
 html.th-clean .dock-inner > p.hint { margin: 0; padding: 0; font: 400 var(--c-fs)/var(--c-lh) var(--font); letter-spacing: -0.1px; color: var(--c-t2); }
 
@@ -3184,13 +3214,13 @@ html.th-clean .bus-tab .sp-fold > summary .sp-r { flex: 1 1 0; flex-wrap: nowrap
 html.th-clean .sp-gh > .sp-gnote { font: 400 calc(13px * var(--c-rel))/calc(18px * var(--c-rel)) var(--font); color: var(--c-t2); }
 html.th-clean .sp-gh > .sp-a { font: 400 calc(13px * var(--c-rel))/calc(18px * var(--c-rel)) var(--font); color: var(--c-t2); }
 html.th-clean .sp-gsub { margin-top: 8px; font: 400 calc(13px * var(--c-rel))/calc(18px * var(--c-rel)) var(--font); color: var(--c-t2); }
-html.th-clean .set-page .theme-row, html.th-clean .set-page .theme-row[aria-pressed="true"] { padding: 12px 0; gap: 12px; border-bottom-color: var(--c-line-soft); }
+html.th-clean .set-page .theme-row, html.th-clean .set-page .theme-row[aria-checked="true"] { padding: 12px 0; gap: 12px; border-bottom-color: var(--c-line-soft); }
 html.th-clean .set-page .theme-row .preview { width: calc(44px * var(--c-rel)); height: calc(32px * var(--c-rel)); box-shadow: inset 0 0 0 1px var(--c-line); outline: 0; }
 html.th-clean .theme-row .lb { font: 400 calc(13px * var(--c-rel))/calc(18px * var(--c-rel)) var(--font); color: var(--c-t2); }
 html.th-clean .theme-row .lb.warn { color: var(--c-busy); }
 html.th-clean .theme-badge { background: var(--c-badge); color: var(--c-t2); font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); }
 html.th-clean .theme-radio { box-shadow: inset 0 0 0 1.5px var(--c-line-strong); }
-html.th-clean .theme-row[aria-pressed="true"] .theme-radio { box-shadow: inset 0 0 0 5px var(--c-ink); }
+html.th-clean .theme-row[aria-checked="true"] .theme-radio { box-shadow: inset 0 0 0 5px var(--c-ink); }
 html.th-clean .set-page .theme-row:focus-visible { outline: 2px solid var(--c-ring); }
 html.th-clean .sp-row.sp-tick, html.th-clean .sp-row.theme-row { flex-wrap: nowrap; }
 html.th-clean .sp-tick .sp-h { font: 400 calc(13px * var(--c-rel))/calc(18px * var(--c-rel)) var(--font); color: var(--c-t2); }
@@ -3243,7 +3273,7 @@ html.th-clean .plugin-menu > summary { color: var(--c-t2); }
 @media (max-width: 600px) {
   html.th-clean .sec-dlg { border-radius: 0; }
 }
-html.th-clean .set-page .theme-row, html.th-clean .set-page .theme-row[aria-pressed="true"] { border-radius: 0; }
+html.th-clean .set-page .theme-row, html.th-clean .set-page .theme-row[aria-checked="true"] { border-radius: 0; }
 
 /* the "…" button of a row has no chevron of the folds' rule, and stays 24 wide */
 html.th-clean .set-page .sp-menu > summary { width: 24px; gap: 0; }
@@ -3708,11 +3738,15 @@ html.th-clean.in-app .hub-switch-chev { flex: none; width: 24px; height: 24px; f
   html.th-clean:dir(rtl) .sk-shine { animation-name: sk-shine-rtl; }
   html.th-clean .sk-feed > .sk-shine { -webkit-mask-image: linear-gradient(transparent, #000 8px, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(transparent, #000 8px, #000 calc(100% - 56px), transparent); }   /* soft top and bottom, as over the list */
   html.th-clean.hub-down .sk-shine { display: none; }   /* no hub to wait for ("Connecting to the hub…"): the plates stand still */
-  html.th-clean .sk-late { opacity: 0; animation: sk-in 0.01s linear var(--sk-wait, 300ms) forwards; }
+  /* after the wait the plates come in over 200 ms (ease-out), not in one frame; a rebuilt plate goes on from where the fade was
+     (js/skeleton.js: a negative wait). The feed that takes their place comes in the same way: its rows stand where the plates stood */
+  html.th-clean .sk-late { opacity: 0; animation: sk-in 200ms var(--ease-out) var(--sk-wait, 300ms) forwards; }
+  html.th-clean .feed-inner.sk-reveal > * { animation: sk-reveal 180ms var(--ease-out) both; }
 }
 @keyframes sk-shine { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 @keyframes sk-shine-rtl { from { transform: translateX(100%); } to { transform: translateX(-250%); } }
 @keyframes sk-in { to { opacity: 1; } }
+@keyframes sk-reveal { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { html.th-clean .sk-shine { display: none; } }
 
 

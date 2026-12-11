@@ -358,6 +358,8 @@ def one(conn, head, rest, port, ports, pairing, d, fixed, direct):
             for name, p in ports.items():
                 if "." in name:
                     l = re.sub(rb"https://" + re.escape(name.encode()) + rb"(:\d+)?", b"http://127.0.0.1:%d" % p, l)
+        if low.startswith(b"accept-encoding:") and lines[0].startswith(b"GET /api/stream") and os.path.exists(os.path.join(d, "late-snapshot")):
+            continue   # the late snapshot's stream is plain: a comment line can open it ahead of the snapshot
         kept.append(l)
     head = b"\r\n".join([lines[0], b"Host: 127.0.0.1:%d" % port, b"Connection: close"] + kept)
     # the whole body first (an SSL socket is not read and written from two threads at once), then the answer
@@ -384,7 +386,16 @@ def one(conn, head, rest, port, ports, pairing, d, fixed, direct):
         first = up.recv(65536)   # the status of every answer, for a test that wants no failed resource
         status = first.split(b" ", 2)[1].decode(errors="replace") if first.startswith(b"HTTP/") else "?"
         log_request(d, lines[0].decode(errors="replace") + (" direct" if fixed else ""), status)
-        conn.sendall(first)
+        # <dir>/late-snapshot: the stream opens at once (its head and a comment line: the page's connection mark goes on),
+        # the first snapshot itself comes this many seconds later (a plain stream: the request's Accept-Encoding is dropped)
+        late = os.path.join(d, "late-snapshot")
+        end = first.find(b"\r\n\r\n") + 4
+        if stream and os.path.exists(late) and end > 4:
+            conn.sendall(first[:end] + b": open\n\n")
+            time.sleep(float(open(late).read().strip() or 6))
+            first = first[end:]
+        if first:
+            conn.sendall(first)
         # <dir>/silent-streams: the page streams open before the mark was last written go silent (new ones flow)
         mark, began = os.path.join(d, "silent-streams"), time.time()
         pipe(up, conn, quiet=lambda: stream and os.path.exists(mark) and os.path.getmtime(mark) > began)

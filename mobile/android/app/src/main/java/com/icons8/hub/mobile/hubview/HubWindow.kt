@@ -681,15 +681,20 @@ class HubWindow(
         const val SWITCHER_DP = 32   // the strip of a phone with several hubs: a line, the whole width is the touch
         const val STATE_FOR = 45_000L   // ms the hub's first state may take after its page (megabytes on a big hub)
         const val KEPT_FOR = 15_000L    // ms the page's kept screen is looked for before its load (then the load decides)
-        // the page's own mark of its first state (as the iOS window's): "ok" — its stream brought the snapshot (the
-        // mark goes on in the step that draws the list); "cached" — the hub as last seen, drawn from the page's own store
-        // while the stream is on its way (appcache.js: the page says it is connecting); "old" — a page without the mark
-        // (an earlier hub); "signin" — the hub's own sign-in form (its page's password): shown, nothing to wait for;
-        // else the mark
+        // the page's own mark of its first state (as the iOS window's): "ok" — the list is drawn from the hub's first
+        // snapshot (html[data-snap] is "1"; the connection mark goes on earlier, when the stream opens, seconds before
+        // the snapshot on a big hub); a page that has the attribute but not its value yet is still waiting ("wait", or
+        // "off" — the stream failed and the page tries again); a page of an earlier hub has no attribute at all (this
+        // one's has it empty from its start): the connection mark is all there is, "ok" by it; "cached" — the hub as
+        // last seen, drawn from the page's own store while the stream is on its way (appcache.js: the page says it is
+        // connecting); "old" — no #conn; "signin" — the hub's own sign-in form (its page's password): shown, nothing to
+        // wait for
         const val STATE_PROBE = "(() => { if (document.querySelector('form[action=\"/signin\"]')) return 'signin';" +
             " const d = document.querySelector('#conn .dot'); if (!d) return 'old';" +
             " if (document.documentElement.classList.contains('from-cache')) return 'cached';" +
-            " const s = d.dataset.s || 'wait'; return s === 'ok' || s === 'warn' ? 'ok' : s; })()"
+            " const s = d.dataset.s || 'wait', r = document.documentElement;" +
+            " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;" +
+            " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()"
         val TO = Regex("^s/[A-Za-z0-9._-]{1,80}(/q\\d{1,9})?$")
 
         /** The hub's own WebView profile (its cookies, storage, cache), deleted when the hub is forgotten. */

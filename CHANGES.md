@@ -140,6 +140,47 @@ attaches to each session's next message only what it has not seen yet; the page 
   HEAD and committed lost that work with the copy, and no branch pointed at it. Now such a copy stays with a note saying how
   many commits only it holds, and it goes once they are in a branch, a remote or a tag. A clean copy on its branch, or at a
   commit main already has, goes as before. Nothing to enable: update the hub
+- A chat opened while its messages are still on their way no longer flashes the last hundred rows as "earlier history" (with
+  "Start of history" over them) and then redraws itself when its messages come: the loading plates stay until then. Most
+  visible on a phone over a slow link. Nothing to enable: reload the page — thanks: @kalimullin (PR #143)
+- Clean on a phone loads more calmly: the grey plates that stand for the list and the chat while they load fade in instead of
+  appearing in one frame, the chat's messages fade in over them, and back from a chat the list's plates are there at once
+  instead of an empty list first. Nothing to enable: reload the page — thanks: @kalimullin (PR #142)
+- Settings, Look: the focus stays on a row of the text steps or of the themes when the page redraws (it used to fall to the
+  page and the keyboard started over); on the phone's screen of the steps Esc goes back to Look instead of leaving Settings,
+  and a window made wide (a turn, a resize) leaves that screen; the rows are a radio group for screen readers (a choice
+  among rows, the chosen one "checked"); an address with a tail that is no screen (`#/settings/hubs/x`) no longer opens the
+  section of its head. Nothing to enable: reload the page — thanks: @kalimullin (PR #117)
+- A chat of many phone photos and clips opens faster: a picture's size is read from the first 64 KB of a photo and from the
+  headers of a clip's boxes (before, up to 512 KB of a photo and 4 MB of a clip), and the list of what the page may show is
+  read once per answer, not once per picture. A rare photo whose frame lies past its first 64 KB has no box kept for it
+  and grows when it loads. The card of another session's question, shown by the hub and answered elsewhere, keeps saying
+  "Already answered" after the page let go of that chat's feed (it said "Question closed"). Nothing to enable: restart
+  the hub (`hub restart web`) and reload the page — thanks: @kalimullin (PR #129, #130)
+- In the phone app a chat opened from the list comes in from the right over it, as "back" takes it away: the list shifts
+  aside and dims under it. "‹", the system's back or a finger at the edge stops it where it is. A browser, a wide window and
+  "reduce motion": the chat is simply there, as before. Nothing to enable: reload the page — thanks: @kalimullin (PR #146)
+- The phone app can keep its loading screen until the hub's sessions are really there: the page now marks the moment its
+  list is drawn from the hub's first state (until now the app went by the connection mark, which goes on when the stream
+  opens, seconds before the sessions on a big hub). Nothing changes until the app reads the mark; a browser sees nothing
+  new. Nothing to enable: update the hub — thanks: @kalimullin (PR #138)
+- The phone app's loading screen waits for the hub's first sessions: it used to go as soon as the hub's stream opened, which
+  on a big hub is seconds before the first state arrives, and the list stayed empty for a while after the screen went. Now
+  it goes when the list is drawn (the page marks that moment, see above); a hub of an earlier version, whose page has no
+  such mark, is waited for by its connection status as before. A hub as last seen from the phone's own store still shows
+  at once. Nothing to enable: update the hub and the app
+- Clean dark: the message field is a step lighter at rest (#3a3a3c) and keeps that fill in focus, where a neutral 1 px frame now
+  shows the focus (the same frame after a file is added and while one is dragged over the field); light Clean is unchanged.
+  Nothing to enable: reload the page — thanks: @kalimullin (PR #153)
+- The hub's status bands read as one family. The "Connecting to the hub…" strip no longer shows up in the session list of
+  a wide window (it is for a phone), the link banner continues the update band as one plate instead of two backings under
+  each other (Clean), the "Restart for …" band has its own tone instead of the page's gray (Clean), and while the hub
+  does not answer, the update band is one line ("Update 1.14.0 is ready. The hub does not answer, trying again in 5 s")
+  with one Retry; this one line is the same in Classic. Buttons on these tinted bands are translucent black, never
+  white. Reload the page, no restart needed — thanks: @kalimullin (PR #97)
+- The parts of a status line (under the field, the working row, the chat header, the direction recap, the filter pill)
+  are parted by a middle dot paler than the text next to it, as before the thin lines of the "no middle dot" change.
+  The strings still use the comma. Reload the page, no restart needed — thanks: @kalimullin (PR #98)
 - A tool card nobody needs any more goes away without you. A session that asked for a risky tool, or the session that
   raised it as an executor, can now take its request back (the task was done another way, the plan changed): the card
   leaves the page and Telegram, where it reads "withdrawn by <session>", and the session's feed says the same. Nobody

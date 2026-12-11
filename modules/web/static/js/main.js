@@ -13,7 +13,7 @@ import { avatar, awayTitle, bindSearch, renderList, shortName } from "./sidebar.
 import { findKey } from "./pullfind.js";
 import { bindAttachments } from "./attachments.js";
 import { scheduleView, inTime, jobOf } from "./schedule.js";
-import { settingsView, settingsListScreen, settingsBackTo, narrowScreen, leaveSettings, rememberBeforeSettings } from "./settings.js";
+import { settingsView, settingsListScreen, settingsBackTo, narrowScreen, settingsEsc, settingsWidthChanged, rememberBeforeSettings } from "./settings.js";
 import { hubView, busNews } from "./hubs.js";
 import { jumpDown } from "./jumpdown.js";
 import { boardChoices, boardFrame, boardOpen, boardSwitch, markOpen } from "./boards.js";
@@ -25,7 +25,7 @@ import { failed, loaded, nextTry, olderKnown, retry, sync } from "./timeline.js"
 import { restore as firstScreen } from "./appcache.js";
 import { waiting as waitingOut } from "./outgoing.js";
 import { showWait } from "./backoff.js";
-import { feedSkeleton, feedSkeletonDone } from "./skeleton.js";
+import { feedSkeleton, feedSkeletonDone, takeReveal } from "./skeleton.js";
 import { moreMenu } from "./menu.js";
 import { claim, stand } from "./reconcile.js";
 import { toAsk } from "./strip.js";
@@ -43,7 +43,7 @@ import "./quotesel.js";   // the panel by a selection in the feed: reply, reacti
 import "./msgkeys.js";   // ⌘↑/⌘↓ reply, Esc drops the quote, typing outside the field: ahead of the Esc below
 import registerClean from "../clean/clean.js";   // the Clean theme's page code: acts only under html.th-clean
 import { V as voiceNow } from "./recorder.js";   // the microphone stream Clean's live recording wave listens to
-import { initSwipeBack, syncSwipeBack, goBack } from "./swipeback.js";   // the phone app: back by the edge swipe and by "‹", the screen follows the finger
+import { initSwipeBack, syncSwipeBack, goBack, comeIn } from "./swipeback.js";   // the phone app: back by the edge swipe and by "‹", the screen follows the finger; a chat comes in over the list
 
 const readHash = () => {
   S.card = null;
@@ -57,10 +57,10 @@ const readHash = () => {
   if (location.hash === "#/updates") return ":updates";
   if (location.hash === "#/sessions") return ":sessions";   // phone: the session list sits behind the "All sessions" button; on a wide screen — the hub feed
   const x = routeOf(); if (x) return ":x:" + x.id;   // a plugin view; since 1.28 also with the item's params (#/x/<id>?k=v)
-  const set = location.hash.match(/^#\/settings(?:\/([^/]+)(?:\/.+)?)?$/);   // Settings, #/settings/<section> — one section; a phone's screen inside it is #/settings/<section>/<screen> (settings.js)
+  const set = location.hash.match(/^#\/settings(?:\/(theme)\/text-size|\/([^/]+))?$/);   // Settings, #/settings/<section> — one section; the phone's one screen inside it is #/settings/theme/text-size (settings.js)
   if (set) {
     // a broken escape in a pasted link opens Settings where they were, not a page that stops on a URIError
-    if (set[1]) { try { localStorage.setItem("hub.settingsTab", decodeURIComponent(set[1])); } catch { /* keep the last section */ } }
+    if (set[1] || set[2]) { try { localStorage.setItem("hub.settingsTab", decodeURIComponent(set[1] || set[2])); } catch { /* keep the last section */ } }
     return ":settings";
   }
   if (location.hash === "#/browsers") return ":settings";
@@ -908,7 +908,9 @@ function feed(s, live) {
   }
   inner.append(top);
   // not while a page that has arrived waits to be drawn (renderLive holds off a redraw during a scroll): inertia would ask for the next pages meanwhile
-  f.addEventListener("scroll", () => { if (f.scrollTop < 200 && anchorFor !== s.name && (older[s.name] || olderKnown(s.name) !== false)) loadOlder(s.name); },
+  // and not before the feed itself is here: an empty feed stands at the top, and "earlier than nothing" is the last 100 rows,
+  // drawn over the plates as the past and moved by the feed coming after them
+  f.addEventListener("scroll", () => { if (f.scrollTop < 200 && anchorFor !== s.name && loaded(s.name) && (older[s.name] || olderKnown(s.name) !== false)) loadOlder(s.name); },
     { passive: true });
   let stale = null;
   // the owner's messages on their way (a voice one being transcribed, a typed one before the core has it): after the
@@ -1591,6 +1593,18 @@ function renderMain0() {
   else if (same) same.replaceChildren(...fresh.childNodes);
   else if (!board) stamp(fresh.firstElementChild.children);   // a feed put in anew: its rows are matched from the next snapshot
   const f = same || fresh, stay = kept || same;
+  // the feed came while its plates were on the screen: its rows come in by a fade, once (rows merged in later do not)
+  if (!board && takeReveal(s.name)) {
+    const fi = f.querySelector(":scope > .feed-inner");
+    if (fi) {
+      fi.classList.add("sk-reveal");
+      const off = () => fi.classList.remove("sk-reveal");
+      fi.addEventListener("animationend", off, { once: true });
+      // no animation started (no rows, an older theme without the rule): the mark does not stay for the rows that come next.
+      // By the animations, not a timer: a slow frame would cut the fade off half way
+      requestAnimationFrame(() => { if (!fi.getAnimations({ subtree: true }).some((a) => a.animationName === "sk-reveal")) off(); });
+    }
+  }
   const key = dockKey(s);
   const oldDock = main.querySelector(".dock");
   const low = oldDock && oldDock.dataset.key === key ? oldDock : dock(s);   // the field is not recreated without need
@@ -1663,6 +1677,13 @@ window.addEventListener("hub-kit", () => { if (S.snap && S.selected === ":kit") 
 // pane swap when moving between sessions: the built-in View Transition, opacity only (css/base.css);
 // without support, with "reduce motion", or if the address did not change — immediately, as before. A new transition replaces the previous one
 function swap(fn, changed) {
+  // the phone app opening a page from the list: the page comes in over it from the trailing edge (swipeback.js comeIn), the
+  // mirror of its "back"; nothing dissolves
+  if (changed && narrow.matches && document.documentElement.classList.contains("in-app") && $("app").dataset.view === "list") {
+    fn();
+    if ($("app").dataset.view === "session") comeIn();
+    return;
+  }
   // (a "back" that has just moved the screen away: the list comes in the same step, there is nothing to dissolve)
   if (!changed || !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches
       || document.documentElement.classList.contains("sb")) return fn();
@@ -1719,7 +1740,7 @@ initSwipeBack(() => {
 function inSettings() { $("app").toggleAttribute("data-settings", S.selected === ":settings"); }
 inSettings();
 if (S.selected === ":settings") applyWidths();
-narrowScreen.addEventListener("change", () => { if (S.selected === ":settings") render(); });
+narrowScreen.addEventListener("change", () => { if (S.selected === ":settings") { settingsWidthChanged(); render(); } });
 
 // keys: ⌘K — find a session, ⌘I (Ctrl+I) — cursor into the hub's input field, Esc — close a question without an answer if one is open, otherwise stop the turn
 document.addEventListener("keydown", (e) => {
@@ -1744,7 +1765,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && S.selected === ":settings" && !e.defaultPrevented && !document.querySelector("dialog[open]")
       && !e.target.closest?.("input, textarea, select, [contenteditable], [role=menu], .menu, details[open] > summary")) {
     e.preventDefault();
-    leaveSettings();
+    settingsEsc();
     return;
   }
   const ask = e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]")

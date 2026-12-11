@@ -331,7 +331,7 @@ class PageInChrome(test_web.WebTest):
             " links: [...b.querySelectorAll('a.btn')].map((x) => x.getAttribute('href')),"
             " code: !!b.querySelector('input[name=code]'), bar: !!b.querySelector('.su-bar')}; })()")
 
-    def app_band(self, *steps, update=None, waits=None, local=False, screen=None, running=False, look=None, **items):
+    def app_band(self, *steps, update=None, waits=None, local=False, screen=None, running=False, look=None, theme=None, **items):
         """The page of an app hub whose checklist says `items` over APP_OK: [the band after it settles, *steps' results];
         self.ran — the steps the band started, self.given — the codes it sent."""
         self.ran, self.given = [], []
@@ -358,10 +358,12 @@ class PageInChrome(test_web.WebTest):
         local_ = local
         self.web._setup = Stub()
         # about:blank first: a `go` to the same address only changes the hash — the page and its band would stay
-        got = self.page({"go": "about:blank", **({"look": None} if look else {})}, {"go": f"http://127.0.0.1:{self.port}/#/"},
+        got = self.page({"go": "about:blank", **({"look": None} if look else {})},
+                        *([{"local": {"hub.theme": json.dumps({"id": theme})}}] if theme else []),   # e.g. "core:clean-light"
+                        {"go": f"http://127.0.0.1:{self.port}/#/"},
                         {"until": "!!document.querySelector('main')", "ms": 10000},
                         {"sleep": 1500}, {"eval": self.BAND}, *steps)
-        return [got[4]["eval"], *got[5:]]
+        return [got[4 + bool(theme)]["eval"], *got[5 + bool(theme):]]
 
     def test_the_app_band_holds_the_hub_for_claude_code_first(self):
         job = {"step": "claude", "state": "running", "progress": [120_000_000, 230_000_000]}
@@ -564,6 +566,100 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[3]["eval"], [["/api/restart", '{"parts":[]}']])
         self.assertTrue(got[4]["until"], got)   # pressed: now the restart is asked for, and the band says it runs
         self.assertEqual(got[5]["eval"], "Restarting for 1.9.6…")
+
+    def test_the_update_band_says_the_link_is_down_in_one_line_and_its_button_tries_the_link_again(self):
+        # No link to the hub: "the update is ready" is still true, but a press of "Restart" has nowhere to go. One line says both
+        # with the time of the next try, the one button tries the link, and the link's own banner is not shown under it. The link
+        # back: the band is as it was, with "Restart".
+        self.ev("update.checked", None, result="restarting", app=True, layer=True, version="1.9.6", have_version="1.9.5",
+                ask_restart=True)
+        down = ("(() => { window.__S.connOk = false; const b = document.getElementById('banner'); b.title = 'Retry';"
+                " b.dataset.conn = '1'; b.className = 'banner on'; dispatchEvent(new Event('hub-link')); return 1; })()")
+        read = ("(() => { const b = document.querySelector('.setupbar'), n = b.querySelector('.setupbar-line');"
+                " return {eye: (n.querySelector('[aria-hidden]') || {}).textContent, ear: (n.querySelector('.sr') || {}).textContent,"
+                " buttons: [...b.querySelectorAll('button')].map((x) => x.textContent), link: 'link' in b.dataset,"
+                " banner: getComputedStyle(document.getElementById('banner')).display}; })()")
+        buttons = "[...document.querySelectorAll('.setupbar button')].map((x) => x.textContent).join()"
+        for look in (False, True):
+            got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }), 1"}, {"sleep": 300},
+                                {"eval": down}, {"sleep": 300}, {"eval": read},
+                                {"eval": "document.querySelector('.setupbar [data-link-at]').dataset.linkAt = Date.now() + 5500, 1"},
+                                {"until": "/in [4-6] s$/.test(document.querySelector('.setupbar [data-link-at]').textContent)", "ms": 4000},
+                                {"eval": "document.querySelector('.setupbar button').click(), 1"},
+                                {"until": f"{buttons} === 'Restart'", "ms": 8000},
+                                {"eval": read}, look=look)
+            said = got[5]["eval"]   # got[0] is the band after it settles, then one result per step
+            self.assertEqual(said["eye"], "Update 1.9.6 is ready. The hub does not answer, trying again", said)
+            self.assertEqual(said["ear"], said["eye"], said)   # the words for a screen reader, once, with no seconds
+            self.assertEqual(said["buttons"], ["Retry"], said)
+            self.assertTrue(said["link"], said)
+            self.assertEqual(said["banner"], "none", said)   # the link's banner would say it a second time
+            self.assertTrue(got[7]["until"], got)   # the seconds count down in the line
+            self.assertTrue(got[9]["until"], got)   # the link is back after the press: "Restart" is on the band again
+            back = got[10]["eval"]
+            self.assertFalse(back["link"], back)
+            self.assertEqual(back["buttons"], ["Restart"], back)
+
+    def test_clean_shows_the_link_status_once_whatever_the_width(self):
+        # The strip in the session list says "Connecting to the hub…" only on a phone; the link's banner in the chat card is not
+        # shown under an update band that already says it. Read as drawn (getComputedStyle), so that a reordered selector
+        # that lets one rule beat another is caught at 1440 and at 390 (review of PR #97).
+        self.ev("update.checked", None, result="restarting", app=True, layer=True, version="1.9.6", have_version="1.9.5",
+                ask_restart=True)
+        down = ("(() => { window.__S.connOk = false; document.documentElement.classList.add('hub-down');"
+                " const b = document.getElementById('banner'); b.title = 'Retry'; b.dataset.conn = '1'; b.className = 'banner on';"
+                " const s = document.getElementById('connection-side'); s.title = 'Retry'; s.className = 'banner connection-side on';"
+                " dispatchEvent(new Event('hub-link')); return 1; })()")
+        read = ("(() => { const d = (id) => getComputedStyle(document.getElementById(id)).display;"
+                " const band = document.querySelector('.setupbar');"
+                " return {strip: d('connection-side'), banner: d('banner'), band: band.getClientRects().length > 0,"
+                " link: 'link' in band.dataset, clean: document.documentElement.classList.contains('th-clean')}; })()")
+        seen = {}
+        for width in (1440, 390):
+            for where in ("#/", "#/sessions"):
+                got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }), 1"},
+                                    {"size": [width, 844]}, {"eval": f"(location.hash = '{where}', 1)"}, {"sleep": 300},
+                                    {"eval": down}, {"sleep": 300}, {"eval": read}, theme="core:clean-light")
+                seen[width, where] = got[-1]["eval"]
+        for key, now in seen.items():
+            self.assertTrue(now["clean"] and now["link"], (key, now))
+            self.assertEqual(now["banner"], "none", (key, now))   # the update band says it; the banner would say it twice
+        self.assertEqual(seen[1440, "#/"]["strip"], "none", seen)   # the list's strip is for a phone
+        self.assertEqual(seen[1440, "#/sessions"]["strip"], "none", seen)
+        self.assertNotEqual(seen[390, "#/sessions"]["strip"], "none", seen)   # on a phone it is the one place the status is said
+        self.assertFalse(seen[390, "#/sessions"]["band"], seen)   # and the band is not on that screen: nothing is hidden twice
+
+    def test_the_countdown_of_the_link_band_runs_only_while_that_band_is_on_the_page(self):
+        # the seconds in "…trying again in 5 s" are counted by a clock of the page: it has no work, so it does not run, with no
+        # band or an ordinary one; it starts with the band that says the link is down and stops when the link is back (review of PR #97)
+        self.ev("update.checked", None, result="restarting", app=True, layer=True, version="1.9.6", have_version="1.9.5",
+                ask_restart=True)
+        ticking = "window.__m.linkTicking()"
+        flip = "(() => { window.__S.connOk = %s; dispatchEvent(new Event('hub-link')); return 1; })()"
+        got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }),"
+                                     " import('/static/js/setup.js').then((m) => { window.__m = m; }), 1"}, {"sleep": 300},
+                            {"eval": ticking}, {"eval": flip % "false"}, {"sleep": 300}, {"eval": ticking},
+                            {"eval": flip % "true"}, {"sleep": 300}, {"eval": ticking})
+        self.assertEqual((got[3]["eval"], got[6]["eval"], got[9]["eval"]), (False, True, False), got)
+
+    def test_a_failed_reconnect_does_not_redraw_a_sign_in_band_under_the_hands(self):
+        # The page announces "hub-link" on every failed try to reach the hub, and again on each Retry. A band that has nothing
+        # to say about the link keeps its elements: the code field is the same node, with its text, focus and caret, no matter
+        # how many tries fail while the person is pasting the code (review of PR #97).
+        url = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Fx&state=s"
+        login = {"id": "login", "state": "running", "job": {"step": "login", "state": "running", "url": url,
+                                                           "local_url": url.replace("platform.claude.com", "localhost")}}
+        drop = "(() => { window.__S.connOk = false; dispatchEvent(new Event('hub-link')); return 1; })()"
+        got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }), 1"}, {"sleep": 300},
+                            {"eval": "(() => { const i = document.querySelector('.setupbar input[name=code]'); i.focus();"
+                                     " i.value = 'abc#s'; i.dispatchEvent(new Event('input')); i.setSelectionRange(2, 2); return 1; })()"},
+                            {"eval": drop},   # the first text is a draft the band's model knows: this one try may repaint it
+                            {"eval": "window.__in = document.querySelector('.setupbar input[name=code]'), 1"},
+                            {"eval": drop}, {"eval": drop}, {"eval": drop}, {"sleep": 300},
+                            {"eval": "(() => { const i = document.querySelector('.setupbar input[name=code]');"
+                                     " return [i === window.__in, document.activeElement === i, i.value, i.selectionStart]; })()"},
+                            login=login)
+        self.assertEqual(got[10]["eval"], [True, True, "abc#s", 2], got)
 
     def test_the_app_band_says_an_update_that_broke_off_or_did_not_come_up(self):
         self.ev("update.checked", None, result="broken", app=True, layer=True, version="1.9.4", error="connection reset")
@@ -938,6 +1034,35 @@ class PageInChrome(test_web.WebTest):
                         {"eval": f"{self.OPEN}"})
         self.assertIs(got[2]["eval"], False, "the page said it was connecting while the stream moved")
         self.assertEqual(got[3]["eval"], 1)
+
+    def test_the_page_marks_its_first_snapshot_apart_from_the_open_stream(self):
+        # the phone app's loading screen waited for the connection mark, which goes on when the stream opens — before
+        # its first snapshot (megabytes on a big hub): the screen went with no sessions to show. The page marks the
+        # step that draws the list from the first snapshot: html[data-snap]. The test holds the snapshot event back
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        hold = ("window.__held = []; window.__es = []; const E = window.EventSource; window.EventSource = class extends E {"
+                " constructor(...a) { super(...a); window.__es.push(this); }"
+                " addEventListener(type, f, ...a) { if (type !== 'snapshot') return super.addEventListener(type, f, ...a);"
+                " return super.addEventListener(type, (e) => window.__let ? f(e) : window.__held.push(() => f(e)), ...a); } };")
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/", "init": hold},
+                        {"until": "window.__held.length > 0 && document.querySelector('#conn .dot')?.dataset.s === 'ok'",
+                         "ms": 15000},
+                        {"eval": "document.documentElement.getAttribute('data-snap')"},
+                        {"eval": "window.__let = true, window.__held.forEach((f) => f()), 1"},
+                        {"until": "document.documentElement.dataset.snap === '1'", "ms": 15000},
+                        {"eval": "!!document.querySelector('#list [data-s=\"a\"]')"})
+        self.assertTrue(got[2]["until"], "the stream opened and its snapshot is held")
+        self.assertEqual(got[3]["eval"], "", "the attribute is there from the start (an earlier page has none), empty while the first "
+                         "snapshot has not come")
+        self.assertTrue(got[5]["until"], "the mark goes on with the first snapshot")
+        self.assertTrue(got[6]["eval"], "the list is drawn when the mark is on")
+        # a reconnect: the old stream fails, the new one's snapshot is held — the mark stays (the list is there)
+        got = self.page({"eval": "window.__let = false, window.__held = [], window.__es.at(-1).onerror(), 1"},
+                        {"until": "window.__es.length > 1 && window.__held.length > 0", "ms": 30000},
+                        {"eval": "document.documentElement.dataset.snap || ''"})
+        self.assertTrue(got[1]["until"], "a new stream opened, its snapshot held")
+        self.assertEqual(got[2]["eval"], "1", "the mark stays through a reconnect")
 
     def test_a_background_tab_lets_its_stream_go_and_keeps_the_waiting_count(self):
         # another tab leads the background (its lock is taken before the page scripts): this one, hidden for a while,
@@ -4199,6 +4324,41 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual([(e["type"], e["data"].get("n")) for e in self.spooled() if e["type"].startswith("session.")],
                          [("session.parallel_set", 3)])
 
+    # the marks between the parts of the line under the field (a dot before a part, after the executors chip, the model and the
+    # effort), read as drawn: [part, which side, text, color, opacity]. A part with no mark of its own still has one computed (the
+    # tab of Clean draws none of them and a browser with no anchor positioning draws them all), and that is what is checked here
+    DOTS = ("(() => { const probe = document.createElement('i'); probe.style.color = 'var(--c-t3)'; document.body.append(probe);"
+            " const t3 = getComputedStyle(probe).color; probe.remove();"
+            " const mark = (e, p) => { const c = getComputedStyle(e, p); return [c.content, c.color, c.opacity]; };"
+            " const st = document.querySelector('.dock .status'), name = (e) => e.className.split(' ').find((c) => c.startsWith('stat-'));"
+            " const own = [...st.querySelectorAll(':scope > .stat-par, :scope > .stat-mod, :scope > .stat-eff')].map((e) => [name(e), '::after', ...mark(e, '::after')]);"
+            " const parts = [...st.querySelectorAll(':scope > .stat-left > *')].map((e) => [name(e), '::before', ...mark(e, '::before')]);"
+            " return {t3, marks: [...own, ...parts]}; })()")
+
+    def clean_status_line(self, look):
+        self.maps_agent(ctx=150000)
+        got = self.page({"go": "about:blank"}, {"local": {"hub.theme": json.dumps({"id": f"core:clean-{look}"})}},
+                        {"go": f"http://127.0.0.1:{self.port}/#/s/maps"}, {"until": "!!document.querySelector('.stat-par')"},
+                        {"sleep": 500}, {"eval": self.DOTS})
+        return got[-1]["eval"]
+
+    def test_clean_draws_the_dots_of_the_line_under_the_field_in_the_pale_text_color(self):
+        # Pseudo-elements do not stand inside :is(): the rule that gave these dots the pale color of the theme was dropped without an
+        # error, and the dots took dock.css's muted color at 60% (and the one after the executors chip, the chip's own text color)
+        for look in ("light", "dark"):
+            seen = self.clean_status_line(look)
+            dots = [m for m in seen["marks"] if m[0] in ("stat-par", "stat-mod", "stat-ctx")]   # the first part has none before it
+            self.assertEqual({m[0] for m in dots}, {"stat-par", "stat-mod", "stat-ctx"}, seen)
+            for part, side, content, color, opacity in dots:
+                self.assertEqual((color, opacity), (seen["t3"], "1"), (look, part, side, seen))
+
+    def test_clean_draws_the_folder_icon_of_the_tab_at_full_strength(self):
+        # the icon is the ::before of the folder; the rule of the dots before a part (opacity 0.6) must not pale it
+        for look in ("light", "dark"):
+            seen = self.clean_status_line(look)
+            icon = next(m for m in seen["marks"] if m[0] == "stat-dir")
+            self.assertEqual((icon[2], icon[4]), ('""', "1"), (look, seen))
+
     def test_narrow_bottom_line_keeps_folder_and_context_not_dots(self):
         # phone: the row under the input field collapsed into "· · ·": model, effort and folder shrank to zero and only the
         # separators were left. Now when narrow, effort hides, while the model (the thing people change), the folder and the
@@ -4354,14 +4514,13 @@ class PageInChrome(test_web.WebTest):
                  " && n.getClientRects().length).length")
         state = (f"[getComputedStyle(document.querySelector('.text-scale')).display, getComputedStyle(document.querySelector('.text-scale-link')).display,"
                  f" {shown}, document.querySelector('.text-scale-link .sp-v')?.textContent]")
-        rows = ("[...document.querySelectorAll('.text-size-screen .theme-row')].map((b) => [b.textContent.replace('Aa', ''), b.getAttribute('aria-pressed')])")
+        rows = ("[...document.querySelectorAll('.text-size-screen .theme-row')].map((b) => [b.textContent.replace('Aa', ''), b.getAttribute('aria-checked')])")
         got = self.page({"go": base + "#/settings/theme"}, {"shot": os.path.join(self.state, "text-size-phone.png"), "width": 390, "height": 844},
                         {"until": "!!document.querySelector('.text-scale-link')", "ms": 8000}, {"eval": state},
                         {"eval": "document.querySelector('.text-scale-link a').click(); 1"},
                         {"until": "!!document.querySelector('.text-size-screen')", "ms": 5000},
                         {"eval": "[location.hash, localStorage.getItem('hub.settingsTab'), document.querySelector('main > .head.set-head h2').textContent]"},
                         {"eval": rows},
-                        {"sleep": 600},                                             # the first snapshot redraws the screen once
                         {"eval": "document.querySelector('.text-size-screen .theme-row').focus(); 1"}, {"key": "Tab"},
                         {"eval": "document.activeElement.textContent.replace('Aa', '')"},
                         {"eval": "document.activeElement.click(); 1"}, {"sleep": 300},
@@ -4373,16 +4532,76 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[3]["eval"], ["none", "block", 1, "Normal"])            # one "Text size" on the screen, not two
         self.assertEqual(got[6]["eval"], ["#/settings/theme/text-size", "theme", "Text size"])
         self.assertEqual(got[7]["eval"], [["Normal", "true"], ["Large", "false"], ["Extra large", "false"]])   # the chosen step is marked
-        self.assertEqual(got[11]["eval"], "Large")                                  # Tab goes to the next step
-        self.assertEqual(got[14]["eval"][0], "1.2")
-        self.assertEqual(got[14]["eval"][1], [["Normal", "false"], ["Large", "true"], ["Extra large", "false"]])
-        self.assertEqual(got[17]["eval"], ["none", "block", 1, "Large"])            # the line says what was chosen
-        self.assertTrue(got[19]["until"])                                          # an address opened in a new tab is the same screen
+        self.assertEqual(got[10]["eval"], "Large")                                  # Tab goes to the next step
+        self.assertEqual(got[13]["eval"][0], "1.2")
+        self.assertEqual(got[13]["eval"][1], [["Normal", "false"], ["Large", "true"], ["Extra large", "false"]])
+        self.assertEqual(got[16]["eval"], ["none", "block", 1, "Large"])            # the line says what was chosen
+        self.assertTrue(got[18]["until"])                                        # an address opened in a new tab is the same screen
         wide = self.page({"go": base + "#/settings/theme/text-size"}, {"shot": os.path.join(self.state, "text-size-wide.png"), "width": 1280, "height": 800},
                          {"until": "!!document.querySelector('.text-scale')", "ms": 8000}, {"eval": state},
                          {"eval": "!!document.querySelector('.text-size-screen')"})
         self.assertEqual(wide[3]["eval"][:2], ["block", "none"])                    # a wide screen keeps the group of three buttons
         self.assertFalse(wide[4]["eval"])                                           # and has no screen of its own
+
+    def test_a_row_of_the_steps_or_of_the_themes_keeps_the_focus_through_a_snapshot(self):
+        # the screen of the steps and the list of the themes are rebuilt with a snapshot: the focus on a row fell to the page
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        base = f"http://127.0.0.1:{self.port}/"
+        live = ("import('/static/js/state.js').then(({render}) => { for (let i = 0; i < 6; i++) render();"
+                " requestAnimationFrame(() => requestAnimationFrame(() => { window.__live = (window.__live || 0) + 1; })); }); 1")
+        held = "[document.activeElement.className, document.activeElement.dataset.v || document.activeElement.dataset.id]"
+        got = self.page({"go": base + "#/settings/theme/text-size"},
+                        {"shot": os.path.join(self.state, "text-size-focus.png"), "width": 390, "height": 844},
+                        {"until": "!!document.querySelector('.text-size-screen')", "ms": 8000},
+                        {"eval": "document.querySelector('.text-size-screen .theme-row[data-v=\"1.2\"]').focus(); 1"},
+                        {"eval": live}, {"until": "window.__live === 1", "ms": 5000}, {"eval": held},
+                        {"go": base + "#/settings/theme"}, {"until": "!!document.querySelector('.theme-list .theme-row[data-id=\"core:classic\"]')", "ms": 8000},
+                        {"eval": "document.querySelector('.theme-list .theme-row[data-id=\"core:classic\"]').focus(); 1"},
+                        {"eval": live}, {"until": "window.__live === 2", "ms": 5000}, {"eval": held})
+        self.assertEqual(got[6]["eval"], ["sp-row theme-row", "1.2"])               # the steps: the same row
+        self.assertEqual(got[12]["eval"], ["sp-row theme-row", "core:classic"])     # the themes: the same row
+
+    def test_esc_on_the_screen_of_the_steps_goes_to_look_and_a_wide_window_leaves_the_screen(self):
+        # Esc on the phone's screen of the text steps went out of Settings altogether; and a window made wide (a turn, a resize)
+        # kept the address of a screen it no longer has, over the ordinary "Look"
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        base = f"http://127.0.0.1:{self.port}/"
+        phone = {"shot": os.path.join(self.state, "text-size-esc.png"), "width": 390, "height": 844}
+        got = self.page({"go": base + "#/settings/theme/text-size"}, phone,
+                        {"until": "!!document.querySelector('.text-size-screen')", "ms": 8000},
+                        {"key": "Escape"},
+                        {"until": "location.hash === '#/settings/theme' && !!document.querySelector('.text-scale-link')", "ms": 5000},
+                        {"key": "Escape"},
+                        {"until": "location.hash !== '#/settings/theme'", "ms": 5000}, {"eval": "location.hash"})
+        self.assertTrue(got[4]["until"], got)                                       # Esc from the screen: to "Look"
+        self.assertEqual(got[7]["eval"], "#/sessions")                              # Esc from "Look": out of Settings, as it was
+        got = self.page({"go": base + "#/settings/theme/text-size"}, phone,
+                        {"until": "!!document.querySelector('.text-size-screen')", "ms": 8000},
+                        {"shot": os.path.join(self.state, "text-size-turn.png"), "width": 1280, "height": 800},
+                        {"until": "location.hash === '#/settings/theme' && !!document.querySelector('.text-scale')", "ms": 5000},
+                        {"eval": "[location.hash, !!document.querySelector('.text-size-screen'), history.length]"})
+        self.assertEqual(got[5]["eval"][:2], ["#/settings/theme", False])           # the wide window is in "Look" at its own address
+
+    def test_the_rows_of_the_steps_and_of_the_themes_are_a_radio_group_and_a_longer_address_is_not_a_section(self):
+        # both lists are one choice among rows: radios in a radio group, the chosen one "checked"; an address with a tail that is
+        # no screen (#/settings/hubs/x) opened the section of its head
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        base = f"http://127.0.0.1:{self.port}/"
+        radios = ("[...document.querySelectorAll('[role=radiogroup]')].map((g) => [g.getAttribute('aria-label'),"
+                  " [...g.querySelectorAll('[role=radio]')].map((r) => r.getAttribute('aria-checked')).join()])")
+        got = self.page({"go": base + "#/settings/theme/text-size"}, {"shot": os.path.join(self.state, "text-size-radio.png"), "width": 390, "height": 844},
+                        {"until": "!!document.querySelector('.text-size-screen')", "ms": 8000}, {"eval": radios},
+                        {"go": base + "#/settings/theme"}, {"until": "!!document.querySelector('.theme-list .theme-row')", "ms": 8000},
+                        {"eval": radios},
+                        {"go": base + "#/settings/hubs/x"}, {"sleep": 800},
+                        {"eval": "[document.getElementById('app').hasAttribute('data-settings'), localStorage.getItem('hub.settingsTab')]"})
+        self.assertEqual(got[3]["eval"], [["Text size", "true,false,false"]])      # the steps: "Normal" is the chosen one
+        self.assertEqual(got[6]["eval"][0][0], "Theme")                             # the themes: the group is named, one row checked
+        self.assertEqual(got[6]["eval"][0][1].count("true"), 1)
+        self.assertEqual(got[9]["eval"][0], False)                                  # not a section: Settings are not open
 
     def test_settings_sections_live_in_the_side_column_and_esc_goes_back(self):
         # Settings (redesign 20A): while they are open the side column holds their sections in groups instead of the
@@ -10280,6 +10499,51 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"until": "!document.querySelector('.ask-card')", "ms": 5000}, {"sleep": 600},
                         {"eval": "document.querySelectorAll('.ask-card').length"})
         self.assertEqual(got[-1]["eval"], 0)
+
+    def test_a_frozen_card_the_hub_shows_for_another_session_stays_answered_when_the_page_lets_go_of_that_feed(self):
+        # the card of another session's question, shown by the hub, finds its answer row in THAT session's feed; the page keeps only the
+        # last ten chats' feeds, so after eleven other chats it found none and the card said "Question closed" instead of "Already
+        # answered". The mark, once found, stays on the card
+        self.ev("session.requested", "hub", session_id="s-h", cwd="/h", kind="hub", channel="cli", owner=True)
+        self.ev("session.started", "hub", session_id="s-h")
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("turn.started", "a", marker=None, prompt_head="x")
+        ask = {"questions": [{"question": "Which option?", "options": [{"label": "A"}, {"label": "B"}]}]}
+        self.ev("permission.requested", "a", request_id="r1", tool="AskUserQuestion", interactive=True, input=ask)
+        others = [f"o{n:02d}" for n in range(11)]
+        for n in others:
+            self.ev("session.requested", n, session_id=f"id-{n}", cwd="/w", channel="cli", owner=True)
+            self.ev("session.started", n, session_id=f"id-{n}")
+            self.ev("session.said", n, text=f"feed of {n}")
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/hub"}, {"eval": self.PREP},
+                        {"until": "(window.__m.S.snap?.sessions || []).some((x) => x.name == 'a' && (x.pending || []).length)", "ms": 5000},
+                        {"eval": "window.__m.S.snap.sessions.find((x) => x.name == 'a').pending[0].id"})
+        self.ev("question.shown", "a", id=got[-1]["eval"], channel="session", owner=False, sender="hub")
+        typed = ("(() => { const t = document.querySelector('.ask-card [name=other0]'); t.value = 'my own answer'; "
+                 "t.dispatchEvent(new Event('input', {bubbles: true})); return 1; })()")
+        note = "document.querySelector('.ask-card.frozen .frozen-note')?.textContent || ''"
+
+        def feed_of(n):   # the chat is open and its feed is on the page
+            return [{"eval": f"location.hash = '#/s/{n}'; 1"},
+                    {"until": f"(document.querySelector('main .feed')?.innerText || '').includes('feed of {n}') && "
+                              "!document.querySelector('main .feed-loading')", "ms": 8000}]
+        self.page({"until": "!!document.querySelector('.ask-card')", "ms": 5000}, {"eval": typed})
+        self.ev("permission.answered", "a", request_id="r1", behavior="allow", answers={"Which option?": "A"}, channel="telegram", owner=True)
+        # the feed of "a" is not loaded yet: nothing says it was answered
+        got = self.page({"until": f"{note}.startsWith('Question closed')", "ms": 8000})
+        self.assertTrue(got[0]["until"])
+        # "a" is opened — its feed has the answer — and the owner is back at the hub: the card knows
+        self.page({"eval": "location.hash = '#/s/a'; 1"},
+                  {"until": "(window.__m.S.snap.timelines?.a || []).some((x) => x.kind == 'answer' && x.request_id == 'r1')", "ms": 8000},
+                  {"eval": "location.hash = '#/s/hub'; 1"}, {"until": f"{note}.startsWith('Already')", "ms": 8000})
+        # eleven other chats are opened: the feed of "a" is let go of, the card still says so
+        steps = []
+        for n in others:
+            steps += feed_of(n)
+        got = self.page(*steps, {"eval": "location.hash = '#/s/hub'; 1"}, {"until": f"{note}.length > 0", "ms": 8000}, {"sleep": 300},
+                        {"eval": "[window.__m.S.snap.timelines?.a === undefined, " + note + "]"})
+        self.assertEqual(got[-1]["eval"], [True, "Already answered — your text is kept"])
 
     def test_hide_button_folds_cards_and_strip_rows_together(self):
         # owner request: with several open questions the cards and the "Waiting for you" rows get in the way of writing to
@@ -19900,7 +20164,7 @@ class PageInChrome(test_web.WebTest):
                         {"eval": "document.documentElement.classList.contains('has-art')"},
                         {"hash": "#/theme/bob%3Aneon%3Aneon.json"}, {"sleep": 800},
                         {"eval": "[document.documentElement.classList.contains('has-art'), location.hash, "
-                                 "document.querySelector('.theme-row[aria-pressed=true] .nm').textContent]"})
+                                 "document.querySelector('.theme-row[aria-checked=true] .nm').textContent]"})
         self.assertEqual(got[2]["eval"], False)
         self.assertEqual(got[-1]["eval"], [True, "#/settings/theme", "Neon"])   # the section's address: a phone opens it too
 
@@ -29280,6 +29544,45 @@ class CleanTheme(PageInChrome):
     def test_the_message_field_follows_its_text_in_clean(self):
         self.check_the_message_field_follows_its_text(self.go("#/s/a"))
 
+    def test_the_message_field_in_dark_clean_is_one_fill_with_a_neutral_rim_only_in_focus(self):
+        # variant B of the dark-field contrast: the field is #3a3a3c at rest and in focus (no lighter step), the 1 px frame
+        # (--c-line-strong, no blue) shows only in focus, and it does not move the layout; the placeholder and the text keep
+        # --c-t2 / --c-t1; light Clean keeps its card with the frame in focus. A real click puts the focus, empty and with text
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        field = "document.querySelector('#main form.composer')"
+        text = "document.querySelector('#main form.composer textarea')"
+        look = ("(() => { const f = %s, t = %s, cs = getComputedStyle(f), r = f.getBoundingClientRect(), tok = (v) => {"
+                " const s = document.createElement('span'); s.style.color = 'var(' + v + ')'; document.body.append(s);"
+                " const c = getComputedStyle(s).color; s.remove(); return c; };"
+                " return {bg: cs.backgroundColor, shadow: cs.boxShadow, border: cs.borderTopWidth, box: [r.x, r.y, r.width, r.height].map(Math.round),"
+                " focus: document.activeElement === t, ph: getComputedStyle(t, '::placeholder').color, ink: getComputedStyle(t).color,"
+                " t1: tok('--c-t1'), t2: tok('--c-t2'), edge: tok('--c-line-strong'), card: tok('--card')}; })()" % (field, text))
+        blur = "(document.activeElement.blur(), 1)"
+        ready = {"until": f"!!({text}) && !!({text}).offsetParent", "ms": 15000}
+        for theme, dark in (("core:clean-dark", True), ("core:clean-light", False)):
+            with self.subTest(theme=theme):
+                got = self.page({"go": "about:blank", "look": None}, {"local": {"hub.theme": json.dumps({"id": theme})}},
+                                self.go("#/s/a"), ready, {"sleep": 800},
+                                {"eval": look},                                                   # rest, empty
+                                {"mclick": "#main form.composer textarea"}, {"sleep": 300}, {"eval": look},   # focus, empty
+                                {"typed": "Check the field contrast"}, {"sleep": 200}, {"eval": look},       # focus, text
+                                {"eval": blur}, {"sleep": 300}, {"eval": look},                   # rest, text
+                                {"eval": "(window.scrollTo(0, 0), 1)"})
+                rest, focus, focus_text, rest_text = [g["eval"] for g in got if isinstance(g.get("eval"), dict)]
+                self.assertTrue(focus["focus"] and focus_text["focus"] and not rest["focus"] and not rest_text["focus"], got)
+                ring = lambda s: "0px 0px 0px 1px" in s["shadow"] and s["edge"] in s["shadow"]
+                for s in (focus, focus_text):
+                    self.assertTrue(ring(s), s)                         # the frame: the line-strong colour, 1 px, in focus
+                for s in (rest, rest_text):
+                    self.assertFalse("0px 0px 0px 1px" in s["shadow"], s)    # none at rest
+                for s in (rest, focus, focus_text, rest_text):
+                    self.assertEqual(s["border"], "0px", s)                  # a frame by shadow, never a border
+                    self.assertEqual(s["bg"], "rgb(58, 58, 60)" if dark else s["card"], s)   # one fill, focus does not lighten it
+                    self.assertEqual(s["box"], rest["box"], s)               # the frame moves nothing
+                self.assertEqual(rest["ph"], rest["t2"], rest)
+                self.assertEqual(rest_text["ink"], rest_text["t1"], rest_text)
+
     # the hub's phone app: its window adds "AgentsHub/<version> (iOS)" to the User-Agent (the test adds it for one address)
     AS_APP = ("{ const u = navigator.userAgent + ' AgentsHub/0.1.0 (iOS)';"
               " Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => u }); }")
@@ -29539,7 +29842,69 @@ class CleanTheme(PageInChrome):
     BACK_DONE = {"until": "location.hash === '#/sessions' && !document.documentElement.classList.contains('sb')", "ms": 6000}
     OPEN_CHAT = ({"eval": "(location.hash = '#/s/a', 1)"},
                  {"until": "document.getElementById('app').dataset.view === 'session' && location.hash === '#/s/a'"
-                          " && document.elementFromPoint(4, 300)?.classList.contains('sb-edge')", "ms": 6000})   # (a view transition holds touches until it ends)
+                          " && document.elementFromPoint(4, 300)?.classList.contains('sb-edge')"
+                          " && !document.documentElement.classList.contains('sb')", "ms": 6000})   # (a chat has come in over the list; touches are held until then)
+    # the motions the page starts from here on are held still where they begin: a test walks them by their own time, not the clock
+    HOLD = ("(window.__held = true, Element.prototype.animate = ((o) => function (...a) { const n = o.apply(this, a); if (window.__held) n.pause();"
+            " return n; })(Element.prototype.animate), 1)")
+    # the chat on its way in, held at `ms` of its motion: where its screens are
+    ENTER_AT = ("JSON.stringify((() => { const app = document.getElementById('app'), m = app.querySelector(':scope > main'), a = app.querySelector(':scope > aside'),"
+                " d = app.querySelector('.sb-dim'); document.getAnimations().filter((n) => [m, a, d].includes(n.effect.target)).forEach((n) => { n.currentTime = %d; });"
+                " const x = (n) => Math.round(new DOMMatrix(getComputedStyle(n).transform).m41); return { main: x(m), aside: x(a) }; })())")
+    OPEN = ({"eval": "(location.hash = '#/s/a', 1)"}, {"until": "document.documentElement.classList.contains('sb-in')", "ms": 6000})
+
+    def test_in_the_phone_app_a_chat_opened_from_the_list_comes_in_over_it_as_the_back_run_backward(self):
+        # the owner (11.12): "everything is abrupt, no native feel"; he chose the chat coming in from the right as the mirror of
+        # "back". It starts beyond the trailing edge and comes to rest over the list in 300 ms on the drawer curve; the list
+        # under it goes a third of the way aside and dims, by transform and opacity only. Then the screens are as before
+        for look in ("core:clean-light", "core:classic"):
+            with self.subTest(look=look):
+                got = self.back_page("#/sessions", {"eval": self.HOLD}, *self.OPEN, {"eval": self.SB}, {"eval": self.SB_WALK},
+                                     {"until": "!document.documentElement.classList.contains('sb')", "ms": 6000}, {"eval": self.SB},
+                                     {"eval": "document.elementFromPoint(200, 400)?.closest('main') ? 'main' : 'other'"}, look=look)
+                on, walk, after = got[2], got[3], got[4]
+                self.assertEqual((on["hash"], on["view"], on["sb"], on["asideShown"]), ("#/s/a", "session", True, True), got)
+                self.assertEqual(walk["props"], ["transform", "opacity"], walk)
+                self.assertEqual(walk["ms"], [300, 300, 300], walk)
+                self.assertEqual(set(walk["ease"]), {"cubic-bezier(0.32, 0.72, 0, 1)"}, walk)
+                mains, asides = [p["main"] for p in walk["at"]], [p["aside"] for p in walk["at"]]
+                self.assertEqual((mains[0], mains[-1]), (390, 0), walk)              # from beyond the edge to its place
+                self.assertEqual(mains, sorted(mains, reverse=True), walk)
+                self.assertEqual((asides[0], asides[-1]), (0, round(-0.3 * 390)), walk)   # the list a third aside
+                self.assertEqual((walk["at"][0]["dim"], walk["at"][-1]["dim"]), (0, 0.18), walk)
+                self.assertEqual((after["sb"], after["main"], after["aside"], after["asideShown"], after["dim"]), (False, 0, 0, False, None), after)
+                self.assertEqual(got[5], "main", got)                                 # and it takes taps
+
+    def test_a_chat_on_its_way_in_goes_back_from_where_it_is_and_a_finger_takes_it_there(self):
+        # "back" in the middle of the coming in: no jump to either end. "‹" (and the system's back) sends the chat back from the
+        # place it has reached; a finger at the edge takes it there and it follows the finger from it
+        stop = [{"eval": self.HOLD}, *self.OPEN, {"eval": self.ENTER_AT % 120}]
+        for how, go in (("the button", "document.querySelector('main .head .btn.back').click(), 1"), ("the hook", "window.__hubBack.back()")):
+            with self.subTest(how=how):
+                got = self.back_page("#/sessions", *stop, {"eval": go}, {"eval": self.SB_WALK}, self.BACK_DONE, {"eval": self.SB})
+                mid, walk, after = got[2], got[4], got[5]
+                self.assertTrue(0 < mid["main"] < 390, got)
+                mains = [p["main"] for p in walk["at"]]
+                self.assertEqual(mains[0], mid["main"], walk)                         # it goes on from where it was
+                self.assertEqual((mains, mains[-1]), (sorted(mains), 390), walk)      # and back out
+                self.assertTrue(all(0 < ms <= 280 for ms in walk["ms"]), walk)
+                self.assertEqual((after["hash"], after["view"], after["sb"]), ("#/sessions", "list", False), after)
+        # a finger at the edge: the chat stops where it is and goes with the finger from there; let go early, it comes in
+        got = self.back_page("#/sessions", *stop, {"eval": "window.__held = false, 1"}, self.down(4, 300), {"move": [4 + 40, 300], "steps": 6},
+                             {"sleep": 200}, {"eval": self.SB}, {"sleep": 200}, {"lift": 1}, {"until": "!document.documentElement.classList.contains('sb')", "ms": 6000}, {"eval": self.SB})
+        mid, held, after = got[2], got[4], got[5]
+        self.assertTrue(held["sb"] and abs(held["main"] - (mid["main"] + 40)) <= 2, got)
+        self.assertEqual((after["hash"], after["view"], after["main"]), ("#/s/a", "session", 0), after)
+
+    def test_with_reduced_motion_or_in_a_browser_a_chat_opened_from_the_list_is_simply_there(self):
+        seen = ("(window.__sb = false, new MutationObserver(() => { window.__sb ||= document.documentElement.classList.contains('sb'); })"
+                ".observe(document.documentElement, { attributes: true }), 1)")
+        for what, opts in (("reduced motion", {"reduce": True}), ("a browser", {"app": False})):
+            with self.subTest(what=what):
+                got = self.back_page("#/sessions", {"eval": seen}, {"eval": "(location.hash = '#/s/a', 1)"},
+                                     {"until": "document.getElementById('app').dataset.view === 'session'", "ms": 6000}, {"sleep": 400},
+                                     {"eval": "window.__sb"}, {"eval": self.SB}, **opts)
+                self.assertEqual((got[2], got[3]["main"], got[3]["asideShown"]), (False, 0, False), got)
 
     def test_the_back_leaves_no_entry_in_the_history_for_the_screen_it_left(self):
         # review of #123: the back set the address as a new step, so the system's back from the list returned to the chat and the
@@ -29808,6 +30173,7 @@ class CleanTheme(PageInChrome):
         wait_stay = {"until": f"location.hash === {json.dumps(view)} && !document.documentElement.classList.contains('sb') && {shown}", "ms": 8000}
         wait_go = {"until": f"location.hash === {json.dumps(back)} && !document.documentElement.classList.contains('sb') && {there}", "ms": 8000}
         got = self.back_page(start if open_view else view, *open_view, {"until": shown, "ms": 8000},
+                             {"until": "!document.documentElement.classList.contains('sb')", "ms": 3000},   # (a view opened from the list has come in over it)
                              {"until": "true" if hooks else "document.elementFromPoint(4, 300)?.classList.contains('sb-edge')", "ms": 3000},   # a view transition has the touches until it ends
                              {"eval": self.SB},
                              *pull(0.3, 1), wait_stay, {"eval": self.SB},
@@ -29996,7 +30362,7 @@ class CleanTheme(PageInChrome):
               {"until": "(window.__hubBack.ended(true, 0.6), true)", "ms": 1000},
               {"until": "!document.documentElement.classList.contains('sb') && location.hash === '#/x/bk2' && !!document.querySelector('main .bk2-body')", "ms": 8000},
               {"sleep": 400}]
-        got = self.back_page("#/sessions", {"eval": "(location.hash = '#/x/bk2', 1)"}, {"until": "!!document.querySelector('main .bk2-body')", "ms": 8000},
+        got = self.back_page("#/sessions", {"eval": "(location.hash = '#/x/bk2', 1)"}, {"until": "!!document.querySelector('main .bk2-body') && !document.documentElement.classList.contains('sb')", "ms": 8000},
                              {"eval": "(location.hash = '#/x/bk', 1)"}, {"until": "!!document.querySelector('main .bk-body') && window.__bkn.open === 1", "ms": 8000},
                              *go, {"eval": "JSON.stringify({ one: window.__bkn, two: window.__bk2n, hash: location.hash, body: !!document.querySelector('main .bk2-body') })"})
         end = got[-1]
@@ -31621,7 +31987,7 @@ class CleanTheme(PageInChrome):
 
     def test_a_fresh_browser_gets_clean_before_the_first_render_and_classic_is_a_click_away(self):
         state = ("[%s, getComputedStyle(document.body).fontFamily.includes('Clean Geist'), localStorage.getItem('hub.theme'),"
-                 " document.querySelector('.theme-row[aria-pressed=true] .nm')?.firstChild.textContent, window.__same]" % self.CLASSES)
+                 " document.querySelector('.theme-row[aria-checked=true] .nm')?.firstChild.textContent, window.__same]" % self.CLASSES)
         # the rows stand in the order Clean, Clean light, Clean dark, Classic; the "default" chip of Clean is in its .nm after the name
         row = "document.querySelectorAll('.theme-row')[%d].click(), 1"
         got = self.page({"local": {"hub.settingsTab": "theme"}}, self.go("#/settings", init=self.FIRST),
@@ -32260,14 +32626,14 @@ class CleanTheme(PageInChrome):
                         self.go("#/settings"), {"wait": "Classic"}, {"sleep": 800},
                         {"eval": "[document.body.innerText.includes('Detailed session list'), document.querySelectorAll('.theme-opts').length]"},
                         {"mclick": row % 1}, {"until": f"!!document.querySelector('{block}')?.innerText.includes('Detailed session list') && "
-                                  f"document.querySelector('{row % 1}').getAttribute('aria-pressed') === 'true'"},
+                                  f"document.querySelector('{row % 1}').getAttribute('aria-checked') === 'true'"},
                         {"eval": f"[[...document.querySelectorAll('{block} label.opt')].find((l) => l.textContent.startsWith('Detailed'))"
                                  "?.querySelector('input').checked, document.documentElement.classList.contains('th-clean-detail')]"},
                         # another Clean below the open block: the block moves under it, the pressed row stays where it was
                         {"eval": f"(document.querySelector('{row % 3}').scrollIntoView({{block: 'center'}}), {top})"},
                         {"mclick": row % 3},
                         {"until": f"!!document.querySelector('{block}') && document.querySelectorAll('.theme-opts').length === 1 && "
-                                  f"document.querySelector('{row % 3}').getAttribute('aria-pressed') === 'true'"},
+                                  f"document.querySelector('{row % 3}').getAttribute('aria-checked') === 'true'"},
                         {"eval": top},
                         {"mclick": row % 4}, {"until": "!document.querySelector('.theme-opts')"},
                         {"eval": "document.body.innerText.includes('Detailed session list')"}, {"errors": 300})
@@ -32585,11 +32951,12 @@ class CleanTheme(PageInChrome):
                  ".observe({ type: 'layout-shift' }), 1)")
 
     def sk_gate(self, sel):
-        """The plates' delay before they show, read the way the page runs it: the animation `sk-in` is stopped at 299 and at 311 ms
-        and the opacity read there: [delay, opacity at 299, opacity at 311]."""
+        """The plates' delay before they show and their fade, read the way the page runs it: the animation `sk-in` is stopped at
+        299, 360 and 520 ms and the opacity read there: [delay, duration, opacity at 299, at 360, at 520]. Asked of plates whose
+        animation has ended, it is gone with the plates' wait (js/skeleton.js): null."""
         return ("(() => { const n = document.querySelector('%s'); const a = n.getAnimations().find((x) => x.animationName === 'sk-in');"
-                " a.pause(); const at = (ms) => { a.currentTime = ms; return getComputedStyle(n).opacity; };"
-                " return [a.effect.getTiming().delay, at(299), at(311)]; })()" % sel)
+                " if (!a) return null; a.pause(); const at = (ms) => { a.currentTime = ms; return +getComputedStyle(n).opacity; };"
+                " const tm = a.effect.getTiming(); return [tm.delay, tm.duration, at(299), at(360), at(520)]; })()" % sel)
 
     def sk_track(self, bar):
         """The words, the pressed state and the box of every segment of a track of "All | Now", to the half pixel."""
@@ -32670,23 +33037,24 @@ class CleanTheme(PageInChrome):
             got = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank"},
                             {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
                             {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": self.SK_PHONE},
-                            {"until": "!!document.getElementById('sk-list')", "ms": 8000}, {"sleep": 450},
-                            {"eval": f"[{shown}]"}, {"eval": self.sk_gate("#sk-list")}, {"eval": self.sk_track(".sk-tabs")}, {"eval": self.SK_SHIFTS},
+                            {"until": "!!document.getElementById('sk-list')", "ms": 8000}, {"eval": self.sk_gate("#sk-list")}, {"sleep": 450},
+                            {"eval": f"[{shown}]"}, {"eval": self.sk_track(".sk-tabs")}, {"eval": self.SK_SHIFTS},
                             {"eval": "[...document.querySelectorAll('#list .sk-row, #list .sk-gh')].map((n) => Math.round(n.getBoundingClientRect().top))"},
                             {"until": "document.querySelectorAll('#list .srow').length > 1", "ms": 15000}, {"sleep": 700},
                             {"eval": "[...document.querySelectorAll('#list .srow, #list .sgroup-h')].map((n) => Math.round(n.getBoundingClientRect().top))"},
                             {"eval": "[window.__cls, !!document.getElementById('sk-list'), !!document.getElementById('sk-lim'), !!document.querySelector('.sk-tabs'),"
                                      " document.querySelectorAll('.active-bar').length]"},
                             {"eval": self.sk_track("#active-bar")}, {"touch": False})
-        count, heads, rows, opacity, row_h, head_h, name, dur, ease, loop, bands, lim, tabs = got[7]["eval"]
+        count, heads, rows, opacity, row_h, head_h, name, dur, ease, loop, bands, lim, tabs = got[8]["eval"]
         self.assertEqual((count, heads, rows), (9, 2, 0))             # 2 headings and 9 rows, none of the live ones yet
         self.assertEqual((row_h, head_h), (64, 44))                   # the live sizes: the swap moves nothing
         self.assertEqual(opacity, "1")                                # shown by now
         self.assertEqual((name, dur, ease, loop, bands), ("sk-shine", "1.4s", "linear", "infinite", 1))   # one band for the whole list
         self.assertTrue(lim and tabs)
-        delay, before, after = got[8]["eval"]
+        delay, fade, before, during, after = got[6]["eval"]
         track_before = got[9]["eval"]
-        self.assertEqual((delay, before, after), (300, "0", "1"))     # not before 300 ms
+        self.assertEqual((delay, fade, before, after), (300, 200, 0, 1))   # not before 300 ms, in by 500
+        self.assertTrue(0 < during < 1, during)                       # faded in, not one frame from nothing to all
         self.assertTrue(got[12]["until"])
         # the live list starts with a row that has no heading (the hub's own), as the plates do: the first plate stands where it is,
         # and the first heading after it where the first plate heading is
@@ -32806,6 +33174,76 @@ class CleanTheme(PageInChrome):
                 self.assertTrue(got[-4]["until"])
                 self.assertLess(got[-2]["eval"], 0.001, "the swap moved something")
 
+    def test_a_chat_whose_feed_has_not_come_asks_no_earlier_rows(self):
+        # the feed of an opened chat is on its way (its timeline held): the empty feed stands at the top, and a scroll event there
+        # asked /api/history for "earlier" rows before 1e12 — the last 100 rows, drawn over the plates as the past; the timeline
+        # coming after them rebuilt the feed and moved it. Nothing earlier is asked until the feed itself is here
+        self.ev("session.requested", "quiet", session_id="s-quiet", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "quiet", session_id="s-quiet")
+        for i in range(30):
+            self.ev("message.received", None, to="quiet", text=f"line {i}", channel="web", owner=True)
+        count = ("(() => { const f = window.__fetch; window.__hist = 0; window.fetch = (u, ...r) => {"
+                 " if (String(u).startsWith('/api/history')) window.__hist++;"
+                 " return String(u).startsWith('/api/timeline') ? new Promise((go) => window.__held.push(() => go(f(u, ...r)))) : f(u, ...r); }; return 1; })()")
+        got = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank"},
+                        {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
+                        {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": self.SK_PHONE + ";" + self.SK_HOLD},
+                        {"until": "document.querySelectorAll('#list .srow').length > 1", "ms": 8000},
+                        {"eval": count}, {"eval": "(location.hash = '#/s/quiet', 1)"},
+                        {"until": "!!document.querySelector('main .feed') && window.__held.length > 0", "ms": 8000},
+                        {"eval": "document.querySelector('main .feed').dispatchEvent(new Event('scroll')), 1"}, {"sleep": 600},
+                        {"eval": "[window.__hist, !!document.querySelector('main .sk-feed')]"},
+                        {"eval": "window.__release(), 1"},
+                        {"until": "!document.querySelector('main .sk-feed')", "ms": 8000}, {"touch": False})
+        self.assertTrue(got[8]["until"])
+        self.assertEqual(got[11]["eval"], [0, True], "earlier rows asked for before the feed came")
+        self.assertTrue(got[13]["until"])
+
+    def test_a_phone_chat_whose_plates_were_shown_takes_its_feed_in_by_a_fade_once(self):
+        # the feed came over plates on the screen: its rows come in by a short fade (not in one frame over them) and the mark
+        # goes after it; a feed that comes before the plates show (under 300 ms) comes as it is
+        for who in ("quiet", "fast"):
+            self.ev("session.requested", who, session_id=f"s-{who}", cwd="/w", channel="cli", owner=True)
+            self.ev("session.started", who, session_id=f"s-{who}")
+        watch = ("(window.__seen = [], new MutationObserver(() => { const fi = document.querySelector('main .feed-inner.sk-reveal');"
+                 " if (fi && fi.firstElementChild && !window.__seen.length) { const cs = getComputedStyle(fi.firstElementChild);"
+                 " window.__seen.push([location.hash, cs.animationName, cs.animationDuration, cs.animationTimingFunction]); } })"
+                 ".observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }), 1)")
+        got = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank"},
+                        {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
+                        {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": self.SK_PHONE + ";" + self.SK_HOLD},
+                        {"until": "document.querySelectorAll('#list .srow').length > 1", "ms": 8000},
+                        {"eval": "(location.hash = '#/s/quiet', 1)"},
+                        {"until": "!!document.querySelector('main .sk-feed')", "ms": 8000}, {"sleep": 450},
+                        {"eval": watch}, {"eval": "window.__release(), 1"},
+                        {"until": "window.__seen.length > 0", "ms": 8000},
+                        {"until": "!document.querySelector('main .feed-inner.sk-reveal')", "ms": 3000},
+                        {"eval": "window.__seen[0]"},
+                        # a feed that answers at once: no plates were seen, nothing fades
+                        {"eval": "(window.__seen = [], location.hash = '#/s/fast', 1)"},
+                        {"until": "window.__held.length > 0", "ms": 8000}, {"eval": "window.__release(), 1"},
+                        {"until": "!!document.querySelector('main .feed-inner .hint') && location.hash === '#/s/fast'", "ms": 8000},
+                        {"sleep": 300}, {"eval": "window.__seen"}, {"touch": False})
+        self.assertTrue(got[11]["until"], "the feed over the shown plates was not marked")
+        self.assertTrue(got[12]["until"], "the mark stayed after the fade")
+        self.assertEqual(got[13]["eval"],["#/s/quiet", "sk-reveal", "0.18s", "cubic-bezier(0.23, 1, 0.32, 1)"])
+        self.assertEqual(got[-2]["eval"], [], "a feed that came before its plates showed faded in")
+
+    def test_the_phone_lists_plates_once_shown_show_at_once_when_the_list_shows_again(self):
+        # a phone in a chat hides the list (display: none), which starts a CSS animation over: back from a chat the list was empty
+        # for 300 ms more and then the plates popped in. Once shown, the plates stay shown
+        flip = ("(() => { const n = document.getElementById('sk-list'); n.style.display = 'none'; getComputedStyle(n).display;"
+                " n.style.display = ''; return [n.classList.contains('sk-late'), getComputedStyle(n).opacity]; })()")
+        with self.sk_stream_held(6):
+            got = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank"},
+                            {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
+                            {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": self.SK_PHONE},
+                            {"until": "!!document.getElementById('sk-list')", "ms": 8000},
+                            {"until": "getComputedStyle(document.getElementById('sk-list')).opacity === '1'", "ms": 3000},
+                            {"sleep": 100}, {"eval": flip}, {"touch": False})
+        self.assertTrue(got[6]["until"])
+        self.assertEqual(got[-2]["eval"], [False, "1"])
+
     def test_a_phone_chat_counts_its_300_ms_from_the_first_wait_and_again_for_the_next(self):
         # the page rebuilds the feed on every snapshot: a rebuilt plate that has waited its 300 ms shows at once, one that has not
         # keeps the rest of the wait; once the feed has come the next wait counts anew
@@ -32820,7 +33258,7 @@ class CleanTheme(PageInChrome):
                         {"until": "!!window.__w", "ms": 5000}, {"eval": "window.__w"}, {"touch": False})
         a, b, c = got[-2]["eval"]
         self.assertTrue(250 < a <= 300, a)     # a wait just begun: nearly all of the 300 ms is left
-        self.assertEqual(b, 0)                 # 400 ms on: no wait, shown at once
+        self.assertTrue(-130 < b <= -100, b)   # 400 ms on: no wait left, the fade goes on from where it is (100 ms of 200 in)
         self.assertTrue(250 < c <= 300, c)     # a new wait after the feed came: counted anew
 
     def test_a_phone_chats_band_keeps_its_sweep_when_the_feed_is_rebuilt(self):
