@@ -25,7 +25,7 @@ import { failed, loaded, nextTry, olderKnown, retry, sync } from "./timeline.js"
 import { restore as firstScreen } from "./appcache.js";
 import { waiting as waitingOut } from "./outgoing.js";
 import { showWait } from "./backoff.js";
-import { feedSkeleton, feedSkeletonDone } from "./skeleton.js";
+import { feedSkeleton, feedSkeletonDone, takeReveal } from "./skeleton.js";
 import { moreMenu } from "./menu.js";
 import { claim, stand } from "./reconcile.js";
 import { toAsk } from "./strip.js";
@@ -1591,6 +1591,18 @@ function renderMain0() {
   else if (same) same.replaceChildren(...fresh.childNodes);
   else if (!board) stamp(fresh.firstElementChild.children);   // a feed put in anew: its rows are matched from the next snapshot
   const f = same || fresh, stay = kept || same;
+  // the feed came while its plates were on the screen: its rows come in by a fade, once (rows merged in later do not)
+  if (!board && takeReveal(s.name)) {
+    const fi = f.querySelector(":scope > .feed-inner");
+    if (fi) {
+      fi.classList.add("sk-reveal");
+      const off = () => fi.classList.remove("sk-reveal");
+      fi.addEventListener("animationend", off, { once: true });
+      // no animation started (no rows, an older theme without the rule): the mark does not stay for the rows that come next.
+      // By the animations, not a timer: a slow frame would cut the fade off half way
+      requestAnimationFrame(() => { if (!fi.getAnimations({ subtree: true }).some((a) => a.animationName === "sk-reveal")) off(); });
+    }
+  }
   const key = dockKey(s);
   const oldDock = main.querySelector(".dock");
   const low = oldDock && oldDock.dataset.key === key ? oldDock : dock(s);   // the field is not recreated without need

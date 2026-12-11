@@ -136,6 +136,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   its fullest window ("Claude 48%  Codex 41%"), coloured as before; every window stays in the tooltip. On a narrow screen only
   the engine with the larger share stays. There are 12 between the chips and the limits on every width. Nothing to enable:
   update the hub and the app — thanks: @kalimullin (PR #139, #140)
+- Clean on a phone loads more calmly: the grey plates that stand for the list and the chat while they load fade in instead of
+  appearing in one frame, the chat's messages fade in over them, and back from a chat the list's plates are there at once
+  instead of an empty list first. Nothing to enable: reload the page — thanks: @kalimullin (PR #142)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap

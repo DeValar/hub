@@ -32585,11 +32585,12 @@ class CleanTheme(PageInChrome):
                  ".observe({ type: 'layout-shift' }), 1)")
 
     def sk_gate(self, sel):
-        """The plates' delay before they show, read the way the page runs it: the animation `sk-in` is stopped at 299 and at 311 ms
-        and the opacity read there: [delay, opacity at 299, opacity at 311]."""
+        """The plates' delay before they show and their fade, read the way the page runs it: the animation `sk-in` is stopped at
+        299, 360 and 520 ms and the opacity read there: [delay, duration, opacity at 299, at 360, at 520]. Asked of plates whose
+        animation has ended, it is gone with the plates' wait (js/skeleton.js): null."""
         return ("(() => { const n = document.querySelector('%s'); const a = n.getAnimations().find((x) => x.animationName === 'sk-in');"
-                " a.pause(); const at = (ms) => { a.currentTime = ms; return getComputedStyle(n).opacity; };"
-                " return [a.effect.getTiming().delay, at(299), at(311)]; })()" % sel)
+                " if (!a) return null; a.pause(); const at = (ms) => { a.currentTime = ms; return +getComputedStyle(n).opacity; };"
+                " const tm = a.effect.getTiming(); return [tm.delay, tm.duration, at(299), at(360), at(520)]; })()" % sel)
 
     def sk_track(self, bar):
         """The words, the pressed state and the box of every segment of a track of "All | Now", to the half pixel."""
@@ -32670,23 +32671,24 @@ class CleanTheme(PageInChrome):
             got = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank"},
                             {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
                             {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": self.SK_PHONE},
-                            {"until": "!!document.getElementById('sk-list')", "ms": 8000}, {"sleep": 450},
-                            {"eval": f"[{shown}]"}, {"eval": self.sk_gate("#sk-list")}, {"eval": self.sk_track(".sk-tabs")}, {"eval": self.SK_SHIFTS},
+                            {"until": "!!document.getElementById('sk-list')", "ms": 8000}, {"eval": self.sk_gate("#sk-list")}, {"sleep": 450},
+                            {"eval": f"[{shown}]"}, {"eval": self.sk_track(".sk-tabs")}, {"eval": self.SK_SHIFTS},
                             {"eval": "[...document.querySelectorAll('#list .sk-row, #list .sk-gh')].map((n) => Math.round(n.getBoundingClientRect().top))"},
                             {"until": "document.querySelectorAll('#list .srow').length > 1", "ms": 15000}, {"sleep": 700},
                             {"eval": "[...document.querySelectorAll('#list .srow, #list .sgroup-h')].map((n) => Math.round(n.getBoundingClientRect().top))"},
                             {"eval": "[window.__cls, !!document.getElementById('sk-list'), !!document.getElementById('sk-lim'), !!document.querySelector('.sk-tabs'),"
                                      " document.querySelectorAll('.active-bar').length]"},
                             {"eval": self.sk_track("#active-bar")}, {"touch": False})
-        count, heads, rows, opacity, row_h, head_h, name, dur, ease, loop, bands, lim, tabs = got[7]["eval"]
+        count, heads, rows, opacity, row_h, head_h, name, dur, ease, loop, bands, lim, tabs = got[8]["eval"]
         self.assertEqual((count, heads, rows), (9, 2, 0))             # 2 headings and 9 rows, none of the live ones yet
         self.assertEqual((row_h, head_h), (64, 44))                   # the live sizes: the swap moves nothing
         self.assertEqual(opacity, "1")                                # shown by now
         self.assertEqual((name, dur, ease, loop, bands), ("sk-shine", "1.4s", "linear", "infinite", 1))   # one band for the whole list
         self.assertTrue(lim and tabs)
-        delay, before, after = got[8]["eval"]
+        delay, fade, before, during, after = got[6]["eval"]
         track_before = got[9]["eval"]
-        self.assertEqual((delay, before, after), (300, "0", "1"))     # not before 300 ms
+        self.assertEqual((delay, fade, before, after), (300, 200, 0, 1))   # not before 300 ms, in by 500
+        self.assertTrue(0 < during < 1, during)                       # faded in, not one frame from nothing to all
         self.assertTrue(got[12]["until"])
         # the live list starts with a row that has no heading (the hub's own), as the plates do: the first plate stands where it is,
         # and the first heading after it where the first plate heading is
@@ -32806,6 +32808,51 @@ class CleanTheme(PageInChrome):
                 self.assertTrue(got[-4]["until"])
                 self.assertLess(got[-2]["eval"], 0.001, "the swap moved something")
 
+    def test_a_phone_chat_whose_plates_were_shown_takes_its_feed_in_by_a_fade_once(self):
+        # the feed came over plates on the screen: its rows come in by a short fade (not in one frame over them) and the mark
+        # goes after it; a feed that comes before the plates show (under 300 ms) comes as it is
+        for who in ("quiet", "fast"):
+            self.ev("session.requested", who, session_id=f"s-{who}", cwd="/w", channel="cli", owner=True)
+            self.ev("session.started", who, session_id=f"s-{who}")
+        watch = ("(window.__seen = [], new MutationObserver(() => { const fi = document.querySelector('main .feed-inner.sk-reveal');"
+                 " if (fi && fi.firstElementChild && !window.__seen.length) { const cs = getComputedStyle(fi.firstElementChild);"
+                 " window.__seen.push([location.hash, cs.animationName, cs.animationDuration, cs.animationTimingFunction]); } })"
+                 ".observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }), 1)")
+        got = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank"},
+                        {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
+                        {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": self.SK_PHONE + ";" + self.SK_HOLD},
+                        {"until": "document.querySelectorAll('#list .srow').length > 1", "ms": 8000},
+                        {"eval": "(location.hash = '#/s/quiet', 1)"},
+                        {"until": "!!document.querySelector('main .sk-feed')", "ms": 8000}, {"sleep": 450},
+                        {"eval": watch}, {"eval": "window.__release(), 1"},
+                        {"until": "window.__seen.length > 0", "ms": 8000},
+                        {"until": "!document.querySelector('main .feed-inner.sk-reveal')", "ms": 3000},
+                        {"eval": "window.__seen[0]"},
+                        # a feed that answers at once: no plates were seen, nothing fades
+                        {"eval": "(window.__seen = [], location.hash = '#/s/fast', 1)"},
+                        {"until": "window.__held.length > 0", "ms": 8000}, {"eval": "window.__release(), 1"},
+                        {"until": "!!document.querySelector('main .feed-inner .hint') && location.hash === '#/s/fast'", "ms": 8000},
+                        {"sleep": 300}, {"eval": "window.__seen"}, {"touch": False})
+        self.assertTrue(got[11]["until"], "the feed over the shown plates was not marked")
+        self.assertTrue(got[12]["until"], "the mark stayed after the fade")
+        self.assertEqual(got[13]["eval"],["#/s/quiet", "sk-reveal", "0.18s", "cubic-bezier(0.23, 1, 0.32, 1)"])
+        self.assertEqual(got[-2]["eval"], [], "a feed that came before its plates showed faded in")
+
+    def test_the_phone_lists_plates_once_shown_show_at_once_when_the_list_shows_again(self):
+        # a phone in a chat hides the list (display: none), which starts a CSS animation over: back from a chat the list was empty
+        # for 300 ms more and then the plates popped in. Once shown, the plates stay shown
+        flip = ("(() => { const n = document.getElementById('sk-list'); n.style.display = 'none'; getComputedStyle(n).display;"
+                " n.style.display = ''; return [n.classList.contains('sk-late'), getComputedStyle(n).opacity]; })()")
+        with self.sk_stream_held(6):
+            got = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank"},
+                            {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
+                            {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": self.SK_PHONE},
+                            {"until": "!!document.getElementById('sk-list')", "ms": 8000},
+                            {"until": "getComputedStyle(document.getElementById('sk-list')).opacity === '1'", "ms": 3000},
+                            {"sleep": 100}, {"eval": flip}, {"touch": False})
+        self.assertTrue(got[6]["until"])
+        self.assertEqual(got[-2]["eval"], [False, "1"])
+
     def test_a_phone_chat_counts_its_300_ms_from_the_first_wait_and_again_for_the_next(self):
         # the page rebuilds the feed on every snapshot: a rebuilt plate that has waited its 300 ms shows at once, one that has not
         # keeps the rest of the wait; once the feed has come the next wait counts anew
@@ -32820,7 +32867,7 @@ class CleanTheme(PageInChrome):
                         {"until": "!!window.__w", "ms": 5000}, {"eval": "window.__w"}, {"touch": False})
         a, b, c = got[-2]["eval"]
         self.assertTrue(250 < a <= 300, a)     # a wait just begun: nearly all of the 300 ms is left
-        self.assertEqual(b, 0)                 # 400 ms on: no wait, shown at once
+        self.assertTrue(-130 < b <= -100, b)   # 400 ms on: no wait left, the fade goes on from where it is (100 ms of 200 in)
         self.assertTrue(250 < c <= 300, c)     # a new wait after the feed came: counted anew
 
     def test_a_phone_chats_band_keeps_its_sweep_when_the_feed_is_rebuilt(self):
