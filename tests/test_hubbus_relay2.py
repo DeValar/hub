@@ -122,7 +122,7 @@ class Relay2(unittest.TestCase):
                      box_head(a, b, v=1),                         # a class in a v1 box
                      box_head(a, b, cls="other"),                 # a class not of the four
                      box_head(a, b, cls=1),
-                     box_head(a, b, v=3),                         # a version the relay does not know
+                     box_head(a, b, v=4),                         # a version the relay does not know
                      box_head(a, b, link={"id": "0" * 32, "sig": raw_sig()})):   # an intro's field in a box
             self.refused("bad_envelope", a.client.send, b.fp, head_envelope(a, head))
         got = b.client.inbox(0)
@@ -198,7 +198,7 @@ class Relay2(unittest.TestCase):
         self.assertEqual(signed(a, "POST", "/v1/allow", {"from": []}, version=0)[1]["code"], "bad_request")
         self.assertEqual(peer(b, a.fp)["bus_v"], 2)                            # a refused request changes nothing
         self.assertEqual(signed(a, "POST", "/v1/allow", {"from": []}, version=7)[0], 200)
-        self.assertEqual(peer(b, a.fp)["bus_v"], 2)       # above what this relay takes: the version usable here
+        self.assertEqual(peer(b, a.fp)["bus_v"], 3)       # above what this relay takes: the version usable here
         self.assertEqual(peer(a, a.fp)["fp"], a.fp)
         self.refused("unknown_to", peer, b, "hb1-" + "a" * 26)
         self.refused("bad_request", peer, b, "nope")
@@ -379,7 +379,8 @@ class Relay2(unittest.TestCase):
 
     def test_hello_names_the_bus_version_the_relay_takes(self):
         with urllib.request.urlopen(self.relay.url + "/v1/hello", timeout=10) as r:
-            self.assertEqual(json.loads(r.read()), {"v": 1, "key": self.relay.key, "bus_v": 2})
+            self.assertEqual(json.loads(r.read()), {"v": 1, "key": self.relay.key, "bus_v": 3,
+                                                    "pipes": {"max": 2 ** 30 + 16384, "part": 2 ** 20 + 16}})
 
 
 @need_ssh

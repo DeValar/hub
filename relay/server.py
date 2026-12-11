@@ -31,7 +31,12 @@ X-Forwarded-For), HUB_RELAY_POLLS (long polls at once, 64), HUB_RELAY_JOINS_DAY 
 50; 0 — no cap), HUB_RELAY_OPEN_DAY and HUB_RELAY_OPEN_ADDR_DAY (joins by the open line a day — the relay's, one
 address's: 500, 5; 0 — no cap), HUB_RELAY_HUB_MINUTE and HUB_RELAY_HUB_BURST (a hub's signed requests a minute, at once:
 120, 300), HUB_RELAY_DB_MAX_MB (the database's ceiling, 8192), HUB_RELAY_SIGNER=ssh-keygen (no library even if
-installed). Connections at once — 1024 (never fewer than two a long poll) and 64 from one address — are constants:
+installed), HUB_RELAY_PIPES (file pipes at once, 32), HUB_RELAY_PIPE_DAY_MB (a hub's bytes of pipes a UTC day each way,
+12288), HUB_RELAY_PIPE_RATE_MB (MB a second of all pipes, 50).
+
+Files (version 3, spec bus-files): a letter offers a file whose key is inside it; the receiving hub wants it (a row
+here), a long poll's start pairs the two hubs when both are online, and the sender's PUT is joined to the receiver's
+GET a buffer at a time — the relay keeps no byte of it. Connections at once — 1024 (never fewer than two a long poll) and 64 from one address — are constants:
 over them a connection is refused 503 at once, by the accepting thread (README: Limits).
 
   server.py serve                 run the relay
@@ -73,6 +78,7 @@ import urllib.parse
 NS = "agents-hub-relay-v1"
 REQUEST_TAG = "agents-hub-relay-v1 request"
 RESPONSE_TAG = "agents-hub-relay-v1 response"
+PIPE_TAG = "agents-hub-relay-v1 pipe"
 BIND_TAG = "agents-hub-relay-v1 bind"
 INVITE_TAG = "agents-hub-relay-v1 invite"
 INVITE_PREFIX = "hub-relay-invite-1:"
@@ -137,7 +143,25 @@ BATCH = (32, 4 * 2 ** 20)  # envelopes and bytes in one inbox answer
 ALLOW_MAX = 1000
 ACK_MAX = 256
 LABEL_MAX = 100
-BUS_V = 2                  # the newest bus version whose envelopes the relay takes (said by /v1/hello)
+BUS_V = 3                  # the newest bus version whose envelopes the relay takes (said by /v1/hello); v3 — a letter
+#                            with files, the same head as v2: it goes only to a hub that says 3 (inbox)
+# the pipe (spec bus-files §6): a file goes from the sender's hub to the receiver's while both are online, through two
+# requests the relay joins — nothing of it is kept here
+PIPE_PART = 2 ** 20 + 16   # one sealed part of a file: 1 MiB and its tag (a cut for the day's limit falls between them)
+PIPE_MAX = 2 ** 30 + 1024 * 16   # one file's stream at most: 1 GiB padded and the tags of its parts
+PIPES = 32                 # pipes at once, the whole relay (each holds two connections); HUB_RELAY_PIPES sets it
+PIPES_HUB = 2              # pipes of one hub at once, as a sender and a receiver together
+PIPE_WAIT = 25             # a half waits for the other this long: 408 no_reader / no_writer
+PIPE_FOR = 1800            # one pipe's time at most: a slow line goes on from the first missing part in the next one
+PIPE_SLOW = (32 * 1024, 30)   # bytes a second on average over so many seconds, at least: a slower pipe is cut
+PIPE_DAY_MB = 12 * 1024    # bytes of pipes a hub sends, and receives, a UTC day; HUB_RELAY_PIPE_DAY_MB sets it
+PIPE_RATE_MB = 50          # MB a second of all pipes together (a bucket, as hub-connect's); HUB_RELAY_PIPE_RATE_MB
+PIPE_CHUNK = 65536
+PIPE_COUNT_EVERY = 64 * 2 ** 20   # a pipe writes its day's bytes this often, and at its end
+WANTS_HUB = 500            # live wants of one hub — as a receiver, and as a sender
+MEET_AGAIN = 60            # a want is paired again at most this often; a pair not met by then waits for the next
+ONLINE_FOR = 10            # a hub whose long poll ended this recently is still online (it opens the next one)
+PIPE_PATH = re.compile(r"/v1/pipe/(hb1-[a-z2-7]{26})/([0-9a-f]{32})")
 BUS_V_HEADER = re.compile(r"[1-9][0-9]?")
 CLASSES = ("chat", "line", "liaison", "ctl")   # a v2 box's class: the receiving core counts by it before it opens
 # what a v2 introduction may carry, at most one: the link B came by (the one-time key's signature), A's answer bound
@@ -365,20 +389,30 @@ def fingerprint(sign_pub, enc_pub):
 
 def request_line(relay_key, method, target, ts, nonce, body):
     """What a hub signs: the relay's key (a request to one relay is no good to another), method, path with query, time,
-    nonce, the body's digest."""
-    return "\n".join((REQUEST_TAG, relay_key, method, target, str(ts), nonce,
-                      hashlib.sha256(body).hexdigest())).encode("ascii")
+    nonce, the body's digest. A pipe's body (None) is a stream the signature does not cover: zeros stand for its digest —
+    the file's own key, in the signed letter, keeps its bytes (spec bus-files §6.1)."""
+    return "\n".join((REQUEST_TAG, relay_key, method, target, str(ts), nonce, body_digest(body))).encode("ascii")
+
+
+def body_digest(body):
+    return "0" * 64 if body is None else hashlib.sha256(body).hexdigest()
 
 
 def request_digest(fp, ts, nonce, sig, method, target, body):
     """The request as it was sent (its headers, method, path and body): an answer is signed for this one request — a
     request changed on the way (another signature, fingerprint, path) gets an answer the hub does not take."""
     return hashlib.sha256("\n".join((fp or "", str(ts or ""), nonce, sig or "", method, target,
-                                     hashlib.sha256(body).hexdigest())).encode("utf-8")).hexdigest()
+                                     body_digest(body))).encode("utf-8")).hexdigest()
 
 
 def response_line(nonce, status, body, request):
     return "\n".join((RESPONSE_TAG, nonce, str(status), hashlib.sha256(body).hexdigest(), request)).encode("ascii")
+
+
+def pipe_line(nonce, status, head, request):
+    """What the relay signs for a pipe's answer: its X-Hub-Pipe line (`<from> <to> <id> <at> <try> <length>`), not the
+    body — the body is a stream, its parts are checked by their tags."""
+    return "\n".join((PIPE_TAG, nonce, str(status), head, request)).encode("ascii")
 
 
 def bind_line(relay_key, fp, transport_pub):
@@ -457,7 +491,7 @@ HEAD_KEYS = {"box": {"v", "t", "id", "ts", "exp", "from", "to", "ct"}, "intro": 
 def _head_ok(h):
     """Whether the head's set of fields is one of the known forms: v1 as before; v2 — a box with its class, an
     introduction with at most one of the link's fields, each of them with exactly its own fields."""
-    if not (isinstance(h, dict) and h.get("t") in HEAD_KEYS and type(h.get("v")) is int and h["v"] in (1, BUS_V)):
+    if not (isinstance(h, dict) and h.get("t") in HEAD_KEYS and type(h.get("v")) is int and 1 <= h["v"] <= BUS_V):
         return False
     base, extra = HEAD_KEYS[h["t"]], set(h) - HEAD_KEYS[h["t"]]
     if not base <= set(h):
@@ -485,7 +519,7 @@ def _head_ok(h):
 
 
 def outer(raw, now):
-    """(t, from, to, id, exp) of an envelope; anything else — Refused bad_envelope. The relay checks the form, the size
+    """(t, from, to, id, exp, v) of an envelope; anything else — Refused bad_envelope. The relay checks the form, the size
     bucket and the time; the signature and the content are the receiving core's business."""
     bad = Refused(400, "bad_envelope")
     if len(raw) > ENVELOPE_MAX:
@@ -511,14 +545,14 @@ def outer(raw, now):
             raise bad from None
         if n - NENC - TAG not in BUCKETS:
             raise bad
-        return "box", h["from"], h["to"], h["id"], h["exp"]
+        return "box", h["from"], h["to"], h["id"], h["exp"], h["v"]
     if len(raw) > INTRO_MAX or not isinstance(h["card"], dict):
         raise bad
     try:
         fp = fingerprint(unb64(h["card"].get("sign_pub"), 32), unb64(h["card"].get("enc_pub"), 32))
     except ValueError:
         raise bad from None
-    return "intro", fp, None, h["id"], h["exp"]
+    return "intro", fp, None, h["id"], h["exp"], h["v"]
 
 
 # --- the store -----------------------------------------------------------------------------------------------------
@@ -538,6 +572,12 @@ CREATE TABLE IF NOT EXISTS intros (dst TEXT NOT NULL, src TEXT NOT NULL, day INT
 CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY, exp INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS intros_src ON intros (src, day);
 CREATE INDEX IF NOT EXISTS hubs_joined ON hubs (joined);
+CREATE TABLE IF NOT EXISTS wants (src TEXT NOT NULL, dst TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL,
+  try INTEGER NOT NULL, exp INTEGER NOT NULL, made INTEGER NOT NULL, met INTEGER NOT NULL DEFAULT 0,
+  told INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (src, dst, id));
+CREATE INDEX IF NOT EXISTS wants_dst ON wants (dst);
+CREATE TABLE IF NOT EXISTS pipe_days (fp TEXT NOT NULL, day INTEGER NOT NULL, up INTEGER NOT NULL DEFAULT 0,
+  down INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (fp, day));
 """
 
 
@@ -559,6 +599,8 @@ class Store:
             self.db.execute("ALTER TABLE hubs ADD COLUMN bus_v INTEGER NOT NULL DEFAULT 1")
         if "multi" not in {r[1] for r in self.db.execute("PRAGMA table_info(invites)")}:   # before the open line
             self.db.execute("ALTER TABLE invites ADD COLUMN multi INTEGER NOT NULL DEFAULT 0")
+        if "v" not in {r[1] for r in self.db.execute("PRAGMA table_info(queue)")}:   # before the pipe: every waiting
+            self.db.execute("ALTER TABLE queue ADD COLUMN v INTEGER NOT NULL DEFAULT 1")   # envelope goes as before
         self.lock = threading.Lock()
         self.swept = 0
 
@@ -597,6 +639,8 @@ class Store:
             db.execute("DELETE FROM withdrawn WHERE exp <= ?", (now - EXPIRED_KEEP,))
             db.execute("DELETE FROM nonces WHERE exp <= ?", (now,))
             db.execute("DELETE FROM intros WHERE day < ?", (now // 86400 - 1,))
+            db.execute("DELETE FROM wants WHERE exp <= ?", (now,))
+            db.execute("DELETE FROM pipe_days WHERE day < ?", (now // 86400 - 1,))
 
 
 def key_path(db_path):
@@ -645,6 +689,15 @@ class Relay:
         self.buckets = Counts()             # fp -> (requests left, when counted)
         self.joins_from = Counts()          # address (/48) -> the times of its joins by the open line in 24 hours: read
 #                                             in the join's transaction, written after its commit (under rate_lock)
+        self.seen = Counts()                # fp -> when its last long poll ended (monotonic; under wait_lock)
+        self.pipe_lock = threading.Lock()   # the pipes under way, the day's bytes, the bucket
+        self.pipes = {}                     # (src, dst, id) -> Pipe
+        self.pipes_max = _setting("HUB_RELAY_PIPES", PIPES, least=1)
+        self.pipe_day = _setting("HUB_RELAY_PIPE_DAY_MB", PIPE_DAY_MB, least=1) * 2 ** 20
+        self.pipe_rate = _setting("HUB_RELAY_PIPE_RATE_MB", PIPE_RATE_MB, least=1) * 10 ** 6
+        self.bucket = [float(self.pipe_rate), time.monotonic()]   # bytes the pipes may still pass now, when counted
+        self.days = {}                      # (fp, day) -> [up, down]: the day's bytes of pipes, read from the database
+#                                             once and written by each pipe every PIPE_COUNT_EVERY and at its end
 
     def now(self):
         return int(self.clock())
@@ -947,7 +1000,7 @@ class Relay:
         except ValueError:
             raise Refused(400, "bad_envelope") from None
         now = self.now()
-        kind, src, dst, mid, exp = outer(raw, now)
+        kind, src, dst, mid, exp, v = outer(raw, now)
         if src != fp:
             return 403, {"code": "not_yours", "error": "the envelope is not from the hub that signed the request"}
         if kind == "box" and dst != to:
@@ -980,8 +1033,8 @@ class Relay:
                 return 403, {"code": "intros_day", "error": "this hub introduced itself to too many hubs today: "
                                                              "try tomorrow"}
             self.full(db, len(raw))
-            db.execute("INSERT INTO queue (dst, src, id, kind, body, size, exp, put) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                       (to, fp, mid, kind, raw, len(raw), exp, now))
+            db.execute("INSERT INTO queue (dst, src, id, kind, body, size, exp, put, v) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       (to, fp, mid, kind, raw, len(raw), exp, now, v))
             if kind == "intro":   # the day's count (the code before the rooms read the same table the same way)
                 db.execute("INSERT INTO intros (dst, src, day, n) VALUES (?, ?, ?, 1) ON CONFLICT (dst, src, day) "
                            "DO UPDATE SET n = n + 1", (to, fp, day))
@@ -997,10 +1050,13 @@ class Relay:
                     self.waits[fp][1] += 1
                     self.waits[fp][0].notify_all()
 
-    def _waiting(self, fp):
+    def _waiting(self, fp, version=1):
+        """What waits for the hub: a v3 envelope (a letter with files) only for a hub that says 3 — the one that reads
+        it; a hub rolled back does not get it, and it waits out its term (the sender hears «expired»). v1 and v2 go as
+        before, whatever the hub says."""
         now = self.now()
-        rows = self.store.all("SELECT src, id, body FROM queue WHERE dst = ? AND exp > ? ORDER BY put, src, id LIMIT ?",
-                              fp, now, BATCH[0])
+        rows = self.store.all("SELECT src, id, body FROM queue WHERE dst = ? AND exp > ? AND (v < 3 OR ? >= 3) "
+                              "ORDER BY put, src, id LIMIT ?", fp, now, version, BATCH[0])
         out, size = [], 0
         for src, mid, body in rows:
             if out and size + len(body) > BATCH[1]:
@@ -1019,15 +1075,19 @@ class Relay:
             self.polls += 1
             self.polls_of[fp] = self.polls_of.get(fp, 0) + 1
             mine = self.waits.setdefault(fp, [threading.Condition(self.wait_lock), 0])
+        pipes = req.bus_v >= 3
         try:
+            if pipes:   # the start of a poll pairs the wants this hub is a side of, the other side being online
+                self._pair(fp)
             end = time.monotonic() + wait
             while True:
                 with self.wait_lock:
                     woken = mine[1]
-                items = self._waiting(fp)
+                items = self._waiting(fp, req.bus_v)
+                pulls, ready = self._meets(fp) if pipes else ([], [])
                 left = end - time.monotonic()
-                if items or left <= 0:
-                    return 200, {"items": items}
+                if items or pulls or ready or left <= 0:
+                    return 200, {"items": items, **({"pulls": pulls, "ready": ready} if pipes else {})}
                 with self.wait_lock:
                     if mine[1] == woken:   # no letter came while it looked: wait (a letter after this wakes it)
                         mine[0].wait(min(left, 5))
@@ -1038,6 +1098,7 @@ class Relay:
                 if not self.polls_of[fp]:
                     del self.polls_of[fp]
                     self.waits.pop(fp, None)
+                    self.seen[fp] = time.monotonic()
 
     def ack(self, req, body):
         fp = req.fp
@@ -1061,6 +1122,268 @@ class Relay:
             db.execute("UPDATE hubs SET left = ? WHERE fp = ?", (self.now(), fp))
         self._wake(fp)
         return 200, {"left": fp}
+
+    # the pipe (spec bus-files §6): a want is a row; a meeting of a PUT and a GET is in memory, its bytes never written
+    def pipe_want(self, req, body):
+        """The receiver asks for a file of `from` from part `at`, attempt `try`, until the letter's term `exp`: a row
+        (a new attempt replaces it and cuts a pipe of the old one). → whether `from` is online now and whether a day's
+        limit holds the pipe — facts for the receiver's word on its letter."""
+        b = _json(body)
+        src, fid, at, t, exp = (b.get(k) for k in ("from", "id", "at", "try", "exp"))
+        now = self.now()
+        if not (set(b) == {"from", "id", "at", "try", "exp"} and isinstance(src, str) and FP.fullmatch(src)
+                and src != req.fp and isinstance(fid, str) and ID.fullmatch(fid) and type(at) is int
+                and 0 <= at <= PIPE_MAX // PIPE_PART and type(t) is int and 0 <= t < 2 ** 31 and type(exp) is int
+                and now < exp <= now + TTL + AHEAD):
+            raise Refused(400, "bad_request")
+        key = (src, req.fp, fid)
+        with self.store.tx() as db:
+            self.spend_nonce(db, req)
+            if db.execute("SELECT 1 FROM allow WHERE hub = ? AND sender = ?", (req.fp, src)).fetchone() is None:
+                return 403, {"code": "not_allowed", "error": "this hub does not take envelopes from that hub"}
+            row = db.execute("SELECT at, try FROM wants WHERE src = ? AND dst = ? AND id = ?", key).fetchone()
+            if row is None:
+                mine = db.execute("SELECT COUNT(*) FROM wants WHERE dst = ?", (req.fp,)).fetchone()[0]
+                theirs = db.execute("SELECT COUNT(*) FROM wants WHERE src = ?", (src,)).fetchone()[0]
+                if mine >= WANTS_HUB or theirs >= WANTS_HUB:
+                    return 503, {"code": "busy", "error": "too many files are wanted: try later"}
+                self.full(db, 128)
+                db.execute("INSERT INTO wants (src, dst, id, at, try, exp, made) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                           (*key, at, t, exp, now))
+                said = "new"
+            elif tuple(row) != (at, t):
+                db.execute("UPDATE wants SET at = ?, try = ?, exp = ?, met = 0, told = 0 WHERE src = ? AND dst = ? "
+                           "AND id = ?", (at, t, exp, *key))
+                said = "again"
+            else:
+                said = "same"
+        if said == "again":
+            self._cut(key, "stale")
+        self._pair(req.fp)
+        with self.wait_lock:
+            online = self._online(src)
+        return 200, {"wanted": said, "online": online,
+                     "day_limit": self._over_day(src, 0) or self._over_day(req.fp, 1)}
+
+    def pipe_gone(self, req, body):
+        """The sender has the file no more: its wants go, a pipe under way is cut (the receiver hears it from the
+        sender's own letter)."""
+        b = _json(body)
+        to, fid = b.get("to"), b.get("id")
+        if not (set(b) == {"to", "id"} and isinstance(to, str) and FP.fullmatch(to) and isinstance(fid, str)
+                and ID.fullmatch(fid)):
+            raise Refused(400, "bad_request")
+        with self.store.tx() as db:
+            self.spend_nonce(db, req)
+            n = db.execute("DELETE FROM wants WHERE src = ? AND dst = ? AND id = ?", (req.fp, to, fid)).rowcount
+        self._cut((req.fp, to, fid), "gone")
+        return 200, {"gone": n}
+
+    def _online(self, fp):
+        """Under wait_lock: a long poll of the hub is open, or ended a moment ago (it opens the next one)."""
+        if fp in self.polls_of:
+            return True
+        t = self.seen.get(fp)
+        return t is not None and time.monotonic() - t < ONLINE_FOR
+
+    def _busy(self, db, fp, now):
+        """How many pipes the hub is a side of: under way, or met lately and not come yet."""
+        keys = {tuple(r) for r in db.execute("SELECT src, dst, id FROM wants WHERE (src = ? OR dst = ?) AND met > ?",
+                                             (fp, fp, now - MEET_AGAIN))}
+        with self.pipe_lock:
+            keys |= {k for k in self.pipes if fp in k[:2]}
+        return len(keys)
+
+    def _pair(self, fp):
+        """The wants this hub is a side of, oldest first, whose other side is online: met — both hear it in their
+        long polls (pulls, ready); at most PIPES_HUB at once for either side, the rest wait their turn."""
+        now = self.now()
+        woke = set()
+        with self.store.tx() as db:
+            rows = db.execute("SELECT src, dst, id FROM wants WHERE (src = ? OR dst = ?) AND exp > ? AND met <= ? "
+                              "ORDER BY made, src, dst, id", (fp, fp, now, now - MEET_AGAIN)).fetchall()
+            for src, dst, fid in rows:
+                other = dst if src == fp else src
+                with self.wait_lock:
+                    online = self._online(other)
+                with self.pipe_lock:
+                    under_way = (src, dst, fid) in self.pipes
+                if not online or under_way:
+                    continue
+                if self._busy(db, fp, now) >= PIPES_HUB:
+                    break
+                if self._busy(db, other, now) >= PIPES_HUB or self._over_day(src, 0, db) or self._over_day(dst, 1, db):
+                    continue
+                db.execute("UPDATE wants SET met = ?, told = 0 WHERE src = ? AND dst = ? AND id = ?",
+                           (now, src, dst, fid))
+                woke.add(other)
+        self._wake(*woke)
+
+    def _meets(self, fp):
+        """(pulls, ready) the hub has not heard yet: met pipes it sends (pulls) or receives (ready). Each is said once
+        a meeting: the next poll does not hear it again."""
+        now = self.now()
+        rows = self.store.all("SELECT src, dst, id, at, try, told FROM wants WHERE (src = ? OR dst = ?) AND met > ? "
+                              "AND exp > ? ORDER BY made, src, dst, id", fp, fp, now - MEET_AGAIN, now)
+        rows = [r for r in rows if not r[5] & (1 if r[0] == fp else 2)]
+        if not rows:
+            return [], []
+        pulls, ready = [], []
+        with self.store.tx() as db:
+            for src, dst, fid, at, t, _ in rows:
+                bit = 1 if src == fp else 2
+                if db.execute("UPDATE wants SET told = told | ? WHERE src = ? AND dst = ? AND id = ? AND at = ? "
+                              "AND try = ? AND told & ? = 0", (bit, src, dst, fid, at, t, bit)).rowcount:
+                    if bit == 1:
+                        pulls.append({"to": dst, "id": fid, "at": at, "try": t})
+                    else:
+                        ready.append({"from": src, "id": fid, "at": at, "try": t})
+        return pulls, ready
+
+    def _over_day(self, fp, way, db=None):
+        """Whether the hub's pipes reached the day's limit (way 0 — what it sent, 1 — what it received). The day's
+        counts are read from the database once and kept here; each pipe writes them."""
+        day = self.now() // 86400
+        with self.pipe_lock:
+            got = self.days.get((fp, day))
+        if got is None:
+            sql = "SELECT up, down FROM pipe_days WHERE fp = ? AND day = ?"
+            row = db.execute(sql, (fp, day)).fetchone() if db is not None else self.store.one(sql, fp, day)
+            with self.pipe_lock:
+                for k in [k for k in self.days if k[1] < day - 1]:
+                    del self.days[k]
+                got = self.days.setdefault((fp, day), list(row) if row else [0, 0])
+        with self.pipe_lock:
+            return got[way] >= self.pipe_day
+
+    def _count(self, src, dst, day, n):
+        with self.pipe_lock:
+            for fp, way in ((src, 0), (dst, 1)):
+                self.days.setdefault((fp, day), [0, 0])[way] += n
+
+    def _write_day(self, src, dst, day):
+        with self.pipe_lock:
+            rows = [(fp, day, *self.days.get((fp, day), [0, 0])) for fp in (src, dst)]
+        with self.store.tx() as db:
+            db.executemany("INSERT INTO pipe_days (fp, day, up, down) VALUES (?, ?, ?, ?) ON CONFLICT (fp, day) "
+                           "DO UPDATE SET up = MAX(up, excluded.up), down = MAX(down, excluded.down)", rows)
+
+    def _cut(self, key, code):
+        with self.pipe_lock:
+            p = self.pipes.pop(key, None)
+            if p is not None:
+                p.cut = p.cut or code
+                p.met.set()
+
+    def pipe_join(self, req, side, other, fid, at, t, writer=None):
+        """A half of a pipe: the sender's PUT (writer — its body and length) or the receiver's GET. → the Pipe, or the
+        refusal: no such want or another attempt (409 stale), a day's limit (429), the relay's or a hub's pipes
+        taken (503 busy), the same pipe under way (409 busy)."""
+        src, dst = (req.fp, other) if side == "put" else (other, req.fp)
+        key, now = (src, dst, fid), self.now()
+        with self.store.tx() as db:
+            self.spend_nonce(db, req)
+            row = db.execute("SELECT at, try FROM wants WHERE src = ? AND dst = ? AND id = ? AND exp > ?",
+                             (*key, now)).fetchone()
+            over = row is not None and (self._over_day(src, 0, db) or self._over_day(dst, 1, db))
+        if row is None or tuple(row) != (at, t):
+            return 409, {"code": "stale", "error": "no such want of this attempt: the receiver asks again"}
+        if over:
+            return 429, {"code": "day_limit", "error": "a hub's pipes reached the day's limit: after midnight UTC"}
+        with self.pipe_lock:
+            p = self.pipes.get(key)
+            if p is not None and p.met.is_set():
+                return 409, {"code": "busy", "error": "this pipe is under way"}
+            if p is not None and ((p.at, p.try_) != (at, t) or (p.writer if side == "put" else p.reader)):
+                p.cut = "stale"   # an older attempt, or a half asked again: the new one takes the place
+                p.met.set()
+                del self.pipes[key]
+                p = None
+            if p is None:
+                if len(self.pipes) >= self.pipes_max or any(
+                        sum(1 for k in self.pipes if fp in k[:2]) >= PIPES_HUB for fp in (src, dst)):
+                    return 503, {"code": "busy", "error": "too many pipes at once: try later"}
+                p = self.pipes[key] = Pipe(key, at, t)
+            if side == "put":
+                p.writer = writer
+            else:
+                p.reader = True
+            if p.writer is not None and p.reader:
+                p.met.set()
+        return p
+
+    def pipe_meet(self, p):
+        """Wait for the other half (PIPE_WAIT): False — it did not come, the half is gone."""
+        if p.met.wait(PIPE_WAIT):
+            return True
+        with self.pipe_lock:
+            if p.met.is_set():
+                return True
+            if self.pipes.get(p.key) is p:
+                del self.pipes[p.key]
+            p.cut = "unmet"
+        return False
+
+    def _take(self, n):
+        """The bucket of all pipes: n bytes go now, or after the time the rate gives them."""
+        with self.pipe_lock:
+            now = time.monotonic()
+            tokens = min(float(self.pipe_rate), self.bucket[0] + (now - self.bucket[1]) * self.pipe_rate) - n
+            self.bucket = [tokens, now]
+        if tokens < 0:
+            time.sleep(-tokens / self.pipe_rate)
+
+    def pump(self, p, out):
+        """The writer's body into the reader's answer, a chunk at a time — one buffer a pipe: a slow reader slows the
+        writer by TCP's window. Cut at a part's boundary when a day's limit is reached, at PIPE_FOR, below PIPE_SLOW,
+        on a word from outside (a new attempt, the sender's `gone`). A pipe that came whole drops its want."""
+        rfile, length = p.writer
+        src, dst, _ = p.key
+        day = self.now() // 86400
+        start = time.monotonic()
+        window, written = (start, 0), 0
+        try:
+            while p.sent < length:
+                if p.cut:
+                    p.code = p.cut
+                    break
+                if p.sent % PIPE_PART == 0 and (self._over_day(src, 0) or self._over_day(dst, 1)):
+                    p.code = "day_limit"
+                    break
+                n = min(PIPE_CHUNK, length - p.sent, PIPE_PART - p.sent % PIPE_PART)
+                self._take(n)
+                chunk = rfile.read(n)
+                if not chunk:
+                    p.code = "writer_gone"
+                    break
+                out.write(chunk)
+                p.sent += len(chunk)
+                self._count(src, dst, day, len(chunk))
+                if p.sent - written >= PIPE_COUNT_EVERY:
+                    self._write_day(src, dst, day)
+                    written = p.sent
+                now = time.monotonic()
+                if now - start > PIPE_FOR:
+                    p.code = "pipe_time"
+                    break
+                if now - window[0] >= PIPE_SLOW[1]:
+                    if p.sent - window[1] < PIPE_SLOW[0] * PIPE_SLOW[1]:
+                        p.code = "slow"
+                        break
+                    window = (now, p.sent)
+        except (OSError, ValueError):   # a side went (a reset, its socket's timeout); ValueError — a closed file
+            p.code = p.code or "broken"
+        finally:
+            with contextlib.suppress(Exception):
+                self._write_day(src, dst, day)
+            if p.sent == length and not p.code:
+                with contextlib.suppress(Exception), self.store.tx() as db:
+                    db.execute("DELETE FROM wants WHERE src = ? AND dst = ? AND id = ? AND at = ? AND try = ?",
+                               (*p.key, p.at, p.try_))
+            with self.pipe_lock:
+                if self.pipes.get(p.key) is p:
+                    del self.pipes[p.key]
+            p.done.set()
 
     # the operator (commands on the server, not over the network)
     def operator_line(self, url, iid, exp):
@@ -1125,10 +1448,28 @@ class Relay:
         return removed
 
 
+class Pipe:
+    """One meeting of a sender's PUT and a receiver's GET: (src, dst, id), the want's attempt (at, try)."""
+
+    def __init__(self, key, at, t):
+        self.key, self.at, self.try_ = key, at, t
+        self.writer = None              # (the PUT's body, its length)
+        self.reader = False
+        self.met = threading.Event()    # both halves came (or the pipe was cut while waiting)
+        self.done = threading.Event()   # the copy ended
+        self.sent, self.code, self.cut = 0, None, None
+
+
+PIPE_ENDS = {"stale": 409, "gone": 410, "unmet": 408, "day_limit": 429, "slow": 408, "pipe_time": 408,
+             "writer_gone": 502, "broken": 502}   # why a pipe ended early: the PUT's answer
+
+
 def _drop(db, fp, leaving=False):
-    """A hub's queue, its allow list and its unused invitations. Removed: also what it sent and its place in the other
-    hubs' allow lists — it does not come back. Leaving: what it already handed stays for its receivers (they check it
-    themselves), its contacts still allow it; the record stays too, so a tree removal still finds whom it invited."""
+    """A hub's queue, its allow list, its wants and its unused invitations. Removed: also what it sent, what is wanted
+    of it and its place in the other hubs' allow lists — it does not come back. Leaving: what it already handed stays
+    for its receivers (they check it themselves), its contacts still allow it; the record stays too, so a tree removal
+    still finds whom it invited."""
+    db.execute("DELETE FROM wants WHERE dst = ?" + ("" if leaving else " OR src = ?"), (fp,) if leaving else (fp, fp))
     db.execute("DELETE FROM queue WHERE dst = ?" + ("" if leaving else " OR src = ?"), (fp,) if leaving else (fp, fp))
     db.execute("DELETE FROM allow WHERE hub = ?" + ("" if leaving else " OR sender = ?"), (fp,) if leaving else (fp, fp))
     db.execute("DELETE FROM invites WHERE by = ? AND used_by IS NULL", (fp,))
@@ -1147,7 +1488,17 @@ def _json(body):
 # --- HTTP ----------------------------------------------------------------------------------------------------------
 
 POSTS = {"/v1/invite": "invite", "/v1/invite/revoke": "revoke", "/v1/allow": "allow", "/v1/send": "send",
-         "/v1/ack": "ack", "/v1/leave": "leave"}
+         "/v1/ack": "ack", "/v1/leave": "leave", "/v1/pipe/want": "pipe_want", "/v1/pipe/gone": "pipe_gone"}
+
+
+def _pipe_query(query):
+    """(at, try) of a pipe's query — exactly these two, numbers; anything else — bad_request."""
+    q = urllib.parse.parse_qs(query, keep_blank_values=True)
+    at, t = q.get("at") or [], q.get("try") or []
+    if not (set(q) == {"at", "try"} and len(at) == len(t) == 1 and at[0].isascii() and at[0].isdigit()
+            and t[0].isascii() and t[0].isdigit() and len(at[0]) <= 6 and len(t[0]) <= 10):
+        raise Refused(400, "bad_request")
+    return int(at[0]), int(t[0])
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -1180,8 +1531,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/plain" if isinstance(payload, bytes) else "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        if status >= 400:   # the rest of a refused request may still be unread: the connection does not go on
-            self.send_header("Connection", "close")
+        if status >= 400 or self.close_connection:   # the rest of a refused request may still be unread (a pipe's
+            self.send_header("Connection", "close")   # connection never goes on): the connection does not go on
             self.close_connection = True
         if nonce:
             h = self.headers
@@ -1223,9 +1574,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if method == "GET" and path == "/healthz":
                 return self.answer(200, b"ok")
             if method == "GET" and path == "/v1/hello":
-                return self.answer(200, {"v": 1, "key": relay.key, "bus_v": BUS_V})
+                return self.answer(200, {"v": 1, "key": relay.key, "bus_v": BUS_V,
+                                         "pipes": {"max": PIPE_MAX, "part": PIPE_PART}})
             relay.loose_check(self.addr())   # an address over its failures gets nothing read and nothing signed
-            body = self.req_body = self.body() if method == "POST" else b""
+            # a pipe's PUT: its body is the stream, read only by its pipe (None — its digest is zeros)
+            body = self.req_body = self.body() if method == "POST" else None if method == "PUT" else b""
             if self.server.clocks.done(self.connection):   # read: a long poll's waiting is not the reading's time
                 raise ConnectionError("cut by the reading clock")
             with self.server.asking(self.addr()):
@@ -1279,10 +1632,69 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if method == "GET" and path == "/v1/peer":
             req = relay.authenticate(method, target, self.headers, body)
             return self.answer(*relay.peer(req, query), nonce=nonce)
+        m = PIPE_PATH.fullmatch(path)
+        if m and method in ("GET", "PUT"):
+            self.close_connection = True   # a pipe's connection ends with it
+            at, t = _pipe_query(query)
+            if method == "PUT":
+                n = self.headers.get("Content-Length")
+                if self.headers.get("Transfer-Encoding") or not (n and n.isascii() and n.isdigit()
+                                                                 and 0 < int(n) <= PIPE_MAX):
+                    raise Refused(400, "bad_request", "a pipe's body: its Content-Length, 1 byte to the most")
+            req = relay.authenticate(method, target, self.headers, body)
+            return self.pipe(req, method, m.group(1), m.group(2), at, t, nonce)
         raise Refused(404, "not_found")
+
+    def pipe(self, req, method, other, fid, at, t, nonce):
+        """A half of a pipe (spec bus-files §6.1). The GET's answer, once the halves met: 200, the length, X-Hub-Pipe
+        `<from> <to> <id> <at> <try> <length>` and the relay's signature over that line — then the PUT's bytes as they
+        come. The PUT's answer, after the copy: how many bytes went, or why the pipe ended."""
+        relay = self.relay
+        put = method == "PUT"
+        got = relay.pipe_join(req, "put" if put else "get", other, fid, at, t,
+                              (self.rfile, int(self.headers["Content-Length"])) if put else None)
+        if not isinstance(got, Pipe):
+            return self.answer(*got, nonce=nonce)
+        p = got
+        if not relay.pipe_meet(p):
+            return self.answer(408, {"code": "no_reader" if put else "no_writer",
+                                     "error": "the other side did not come: the relay pairs them again"}, nonce=nonce)
+        if p.cut:
+            return self.answer(PIPE_ENDS.get(p.cut, 409), {"code": p.cut}, nonce=nonce)
+        if put:
+            p.done.wait(PIPE_FOR + 2 * PIPE_WAIT)
+            if p.done.is_set() and not p.code and p.sent == p.writer[1]:
+                return self.answer(200, {"sent": p.sent}, nonce=nonce)
+            return self.answer(PIPE_ENDS.get(p.code, 502), {"code": p.code or "broken", "sent": p.sent}, nonce=nonce)
+        src, dst, _ = p.key
+        head = f"{src} {dst} {fid} {at} {t} {p.writer[1]}"
+        h = self.headers
+        got = request_digest(h.get("X-Hub-Fp"), h.get("X-Hub-Time"), nonce, h.get("X-Hub-Sig"), self.command,
+                             self.path, self.req_body)
+        try:
+            sig = sign(relay.key_file, pipe_line(nonce, 200, head, got))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(p.writer[1]))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.send_header("X-Hub-Pipe", head)
+            self.send_header("X-Relay-Sig", base64.b64encode(sig.encode("ascii")).decode("ascii"))
+            self.end_headers()
+        except BaseException:
+            p.code = "broken"
+            with relay.pipe_lock:
+                if relay.pipes.get(p.key) is p:
+                    del relay.pipes[p.key]
+            p.done.set()
+            raise
+        relay.pump(p, self.wfile)
 
     def do_GET(self):
         self.handle_one("GET")
+
+    def do_PUT(self):
+        self.handle_one("PUT")
 
     def do_POST(self):
         self.handle_one("POST")
@@ -1672,8 +2084,13 @@ def main(argv):
     if cmd == "hubs":
         rows = relay.store.all("SELECT h.fp, h.label, h.invited_by, h.joined, h.removed, h.left, COUNT(q.id) FROM hubs h "
                                "LEFT JOIN queue q ON q.dst = h.fp GROUP BY h.fp ORDER BY h.joined")
+        day = relay.now() // 86400
+        piped = {fp: (up, down) for fp, up, down in relay.store.all("SELECT fp, up, down FROM pipe_days WHERE day = ?",
+                                                                    day)}
         for fp, label, by, joined, removed, left, n in rows:
+            up, down = piped.get(fp, (0, 0))
             print(f"{fp}  {label!r}  invited by {by}  joined {_when(joined)}  queue {n}"
+                  + (f"  pipes today: sent {up / 2 ** 20:.0f} MiB, got {down / 2 ** 20:.0f} MiB" if up or down else "")
                   + (f"  REMOVED {_when(removed)}" if removed else "") + (f"  LEFT {_when(left)}" if left and not removed else ""))
         return 0
     if cmd == "invites":
