@@ -3290,6 +3290,10 @@
  "core.worktree.kept_branch": "the working copy was removed, the branch kept",
  "core.worktree.kept_commits": "the working copy was removed, the branch {branch} kept: it has commits merged nowhere",
  "core.worktree.kept_dirty": "{path} has uncommitted changes — keeping the copy",
+ "core.worktree.kept_head": {
+  "one": "{count} commit is in no branch, remote or tag — only HEAD of {path} holds it, keeping the copy",
+  "other": "{count} commits are in no branch, remote or tag — only HEAD of {path} holds them, keeping the copy"
+ },
  "core.worktree.kept_junction": "a junction in {path} cannot be cut ({error}) — keeping the copy: git would walk through it and erase what it leads to",
  "core.worktree.no_branch": "no branch {branch} in {top} (neither its own nor on origin)",
  "core.worktree.no_dot_git": "{path} has no .git — leaving it alone: check the work in it yourselves",

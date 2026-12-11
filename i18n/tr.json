@@ -3962,6 +3962,10 @@
  "core.worktree.kept_branch": "çalışma kopyası kaldırıldı, dal korundu",
  "core.worktree.kept_commits": "çalışma kopyası kaldırıldı, {branch} dalı korundu: hiçbir yere birleştirilmemiş commit'leri var",
  "core.worktree.kept_dirty": "{path} içinde commit edilmemiş değişiklikler var — kopya korunuyor",
+ "core.worktree.kept_head": {
+  "one": "{count} commit hiçbir dalda, remote'ta veya etikette yok — yalnızca {path} HEAD'i onu tutuyor, kopya korunuyor",
+  "other": "{count} commit hiçbir dalda, remote'ta veya etikette yok — yalnızca {path} HEAD'i onları tutuyor, kopya korunuyor"
+ },
  "core.worktree.kept_junction": "{path} içindeki bağlantı noktası (junction) kaldırılamıyor ({error}) — kopya korunuyor: git bu bağlantının içine girip gösterdiği yeri silerdi",
  "core.worktree.lock_busy": "Bu makinedeki bir hub'ın git işlemi bu depoyu {seconds} sn'den uzun süredir tutuyor — daha sonra tekrar deneyin",
  "core.worktree.no_branch": "{top} içinde {branch} dalı yok (ne yerelde ne origin'de)",

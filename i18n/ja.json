@@ -3925,6 +3925,9 @@
  "core.worktree.kept_branch": "作業コピーを削除し、ブランチは残しました",
  "core.worktree.kept_commits": "作業コピーを削除し、ブランチ {branch} は残しました: どこにもマージされていないコミットがあります",
  "core.worktree.kept_dirty": "{path} に未コミットの変更があります — コピーを残します",
+ "core.worktree.kept_head": {
+  "other": "{count} 件のコミットがどのブランチ・リモート・タグにも含まれず、{path} の HEAD にしかないため、コピーを残します"
+ },
  "core.worktree.kept_junction": "{path} のジャンクションを切り離せません（{error}）— コピーを残します：git がジャンクションをたどり、リンク先を消してしまうためです",
  "core.worktree.lock_busy": "このマシンのハブの git が {seconds} 秒以上このリポジトリを使用中です。後でもう一度お試しください",
  "core.worktree.no_branch": "{top} にブランチ {branch} がありません（ローカルにも origin にも）",
