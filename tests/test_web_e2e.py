@@ -331,7 +331,7 @@ class PageInChrome(test_web.WebTest):
             " links: [...b.querySelectorAll('a.btn')].map((x) => x.getAttribute('href')),"
             " code: !!b.querySelector('input[name=code]'), bar: !!b.querySelector('.su-bar')}; })()")
 
-    def app_band(self, *steps, update=None, waits=None, local=False, screen=None, running=False, look=None, **items):
+    def app_band(self, *steps, update=None, waits=None, local=False, screen=None, running=False, look=None, theme=None, **items):
         """The page of an app hub whose checklist says `items` over APP_OK: [the band after it settles, *steps' results];
         self.ran — the steps the band started, self.given — the codes it sent."""
         self.ran, self.given = [], []
@@ -358,10 +358,12 @@ class PageInChrome(test_web.WebTest):
         local_ = local
         self.web._setup = Stub()
         # about:blank first: a `go` to the same address only changes the hash — the page and its band would stay
-        got = self.page({"go": "about:blank", **({"look": None} if look else {})}, {"go": f"http://127.0.0.1:{self.port}/#/"},
+        got = self.page({"go": "about:blank", **({"look": None} if look else {})},
+                        *([{"local": {"hub.theme": json.dumps({"id": theme})}}] if theme else []),   # e.g. "core:clean-light"
+                        {"go": f"http://127.0.0.1:{self.port}/#/"},
                         {"until": "!!document.querySelector('main')", "ms": 10000},
                         {"sleep": 1500}, {"eval": self.BAND}, *steps)
-        return [got[4]["eval"], *got[5:]]
+        return [got[4 + bool(theme)]["eval"], *got[5 + bool(theme):]]
 
     def test_the_app_band_holds_the_hub_for_claude_code_first(self):
         job = {"step": "claude", "state": "running", "progress": [120_000_000, 230_000_000]}
@@ -597,6 +599,35 @@ class PageInChrome(test_web.WebTest):
             back = got[10]["eval"]
             self.assertFalse(back["link"], back)
             self.assertEqual(back["buttons"], ["Restart"], back)
+
+    def test_clean_shows_the_link_status_once_whatever_the_width(self):
+        # The strip in the session list says "Connecting to the hub…" only on a phone; the link's banner in the chat card is not
+        # shown under an update band that already says it. Read as drawn (getComputedStyle), so that a reordered selector
+        # that lets one rule beat another is caught at 1440 and at 390 (review of PR #97).
+        self.ev("update.checked", None, result="restarting", app=True, layer=True, version="1.9.6", have_version="1.9.5",
+                ask_restart=True)
+        down = ("(() => { window.__S.connOk = false; document.documentElement.classList.add('hub-down');"
+                " const b = document.getElementById('banner'); b.title = 'Retry'; b.dataset.conn = '1'; b.className = 'banner on';"
+                " const s = document.getElementById('connection-side'); s.title = 'Retry'; s.className = 'banner connection-side on';"
+                " dispatchEvent(new Event('hub-link')); return 1; })()")
+        read = ("(() => { const d = (id) => getComputedStyle(document.getElementById(id)).display;"
+                " const band = document.querySelector('.setupbar');"
+                " return {strip: d('connection-side'), banner: d('banner'), band: band.getClientRects().length > 0,"
+                " link: 'link' in band.dataset, clean: document.documentElement.classList.contains('th-clean')}; })()")
+        seen = {}
+        for width in (1440, 390):
+            for where in ("#/", "#/sessions"):
+                got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }), 1"},
+                                    {"size": [width, 844]}, {"eval": f"(location.hash = '{where}', 1)"}, {"sleep": 300},
+                                    {"eval": down}, {"sleep": 300}, {"eval": read}, theme="core:clean-light")
+                seen[width, where] = got[-1]["eval"]
+        for key, now in seen.items():
+            self.assertTrue(now["clean"] and now["link"], (key, now))
+            self.assertEqual(now["banner"], "none", (key, now))   # the update band says it; the banner would say it twice
+        self.assertEqual(seen[1440, "#/"]["strip"], "none", seen)   # the list's strip is for a phone
+        self.assertEqual(seen[1440, "#/sessions"]["strip"], "none", seen)
+        self.assertNotEqual(seen[390, "#/sessions"]["strip"], "none", seen)   # on a phone it is the one place the status is said
+        self.assertFalse(seen[390, "#/sessions"]["band"], seen)   # and the band is not on that screen: nothing is hidden twice
 
     def test_the_countdown_of_the_link_band_runs_only_while_that_band_is_on_the_page(self):
         # the seconds in "…trying again in 5 s" are counted by a clock of the page: it has no work, so it does not run, with no
