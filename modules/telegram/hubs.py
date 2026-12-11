@@ -19,6 +19,7 @@ import threading
 import uuid
 
 from core import bus, busflow, busrelay, i18n, journal, liaison, redact, spool
+from modules.telegram import rich
 
 KEY_TTL = 3600       # «Link» of a preview, a held chat text: an hour at most (and never past the link's term)
 CONSENT_TTL = 600    # «Enable and make a link»
@@ -450,6 +451,15 @@ class Hubs:
         if kind == "chat" and contact:
             rows = [[self.button(i18n.t("telegram.bus.reply"), {"do": "bus_write", "contact": contact, "label": label})]]
             self.bot.send(data.get("text") or "", head=f"💬 <b>{esc(label)}</b>", buttons=rows, route=route)
+            return True
+        if kind == "chat_file" and contact:   # a file of the other owner's words (spec bus-files §5.4): a picture as a
+            path, size = about.get("path") or "", about.get("size") or 0   # photo, another file as a document; past the
+            if isinstance(size, int) and size <= rich.UPLOAD_MAX and os.path.isfile(path):   # Bot API's limit — a line
+                self.bot.send_file(path, caption=f"{label}: {about.get('name') or ''}"[:1000])
+            else:
+                self.bot.send(esc(i18n.t("telegram.bus.file_on_page", name=about.get("name") or "",
+                                         size=liaison.human_size(size if isinstance(size, int) else 0))),
+                              head=f"💬 <b>{esc(label)}</b>", route=route)
             return True
         if kind == "misused":
             self.bot.send(data.get("text") or "", head=f"⛔ <b>{esc(data.get('title'))}</b>")

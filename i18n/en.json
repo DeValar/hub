@@ -4502,6 +4502,7 @@
  "telegram.bus.relay_joining": "⏳ Connecting to the connection server…",
  "telegram.bus.removed": "(the invitation has been removed from the chat)",
  "telegram.bus.reply": "Reply",
+ "telegram.bus.file_on_page": "📎 {name}, {size} — on the page: over the 50 MB Telegram takes from a bot",
  "telegram.bus.revoke": "Revoke",
  "telegram.bus.revoked": "The invitation is revoked: no link will open with it, its permit is off the relay.",
  "telegram.bus.revoking": "Revoking…",

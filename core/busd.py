@@ -406,6 +406,15 @@ def files_tick(hub, now, budget=64 * 2 ** 20):
         busfiles.gone(busfiles.in_key_path(hub.state_dir, r["fp"], r["id"]))
         hub.record("core.bus_file_ready", None, {"key": k, "path": path, "kind": kind or "application/octet-stream",
                                                  "size": os.path.getsize(path)})
+        item = (b.get("inbox") or {}).get(r["inbox"]) or {}
+        if item.get("for") == "owner" or item.get("chat"):   # the other owner's words: his file to the page and Telegram
+            from core import i18n
+            c = b["contacts"].get(r["contact"]) or {}
+            label = busstate.shown(c) or r["contact"]
+            hub.record("owner.notify", None, {"title": i18n.tr(_lang(hub), "core.bus.chat_title", label=label),
+                                              "text": r["name"], "source": "bus", "channel": "core", "owner": False,
+                                              "bus": {"kind": "chat_file", "contact": r["contact"], "label": label,
+                                                      "path": path, "name": r["name"], "size": r["size"]}})
     for bid, item in sorted((b.get("inbox") or {}).items()):
         hold = item.get("files_hold")
         if not hold:

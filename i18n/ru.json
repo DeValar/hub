@@ -4582,6 +4582,7 @@
  "telegram.bus.relay_joining": "⏳ Подключаю к серверу связи…",
  "telegram.bus.removed": "(приглашение убрано из чата)",
  "telegram.bus.reply": "Ответить",
+ "telegram.bus.file_on_page": "📎 {name}, {size} — на странице: больше 50 МБ, которые Telegram принимает от бота",
  "telegram.bus.revoke": "Отозвать",
  "telegram.bus.revoked": "Приглашение отозвано: связь по нему не откроется, допуск снят с реле.",
  "telegram.bus.revoking": "Отзываю…",
