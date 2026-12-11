@@ -30,8 +30,9 @@ const drafts = {}, mine = {};   // field drafts and the person's own refusals, k
 let pressedUntil = 0;   // a step was started here: the page looks every FAST until it shows (a run may not be "running" yet)
 let quickUntil = 0;   // "Update" pressed (updates.js says so): the band looks every FAST for a while
 addEventListener("hub-update-pressed", () => { quickUntil = Date.now() + 15 * 60000; load(); });
-// the link to the hub went, came back or got a new time for the next try: the band that speaks about it repaints
-addEventListener("hub-link", () => { bandPainted = ""; paintBand(); });
+// the link to the hub went, came back or got a new time for the next try: the band that speaks about it repaints. Any other
+// band is drawn by its own model (a field keeps its node, text and focus through every failed try)
+addEventListener("hub-link", () => { if (setupBar.dataset.link !== undefined) bandPainted = ""; paintBand(); });
 
 export const setupOn = () => !!S.snap?.features?.includes("setup");
 // the app (app spec §4a): its steps run by themselves (modules/setup/auto.py) and the band is their only view: what

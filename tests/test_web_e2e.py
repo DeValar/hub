@@ -598,6 +598,25 @@ class PageInChrome(test_web.WebTest):
             self.assertFalse(back["link"], back)
             self.assertEqual(back["buttons"], ["Restart"], back)
 
+    def test_a_failed_reconnect_does_not_redraw_a_sign_in_band_under_the_hands(self):
+        # The page announces "hub-link" on every failed try to reach the hub, and again on each Retry. A band that has nothing
+        # to say about the link keeps its elements: the code field is the same node, with its text, focus and caret, no matter
+        # how many tries fail while the person is pasting the code (review of PR #97).
+        url = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Fx&state=s"
+        login = {"id": "login", "state": "running", "job": {"step": "login", "state": "running", "url": url,
+                                                           "local_url": url.replace("platform.claude.com", "localhost")}}
+        drop = "(() => { window.__S.connOk = false; dispatchEvent(new Event('hub-link')); return 1; })()"
+        got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }), 1"}, {"sleep": 300},
+                            {"eval": "(() => { const i = document.querySelector('.setupbar input[name=code]'); i.focus();"
+                                     " i.value = 'abc#s'; i.dispatchEvent(new Event('input')); i.setSelectionRange(2, 2); return 1; })()"},
+                            {"eval": drop},   # the first text is a draft the band's model knows: this one try may repaint it
+                            {"eval": "window.__in = document.querySelector('.setupbar input[name=code]'), 1"},
+                            {"eval": drop}, {"eval": drop}, {"eval": drop}, {"sleep": 300},
+                            {"eval": "(() => { const i = document.querySelector('.setupbar input[name=code]');"
+                                     " return [i === window.__in, document.activeElement === i, i.value, i.selectionStart]; })()"},
+                            login=login)
+        self.assertEqual(got[10]["eval"], [True, True, "abc#s", 2], got)
+
     def test_the_app_band_says_an_update_that_broke_off_or_did_not_come_up(self):
         self.ev("update.checked", None, result="broken", app=True, layer=True, version="1.9.4", error="connection reset")
         got = self.app_band({"eval": "(() => { window.__p = []; const f = window.fetch; window.fetch = (u, o) => {"
