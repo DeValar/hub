@@ -1677,9 +1677,10 @@ window.addEventListener("hub-kit", () => { if (S.snap && S.selected === ":kit") 
 // pane swap when moving between sessions: the built-in View Transition, opacity only (css/base.css);
 // without support, with "reduce motion", or if the address did not change — immediately, as before. A new transition replaces the previous one
 function swap(fn, changed) {
-  // the phone app opening a page from the list: the page comes in over it from the trailing edge (swipeback.js comeIn), the
-  // mirror of its "back"; nothing dissolves
-  if (changed && narrow.matches && document.documentElement.classList.contains("in-app") && $("app").dataset.view === "list") {
+  // the phone app opening a chat from the list: the chat comes in over it from the trailing edge (swipeback.js comeIn), the
+  // mirror of its "back"; nothing dissolves. Other pages opened from the list: as before
+  if (changed && narrow.matches && document.documentElement.classList.contains("in-app") && $("app").dataset.view === "list"
+      && location.hash.startsWith("#/s/")) {
     fn();
     if ($("app").dataset.view === "session") comeIn();
     return;

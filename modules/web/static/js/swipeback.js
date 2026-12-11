@@ -216,9 +216,10 @@ function settle(from, end, done, ms = Math.round(MIN + (SETTLE - MIN) * Math.abs
 }
 
 // a chat opened from the list, already drawn by the page: it comes in from the trailing edge, the list under it shifts and
-// dims — the back run backward. Taps reach the chat on its way (html.sb-in): "‹" sends it back from where it is
+// dims — the back run backward. Taps reach the chat on its way (html.sb-in): "‹" sends it back from where it is. Only a screen
+// that lies over the list (its back leads there): one drawn over another screen of main's has no copy to come in over
 export function comeIn() {
-  if (busy || run || reduced.matches || !usable() || !sideScreen(target()) || !start()) return false;   // only the list lies under it: no history to move
+  if (busy || run || reduced.matches || !usable() || !sideScreen(target()) || !start()) return false;
   run.enter = true;
   root.classList.add("sb-in");
   place(1);
