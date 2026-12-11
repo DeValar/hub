@@ -31825,6 +31825,26 @@ class CleanTheme(PageInChrome):
         self.assertEqual(opened["order"][:4], ["conn", "app-hubs", "away", "schedule"], "a popover below keeps main's order")
         self.assertEqual((opened["open"], opened["sheet"], opened["last"] == "conn"), (True, False, False))
 
+    def test_in_the_phone_app_row_a_held_press_on_the_other_tab_shows_the_plate(self):
+        # review of #144: in the app's one row (html.in-app.hub-row) the chips are painted by the id with a background of their
+        # own, and the press plate (a weaker rule) lost to it: a finger on "Now" showed nothing. A finger held on the tab that is
+        # not chosen: its background is the press plate while it is down, as it was when it lifts
+        # (a held press: headless Chrome gives a held touch no :active, a held mouse button does — the same state the press rule styles)
+        chan = "window.webkit = { messageHandlers: { hubSwitch: { postMessage: () => {} } } };"
+        look =("JSON.stringify((() => { const b = document.querySelector('#active-bar > button[aria-pressed=\"false\"]'), s = getComputedStyle(b),"
+                " probe = document.createElement('i'); probe.style.color = 'var(--c-badge)'; b.append(probe); const plate = getComputedStyle(probe).color;"
+                " probe.remove(); return { bg: s.backgroundColor, image: s.backgroundImage, plate, active: b.matches(':active') }; })())")
+        got = self.page({"size": [390, 741]}, {"go": "about:blank"},
+                        {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
+                        {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": self.AS_APP_SWITCH + chan},
+                        {"until": "!!document.querySelector('#hub-switch') && !!document.querySelector('#active-bar > button[aria-pressed=\"false\"]')", "ms": 8000},
+                        {"sleep": 400}, {"eval": look}, {"mdown": "#active-bar > button[aria-pressed=\"false\"]"}, {"sleep": 100}, {"eval": look}, {"drop": 1})
+        got = [json.loads(g["eval"]) for g in got if "eval" in g]
+        rest, held = got
+        self.assertTrue(held["active"], got)
+        self.assertEqual((held["bg"], held["image"]), (held["plate"], "none"), got)   # the plate, nothing over it
+        self.assertNotEqual(rest["bg"], rest["plate"], got)
+
     def test_in_the_phone_app_the_line_under_a_chats_header_stands_under_the_bar(self):
         # the review of the one bar: a session with a line under its header (.head-meta: background work, a direction's
         # board, a mini-hub's note) had the line in the bar's row — the name's column went to 0 and the name was drawn a

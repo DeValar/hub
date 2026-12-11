@@ -303,7 +303,8 @@ html.vt-pane main { view-transition-name: pane; }
    colour) is there in the frame of the press, with no transition on the way in; before this they showed nothing until the page
    had finished its work, and on a busy machine that was seconds. It is on touch too (:active is true there). The ☰ plate has
    its rule in sidebar.css, after its hover: both have the same specificity, so the order decides there */
-.srow:active:not([aria-current="true"]), .menu-item:active:not([aria-disabled="true"]), .chat-head:active { background: color-mix(in oklch, var(--foreground) 10%, transparent); transition: none; }
+.srow:active:not([aria-current="true"]), .menu-item:active:not([aria-disabled="true"]), .chat-head:active, .gpop-i:active:not(:disabled),
+  .active-bar button:active:not([aria-pressed="true"]) { background: color-mix(in oklch, var(--foreground) 10%, transparent); transition: none; }
 .linkbtn:active:not(:disabled) { color: var(--foreground); }
 /* appearing without layout changes: opacity only — banner, drag-and-drop highlight, plugin side panel */
 @keyframes fade-in { from { opacity: 0; } }

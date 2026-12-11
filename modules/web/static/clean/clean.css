@@ -3280,7 +3280,11 @@ html.th-clean .set-page .sp-menu > summary { width: 24px; gap: 0; }
 html.th-clean .settings-groups .sp-menu > summary::after, html.th-clean .set-page .sp-menu > summary::after { content: none; }
 
 /* press feedback (core css/base.css) in the theme's own tones: one step stronger than the hover plate, in the frame of the press */
-html.th-clean :is(.srow:not([aria-current="true"]), .navmenu, .menu .menu-item:not([aria-disabled="true"]), .chat-head):active { background-color: var(--c-badge); transition: none; }
+html.th-clean :is(.srow:not([aria-current="true"]), .navmenu, .menu .menu-item:not([aria-disabled="true"]), .chat-head, .gpop-i:not(:disabled),
+  .active-bar button:not([aria-pressed="true"])):active { background-color: var(--c-badge); transition: none; }
+/* the app's one row (html.hub-row) paints its chips by the id with a background of their own (none, or the glass): the press
+   outweighs it by the same id, and replaces the whole background (a glass chip's is a gradient over an image) */
+html.th-clean.in-app.hub-row #active-bar > button:not(.bar-find):not([aria-pressed="true"]):active { background: var(--c-badge); transition: none; }
 html.th-clean .linkbtn:active:not(:disabled) { color: var(--c-t1); }   /* group heads stay pale: no rule for them */
 /* ---- "Chat avatars" ("Look" setting, on by default; clean.js rowFaces): the row type is data-clean-k (agent / exec / other / dir / hub).
    Two sizes, by level, not by type: the first level ("Hub", specialists, directions) and the second (executors under a parent, inside

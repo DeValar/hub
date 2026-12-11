@@ -2394,7 +2394,8 @@ class PageSourceInvariantsTest(unittest.TestCase):
         # That the rules also win in the cascade is the e2e test of the same name stem (a real held press)
         rules = lambda text: re.findall(r"[^{}]*:active[^{}]*\{[^{}]*\}", text)
         base, side, clean = (self.read("static", *p) for p in (("css", "base.css"), ("css", "sidebar.css"), ("clean", "clean.css")))
-        for name in (".srow", ".menu-item", ".chat-head"):
+        # the items of a group's or a session's sheet and the "All | Now" tabs too: on a phone a tap there showed nothing
+        for name in (".srow", ".menu-item", ".chat-head", ".gpop-i", ".active-bar button"):
             rule = next((r for r in rules(base) if name in r.split("{")[0]), "")
             self.assertIn("background", rule, name)
             self.assertIn("transition: none", rule, name)
@@ -2402,7 +2403,7 @@ class PageSourceInvariantsTest(unittest.TestCase):
         self.assertIn(".navmenu:active", side)
         self.assertGreater(side.index(".navmenu:active"), side.index(".navmenu:hover"))
         self.assertNotIn(".navmenu:active", base)
-        for name in (".srow", ".navmenu", ".menu-item", ".chat-head", ".linkbtn"):
+        for name in (".srow", ".navmenu", ".menu-item", ".chat-head", ".linkbtn", ".gpop-i", ".active-bar button"):
             self.assertTrue(any(name in r.split("{")[0] and "th-clean" in r.split("{")[0] for r in rules(clean)), name)
         # a group head keeps its text in both looks: Clean's heads are pale on purpose, the core's is already full colour
         for text in (base, side, clean):

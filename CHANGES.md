@@ -159,7 +159,7 @@ attaches to each session's next message only what it has not seen yet; the page 
   the hub (`hub restart web`) and reload the page — thanks: @kalimullin (PR #129, #130)
 - In the phone app a chat opened from the list comes in from the right over it, as "back" takes it away: the list shifts
   aside and dims under it. "‹", the system's back or a finger at the edge stops it where it is. A browser, a wide window and
-  "reduce motion": the chat is simply there, as before. Nothing to enable: reload the page — thanks: @kalimullin (PR #146)
+  "reduce motion": the chat is simply there, as before. Nothing to enable: reload the page — thanks: @kalimullin (PR #146, #152)
 - The phone app can keep its loading screen until the hub's sessions are really there: the page now marks the moment its
   list is drawn from the hub's first state (until now the app went by the connection mark, which goes on when the stream
   opens, seconds before the sessions on a big hub). Nothing changes until the app reads the mark; a browser sees nothing
@@ -181,6 +181,8 @@ attaches to each session's next message only what it has not seen yet; the page 
 - The parts of a status line (under the field, the working row, the chat header, the direction recap, the filter pill)
   are parted by a middle dot paler than the text next to it, as before the thin lines of the "no middle dot" change.
   The strings still use the comma. Reload the page, no restart needed — thanks: @kalimullin (PR #98)
+- A tap on an item of a group's or a session's menu and on the "All | Now" tabs now shows at once, as a tap on a list row
+  does, instead of nothing until the page has done its work. Nothing to enable: reload the page — thanks: @kalimullin (PR #144)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap
