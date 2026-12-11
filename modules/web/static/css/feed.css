@@ -607,8 +607,9 @@ main > .btn.jumpnew .n { min-width: 1.64em; height: 1.64em; padding: 0 0.45em; b
 .head .head-meta { flex-basis: 100%; display: flex; align-items: center; gap: var(--space-2); min-width: 0; overflow: hidden;
   white-space: nowrap; font-size: var(--text-xs); color: var(--muted-foreground); }
 .head .head-meta > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.head .head-meta .sep { flex: none; align-self: center; width: 1px; height: 0.9em; background: currentColor; opacity: 0.35; }   /* a thin line between the parts */
-.head .dir-recap > .dir-wait::before { content: ""; display: inline-block; width: 1px; height: 0.9em; margin-inline-end: var(--space-2); vertical-align: -0.1em; background: currentColor; opacity: 0.35; }
+.head .head-meta .sep { flex: none; opacity: 0.5; }
+.head .head-meta .sep::before { content: "·"; }   /* a middle dot between the parts, in the color of the line */
+.head .dir-recap > .dir-wait::before { content: "·"; margin-inline-end: var(--space-2); color: var(--muted-foreground); }   /* the dot before "waiting for" keeps the recap's color, not the brighter text after it */
 .head .dir-recap { display: flex; align-items: center; gap: var(--space-2); }
 .head .dir-recap > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .head .dir-recap .btn { flex: none; min-height: 0; padding: 0 var(--space-2); font-size: var(--text-xs); }

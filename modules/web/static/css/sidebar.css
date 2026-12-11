@@ -253,7 +253,8 @@ li.has-forks > .srow.fw-dot::after { padding-inline-end: calc(6px + 3px + 7px); 
 /* the pill is not squeezed by the search field (otherwise it is cut down to the number); a label longer than the space
    (another language, a large theme font) is ellipsized within max-width */
 .wpill .wl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.wpill .ws { flex: none; align-self: center; width: 1px; height: 0.9em; margin-inline: 0.3em; background: currentColor; opacity: 0.5; }   /* a thin line between the label and the number (spaces do not survive in a flex pill — spacing via margin) */
+.wpill .ws { padding-inline: 0.2em; opacity: 0.6; }   /* spaces around the dot do not survive in a flex pill — spacing via padding */
+.wpill .ws::before { content: "·"; }   /* a middle dot between the label and the number */
 /* little space (em is relative to the row font, so it accounts for "Text size" and the list width): a round badge with
    the number remains; the label goes to aria-label and title. Threshold — search no narrower than ~10em next to
    "Waiting for you · N" and ☰ */

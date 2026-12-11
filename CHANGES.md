@@ -178,6 +178,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   does not answer, the update band is one line ("Update 1.14.0 is ready. The hub does not answer, trying again in 5 s")
   with one Retry; this one line is the same in Classic. Buttons on these tinted bands are translucent black, never
   white. Reload the page, no restart needed — thanks: @kalimullin (PR #97)
+- The parts of a status line (under the field, the working row, the chat header, the direction recap, the filter pill)
+  are parted by a middle dot paler than the text next to it, as before the thin lines of the "no middle dot" change.
+  The strings still use the comma. Reload the page, no restart needed — thanks: @kalimullin (PR #98)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap
