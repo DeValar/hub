@@ -3931,6 +3931,9 @@
  "core.worktree.kept_branch": "工作副本已移除，分支保留",
  "core.worktree.kept_commits": "工作副本已移除，分支 {branch} 保留：其中有未合并到任何地方的提交",
  "core.worktree.kept_dirty": "{path} 有未提交的更改 — 保留副本",
+ "core.worktree.kept_head": {
+  "other": "有 {count} 个提交不在任何分支、远程或标签中，仅由 {path} 的 HEAD 持有，保留该副本"
+ },
  "core.worktree.kept_junction": "无法断开 {path} 中的联接点（{error}）— 保留副本：git 会穿过它，删除其指向的内容",
  "core.worktree.lock_busy": "本机某个 Hub 的 git 占用此仓库已超过 {seconds} 秒，请稍后重试",
  "core.worktree.no_branch": "{top} 中没有分支 {branch}（本地和 origin 上都没有）",

@@ -3982,6 +3982,11 @@
  "core.worktree.kept_branch": "copie de travail supprimée, branche conservée",
  "core.worktree.kept_commits": "copie de travail supprimée, branche {branch} conservée : elle a des commits fusionnés nulle part",
  "core.worktree.kept_dirty": "{path} contient des modifications non commitées — je garde la copie",
+ "core.worktree.kept_head": {
+  "many": "{count} de commits ne sont dans aucune branche, aucun remote ni tag — seul le HEAD de {path} les contient, copie conservée",
+  "one": "{count} commit n'est dans aucune branche, aucun remote ni tag — seul le HEAD de {path} le contient, copie conservée",
+  "other": "{count} commits ne sont dans aucune branche, aucun remote ni tag — seul le HEAD de {path} les contient, copie conservée"
+ },
  "core.worktree.kept_junction": "impossible de couper une jonction dans {path} ({error}) — la copie est conservée : git la traverserait et effacerait ce vers quoi elle pointe",
  "core.worktree.lock_busy": "le git d'un hub de cette machine bloque ce dépôt depuis plus de {seconds} s — réessayez plus tard",
  "core.worktree.no_branch": "pas de branche {branch} dans {top} (ni locale, ni sur origin)",

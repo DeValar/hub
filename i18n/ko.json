@@ -3931,6 +3931,9 @@
  "core.worktree.kept_branch": "작업 사본을 제거하고 브랜치는 남겼습니다",
  "core.worktree.kept_commits": "작업 사본을 제거하고 브랜치 {branch}은(는) 남겼습니다: 어디에도 병합되지 않은 커밋이 있습니다",
  "core.worktree.kept_dirty": "{path}에 커밋되지 않은 변경 사항이 있어 사본을 유지합니다",
+ "core.worktree.kept_head": {
+  "other": "커밋 {count}개가 어떤 브랜치, 원격, 태그에도 없고 {path}의 HEAD에만 남아 있어 사본을 유지합니다"
+ },
  "core.worktree.kept_junction": "{path}의 정션을 끊을 수 없습니다({error}). 복사본을 유지합니다: git이 정션을 따라 들어가 연결된 대상을 지울 수 있습니다",
  "core.worktree.lock_busy": "이 컴퓨터의 허브 git이 이 저장소를 {seconds}초 넘게 잡고 있음 — 나중에 다시 시도",
  "core.worktree.no_branch": "{top}에 브랜치 {branch}이(가) 없습니다(로컬에도 origin에도 없음)",

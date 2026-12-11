@@ -3968,6 +3968,10 @@
  "core.worktree.kept_branch": "Arbeitskopie entfernt, Branch behalten",
  "core.worktree.kept_commits": "Arbeitskopie entfernt, Branch {branch} behalten: Er hat nirgends gemergte Commits",
  "core.worktree.kept_dirty": "{path} hat nicht committete Änderungen – Kopie bleibt erhalten",
+ "core.worktree.kept_head": {
+  "one": "{count} Commit ist in keinem Branch, Remote oder Tag – nur HEAD von {path} hält ihn, Kopie wird behalten",
+  "other": "{count} Commits sind in keinem Branch, Remote oder Tag – nur HEAD von {path} hält sie, Kopie wird behalten"
+ },
  "core.worktree.kept_junction": "eine Junction in {path} lässt sich nicht entfernen ({error}) — die Kopie bleibt erhalten: git würde ihr folgen und löschen, worauf sie verweist",
  "core.worktree.lock_busy": "Git eines Hubs dieses Rechners blockiert dieses Repo seit über {seconds} s – versuchen Sie es später erneut",
  "core.worktree.no_branch": "Kein Branch {branch} in {top} (weder lokal noch auf origin)",

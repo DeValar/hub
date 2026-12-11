@@ -3995,6 +3995,11 @@
  "core.worktree.kept_branch": "se eliminó la copia de trabajo y se conservó la rama",
  "core.worktree.kept_commits": "se eliminó la copia de trabajo y se conservó la rama {branch}: tiene commits sin fusionar en ningún sitio",
  "core.worktree.kept_dirty": "{path} tiene cambios sin confirmar — conservo la copia",
+ "core.worktree.kept_head": {
+  "many": "{count} commits no están en ninguna rama, remoto ni etiqueta; solo los conserva el HEAD de {path}, se mantiene la copia",
+  "one": "{count} commit no está en ninguna rama, remoto ni etiqueta; solo lo conserva el HEAD de {path}, se mantiene la copia",
+  "other": "{count} commits no están en ninguna rama, remoto ni etiqueta; solo los conserva el HEAD de {path}, se mantiene la copia"
+ },
  "core.worktree.kept_junction": "no se puede cortar una unión (junction) en {path} ({error}); se conserva la copia: git la recorrería y borraría aquello a lo que apunta",
  "core.worktree.lock_busy": "el git de un hub de este equipo lleva más de {seconds} s ocupando este repositorio; inténtelo más tarde",
  "core.worktree.no_branch": "no existe la rama {branch} en {top} (ni local ni en origin)",

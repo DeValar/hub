@@ -3971,6 +3971,11 @@
  "core.worktree.kept_branch": "a cópia de trabalho foi removida, a branch foi mantida",
  "core.worktree.kept_commits": "a cópia de trabalho foi removida, a branch {branch} foi mantida: ela tem commits não mesclados em lugar nenhum",
  "core.worktree.kept_dirty": "{path} tem alterações não commitadas — mantendo a cópia",
+ "core.worktree.kept_head": {
+  "many": "{count} de commits não estão em nenhum branch, remote ou tag — só o HEAD de {path} os guarda; a cópia será mantida",
+  "one": "{count} commit não está em nenhum branch, remote ou tag — só o HEAD de {path} o guarda; a cópia será mantida",
+  "other": "{count} commits não estão em nenhum branch, remote ou tag — só o HEAD de {path} os guarda; a cópia será mantida"
+ },
  "core.worktree.kept_junction": "não foi possível remover uma junction em {path} ({error}) — a cópia será mantida: o git passaria por ela e apagaria o conteúdo para onde ela aponta",
  "core.worktree.lock_busy": "o git de um hub desta máquina está segurando este repositório há mais de {seconds} s — tente mais tarde",
  "core.worktree.no_branch": "não há branch {branch} em {top} (nem local, nem no origin)",

@@ -265,11 +265,10 @@ class Called(unittest.TestCase):
         s.p.stdin.write(json.dumps(tool(1, "new_page", url="https://example.com/")) + "\n")
         s.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}) + "\n")
         s.p.stdin.flush()
-        t = time.monotonic()
-        got = s.ask(tool(2, "list_pages"), wait=run.OWN_TAB_WAIT - 5)   # not the 30 s the proxy waits for a page that is not coming
+        # the answer within less than the 30 s the proxy waits for a page that is not coming: ask() gives None after its wait
+        got = s.ask(tool(2, "list_pages"), wait=run.OWN_TAB_WAIT - 5)
         self.assertIsNotNone(got, "the call after the cancelled new_page was held")
         self.assertEqual((got["id"], got["result"].get("isError")), (2, None), got)
-        self.assertLess(time.monotonic() - t, run.OWN_TAB_WAIT - 5)
 
     def test_a_slow_call_within_the_limit_gets_its_own_answer(self):
         for how in ("proxy", "relay"):
