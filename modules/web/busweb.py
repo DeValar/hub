@@ -17,7 +17,8 @@ import threading
 import time
 import traceback
 
-from core import bus, busflow, busrelay, busstate
+from core import bus, busfiles, busfilesfold, busflow, busrelay, busstate
+from modules.web import attach
 
 TTLS = {"1h": 3600, "24h": 86400, "7d": 604800}
 DECIDE = 10.0       # seconds for the core to record a request (hub in the terminal waits 5; a page job may wait longer)
@@ -218,9 +219,25 @@ class BusWeb:
             return 404, {"error": busflow.why("no_contact")}
         if op == "chat":
             text = body.get("text")
+            files = body.get("files") or []
+            if not (isinstance(files, list) and all(isinstance(p, str) and attach.inside(self.web.state_dir, p)
+                                                    for p in files)):
+                return 400, {"error": self.t("web.bus.bad_op")}
+            if isinstance(text, str) and not text.strip() and files:   # files alone: their names are the words
+                text = ", ".join(os.path.basename(p) for p in files)
             if not isinstance(text, str) or not text.strip():
                 return 400, {"error": self.t("web.bus.empty")}
-            done = flow.chat(name, text, confirm=body.get("confirm") is True)
+            records = self.seal_files(name, files) if files else None
+            if isinstance(records, tuple):
+                return records
+            done = flow.chat(name, text, confirm=body.get("confirm") is True, attach=records)
+            if done.ok:   # sealed: the uploaded copies are not needed (a file of 1 GB does not lie twice)
+                for p in files:
+                    busfiles.gone(os.path.dirname(attach.inside(self.web.state_dir, p)))
+            else:   # refused (a key-like text he will confirm, files off…): the uploads stay for the next press
+                for r in records or []:
+                    busfiles.drop_out(self.web.state_dir, r["id"])
+                    busfiles.gone(busfiles.thumb_dir(self.web.state_dir, r["id"]))
             return self.answer(done, secret=done.code == "secret")
         if op == "verify":
             code = body.get("code")
@@ -244,6 +261,29 @@ class BusWeb:
             done, _ = flow.ask("bus.contact_requested", {"op": "rename", "name": name, "alias": alias})
             return self.answer(done)
         return 400, {"error": self.t("web.bus.bad_op")}
+
+    def seal_files(self, name, paths):
+        """The owner's files for a hub (spec bus-files §4.1): refused at once when they cannot go there, else each read
+        once and sealed by the core here → their records, or the page's answer (status, {error})."""
+        b = (self.state() or {}).get("bus") or {}
+        c = (b.get("contacts") or {}).get(name) or {}
+        code = busfilesfold.send_code(b, c, busstate.effective_v(b, c))
+        if code:
+            return 409, {"error": str(busfilesfold.CODES[code].format(name=name))}
+        if len(paths) > busfiles.FILES_MAX:
+            return 409, {"error": self.t("web.bus.files_many", most=busfiles.FILES_MAX)}
+        done = []
+        for p in paths:
+            real = attach.inside(self.web.state_dir, p)
+            try:
+                done.append(busfiles.prepare(self.web.state_dir, real, name=os.path.basename(real), thumbs=True))
+            except busfiles.Refused as e:
+                for r in done:
+                    busfiles.drop_out(self.web.state_dir, r["id"])
+                    busfiles.gone(busfiles.thumb_dir(self.web.state_dir, r["id"]))
+                return 409, {"error": self.t("web.bus.file_secret", name=e.name, line=e.line) if e.code == "secret"
+                             else self.t("web.bus.file_refused", name=e.name, code=e.code)}
+        return done
 
     def answer(self, done, secret=False):
         if done.ok:

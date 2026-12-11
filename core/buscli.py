@@ -954,19 +954,28 @@ class Cli:
         if not args:
             raise SystemExit(i18n.t("cli.bus.usage"))
         name, words = args[0], args[1:]
+        paths = []
+        while words[:1] == ["--attach"] and len(words) > 1:   # his files, before the words: hub bus chat X --attach F "…"
+            paths.append(os.path.abspath(words[1]))
+            words = words[2:]
         yes = "--yes" in (words[:1] + words[-1:])   # first or last: inside, it is a word of the text
         words = words[1:] if words[:1] == ["--yes"] else words[:-1] if yes else words
         if not words:
             return self.chat_show(name)
         text = self.stdin.read(65536) if words == ["-"] else " ".join(words)
+        attach = self.attach(name, paths) if paths else None
+        if attach is False:
+            return 1
         flow = self.flow(quiet=True)
-        done = flow.chat(name, text)
+        done = flow.chat(name, text, attach=attach)
         if done.code == "secret":   # a key-like text: the owner sees it and says yes (the page asks the same in its box)
             print(busflow.why("secret"), file=sys.stderr)
             if not self.yes(["--yes"] if yes else [], i18n.t("cli.bus.chat_secret_q")):
+                self.unattach(attach)
                 return 1
-            done = flow.chat(name, text, confirm=True)
+            done = flow.chat(name, text, confirm=True, attach=attach)
         if not done.ok:
+            self.unattach(attach)
             return self.fail(done)
         print(i18n.t("cli.bus.chat_sent", name=name))
         return 0

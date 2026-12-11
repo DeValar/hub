@@ -48,6 +48,16 @@ def max_bytes(cfg):
     return int((mb if ok else RAW_MAX_MB) * (1 << 20))
 
 
+def bus_max_bytes(cfg):
+    """A file the owner sends another hub (spec bus-files §4.1): up to the bus's own ceiling (1 GiB), not the page's
+    attachment limit — unless the owner set web.upload_max_mb lower, then his number."""
+    from core import busfiles
+    web = cfg.get("web")
+    mb = web.get("upload_max_mb") if isinstance(web, dict) else None
+    ok = isinstance(mb, (int, float)) and not isinstance(mb, bool) and 0 < mb < 1 << 20
+    return min(max_bytes(cfg), busfiles.FILE_MAX) if ok else busfiles.FILE_MAX
+
+
 def inside(state_dir, path):
     """Real path of a file among the attachments, or None."""
     real = os.path.realpath(path or "")

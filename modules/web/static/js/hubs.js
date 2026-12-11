@@ -1161,13 +1161,16 @@ function buildView(name) {
   st.feed = feed;
   const label = () => (S.snap?.bus?.contacts || []).find((x) => x.name === name)?.label || name;
   const composer = buildComposer({
-    key: "hub:" + name, files: false, cls: "bus-composer",
+    // the paperclip: files for that hub (spec bus-files), up to the bus's ceiling; the hub seals each once
+    key: "hub:" + name, files: true, cls: "bus-composer",
     label: t("web.bus.write_to", { label: label() }),
     placeholder: t("web.dock.message_ph") + spaceHint(),
     hint: t("web.bus.to_hub_hint", { label: label() }),
-    body: (text) => ({ session: ":hub:" + name, text, attachments: [] }),
+    body: (text, files) => ({ session: ":hub:" + name, text, attachments: (files || []).map((p) => p.meta).filter(Boolean) }),
     send: async (body) => {
-      const r = await act("chat", { name, text: body.text, ...(st.again === body.text ? { confirm: true } : {}) });
+      const paths = (body.attachments || []).map((a) => a.path);
+      const r = await act("chat", { name, text: body.text, ...(paths.length ? { files: paths } : {}),
+        ...(st.again === body.text ? { confirm: true } : {}) });
       st.again = r.data?.confirm ? body.text : null;
       if (r.data?.ok) { history(name, true); return { ok: true, receipt: "accepted" }; }
       if (!r.data) return { error: r.error || t("web.api.no_answer"), receipt: "unknown" };   // the same text goes again with the same id

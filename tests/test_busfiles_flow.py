@@ -219,6 +219,42 @@ class Files(unittest.TestCase):
         self.assertFalse(os.path.exists(busfiles.serve_dir(a.h.state_dir, fid)))
         self.assertTrue(any("did not take" in m["text"] and "files_off" in m["text"] for m in a.messages_to("api")))
 
+    def test_the_owners_paperclip_in_a_hubs_chat_seals_the_upload_once_and_sends_it(self):
+        """The page: a file uploaded into attachments/ goes with the owner's words to the hub (his press is his word),
+        sealed once — the uploaded copy goes; the hub's feed shows it with its fate."""
+        import types
+        from modules.web import attach as att
+        from modules.web.busweb import BusWeb
+        a, b = self.a, self.b
+        up = att.new_path(a.h.state_dir, "photo.png")
+        with open(up, "wb") as f:
+            f.write(PNG)
+
+        class Flow:
+            def chat(self, name, text, confirm=False, attach=None):
+                ev = a.ask("bus.chat_requested", {"contact": name, "text": text, "to_hub": True,
+                                                  **({"attach": attach} if attach else {})})
+                why = a.verdict(ev)
+                return types.SimpleNamespace(ok=why is None, code=None if why is None else "refused", text=why)
+        page = BusWeb(types.SimpleNamespace(state_dir=a.h.state_dir, t=lambda key, **_: key))
+        with mock.patch.object(BusWeb, "state", return_value=a.st), mock.patch.object(BusWeb, "flow",
+                                                                                     lambda self, *x, **k: Flow()):
+            code, got = page.act({"op": "chat", "name": "bee", "text": "", "files": [up]})
+            self.assertEqual((code, got), (200, {"ok": True}))
+            self.assertFalse(os.path.exists(up))                                  # sealed: the upload went
+            (o,) = [x for x in a.bus["out"].values() if x.get("files")]
+            self.assertTrue(o.get("press"))
+            self.assertEqual(o["text"], "photo.png")                              # files alone: their names are the words
+            code, got = page.act({"op": "chat", "name": "bee", "text": "x", "files": ["/etc/hostname"]})
+            self.assertEqual(code, 400)                                           # only the owner's uploads
+            rows, _ = page.history(a.st, "bee")
+        (row,) = [r for r in rows if r.get("files")]
+        self.assertEqual([(f["name"], f["state"]) for f in row["files"]], [("photo.png", "sent")])
+        with open(row["files"][0]["path"], "rb") as f:
+            self.assertEqual(f.read(), PNG)                                       # the open copy the page shows
+        self.wire.settle()
+        self.assertEqual(carry(a, b), 1)
+
     def test_the_sender_hears_not_confirmed_when_the_term_passes(self):
         a = self.a
         self.assertEqual(attach(a, [self.paths["notes.txt"]])[0], 0)

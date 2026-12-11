@@ -1569,12 +1569,21 @@ def _link_request(st, ev, kind, data, actions):
                      ).format(name=name, status=contact.get("status"))
         if not contact.get("verified"):
             return NOT_VERIFIED.format(name=name)
+        if "attach" in data:   # his files with his words (spec bus-files §4.1): his press is his word, no card
+            why = busfilesfold.attach_refusal(bus, data["attach"]) or files_refusal(bus, name)
+            if why:
+                return why
         bus["out"][oid] = {"kind": "message", "status": "requested", "contact": name, "fp": contact["fp"],
                            "source": "owner", "press": True, "basis": None, "via": "local", "text": text,
                            "agent_to": None, "thread": None, "ts": ts_of(ev), "of": ev["seq"],
                            **({"confirm": True} if data.get("confirm") is True else {})}
+        if data.get("attach"):
+            busfilesfold.attached(bus, oid, name, contact["fp"], data["attach"], ts_of(ev))
+            bus["out"][oid]["files"] = busfilesfold.to_out(busfilesfold.of_request(bus, oid))
         actions.append({"do": "bus_send", "session": None, "out": oid, "of": ev["seq"]})
         return None
+    if "attach" in data:
+        return T("core.busstate.attach_to_hub", "files go only with words to the hub (to_hub)")
     # the owners' chat of the first releases (a person to a person, class `chat`): the page, the terminal and Telegram
     # no longer ask for it, a journal of those days is folded as it was
     bus["out"][oid] = {"kind": "message", "status": "requested", "contact": name, "fp": contact["fp"], "source": "owner",

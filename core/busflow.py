@@ -711,12 +711,13 @@ class Flow:
 
     # --- the owners' chat and the check ------------------------------------------------------------------------------
 
-    def chat(self, contact, text, confirm=False):
+    def chat(self, contact, text, confirm=False, attach=None):
         """«Tell the hub»: the owner's words to that hub's liaison — an ordinary message, from him, without a card (his press
         is the word); a key-like text is refused (`secret`) until he confirms. The answer in its thread is for him: the
-        page and Telegram, no turn of this hub's liaison."""
+        page and Telegram, no turn of this hub's liaison. `attach` — the records of his files (busfiles.prepare)."""
         done, _ = self.ask("bus.chat_requested", {"contact": contact, "text": text, "to_hub": True,
-                                                  **({"confirm": True} if confirm else {})})
+                                                  **({"confirm": True} if confirm else {}),
+                                                  **({"attach": attach} if attach else {})})
         return done
 
     def verify(self, contact, code=None):

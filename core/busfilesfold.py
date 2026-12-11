@@ -66,7 +66,7 @@ def attach_refusal(bus, attach):
                 and r["type"] in busfiles.TYPES and isinstance(r["sha256"], str)
                 and re.fullmatch(r"[0-9a-f]{64}", r["sha256"]) and type(r["checked"]) is bool):
             return T("core.busfiles.attach_form", "--attach: a file's record is not of the core's form")
-        if r["id"] in (bus.get("files_out") or {}):
+        if r["id"] in (bus.get("files_out") or {}) and not _free(bus, r["id"]):
             return T("core.busfiles.attach_again", "--attach: this file is attached to another request already")
         total += r["size"]
     if total > busfiles.FILE_MAX:
@@ -75,6 +75,14 @@ def attach_refusal(bus, attach):
     if len({r["id"] for r in attach}) != len(attach):
         return T("core.busfiles.attach_form", "--attach: a file's record is not of the core's form")
     return None
+
+
+def _free(bus, fid):
+    """A file of the owner's words the core refused before they went (a key-like text he then confirmed): the words
+    asked again take the same sealed file."""
+    r = bus["files_out"][fid]
+    own = (bus.get("out") or {}).get(r.get("msg") or "") or {}
+    return r.get("state") == "asked" and own.get("status") == "refused" and own.get("press")
 
 
 def attached(bus, mid, contact, fp, attach, ts):
