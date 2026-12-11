@@ -405,13 +405,17 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
 
     /// How long the hub's first state may take after its page (a big hub's is megabytes through the channel).
     static let stateFor: TimeInterval = 45
-    /// The page's own mark of its first state: "ok" — its stream brought the snapshot (the connection mark goes on in
-    /// the same step that draws the list); "old" — a page without the mark (a hub of an earlier version): nothing to
-    /// wait for; else what the mark says ("wait" — the stream on its way, "off" — it failed and the page tries again).
+    /// The page's own mark of its first state: "ok" — the list is drawn from the hub's first snapshot (html[data-snap]
+    /// is "1"; the connection mark goes on earlier, when the stream opens, seconds before the snapshot on a big hub);
+    /// a page that has the attribute but not its value yet is still waiting ("wait", or "off" — the stream failed and
+    /// the page tries again). A page of an earlier hub has no attribute at all (a page of this one has it empty from
+    /// its start): for it the connection mark is all there is — "ok" by it. "old" — no #conn: nothing to wait for.
     static let stateProbe = "(() => { if (document.querySelector('form[action=\"/signin\"]')) return 'signin';"
         + " const d = document.querySelector('#conn .dot'); if (!d) return 'old';"
         + " if (document.documentElement.classList.contains('from-cache')) return 'cached';"
-        + " const s = d.dataset.s || 'wait'; return s === 'ok' || s === 'warn' ? 'ok' : s; })()"
+        + " const s = d.dataset.s || 'wait', r = document.documentElement;"
+        + " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;"
+        + " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()"
 
     /// The loading screen stays until the page shows the hub's state, not only its files; in stateFor — why not.
     private func waitForState(since: Date) {

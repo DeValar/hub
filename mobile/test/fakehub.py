@@ -384,7 +384,14 @@ def one(conn, head, rest, port, ports, pairing, d, fixed, direct):
         first = up.recv(65536)   # the status of every answer, for a test that wants no failed resource
         status = first.split(b" ", 2)[1].decode(errors="replace") if first.startswith(b"HTTP/") else "?"
         log_request(d, lines[0].decode(errors="replace") + (" direct" if fixed else ""), status)
-        conn.sendall(first)
+        late = os.path.join(d, "late-snapshot")   # the stream opens at once, its first snapshot comes this many seconds later
+        end = first.find(b"\r\n\r\n") + 4
+        if stream and os.path.exists(late) and end > 4:
+            conn.sendall(first[:end])
+            time.sleep(float(open(late).read().strip() or 6))
+            first = first[end:]
+        if first:
+            conn.sendall(first)
         # <dir>/silent-streams: the page streams open before the mark was last written go silent (new ones flow)
         mark, began = os.path.join(d, "silent-streams"), time.time()
         pipe(up, conn, quiet=lambda: stream and os.path.exists(mark) and os.path.getmtime(mark) > began)

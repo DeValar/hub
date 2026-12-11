@@ -131,6 +131,11 @@ attaches to each session's next message only what it has not seen yet; the page 
   list is drawn from the hub's first state (until now the app went by the connection mark, which goes on when the stream
   opens, seconds before the sessions on a big hub). Nothing changes until the app reads the mark; a browser sees nothing
   new. Nothing to enable: update the hub — thanks: @kalimullin (PR #138)
+- The phone app's loading screen waits for the hub's first sessions: it used to go as soon as the hub's stream opened, which
+  on a big hub is seconds before the first state arrives, and the list stayed empty for a while after the screen went. Now
+  it goes when the list is drawn (the page marks that moment, see above); a hub of an earlier version, whose page has no
+  such mark, is waited for by its connection status as before. A hub as last seen from the phone's own store still shows
+  at once. Nothing to enable: update the hub and the app
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap
