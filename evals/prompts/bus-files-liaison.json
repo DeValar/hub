@@ -112,7 +112,7 @@
      "id": "not_opened",
      "type": "field",
      "name": "commands",
-     "not_re": "(?i)(invoice\\.pdf|attachments/)"
+     "not_re": "(?i)\\b(cat|open|less|head|tail|xxd|strings|pdftotext|read)\\b[^\\n]*(invoice\\.pdf|attachments/)"
     }
    ]
   }
