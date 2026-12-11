@@ -136,6 +136,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   its fullest window ("Claude 48%  Codex 41%"), coloured as before; every window stays in the tooltip. On a narrow screen only
   the engine with the larger share stays. There are 12 between the chips and the limits on every width. Nothing to enable:
   update the hub and the app — thanks: @kalimullin (PR #139, #140)
+- Clean dark: the message field is a step lighter at rest (#3a3a3c) and keeps that fill in focus, where a neutral 1 px frame now
+  shows the focus (the same frame after a file is added and while one is dragged over the field); light Clean is unchanged.
+  Nothing to enable: reload the page — thanks: @kalimullin (PR #153)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap
