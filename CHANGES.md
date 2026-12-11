@@ -127,6 +127,15 @@ attaches to each session's next message only what it has not seen yet; the page 
   pages before repeating it; a late reply is dropped. A browser brought up on demand also replaces that chrome-devtools-mcp
   before the next call; an always-on or remote one restarts nothing. A call the session cancelled gets no error. Nothing to
   enable: update the hub — thanks: @skalingclouds (PR #136)
+- Clean: the emoji you pick for a session now means something. A specialist or an executor with an emoji outside the 24
+  characters (🔍, 💻, ✉, 📝, 🛡 …) wears the head that fits it (research, dev, inbox, writer, security …) instead of one by
+  its name; no fitting head means what it was. A direction is never a head: its emoji (🔍, 📊, 🎨 …) is a Forma icon on its
+  tile, the compass when there is none, and its executors wear the same tile. The list and the feed agree. Classic is
+  unchanged. Nothing to enable: reload the page — thanks: @kalimullin (PR #137)
+- Clean in the phone app: with two engines on, their limits are one line in the chips row, each engine's name and the share of
+  its fullest window ("Claude 48%  Codex 41%"), coloured as before; every window stays in the tooltip. On a narrow screen only
+  the engine with the larger share stays. There are 12 between the chips and the limits on every width. Nothing to enable:
+  update the hub and the app — thanks: @kalimullin (PR #139)
 - The phone app can keep its loading screen until the hub's sessions are really there: the page now marks the moment its
   list is drawn from the hub's first state (until now the app went by the connection mark, which goes on when the stream
   opens, seconds before the sessions on a big hub). Nothing changes until the app reads the mark; a browser sees nothing

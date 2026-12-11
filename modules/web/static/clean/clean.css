@@ -979,12 +979,12 @@ html.th-clean .byline[data-clean-hub="mark"] .av { background: url("/static/clea
 html.th-clean .byline[data-clean="core"] .av { background: url("/static/clean/a/hub.png") center / cover; }
 html.th-clean .byline:is([data-clean="hub"]:not([data-clean-hub="emoji"]), [data-clean="core"]) .av.av, html.th-clean .byline .av.av[data-clean-av] { font-size: 0; color: transparent; }
 html.th-clean .byline .av[data-clean-av] { background: var(--clean-av) center / cover var(--c-head-bg); }
-/* a direction (and whoever it raised) in the feed is the tile of the list, not a character: gray 32 r6 with the compass, 20, in the secondary text
+/* a direction (and whoever it raised) in the feed is the tile of the list, not a character: gray 32 r6 with the compass (or the icon its emoji stands for), 20, in the secondary text
    color (clean.js putTile); the picture the core drew under it is not seen */
 html.th-clean :is(.byline .av, .row > .g > .clean-av)[data-clean-dir] { display: grid; place-items: center; font-size: 0; color: transparent;
   background: var(--c-fill) !important; box-shadow: none; }
 html.th-clean :is(.byline .av, .row > .g > .clean-av)[data-clean-dir]::before { content: ""; width: 20px; height: 20px; background: var(--c-t2);
-  -webkit-mask: url("compass.svg") center / contain no-repeat; mask: url("compass.svg") center / contain no-repeat; }
+  -webkit-mask: var(--clean-ic, url("compass.svg")) center / contain no-repeat; mask: var(--clean-ic, url("compass.svg")) center / contain no-repeat; }   /* --clean-ic: the icon of the direction's emoji (clean.js putTile) */
 html.th-clean .byline:is([data-clean="core"], [data-clean-owner]) > b::first-letter { text-transform: uppercase; }   /* "Core" and "Owner", like "Hub" and "Schedule" */
 html.th-clean .row .meta { font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); letter-spacing: 0; color: var(--c-meta); }
 html.th-clean .row.out > .b:has(> .byline) > .meta { align-self: center; }
@@ -3599,7 +3599,7 @@ html.th-clean.hub-row .active-bar button[aria-pressed="true"] .c-n { color: inhe
   html.th-clean.hub-row .active-bar button:not([aria-pressed="true"]):hover { background: var(--c-badge); }
   html.th-clean.hub-row .active-bar button[aria-pressed="true"]:hover { background: var(--c-t1); }
 }
-html.th-clean.in-app .hub-switch-end { margin-inline-start: 0; }   /* the row's gap is the room between the chips and the limits */
+html.th-clean.in-app .hub-switch-end { margin-inline-start: 0; padding-inline-start: 4px; }   /* the row's gap and this 4 are the room between the chips and the limits: 12 */
 html.th-clean.in-app .hub-switch-end .clean-lim .limseg:not([data-tone="warn"], [data-tone="high"], [data-tone="eco"]) .limpct { color: var(--c-t1); }
 /* a row that is short of room (clean.js topFit): the line drops whole windows instead of wrapping, the chips keep their width; what
    does not fit runs out on the right, where scrollWidth sees it */
@@ -3607,6 +3607,12 @@ html.th-clean.in-app .hub-switch-end .clean-lim { flex-wrap: nowrap; justify-con
 html.th-clean.in-app .hub-switch-end .clean-lim-engines { margin-inline-start: auto; }   /* two engines: the lines stand at the row's end as the one line does, the room left over goes between them and the chips */
 html.th-clean.in-app .hub-switch-end .clean-lim .limseg { flex: none; }
 html.th-clean.in-app .hub-switch-end .clean-lim :is(.limseg, .limname)[hidden] { display: none; }
+/* two engines (clean.js fitWorst): side by side in the one line, each the name and the share of its fullest window, 12 apart; the name
+   in the label grey and the share in the text color, as the one engine's "5 h 48%"; the engine with the smaller share goes when the room is short */
+html.th-clean.in-app .hub-switch-end .clean-lim-worst { flex-direction: row; align-items: center; flex: 0 1 auto; gap: 12px; }
+html.th-clean.in-app .hub-switch-end .clean-lim-worst > .clean-lim { flex: none; gap: 6px; height: calc(20px * var(--c-rel)); line-height: calc(20px * var(--c-rel)); }
+html.th-clean.in-app .hub-switch-end .clean-lim-worst > .clean-lim[hidden], html.th-clean.in-app .hub-switch-end .clean-lim-worst .limeng[hidden] { display: none; }
+html.th-clean.in-app .hub-switch-end .clean-lim-worst .limeng { color: var(--muted-foreground); font-weight: 400; }
 /* the ☰ at the row's end (base.css html.hub-row): a 44 target with the footer ☰'s icon, no plate at rest; its menu — a sheet
    from below, the items 48 as the list's rows, "Settings" last under a line across the sheet */
 html.th-clean.hub-row .hub-switch-row > .navmenu { position: relative; inset: auto; bottom: auto; width: 44px; height: 44px; margin-block: 0 4px; margin-inline: auto 10px; border-radius: 8px; background: none; color: var(--c-t2); }   /* the lines 31 from the edge, as the layout: a quiet gray, as the second-level text */

@@ -268,13 +268,13 @@ const byline = (who) => {
   return node("div", { querySelector: (q) => (q === ":scope > b" ? b : null) });
 };
 
-async function scene({ sessions, rows, bylines = [], avs = [], replies = [], marks = [], hubRow = null, avatars = true, directions = ["roadmap"] }) {
-  const cls = new Set(["th-clean"]);
+async function scene({ sessions, rows, bylines = [], avs = [], replies = [], marks = [], heads = [], inApp = false, hubRow = null, avatars = true, directions = ["roadmap"] }) {
+  const cls = new Set(inApp ? ["th-clean", "in-app"] : ["th-clean"]);
   const root = node("html", { classList: { contains: (c) => cls.has(c), toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)), add: (c) => cls.add(c), remove: (c) => cls.delete(c) } });
   const doc = {
     documentElement: root, body: node("body"), activeElement: null, readyState: "complete", head: node("head"),
     querySelector: (q) => (q === "#list .sgroup.bare .srow" ? hubRow : null),
-    querySelectorAll: (q) => (q === "#list .srow:not(.nav, .queued)" ? rows : q === ".byline:not([data-clean])" ? bylines.filter((b) => !("clean" in b.dataset)) : q === ".byline .av" ? avs : q === ".row > .b > .reply-box[data-clean]" ? replies : q === ".gpop.menu .gi-m" ? marks : []),
+    querySelectorAll: (q) => (q === "#list .srow:not(.nav, .queued)" ? rows : q === ".byline:not([data-clean])" ? bylines.filter((b) => !("clean" in b.dataset)) : q === ".byline .av" ? avs : q === ".row > .b > .reply-box[data-clean]" ? replies : q === ".gpop.menu .gi-m" ? marks : q === "main > .head h2 .head-av" ? heads : []),
     getElementById: () => null, createElement: (x) => node(x), addEventListener() {},
   };
   Object.assign(globalThis, {
@@ -323,13 +323,15 @@ test("rowFaces: the row type and the picture from the snapshot", async () => {
   assert.equal(dir.dataset.cleanK, "dir");
   assert.equal(dir.dataset.cleanTile, "1");
   assert.equal(face(dir), undefined, "a direction is a tile, not a character");
-  // a direction the owner gave an icon of its own wears it (a character, or the emoji itself) instead of the compass
+  // a direction the owner gave an emoji of its own wears the Forma icon of that emoji instead of the compass, never a head
   const pick = row("roadmap", { emoji: "\u{1F3A8}" }), keep = row("atlas", { emoji: "\u{1F98A}" });
   await scene({ sessions: [{ name: "hub", kind: "hub" }, { name: "roadmap", backlog: "roadmap", own_icon: "\u{1F3A8}", icon: "\u{1F3A8}" },
     { name: "atlas", backlog: "atlas", own_icon: "\u{1F98A}", icon: "\u{1F98A}" }], rows: [row("Hub"), pick, keep] });
-  assert.equal(pick.dataset.cleanTile, undefined, "an own icon takes the place of the compass");
-  assert.equal(face(pick), pic("clay-tomato-glasses.png"), "the character of the direction's own icon");
-  assert.equal(keep.dataset.cleanTile, "1", "an own emoji with no character: the compass tile, not the emoji");
+  assert.equal(pick.dataset.cleanTile, "1", "a direction is a tile even with an emoji that is one of the 24 heads");
+  assert.equal(pick.style.props["--clean-ic"], 'url("/static/clean/i/palette.svg")', "…with the icon the emoji stands for in place of the compass");
+  assert.equal(face(pick), undefined, "…and no head");
+  assert.equal(keep.dataset.cleanTile, "1", "an own emoji with no icon: the compass tile, not the emoji");
+  assert.equal(keep.style.props["--clean-ic"], undefined, "the compass is the tile's own mask");
   assert.equal(face(keep), undefined, "…and no character on a direction");
   assert.equal(exec.dataset.cleanK, "exec", "an executor under its parent, found by its short name");
   assert.equal(face(exec), `url("${faceByName("writer-fix")}")`, "no icon and its raiser is gone: by its own full name");
@@ -756,26 +758,33 @@ test("the reply line: the replier's face is the tile when it is a direction or i
 
 test("the CSS: the tile in the feed is the list's tile (gray, the compass in the secondary color, 20 in 32), above the picture the core drew", () => {
   assert.match(css, /\.byline \.av, \.row > \.g > \.clean-av\)\[data-clean-dir\] \{ display: grid; place-items: center; font-size: 0; color: transparent;\s*background: var\(--c-fill\) !important; box-shadow: none; \}/);
-  assert.match(css, /\)\[data-clean-dir\]::before \{ content: ""; width: 20px; height: 20px; background: var\(--c-t2\);\s*-webkit-mask: url\("compass\.svg"\)/);
-  assert.match(js, /putTile\(av, dirTile\(d, who\)\)/);
+  assert.match(css, /\)\[data-clean-dir\]::before \{ content: ""; width: 20px; height: 20px; background: var\(--c-t2\);\s*-webkit-mask: var\(--clean-ic, url\("compass\.svg"\)\)/);
+  assert.match(js, /putTile\(av, dirTile\(d, who\), d\)/);
 });
 
-test("a direction with an icon of its own: its executors and its feed lines wear that head; an emoji with no head — the tile, for the direction and its executors", async () => {
+test("a direction with an emoji of its own: a tile with that emoji's Forma icon, for the direction, its executors and its feed lines, never a head; no such icon — the compass", async () => {
   const sessions = [{ name: "hub", kind: "hub" }, { name: "roadmap", backlog: true, own_icon: "\u{1F3A8}", icon: "\u{1F3A8}" }, { name: "roadmap-run", raised_by: "roadmap" },
     { name: "atlas", backlog: true, own_icon: "\u{1F98A}", icon: "\u{1F98A}" }, { name: "atlas-run", raised_by: "atlas" }];
   const dir = row("roadmap"), run = row("run", { fork: true }), adir = row("atlas"), arun = row("run2", { fork: true });
   for (const [r, n] of [[run, "roadmap-run"], [arun, "atlas-run"]]) r.querySelector = ((q0) => (q) => (q === ".nm" ? node("span", { childNodes: [{ nodeType: 3, nodeValue: n }] }) : q0(q)))(r.querySelector);
   const bAv = avOf("roadmap-run"), aAv = avOf("atlas-run");
   await scene({ sessions, rows: [dir, run, adir, arun], avs: [bAv, aAv] });
-  assert.equal(face(dir), pic("clay-tomato-glasses.png"));
-  assert.equal(run.dataset.cleanTile, undefined, "the executor wears the direction's head, not the compass");
-  assert.equal(face(run), pic("clay-tomato-glasses.png"));
-  assert.equal(adir.dataset.cleanTile, "1", "the direction with an emoji of no head: the tile, not the emoji");
+  const palette = 'url("/static/clean/i/palette.svg")';
+  assert.equal(face(dir), undefined, "a direction is never a head, though its emoji is one of the 24");
+  assert.equal(dir.dataset.cleanTile, "1");
+  assert.equal(dir.style.props["--clean-ic"], palette);
+  assert.equal(run.dataset.cleanTile, "1", "the executor wears the direction's tile");
+  assert.equal(run.style.props["--clean-ic"], palette, "…with the direction's icon");
+  assert.equal(face(run), undefined);
+  assert.equal(adir.dataset.cleanTile, "1", "the direction with an emoji of no icon: the tile, not the emoji");
+  assert.equal(adir.style.props["--clean-ic"], undefined, "the compass");
   assert.equal(arun.dataset.cleanTile, "1", "its executor: the tile");
   assert.equal(face(arun), undefined);
-  assert.equal(bAv.dataset.cleanDir, undefined);
-  assert.ok(av(bAv), "the feed: the direction's head");
+  assert.equal(bAv.dataset.cleanDir, "1", "the feed: the same tile");
+  assert.equal(av(bAv), undefined, "no head in the feed either");
+  assert.equal(bAv.style.props["--clean-ic"], palette);
   assert.equal(aAv.dataset.cleanDir, "1");
+  assert.equal(aAv.style.props["--clean-ic"], undefined);
   // the direction with an emoji of its own and no head: its own line is the tile too (as its row), the emoji is not drawn
   const aDirAv = avOf("atlas", { cls: ["emoji"] });
   await scene({ sessions, rows: [], avs: [aDirAv] });
@@ -791,4 +800,144 @@ test("a specialist raised by a direction keeps its own character, in the list an
   await scene({ sessions, rows: [w, fix], avs: [wAv, fAv] });
   for (const r of [w, fix]) { assert.equal(r.dataset.cleanTile, undefined); assert.ok(face(r), "a character"); }
   for (const n of [wAv, fAv]) { assert.equal(n.dataset.cleanDir, undefined); assert.ok(av(n)); }
+});
+
+// --- an emoji the owner picked that is not one of the 24: a head by meaning for a session, a Forma icon on the tile of a direction ---
+
+const faces = () => import(pathToFileURL(path.join(DIR, "faces.js")).href);
+const KNOWN_TAGS = new Set(TAGS.flatMap((r) => r.tags));
+
+test("the table of emoji is small, every tag of it is a tag of faces.json, every Forma icon of it is a file of the theme", async () => {
+  const f = await faces();
+  const table = Object.entries(f.TAGS), tiles = Object.entries(f.TILES);
+  assert.ok(table.length >= 30 && table.length <= 40, "a small table: " + table.length);
+  for (const [e, tag] of table) {
+    assert.equal(e, f.bare(e), "the key is the bare form: " + e);
+    assert.ok(KNOWN_TAGS.has(tag), `${e}: no head has the tag "${tag}"`);
+    assert.ok(!Object.hasOwn(f.FACES, e), `${e} is one of the 24 already`);
+    assert.ok(!Object.hasOwn(f.GLYPHS, e), `${e} is a Forma mark of the page`);
+    assert.equal(f.isEmoji(e), true, e);
+  }
+  f.setTags(TAGS);
+  try { for (const [e] of table) assert.notEqual(f.headOf(e), "", `${e} has a head`); } finally { f.setTags([]); }
+  assert.ok(tiles.length > 0);
+  for (const [e, file] of tiles) {
+    assert.equal(e, f.bare(e), "the key is the bare form: " + e);
+    assert.ok(!Object.hasOwn(f.GLYPHS, e), `${e} is a mark of the page, it has its own glyph`);
+    assert.ok(fs.existsSync(path.join(DIR, file)), `${e}: ${file} is not in the theme`);
+    assert.equal(f.tileOf(e), `/static/clean/${file}`);
+  }
+  assert.equal(f.tileOf("\u{1F9ED}"), "", "the compass is the tile's own, no icon for it");
+  assert.equal(f.tileOf("\u{1F98A}"), "");
+  assert.equal(f.tileOf("⏰"), "/static/clean/i/clock.svg", "the page's marks keep their glyphs");
+});
+
+test("headOf: the 24 as before, an emoji of the table by its tag, with and without U+FE0F; no tags yet — no head", async () => {
+  const f = await faces();
+  assert.equal(f.headOf("\u{1F50D}"), "", "the tags are not read yet: the role, the name, as before");
+  f.setTags(TAGS);
+  try {
+    for (const e of Object.keys(f.FACES)) assert.equal(f.headOf(e), f.faceOf(e), e);
+    assert.equal(f.headOf("\u{1F50D}"), "/static/clean/a/clay-tomato-glasses.png", "🔍 is research");
+    assert.equal(f.headOf("\u{1F4BB}"), "/static/clean/a/clay-sky-cap.png", "💻 is dev");
+    assert.equal(f.headOf("✉"), "/static/clean/a/clay-mustard-headset.png", "✉ is inbox");
+    assert.equal(f.headOf("✉️"), f.headOf("✉"), "one emoji with and without U+FE0F");
+    assert.equal(f.headOf("\u{1F468}‍\u{1F4BB}"), f.headOf("\u{1F4BB}"), "a man at a computer is dev too");
+    assert.equal(f.headOf("\u{1F98A}"), "", "no meaning in the table: no head");
+    assert.equal(f.faceOf("\u{1F50D}"), "", "faceOf is still the 24 only: the theme kit (the icon picker) keeps one cell per head");
+    assert.equal(Object.keys(f.kitFaces()).length, 48);
+  } finally { f.setTags([]); }
+});
+
+test("characterOf: a session with an emoji of the table wears its head, the owner's pick before the role; no match — as before", async () => {
+  const f = await faces();
+  const by = (list) => new Map(list.map((s) => [s.name, s]));
+  const list = [{ name: "scout", role: "agent", own_icon: "\u{1F50D}" }, { name: "designer", role: "agent", about: "Designer: mockups", own_icon: "\u{1F50D}" },
+    { name: "dev-run", role: "executor", raised_by: "scout", own_icon: "\u{1F4BB}" }, { name: "dev-sub", raised_by: "dev-run" },
+    { name: "scribe", icon: "✉️" }, { name: "fox", own_icon: "\u{1F98A}" }, { name: "fox-run", raised_by: "fox" }];
+  const m = by(list), of = (n) => f.characterOf(m.get(n), m);
+  const before = Object.fromEntries(list.map((s) => [s.name, of(s.name)]));
+  f.setTags(TAGS);
+  try {
+    assert.equal(of("scout"), "/static/clean/a/clay-tomato-glasses.png", "a specialist with 🔍: research");
+    assert.equal(of("designer"), "/static/clean/a/clay-tomato-glasses.png", "the pick comes before the role (the designer's head is the beret)");
+    assert.equal(of("dev-run"), "/static/clean/a/clay-sky-cap.png", "an executor with 💻: dev");
+    assert.equal(of("dev-sub"), "/static/clean/a/clay-sky-cap.png", "down the chain");
+    assert.equal(of("scribe"), "/static/clean/a/clay-mustard-headset.png", "a declared icon is read by the same rule");
+    assert.equal(of("fox"), f.faceByName("fox"), "no match: the name");
+    assert.equal(of("fox-run"), f.faceByName("fox"));
+  } finally { f.setTags([]); }
+  assert.equal(of("scout"), before.scout, "the tags gone: as at the start");
+});
+
+test("the list and the feed give one head for an emoji of the table; the heads come when the tags are read", async () => {
+  const f = await faces();
+  const sessions = [{ name: "hub", kind: "hub" }, { name: "scout", role: "agent", own_icon: "\u{1F50D}", icon: "\u{1F50D}" },
+    { name: "scout-run", role: "executor", raised_by: "scout", own_icon: "\u{1F4BB}" }, { name: "scribe", own_icon: "✉️" }];
+  const rows = () => [row("Hub"), row("scout", { emoji: "\u{1F50D}" }), row("scout-run", { fork: true }), row("scribe", { emoji: "✉️" })];
+  const names = ["hub", "scout", "scout-run", "scribe"];
+  const lines = () => names.slice(1).map((n) => avOf(n, { cls: ["emoji"] }));
+  const run = async () => {
+    const rs = rows(), avs = lines();
+    rs[2].querySelector = ((q0) => (q) => (q === ".nm" ? node("span", { childNodes: [{ nodeType: 3, nodeValue: "scout-run" }] }) : q0(q)))(rs[2].querySelector);
+    await scene({ sessions, rows: rs, avs });
+    return [rs.slice(1).map((r) => (face(r) || "").slice(5, -2)), avs.map(av)];
+  };
+  const [listBefore, feedBefore] = await run();
+  assert.deepEqual(listBefore, feedBefore, "before the tags: the same by the name");
+  f.setTags(TAGS);
+  try {
+    const [listed, fed] = await run();
+    assert.deepEqual(listed, ["/static/clean/a/clay-tomato-glasses.png", "/static/clean/a/clay-sky-cap.png", "/static/clean/a/clay-mustard-headset.png"]);
+    assert.deepEqual(fed, listed, "the byline is what the row is");
+  } finally { f.setTags([]); }
+});
+
+test("a direction is never a head: the tile with the Forma icon of its emoji (own or its executors'), the compass when there is none; one rule in the list and in the feed", async () => {
+  const f = await faces();
+  const sessions = [{ name: "hub", kind: "hub" }, { name: "stats", backlog: true, own_icon: "\u{1F4CA}" }, { name: "stats-run", raised_by: "stats" },
+    { name: "lookup", backlog: true, own_icon: "\u{1F50D}" }, { name: "compass", backlog: true, own_icon: "\u{1F9ED}" },
+    { name: "fox", backlog: true, own_icon: "\u{1F98A}" }, { name: "dev", backlog: true, own_icon: "\u{1F4BB}" }];
+  const names = ["stats", "lookup", "compass", "fox", "dev", "stats-run"];
+  const icon = { stats: "i/usage.svg", "stats-run": "i/usage.svg", lookup: "search.svg" };
+  const check = async () => {
+    const rs = names.map((n) => row(n.replace("stats-run", "run"), n === "stats-run" ? { fork: true } : {})), avs = names.map((n) => avOf(n));
+    rs[5].querySelector = ((q0) => (q) => (q === ".nm" ? node("span", { childNodes: [{ nodeType: 3, nodeValue: "stats-run" }] }) : q0(q)))(rs[5].querySelector);
+    await scene({ sessions, rows: [row("Hub"), ...rs], avs, directions: ["stats", "lookup", "compass", "fox", "dev"] });
+    names.forEach((n, i) => {
+      const want = icon[n] ? `url("/static/clean/${icon[n]}")` : undefined;
+      assert.equal(rs[i].dataset.cleanTile, "1", n);
+      assert.equal(face(rs[i]), undefined, n + ": no head in the list");
+      assert.equal(rs[i].style.props["--clean-ic"], want, n + ": the list's icon");
+      assert.equal(avs[i].dataset.cleanDir, "1", n);
+      assert.equal(av(avs[i]), undefined, n + ": no head in the feed");
+      assert.equal(avs[i].style.props["--clean-ic"], want, n + ": the same icon in the feed");
+    });
+  };
+  await check();
+  f.setTags(TAGS);   // with the heads read: still tiles ("dev" is 💻 — a head for a session, an unknown icon for a direction)
+  try { await check(); } finally { f.setTags([]); }
+});
+
+test("a direction's menu mark is not a head; a session's is", async () => {
+  const mark = (name) => { const m = node("span", { textContent: "\u{1F4CA}" }); m.closest = (q) => (q === ".gpop" ? { dataset: { name } } : null); return m; };
+  const dirM = mark("stats"), sesM = mark("writer");
+  await scene({ sessions: [{ name: "hub", kind: "hub" }, { name: "stats", backlog: true, own_icon: "\u{1F4CA}" }, { name: "writer", own_icon: "\u{1F4CA}" }], rows: [], marks: [dirM, sesM], directions: ["stats"] });
+  assert.equal(av(dirM), undefined);
+  assert.ok(av(sesM));
+});
+
+test("the phone app's chat head: a direction is a tile with its emoji's icon, not a head; a session keeps its head", async () => {
+  const head = (name) => node("span", { closest: (q) => (q === "h2" ? { title: name } : null) });
+  const dirH = head("stats"), sesH = head("writer"), bareH = head("roadmap");
+  const sessions = [{ name: "hub", kind: "hub" }, { name: "stats", backlog: true, own_icon: "\u{1F4CA}" }, { name: "roadmap", backlog: true },
+    { name: "writer", role: "agent", own_icon: "\u{1F3A8}" }];
+  await scene({ sessions, rows: [], heads: [dirH, sesH, bareH], inApp: true, directions: ["stats", "roadmap"] });
+  assert.equal(dirH.dataset.cleanDir, "1", "a direction's name capsule: the tile");
+  assert.equal(dirH.style.props["--clean-ic"], 'url("/static/clean/i/usage.svg")', "…with the icon its emoji stands for");
+  assert.equal(av(dirH), undefined, "…and no head");
+  assert.equal(bareH.dataset.cleanDir, "1");
+  assert.equal(bareH.style.props["--clean-ic"], undefined, "no emoji: the compass");
+  assert.equal(sesH.dataset.cleanDir, undefined);
+  assert.ok(av(sesH), "a session: the head of its icon");
 });

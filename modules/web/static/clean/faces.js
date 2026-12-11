@@ -15,6 +15,25 @@ export const FACES = {
   "🎉": "clay-lime-propeller.png", "🐛": "clay-magenta-cat-ears.png", "🎧": "clay-sand-straw-hat.png",
   "🔮": "clay-powder-headlamp.png", "🐜": "clay-cherry-sailor.png"
 };
+// An emoji the owner picked that is not one of the 24 above still says what the session is: this table (the only one, a small one)
+// names the tag of faces.json an emoji stands for, and the session wears the head with that tag (headOf). No entry — no head of its own:
+// the role, the raiser, the name, as before. The keys are the bare form too; every value is a tag of faces.json (a test says so)
+export const TAGS = {
+  "🔍": "research", "💻": "dev", "👨‍💻": "dev", "👩‍💻": "dev", "✉": "inbox", "📧": "inbox", "📬": "inbox",
+  "📝": "writer", "📄": "docs", "📚": "docs", "📣": "marketing", "🎯": "marketing", "📈": "growth", "💼": "manager", "👔": "manager",
+  "👑": "owner", "🛡": "security", "🔒": "security", "🕵": "investigation", "🐞": "debug", "🚢": "shipping", "📦": "packaging",
+  "🎁": "gift", "✅": "qa", "🧐": "reviewer", "📅": "calendar", "✈": "travel", "🏠": "personal", "🏗": "builder", "🚨": "incident",
+  "🗄": "backend", "☁": "infra", "🕷": "crawler", "👀": "watcher", "🤝": "community", "✏": "designer", "🖼": "illustration"
+};
+// A direction is never a head: its emoji is a Forma icon on the tile (the compass when the emoji has none). Only icons Clean already has;
+// the path is under /static/clean/. The keys are the bare form
+export const TILES = {
+  "🔍": "search.svg", "🔎": "search.svg", "📊": "i/usage.svg", "📈": "i/usage.svg", "🎨": "i/palette.svg", "🖌": "i/palette.svg",
+  "⚙": "settings.svg", "🛠": "settings.svg", "🔧": "settings.svg", "🔑": "key.svg", "📁": "folder.svg", "📂": "folder.svg",
+  "🔗": "i/link.svg", "⭐": "i/star.svg", "🌟": "i/star.svg", "👤": "i/person.svg", "🔊": "i/sound.svg", "🎧": "i/sound.svg",
+  "🌐": "i/browser.svg", "🧩": "i/plugin.svg", "📋": "list.svg", "❓": "question.svg", "⚠": "i/warn.svg", "ℹ": "i/info.svg",
+  "🎤": "mic.svg", "🗑": "trash.svg", "🌙": "sleep.svg", "😴": "sleep.svg", "⌨": "keyboard.svg", "🎥": "video-call.svg", "✅": "check.svg"
+};
 // the pictures in a fixed order: a name takes the one at hash % 24, so the order is the contract, not the order of FACES above
 export const PICTURES = [
   "clay-coral-beanie", "clay-mustard-headset", "clay-violet-scarf", "clay-sky-cap", "clay-tomato-glasses", "clay-teal-earmuffs",
@@ -102,13 +121,23 @@ export function isEmoji(icon) {
   return rest !== "" && /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator})+$/u.test(rest);
 }
 export const faceOf = (icon) => (!missing && icon && Object.hasOwn(FACES, bare(icon)) ? DIR + FACES[bare(icon)] : "");
+// The head of an emoji: one of the 24 (FACES), else the head whose tag the table (TAGS) gives for it, else "". The tags are read from
+// faces.json (loadTags): until they are here an emoji of the table has no head and the session is drawn by its role or name, as before
+export const headOf = (icon) => {
+  if (missing || !icon) return "";
+  const e = bare(icon);
+  return Object.hasOwn(FACES, e) ? DIR + FACES[e] : Object.hasOwn(TAGS, e) ? headOfWord(TAGS[e]) : "";
+};
 // the page's marks ⏰ 🔔 ⛔ (a reminder, a notice, a refusal) are no emoji in Clean but Forma icons, light and dark (js/themes.js
 // puts them into kit.avatars); a session wearing one has no character: its row in the list is a tile with that icon (clean.js rowFaces)
 export const GLYPHS = { "⏰": "clock.svg", "🔔": "bell.svg", "⛔": "noentry.svg" };
 export const glyphOf = (icon) => (icon && Object.hasOwn(GLYPHS, bare(icon)) ? `/static/clean/i/${GLYPHS[bare(icon)]}` : "");
-// does this icon settle how the session is drawn? A character has it, so does an icon that is no emoji (it stays as the core drew it) and
+// the icon on the tile of a direction (and of whoever it raised): the Forma glyph of the page's marks, else the one the emoji stands for
+// (TILES); "" — the compass
+export const tileOf = (icon) => glyphOf(icon) || (icon && Object.hasOwn(TILES, bare(icon)) ? `/static/clean/${TILES[bare(icon)]}` : "");
+// does this icon settle how the session is drawn? A character has it (of the 24 or by the table), so does an icon that is no emoji (it stays as the core drew it) and
 // a Forma glyph (a tile). Any other emoji settles nothing: the session is drawn as if it had no icon
-const decides = (icon) => !!icon && (faceOf(icon) !== "" || !isEmoji(icon) || glyphOf(icon) !== "");
+const decides = (icon) => !!icon && (headOf(icon) !== "" || !isEmoji(icon) || glyphOf(icon) !== "");
 // kit.avatars of the theme: every emoji in both forms, with and without U+FE0F (the core looks up the icon as the session has it)
 export function kitFaces() {
   const out = {};
@@ -131,11 +160,11 @@ export function characterOf(s, byName) {
   for (let i = 0; i < 5; i++) {
     if (x.kind === "hub") return hubCharacter(x);   // the hub: its icon's character, else its own mark, as in the list
     // an emoji with no character is no icon here: the session is drawn as if it had none (its role, its raiser, its name)
-    if (x.own_icon && decides(x.own_icon)) return faceOf(x.own_icon);   // the owner chose it (the picker): nothing comes before it
+    if (x.own_icon && decides(x.own_icon)) return headOf(x.own_icon);   // the owner chose it (the picker): nothing comes before it
     const role = faceByRole(x);   // a specialist's role comes before the emoji its profile declares
     if (role) return role;
     const up = x.raised_by && byName.get(x.raised_by);
-    if (x.icon && !(x.role === "executor" && up && up !== x) && decides(x.icon)) return faceOf(x.icon);
+    if (x.icon && !(x.role === "executor" && up && up !== x) && decides(x.icon)) return headOf(x.icon);
     if (!up || up === x) break;
     x = up;
   }
