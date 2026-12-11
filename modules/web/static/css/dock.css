@@ -311,7 +311,7 @@ html:not(.th-clean) .composer.rec:has(> .attach):not(:has(> .to-line, > .reply-b
 .status > .stat-left { gap: 0; }
 /* the mark's look is two variables a theme may set on .status (Clean: its pale text color at full strength): a selector with a
    pseudo-element cannot stand inside :is(), and a theme rule that has to beat these by its weight is easy to lose */
-.stat-left > * + *::before { content: "·"; padding: 0 var(--space-2); color: var(--dot-color, var(--muted-foreground)); opacity: var(--dot-opacity, 0.6); }
+.stat-left > * + *::before { content: "·" / ""; text-decoration: none; padding: 0 var(--space-2); color: var(--dot-color, var(--muted-foreground)); opacity: var(--dot-opacity, 0.6); }
 .stat-left > .stat-main:empty:first-child + *::before { content: none; }   /* a hidden empty first part — no dot at the start */
 .dir-short { display: none; }   /* before the narrow rule below: that one must override */
 /* narrow (phone): effort is a section in the model menu; the model, folder and conversation size are visible (the line used to read "· · ·").

@@ -85,6 +85,13 @@ class NoMiddleDot(unittest.TestCase):
             self.assertIn('content: "\u00b7"', body.group(1), f"{rule}: the dot is the mark")
             self.assertNotRegex(body.group(1), r"width: 1px|background", f"{rule}: no thin line")
 
+    def test_the_dot_of_the_status_line_is_not_read_and_not_underlined_with_the_folder(self):
+        # a screen reader skips the mark (the empty alternative text); the dot before the folder is the folder's own ::before, so
+        # its underline on hover (.stat-dir:hover) would run under the dot in Classic: the mark takes no decoration
+        body = re.search(r"\.stat-left > \* \+ \*::before\s*\{([^}]*)\}", code_of("modules/web/static/css/dock.css")).group(1)
+        self.assertIn('content: "·" / ""', body)
+        self.assertIn("text-decoration: none", body)
+
 
 if __name__ == "__main__":
     unittest.main()
