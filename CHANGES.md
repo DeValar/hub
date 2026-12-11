@@ -136,6 +136,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   its fullest window ("Claude 48%  Codex 41%"), coloured as before; every window stays in the tooltip. On a narrow screen only
   the engine with the larger share stays. There are 12 between the chips and the limits on every width. Nothing to enable:
   update the hub and the app — thanks: @kalimullin (PR #139, #140)
+- In the phone app a chat opened from the list comes in from the right over it, as "back" takes it away: the list shifts
+  aside and dims under it. "‹", the system's back or a finger at the edge stops it where it is. A browser, a wide window and
+  "reduce motion": the chat is simply there, as before. Nothing to enable: reload the page — thanks: @kalimullin (PR #146)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap
