@@ -381,7 +381,10 @@ def due(st, now, basis_age):
         if r.get("state") != "asked":
             continue
         own = outs.get(r.get("msg") or "")   # a request the core sends itself: its own outgoing record
-        if (own is not None and own.get("status") == "refused") or (
+        # the owner's words refused for a key-like text wait for his yes with the same sealed files (_free): a day
+        held = own is not None and own.get("press") and own.get("code") == "secret" \
+            and now - (own.get("done") or 0) <= basis_age
+        if (own is not None and own.get("status") == "refused" and not held) or (
                 own is None and now - (r.get("ts") or 0) > basis_age and fid not in going):
             drop.append(fid)
     facts = []

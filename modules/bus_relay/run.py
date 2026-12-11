@@ -338,36 +338,46 @@ class Transport:
         part moves on (a new attempt) and every WANT_EVERY (what the relay says — online, the day's limit — the core
         reads for its word on the letter)."""
         jobs = {(j["from"], j["id"]): j for j in v.get("fetch") or [] if isinstance(j.get("from"), str)}
-        for k in [k for k in self.wants if k not in jobs]:
-            del self.wants[k]
+        with self.lock:
+            for k in [k for k in self.wants if k not in jobs]:
+                del self.wants[k]
+            fetching = {(k[1], k[2]) for k in self.piping if k[0] == "fetch_ready"}
         c = self.client(v)
         for key, j in jobs.items():
+            if key in fetching:   # its pipe is under way: a want now would be a new attempt, and cut it
+                continue
             folder = busfiles.pipe_dir(self.state_dir, *key)
             at = busfiles.next_part(folder, busfiles.parts_of(j["padded"]))
             if at >= busfiles.parts_of(j["padded"]):
                 continue   # all parts are here: the core opens them
-            w = self.wants.get(key)
+            with self.lock:
+                w = self.wants.get(key)
             if w and w["at"] == at and now - w["sent"] < WANT_EVERY:
                 continue
             attempt = w["try"] if w and w["at"] == at else max(int(now), (w["try"] + 1) if w else 0) % 2 ** 31
             said = c.pipe_want(key[0], key[1], at, attempt, j.get("exp") or int(now) + busfiles.TERM)
-            self.wants[key] = {"at": at, "try": attempt, "sent": now}
+            with self.lock:
+                self.wants[key] = {"at": at, "try": attempt, "sent": now}
             os.makedirs(folder, exist_ok=True)
             self.pipe_status(folder, {"online": bool(said.get("online")), "day_limit": bool(said.get("day_limit")),
                                       "ts": int(now), "at": at})
 
     def pipe_status(self, folder, status):
+        """What the relay said of this file's pipe, for the core's word on its letter (two threads write it: a temporary
+        file of each one's own)."""
         path = os.path.join(folder, "status.json")
-        with open(path + ".tmp", "w", encoding="utf-8") as f:
+        tmp = f"{path}.{threading.get_ident()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(status, f)
-        os.replace(path + ".tmp", path)
+        os.replace(tmp, path)
 
     def fetch_ready(self, v, r):
         """The sender is online and the relay met us: the parts from `at` on, each written whole (a part cut short
         is not kept — the next pipe starts there)."""
         key = (r.get("from"), r.get("id"))
         job = next((j for j in v.get("fetch") or [] if (j.get("from"), j.get("id")) == key), None)
-        w = self.wants.get(key)
+        with self.lock:
+            w = self.wants.get(key)
         if job is None or not w or (w["at"], w["try"]) != (r.get("at"), r.get("try")):
             return
         n_parts, at = busfiles.parts_of(job["padded"]), w["at"]
@@ -402,7 +412,9 @@ class Transport:
                                           "got": n - at, "of": n_parts - at})
         finally:   # a part is held in memory until it is whole: nothing half written stays behind
             stream.close()
-            self.wants.pop(key, None)   # asked anew from the next missing part at the next pass
+            with self.lock:   # asked anew from the next missing part at the next pass — this attempt's want only
+                if self.wants.get(key) is w:
+                    del self.wants[key]
 
     # what it says about itself (hub bus relay status)
     def waiting(self, out, code, tries=0):

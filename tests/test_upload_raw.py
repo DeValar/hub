@@ -217,9 +217,12 @@ class UploadRawTest(unittest.TestCase):
     def test_snapshot_announces_raw_upload_and_its_limit(self):
         snap = self.web.with_clock({})
         self.assertIn("upload.raw", snap["features"])
-        self.assertEqual(snap["upload"], {"raw": "/api/upload/raw", "max_bytes": 200 * MB, "max_inline": 20 * MB})
+        # a file for another hub (the paperclip of a hub's chat) goes up to the bus's ceiling, 1 GiB (spec bus-files)
+        self.assertEqual(snap["upload"], {"raw": "/api/upload/raw", "max_bytes": 200 * MB, "max_inline": 20 * MB,
+                                          "bus_max_bytes": 1024 * MB})
         self.cfg = {"web": {"upload_max_mb": 50}}
         self.assertEqual(self.web.with_clock({})["upload"]["max_bytes"], 50 * MB)
+        self.assertEqual(self.web.with_clock({})["upload"]["bus_max_bytes"], 50 * MB)   # the owner's lower number
 
 
 if __name__ == "__main__":

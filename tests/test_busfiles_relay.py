@@ -83,5 +83,35 @@ class FilesThroughTheRelay(unittest.TestCase):
         self.assertEqual(self.relay.cmd("hubs")[0], 0)
 
 
+class TransportWants(unittest.TestCase):
+    """The transport does not ask the relay for a file anew while its pipe is under way: a want from the next part is
+    a new attempt, and the relay cuts the pipe of the old one (a file of many parts was cut about once a second)."""
+
+    def test_no_want_while_the_files_pipe_is_under_way(self):
+        import tempfile
+        import platforms
+        from modules.bus_relay.run import Transport
+        state = tempfile.mkdtemp(prefix="tw-")
+        self.addCleanup(platforms.current.rmtree, state)
+        t = Transport(state, put=lambda kind, data: None, log=lambda text: None)
+        asked = []
+        client = mock.Mock()
+        client.pipe_want = lambda *a: asked.append(a) or {"online": True, "day_limit": False}
+        t.client = lambda v: client
+        fp, fid = "hb1-" + "a" * 26, "ab" * 16
+        v = {"fetch": [{"from": fp, "id": fid, "padded": 4 * busfiles.PART, "exp": int(time.time()) + 600}]}
+        t.wanted(v, time.time())
+        self.assertEqual(len(asked), 1)                                          # the first want
+        t.piping.add(("fetch_ready", fp, fid))
+        folder = busfiles.pipe_dir(state, fp, fid)
+        with open(os.path.join(folder, "0"), "wb") as f:                         # a part came: next_part moved on
+            f.write(b"x")
+        t.wanted(v, time.time())
+        self.assertEqual(len(asked), 1)                                          # not while the pipe goes
+        t.piping.clear()
+        t.wanted(v, time.time())
+        self.assertEqual([a[2] for a in asked], [0, 1])                          # after it — from the next part
+
+
 if __name__ == "__main__":
     unittest.main()

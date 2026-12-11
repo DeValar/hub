@@ -280,8 +280,8 @@ def _attach_root(state_dir):
 def _in_used(state_dir):
     """What the hub keeps of files it took over the bus: their folders in attachments/ and the parts on their way."""
     root = _attach_root(state_dir)
-    try:
-        names = [n for n in os.listdir(root) if n.startswith("bus-")]
+    try:   # the files other hubs sent (bus-b…), not our own pictures' copies (bus-out-…: counted as what we send)
+        names = [n for n in os.listdir(root) if n.startswith("bus-b")]
     except OSError:
         names = []
     return sum(busfiles.folder_bytes(os.path.join(root, n)) for n in names) + busfiles.folder_bytes(
@@ -373,6 +373,9 @@ def files_tick(hub, now, budget=64 * 2 ** 20):
     past its letter's term fails; a held letter goes once its files are decided or its two minutes passed."""
     b = hub.state["bus"]
     ins = b.get("files_in") or {}
+    if not hub.__dict__.get("bus_files_started"):   # once a process: what a process that is gone left behind
+        hub.bus_files_started = True
+        files_start(hub, now)
     for k, r in sorted(ins.items()):
         if r.get("state") != "pending":
             continue
@@ -433,6 +436,35 @@ def files_tick(hub, now, budget=64 * 2 ** 20):
             why[busfilesfold.key_of(r["fp"], r["id"])] = busfilesfold.waiting_why(
                 status if isinstance(status, dict) else {})
         hub.record("core.bus_files_release", None, {"inbox": bid, **({"why": why} if why else {})})
+
+
+ORPHAN_AGE = 3600   # a sealed copy no record names: older than this it was never a request (a CLI may be sealing now)
+
+
+def files_start(hub, now):
+    """At the daemon's start: the disk promises of processes that are gone (a CLI killed mid-seal) go from the book;
+    sealed copies and keys no record names any more (or names as gone) go, and so do pipe folders of files no longer
+    taken."""
+    b = hub.state.get("bus") or {}
+    outs, ins = b.get("files_out") or {}, b.get("files_in") or {}
+    pending = {k for k, r in ins.items() if r.get("state") == "pending"}
+    busfiles.forget_promises(hub.state_dir, {f"in-{k}" for k in pending}, now=now)
+    serve = os.path.join(hub.state_dir, "bus", "serve")
+    for fid in (os.listdir(serve) if os.path.isdir(serve) else []):
+        r = outs.get(fid)
+        if r is not None and r.get("state") not in busfilesfold.GONE:
+            continue
+        try:
+            age = now - os.path.getmtime(os.path.join(serve, fid))
+        except OSError:
+            continue
+        if r is not None or age > ORPHAN_AGE:
+            busfiles.drop_out(hub.state_dir, fid)
+            busfiles.gone(busfiles.thumb_dir(hub.state_dir, fid))
+    pipes = os.path.join(hub.state_dir, "bus", "pipes")
+    for name in (os.listdir(pipes) if os.path.isdir(pipes) else []):
+        if name not in pending:
+            busfiles.gone(os.path.join(pipes, name))
 
 
 def files_drop(hub, action):

@@ -25633,8 +25633,9 @@ class PageInChrome(test_web.WebTest):
                         {"eval": "document.querySelector('.bus-ex.multi .bus-t').innerHTML"},
                         {"eval": "document.querySelector('.bus-ex-head').click(), document.querySelectorAll('.bus-ex.multi .bus-m').length"},
                         {"eval": "document.querySelector('.bus-ex-head').getAttribute('aria-expanded')"},
+                        # the field of a hub's chat has the paperclip: files go with the words (spec bus-files)
                         {"eval": "!!document.querySelector('.bus-dock form.composer textarea') && "
-                                 "!document.querySelector('.bus-dock .composer .attach') && !document.querySelector('.bus-dock .bus-msg')"})
+                                 "!!document.querySelector('.bus-dock .composer .attach') && !document.querySelector('.bus-dock .bus-msg')"})
         self.assertTrue(got[2]["until"], got)
         threads = got[3]["eval"]
         self.assertEqual([x[0] for x in threads], [1, 1, 1])   # the thread of two is folded to its last message …
@@ -26443,6 +26444,47 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[-3]["eval"], 1)
         self.assertEqual(got[-1]["eval"][:2], [None, "Partner hub"])
 
+    def test_a_hub_feed_shows_the_files_of_a_letter_and_their_fate(self):
+        """Spec bus-files §5.4: a picture that came is shown, another file is a line to open; a file on its way or not
+        taken is a line with its fate; our own letter's files say what became of them."""
+        folder = os.path.join(self.state, "attachments", "a1b2c3d4e5f6")
+        os.makedirs(folder, exist_ok=True)
+        png = os.path.join(folder, "before.png")
+        import struct
+        import zlib
+        w, h = 240, 150   # a picture of the stand: a gradient
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+        raw = b"".join(b"\0" + bytes(v for x in range(w) for v in (x, 120, 255 - x)) for _ in range(h))
+        with open(png, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+        rows = [{"id": "b11", "ts": 1800000000, "way": "in", "kind": "thread", "text": "Before and after of the field",
+                 "status": "ok", "outcome": "passed", "passed_to": ["maps-dev"], "agent": "api", "thread": "t1",
+                 "files": [{"name": "before.png", "size": 340000, "type": "image/png", "state": "ready", "path": png},
+                           {"name": "after.png", "size": 352000, "type": "image/png", "state": "pending"},
+                           {"name": "dump.bin", "size": 9000000, "type": "application/octet-stream", "state": "failed",
+                            "code": "files_full"}]},
+                {"id": "o12", "ts": 1800000100, "way": "out", "kind": "chat", "text": "the report", "status": "delivered",
+                 "files": [{"name": "report.pdf", "size": 3000000, "type": "application/pdf", "state": "taken"}]}]
+        init = self.feed_stand(rows=rows)
+        shots = os.environ.get("HUB_TEST_SHOTS")
+        got = self.page({"go": "about:blank"}, {"size": [900, 900]},
+                        {"go": f"http://127.0.0.1:{self.port}/#/hub/maps", "init": init},
+                        {"until": "document.querySelectorAll('.bus-files').length === 2", "ms": 10000},
+                        {"eval": "[...document.querySelectorAll('.bus-files')].map((b) => [b.querySelectorAll('img').length, "
+                                 "[...b.querySelectorAll('.bus-file')].map((l) => l.textContent)])"},
+                        *([{"shot": os.path.join(shots, "bus-files-feed.png")}] if shots else []))
+        self.assertTrue(got[3]["until"], got)
+        (incoming, ours) = got[4]["eval"]
+        self.assertEqual(incoming[0], 1)                                         # the picture that came
+        self.assertEqual(len(incoming[1]), 2)                                    # the two that did not, a line each
+        self.assertIn("after.png", incoming[1][0])
+        self.assertIn("disk limit", incoming[1][1])                            # the code in words
+        self.assertIn("report.pdf", ours[1][0])
+        self.assertIn("taken", ours[1][0])
+
     def test_a_file_dropped_on_the_field_of_a_linked_hub_is_not_opened_by_the_browser(self):
         init = self.feed_stand(rows=[])
         drop = ("(() => { const dt = new DataTransfer(); dt.items.add(new File(['x'], 'a.txt')); const f = document.querySelector("
@@ -26451,7 +26493,7 @@ class PageInChrome(test_web.WebTest):
                 "f.dispatchEvent(d); return [e.defaultPrevented, d.defaultPrevented, document.querySelectorAll('.bus-dock .pchip').length]; })()")
         got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/hub/maps", "init": init},
                         {"until": "!!document.querySelector('.bus-dock form.composer')", "ms": 10000}, {"eval": drop})
-        self.assertEqual(got[-1]["eval"], [True, True, 0])   # swallowed, and no file chip: the bus carries text only
+        self.assertEqual(got[-1]["eval"], [True, True, 1])   # swallowed, and a file chip: it goes with the words (bus-files)
 
     def test_the_field_of_a_linked_hub_sends_as_a_word_to_the_hub_and_a_key_like_text_goes_on_the_second_enter(self):
         init = self.feed_stand(rows=[])

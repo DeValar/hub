@@ -56,6 +56,9 @@ from core import bus, busd, busfilesfold, busflow, busrelay, busstate, catalog, 
 WAIT = 20   # seconds for the core's decision (keys are made, the card is checked)
 
 
+UNDECIDED = ("no_answer", "reader_busy")   # the core has not said yet: a request with files may still be taken
+
+
 def _opt(args, flag):
     """(value, the rest) of `--flag value`."""
     if flag not in args:
@@ -548,7 +551,8 @@ class Cli:
         seq = self.put("message.received", None, {"to": liaison.NAME, "text": text, "bus_to": name, "bus_to_via": via,
                                                   **({"bus_thread": thread} if thread else {}), **files})
         if seq is None or seq in self.rejected:
-            self.unattach(attach)
+            if seq is not None:   # refused: its files go; not decided in time — it may still be taken, they stay
+                self.unattach(attach)   # (a request that never comes: the core drops its files after a day)
             return 1
         b = self.bus() if thread else {}
         req = (b.get("requests") or {}).get(f"m{seq}") or {}
@@ -971,11 +975,11 @@ class Cli:
         if done.code == "secret":   # a key-like text: the owner sees it and says yes (the page asks the same in its box)
             print(busflow.why("secret"), file=sys.stderr)
             if not self.yes(["--yes"] if yes else [], i18n.t("cli.bus.chat_secret_q")):
-                self.unattach(attach)
-                return 1
+                return 1   # the files stay a day for a yes said later; then the core drops them
             done = flow.chat(name, text, confirm=True, attach=attach)
         if not done.ok:
-            self.unattach(attach)
+            if done.code not in UNDECIDED:   # refused: its files go; not decided in time — they may still go
+                self.unattach(attach)
             return self.fail(done)
         print(i18n.t("cli.bus.chat_sent", name=name))
         return 0

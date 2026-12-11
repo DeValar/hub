@@ -143,6 +143,31 @@ class Files(unittest.TestCase):
         os.replace(os.path.join(folder, "1"), os.path.join(folder, "0"))               # part 1 in part 0's place
         self.assertEqual(bf.open_parts(self.state, fp, rec, target), ("bad", "bad_files"))
 
+    def test_the_hash_is_kept_as_parts_open_and_caught_up_after_a_restart(self):
+        data = os.urandom(3 * bf.PART + 99)
+        rec = bf.prepare(self.state, self.file(data))
+        fp = self.carry(rec)
+        target = os.path.join(self.state, "attachments", "bus-b2-1", "f.bin")
+        self.assertEqual(bf.open_parts(self.state, fp, rec, target, budget=bf.SEALED), ("more", None))
+        bf._RUNNING.clear()                                    # a core that restarted mid-file
+        self.assertEqual(bf.open_parts(self.state, fp, rec, target, budget=bf.SEALED), ("more", None))
+        self.assertEqual(bf.open_parts(self.state, fp, rec, target), ("ready", None))
+        with open(target, "rb") as f:
+            self.assertEqual(f.read(), data)
+        self.assertEqual(bf._RUNNING, {})
+
+    def test_the_opened_bytes_gone_mid_file_start_the_pipe_from_part_zero(self):
+        rec = bf.prepare(self.state, self.file(os.urandom(3 * bf.PART)))
+        fp = self.carry(rec)
+        folder = bf.pipe_dir(self.state, fp, rec["id"])
+        target = os.path.join(self.state, "attachments", "bus-b3-1", "f.bin")
+        bf.open_parts(self.state, fp, rec, target, budget=bf.SEALED)
+        self.assertEqual(bf.done_of(folder), 1)
+        os.unlink(target + ".part")                            # a clean-up took the half file
+        self.assertEqual(bf.open_parts(self.state, fp, rec, target)[0], "more")
+        self.assertEqual(bf.done_of(folder), 0)
+        self.assertEqual(bf.next_part(folder, rec["parts"]), 0)   # the transport asks from the first part again
+
     def test_another_files_key_does_not_open_it(self):
         rec = bf.prepare(self.state, self.file(os.urandom(5000)))
         fp = self.carry(rec)

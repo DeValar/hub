@@ -220,8 +220,7 @@ class BusWeb:
         if op == "chat":
             text = body.get("text")
             files = body.get("files") or []
-            if not (isinstance(files, list) and all(isinstance(p, str) and attach.inside(self.web.state_dir, p)
-                                                    for p in files)):
+            if not (isinstance(files, list) and all(isinstance(p, str) and self.upload_of(p) for p in files)):
                 return 400, {"error": self.t("web.bus.bad_op")}
             if isinstance(text, str) and not text.strip() and files:   # files alone: their names are the words
                 text = ", ".join(os.path.basename(p) for p in files)
@@ -231,10 +230,9 @@ class BusWeb:
             if isinstance(records, tuple):
                 return records
             done = flow.chat(name, text, confirm=body.get("confirm") is True, attach=records)
-            if done.ok:   # sealed: the uploaded copies are not needed (a file of 1 GB does not lie twice)
-                for p in files:
-                    busfiles.gone(os.path.dirname(attach.inside(self.web.state_dir, p)))
-            else:   # refused (a key-like text he will confirm, files off…): the uploads stay for the next press
+            # the uploads stay his attachments, as any; refused — the sealed copies go (the next press seals anew),
+            # not decided in time — they may still go
+            if not done.ok and done.code not in ("no_answer", "reader_busy"):
                 for r in records or []:
                     busfiles.drop_out(self.web.state_dir, r["id"])
                     busfiles.gone(busfiles.thumb_dir(self.web.state_dir, r["id"]))
@@ -262,6 +260,17 @@ class BusWeb:
             return self.answer(done)
         return 400, {"error": self.t("web.bus.bad_op")}
 
+    def upload_of(self, path):
+        """The real path of a file the page uploaded (attachments/<12 hex>/<name>), or None: never a file another hub
+        sent (bus-b…), a copy of ours (bus-out-…) or anything outside."""
+        real = attach.inside(self.web.state_dir, path)
+        folder = os.path.dirname(real or "")
+        root = os.path.realpath(attach.root(self.web.state_dir))
+        if not real or os.path.dirname(folder) != root:
+            return None
+        base = os.path.basename(folder)
+        return real if len(base) == 12 and all(c in "0123456789abcdef" for c in base) else None
+
     def seal_files(self, name, paths):
         """The owner's files for a hub (spec bus-files §4.1): refused at once when they cannot go there, else each read
         once and sealed by the core here → their records, or the page's answer (status, {error})."""
@@ -274,7 +283,7 @@ class BusWeb:
             return 409, {"error": self.t("web.bus.files_many", most=busfiles.FILES_MAX)}
         done = []
         for p in paths:
-            real = attach.inside(self.web.state_dir, p)
+            real = self.upload_of(p)
             try:
                 done.append(busfiles.prepare(self.web.state_dir, real, name=os.path.basename(real), thumbs=True))
             except busfiles.Refused as e:

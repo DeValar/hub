@@ -221,7 +221,7 @@ class Files(unittest.TestCase):
 
     def test_the_owners_paperclip_in_a_hubs_chat_seals_the_upload_once_and_sends_it(self):
         """The page: a file uploaded into attachments/ goes with the owner's words to the hub (his press is his word),
-        sealed once — the uploaded copy goes; the hub's feed shows it with its fate."""
+        sealed once; only the page's own uploads go this way; the hub's feed shows it with its fate."""
         import types
         from modules.web import attach as att
         from modules.web.busweb import BusWeb
@@ -241,7 +241,12 @@ class Files(unittest.TestCase):
                                                                                      lambda self, *x, **k: Flow()):
             code, got = page.act({"op": "chat", "name": "bee", "text": "", "files": [up]})
             self.assertEqual((code, got), (200, {"ok": True}))
-            self.assertFalse(os.path.exists(up))                                  # sealed: the upload went
+            self.assertTrue(os.path.exists(up))                                   # the upload stays his attachment
+            got_in = os.path.join(att.root(a.h.state_dir), "bus-b7-1", "x.png")   # a file another hub sent: not this way
+            os.makedirs(os.path.dirname(got_in))
+            with open(got_in, "wb") as f:
+                f.write(PNG)
+            self.assertEqual(page.act({"op": "chat", "name": "bee", "text": "x", "files": [got_in]})[0], 400)
             (o,) = [x for x in a.bus["out"].values() if x.get("files")]
             self.assertTrue(o.get("press"))
             self.assertEqual(o["text"], "photo.png")                              # files alone: their names are the words
@@ -254,6 +259,36 @@ class Files(unittest.TestCase):
             self.assertEqual(f.read(), PNG)                                       # the open copy the page shows
         self.wire.settle()
         self.assertEqual(carry(a, b), 1)
+
+    def test_the_owners_words_refused_for_a_key_keep_their_files_for_his_yes(self):
+        """`hub bus chat X --attach F "token=…"`: refused as `secret`; his yes later, past the files' timer, takes the
+        same sealed files."""
+        a = self.a
+        rec = busfiles.prepare(a.h.state_dir, self.paths["notes.txt"], thumbs=True)
+        words = f"here: {TOKEN}"
+        first = a.ask("bus.chat_requested", {"contact": "bee", "text": words, "to_hub": True, "attach": [rec]})
+        self.assertIsNone(a.verdict(first))
+        (o,) = [x for x in a.bus["out"].values() if x.get("files")]
+        self.assertEqual((o["status"], o["code"]), ("refused", "secret"))
+        a.now += 120
+        a.h.__dict__.pop("bus_files_at", None)
+        tick(a)                                                                  # the files' timer: they stay
+        self.assertEqual(a.bus["files_out"][rec["id"]]["state"], "asked")
+        again = a.ask("bus.chat_requested", {"contact": "bee", "text": words, "to_hub": True, "attach": [rec],
+                                             "confirm": True})
+        self.assertIsNone(a.verdict(again))
+        self.assertEqual(a.bus["files_out"][rec["id"]]["state"], "sent")
+
+    def test_a_promise_and_a_copy_left_by_a_killed_process_go_at_the_daemons_start(self):
+        a = self.a
+        self.assertIsNone(busfiles.promise(a.h.state_dir, "out-" + "c" * 32, 10 * 2 ** 20, "out", now=a.now - 7200))
+        orphan = busfiles.serve_dir(a.h.state_dir, "d" * 32)
+        os.makedirs(orphan)
+        os.utime(orphan, (a.now - 7200, a.now - 7200))
+        a.h.__dict__.pop("bus_files_started", None)   # the daemon of a new process
+        tick(a)
+        self.assertEqual(busfiles._book(a.h.state_dir), {})
+        self.assertFalse(os.path.exists(orphan))
 
     def test_the_sender_hears_not_confirmed_when_the_term_passes(self):
         a = self.a

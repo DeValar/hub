@@ -463,13 +463,19 @@ def open_parts(state_dir, fp, rec, target, budget=64 * 2 ** 20):
     partial = target + ".part"
     n = done_of(folder)
     if n == 0 or not os.path.exists(partial):
+        if n:   # the opened bytes are gone (a clean-up, a crash): the pipe brings the file anew from its first part
+            _set_done(folder, 0)
         n = 0
+        _RUNNING.pop(partial, None)
         platforms.current.makedirs_private(os.path.dirname(target))
         open(partial, "wb").close()
         os.chmod(partial, 0o600)
-    spent = 0
+    start = min(n * PART, size)
+    d, spent = _running(partial, start, budget)   # the hash of what is opened already, this process's or caught up
+    if d is None:
+        return "more", None
     with open(partial, "r+b") as out:
-        out.seek(min(n * PART, size))
+        out.seek(start)
         out.truncate()
         while n < n_parts and spent < budget:
             p = os.path.join(folder, str(n))
@@ -483,27 +489,49 @@ def open_parts(state_dir, fp, rec, target, budget=64 * 2 ** 20):
             plain = open_part(aead, fid, n, n == n_parts - 1, blob)
             if plain is None:
                 return "bad", "bad_files"
-            out.write(plain[:max(0, size - n * PART)])
+            data = plain[:max(0, size - n * PART)]
+            out.write(data)
             out.flush()
             os.fsync(out.fileno())
+            d[0].update(data)
+            d[1] += len(data)
             n += 1
             _set_done(folder, n)
             gone(p)
             spent += len(blob)
     if n < n_parts:
         return "more", None
-    digest = hashlib.sha256()
-    head = b""
-    with open(partial, "rb") as f:
-        while chunk := f.read(PART):
-            if not head:
-                head = chunk[:16]
-            digest.update(chunk)
-    if digest.hexdigest() != rec["sha256"] or os.path.getsize(partial) != size:
+    _RUNNING.pop(partial, None)
+    if d[0].hexdigest() != rec["sha256"] or os.path.getsize(partial) != size:
         return "bad", "bad_files"
+    with open(partial, "rb") as f:
+        head = f.read(16)
     os.replace(partial, target)
     os.chmod(target, 0o600)
     return "ready", sniff(head)
+
+
+_RUNNING = {}   # a partial file -> [its hash object, the bytes hashed]: kept as the parts are opened (no re-read at the end)
+
+
+def _running(partial, upto, budget):
+    """The hash of the partial file's first `upto` bytes: the one this process kept, or caught up from the disk a
+    budget at a time (a core that restarted mid-file) → ([hash, bytes] or None — not caught up yet, bytes read)."""
+    d = _RUNNING.get(partial)
+    if d is None or d[1] > upto:
+        d = _RUNNING[partial] = [hashlib.sha256(), 0]
+    spent = 0
+    if d[1] < upto:
+        with open(partial, "rb") as f:
+            f.seek(d[1])
+            while d[1] < upto and spent < budget:
+                chunk = f.read(min(PART, upto - d[1]))
+                if not chunk:
+                    break
+                d[0].update(chunk)
+                d[1] += len(chunk)
+                spent += len(chunk)
+    return (d if d[1] >= upto else None), spent
 
 
 def landed_name(name, kind, runnable_mark=None):
@@ -534,5 +562,5 @@ def mark_downloaded(path):
         elif os_name == "windows":
             with open(path + ":Zone.Identifier", "w", encoding="ascii") as f:
                 f.write("[ZoneTransfer]\r\nZoneId=3\r\n")
-    except (OSError, ValueError):
-        pass
+    except Exception:  # noqa: BLE001 — a mark that could not be put (a hung xattr, a volume without streams) leaves
+        pass           # the file as it is: 0600, never run, the frame says whose it is
