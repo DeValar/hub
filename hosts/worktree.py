@@ -1427,12 +1427,14 @@ def _own_local_md(repo, path, rel):
         and os.path.isfile(os.path.join(repo, LOCAL_MD))
 
 
-def unfinished(info, clone=False):
+def unfinished(info, clone=False, nested=False):
     """Why a handed-in executor's copy is not finished, or None — it is:
-    every commit of HEAD and of its branch is in a remote or in its base (main/master), no change in tracked files, no
-    untracked or ignored file except build junk (JUNK; build and dist only when ignored), the repo's own ignored
+    every commit of HEAD is in its branch (the drop keeps it), a remote or its base (main/master), no change in tracked
+    files, no untracked or ignored file except build junk (JUNK; build and dist only when ignored), the repo's own ignored
     files (.env from .worktreeinclude) and repositories nested in it that are finished themselves (_nested).
-    clone — the folder is a clone of its own nested in a copy: every branch of it must be in its remotes.
+    clone — the folder is a clone of its own nested in a copy: every branch of it must be in its remotes. nested — a
+    working tree of another repository nested in a copy: its branch is not the copy's, the drop does not keep it for a
+    restore, so its commits must be in a remote or its main.
     A git failure is an answer too: the copy stays."""
     path, repo, branch = info.get("path"), info.get("repo"), info.get("branch")
     if not path or not repo or not os.path.isdir(path) or not os.path.exists(os.path.join(path, ".git")):
@@ -1441,9 +1443,14 @@ def unfinished(info, clone=False):
     if code != 0 or os.path.realpath(top) != os.path.realpath(path):
         return NOT_A_COPY if code == 0 else DROP_GIT.format(error=err[:200])
     bases = [] if clone else _bases(info)
-    heads = ["HEAD", "--branches"] if clone else ["HEAD"] + ([f"refs/heads/{branch}"] if branch and _git(
-        repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")[0] == 0 else [])
-    code, out, err = _git(path, "rev-list", *heads, "--not", "--remotes", *[f"refs/heads/{b}" for b in bases])
+    # the drop keeps the copy's branch (and _drop_branch deletes it later only when merged): a commit on it is saved,
+    # `hub session wake` brings it back. Only what HEAD holds outside it, the remotes and the base would be lost.
+    # (A hub that delivers work by cherry-pick into another repo never merges task/* into main: every copy was kept.)
+    own = [f"refs/heads/{branch}"] if not clone and branch and _git(
+        repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")[0] == 0 else []
+    kept = [] if nested else own
+    heads = ["HEAD", "--branches"] if clone else ["HEAD"] + (own if nested else [])
+    code, out, err = _git(path, "rev-list", *heads, "--not", "--remotes", *kept, *[f"refs/heads/{b}" for b in bases])
     if code != 0:
         return DROP_GIT.format(error=err[:200])
     if out:
@@ -1507,7 +1514,7 @@ def _nested_unfinished(top):
             return DROP_GIT.format(error=err[:200])
         repo = os.path.dirname(os.path.normpath(os.path.join(top, common)))
         code, branch, _ = _git(top, "symbolic-ref", "--quiet", "--short", "HEAD")
-        return unfinished({"path": top, "repo": repo, "branch": branch if code == 0 else None})
+        return unfinished({"path": top, "repo": repo, "branch": branch if code == 0 else None}, nested=True)
     return unfinished({"path": top, "repo": top}, clone=True)
 
 
