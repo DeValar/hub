@@ -598,6 +598,19 @@ class PageInChrome(test_web.WebTest):
             self.assertFalse(back["link"], back)
             self.assertEqual(back["buttons"], ["Restart"], back)
 
+    def test_the_countdown_of_the_link_band_runs_only_while_that_band_is_on_the_page(self):
+        # the seconds in "…trying again in 5 s" are counted by a clock of the page: it has no work, so it does not run, with no
+        # band or an ordinary one; it starts with the band that says the link is down and stops when the link is back (review of PR #97)
+        self.ev("update.checked", None, result="restarting", app=True, layer=True, version="1.9.6", have_version="1.9.5",
+                ask_restart=True)
+        ticking = "window.__m.linkTicking()"
+        flip = "(() => { window.__S.connOk = %s; dispatchEvent(new Event('hub-link')); return 1; })()"
+        got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }),"
+                                     " import('/static/js/setup.js').then((m) => { window.__m = m; }), 1"}, {"sleep": 300},
+                            {"eval": ticking}, {"eval": flip % "false"}, {"sleep": 300}, {"eval": ticking},
+                            {"eval": flip % "true"}, {"sleep": 300}, {"eval": ticking})
+        self.assertEqual((got[3]["eval"], got[6]["eval"], got[9]["eval"]), (False, True, False), got)
+
     def test_a_failed_reconnect_does_not_redraw_a_sign_in_band_under_the_hands(self):
         # The page announces "hub-link" on every failed try to reach the hub, and again on each Retry. A band that has nothing
         # to say about the link keeps its elements: the code field is the same node, with its text, focus and caret, no matter

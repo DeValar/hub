@@ -327,10 +327,16 @@ const linkText = (version, at) => {
   const sec = Math.ceil((at - Date.now()) / 1000);
   return sec > 0 ? t("web.setup.app_restart_off_in", { version, count: sec }) : t("web.setup.app_restart_off", { version });
 };
-// the seconds count down by themselves; a screen reader gets the words once (`.sr` next to them), not every second
-setInterval(() => {
-  for (const n of document.querySelectorAll(`.setupbar [data-link-at]${OWN}`)) n.textContent = linkText(n.dataset.linkVersion, Number(n.dataset.linkAt));
-}, 1000);
+// the seconds count down by themselves; a screen reader gets the words once (`.sr` next to them), not every second.
+// The clock runs only while a band that says the link is down is on the page
+let linkClock = 0;
+export const linkTicking = () => !!linkClock;
+function tickLink(on) {
+  if (on && !linkClock) linkClock = setInterval(() => {
+    for (const n of document.querySelectorAll(`.setupbar [data-link-at]${OWN}`)) n.textContent = linkText(n.dataset.linkVersion, Number(n.dataset.linkAt));
+  }, 1000);
+  else if (!on && linkClock) { clearInterval(linkClock); linkClock = 0; }
+}
 
 // a band the person put off ("Later") stays away in this browser
 const HIDE = "hub.setup.hide";
@@ -411,7 +417,7 @@ function act(a) {
 function paintBand() {
   const band = st ? appBand(st, S.snap || {}) : null;
   setupBar.hidden = !band;
-  if (!band) { bandPainted = ""; return; }
+  if (!band) { bandPainted = ""; tickLink(false); return; }
   if (setupBar.parentElement) setupBar.parentElement.hidden = false;
   // this tab's own press: its step's button waits, a refusal of the server is said in the band
   const steps = (band.acts || []).map((a) => a.run).filter(Boolean).concat(band.code ? ["login"] : []);
@@ -424,6 +430,7 @@ function paintBand() {
   setupBar.dataset.kind = band.kind;
   setupBar.dataset.level = band.level;
   if (band.link) setupBar.dataset.link = ""; else delete setupBar.dataset.link;
+  tickLink(!!band.link);
   const row = el("div", "setupbar-row");
   const text = el("div", "setupbar-t");
   const tx = el("span", "setupbar-line", band.text);
