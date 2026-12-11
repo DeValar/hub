@@ -162,12 +162,13 @@ class Files(unittest.TestCase):
     def test_a_text_and_a_picture(self):
         rec = bf.prepare(self.state, self.file(b"just words\n" * 1000, "notes.txt"))
         self.assertEqual((rec["type"], rec["checked"]), ("text/plain", True))
-        thumbs = bf.thumb_dir(self.state, "m1")
         png = b"\x89PNG\r\n\x1a\n" + os.urandom(3000)
-        rec = bf.prepare(self.state, self.file(png, "shot.png"), name="shot.png", thumbs=thumbs)
+        rec = bf.prepare(self.state, self.file(png, "shot.png"), name="shot.png", thumbs=True)
         self.assertEqual((rec["type"], rec["checked"]), ("image/png", False))
-        with open(os.path.join(thumbs, "shot.png"), "rb") as f:
+        with open(os.path.join(bf.thumb_dir(self.state, rec["id"]), "shot.png"), "rb") as f:
             self.assertEqual(f.read(), png)                                        # the open copy for the page
+        rec = bf.prepare(self.state, self.file(b"words\n", "a.txt"), thumbs=True)
+        self.assertFalse(os.path.exists(bf.thumb_dir(self.state, rec["id"])))    # a picture's only
 
     def test_the_ceiling_and_the_empty_file(self):
         with mock.patch.object(bf, "FILE_MAX", 100):

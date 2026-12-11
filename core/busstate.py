@@ -25,7 +25,7 @@ decision about trust — only in showing and in finding a contact by a person's 
 import re
 import unicodedata
 
-from core import coretext, forms, langdata
+from core import busfilesfold, coretext, forms, langdata
 from core.coretext import T
 
 # version 2: the classes of a box (named in its signed head, known before decryption). A known contact's messages are
@@ -58,7 +58,8 @@ NOTES_KEEP = 200
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 STATUSES = ("pending", "known", "muted", "blocked")
 OPS = ("add", "set", "remove", "link", "intro", "verify", "expose", "rename")
-ONE_SHOT = ("receipt", "intro", "unlink", "card_update")   # envelopes handed once: nothing comes back for them
+ONE_SHOT = ("receipt", "intro", "unlink", "card_update", "files")   # envelopes handed once: nothing comes back for
+#                                                                     them (files — a files' outcome, spec bus-files)
 JOIN_STEPS = ("parsed", "joined", "contact", "intro_sent", "linked")
 JOIN_OPEN = ("active", "expired", "cancelling")   # a join that still takes A's answer
 OUTCOMES = ("passed", "answered", "declined", "asked_owner")
@@ -103,7 +104,8 @@ BAD_FIELD = T("core.busstate.bad_field", "{kind}: field {field}")
 def empty():
     return {"enabled": False, "crypto_ready": None, "me": {}, "contacts": {}, "seen": {}, "rate": {}, "bad": {},
             "last": None, "out": {}, "inbox": {}, "threads": {}, "requests": {}, "intros": {}, "notes": [],
-            "relay": None, "knocks": {}, "links": {}, "joins": {}, "jobs": {}, "unlinked": {}}
+            "relay": None, "knocks": {}, "links": {}, "joins": {}, "jobs": {}, "unlinked": {},
+            "files_out": {}, "files_in": {}}   # files over the bus (core/busfilesfold.py)
 
 
 def _bus(st):
@@ -833,6 +835,10 @@ def _direct(st, ev, data, actions):
         return EMPTY_TEXT
     if len(text.encode("utf-8")) > SEND_MAX:
         return T("core.busstate.send_too_big", "text over 60 KB — the bus has no attachments, only a text or a link")
+    if "attach" in data:
+        why = busfilesfold.attach_refusal(bus, data["attach"]) or files_refusal(bus, name)
+        if why:
+            return why
     thread, auto, dropped = data.get("thread"), False, None
     if thread is not None and thread_dropped(bus, thread, name, sender, ts):
         dropped, thread = thread, None
@@ -852,6 +858,9 @@ def _direct(st, ev, data, actions):
                        **({"thread_dropped": dropped} if dropped else {}),
                        **({"root": root, **({"via_schedule": True} if sched else {})} if root else {}),
                        **({"in_owner_turn": True} if asked_in_owner_turn(st, data) else {})}
+    if data.get("attach"):   # the request is this message itself: its files are its own
+        busfilesfold.attached(bus, oid, name, bus["contacts"][name]["fp"], data["attach"], ts)
+        bus["out"][oid]["files"] = busfilesfold.to_out(busfilesfold.of_request(bus, oid))
     actions.append({"do": "bus_send", "session": None, "out": oid, "of": ev["seq"]})
     return None
 
@@ -958,6 +967,12 @@ def fold(st, ev, data, actions):
         return _last(bus, data, "ok")
     if kind in LINK_FACTS:
         return _link_fact(st, ev, kind, data, actions)
+    if kind == "core.bus_files_outcome":   # a files' outcome from a contact: counted as any envelope, then decided
+        return _inbound(bus, kind, data, ts) or busfilesfold.outcome(st, ev, data, actions)
+    if kind in ("core.bus_files_dropped", "core.bus_files_expired"):   # the daemon: copies that will not go any more
+        return busfilesfold.ended(st, ev, kind, data, actions)
+    if kind in ("core.bus_file_ready", "core.bus_file_failed", "core.bus_files_release"):   # files we take
+        return busfilesfold.file_fact(st, ev, kind, data, actions)
     if kind in ("core.bus_received", "core.bus_chat_received", "core.bus_receipt_seen", "core.bus_rejected",
                 "core.bus_delivered", "core.bus_card_updated"):
         if (kind == "core.bus_chat_received") != (data.get("for") == "owner") and kind in ("core.bus_received",
@@ -968,7 +983,7 @@ def fold(st, ev, data, actions):
         if why is None and kind == "core.bus_card_updated":
             return _card_updated(bus, data)
         if why is None and kind in ("core.bus_received", "core.bus_chat_received"):
-            _received(st, ev, data)
+            _received(st, ev, data, actions)
         if why is None and kind in ("core.bus_receipt_seen", "core.bus_delivered"):
             _delivered(st, ev, data)
         return why
@@ -1949,6 +1964,48 @@ def pass_refusal(st, bid, to, now):
     return None
 
 
+def _files_of(st, bus, ts, name, basis, data):
+    """The files the liaison's message carries: those of the request it sends by reference (--text-from mN), or — the
+    owner changed the words in its form — of the request it names for them (--files-from mN, with its own --text),
+    less the ones it skips (--skip n). Only the request's own files, only to the contact it was written for, once.
+    → (files or None, the request they came from), or (the refusal's text, None)."""
+    from core import liaison
+    src, skip = data.get("files_from"), data.get("skip") or []
+    if src is None and skip:
+        return T("core.busstate.skip_needs", "--skip — only with --files-from mN"), None
+    if src is not None and basis is not None:
+        return T("core.busstate.files_from_text", "--files-from goes with your own --text; the words by reference "
+                                                  "(--text-from) carry their files themselves"), None
+    mid = src if src is not None else basis
+    if mid is None:
+        return None, None
+    rows = busfilesfold.of_request(bus, mid)
+    if src is not None:   # the same checks as the words by reference: the request to this contact, a day, once
+        msg = (st.get("messages") or {}).get(src)
+        if msg is None or msg.get("to") != liaison.NAME or msg.get("channel") == "hubbus":
+            return T("core.busstate.no_message", "no message {id}").format(id=src), None
+        if msg.get("bus_to") != name or not rows:
+            return busfilesfold.CODES["not_attached"].format(id=src, name=name), None
+        if ts - (msg.get("created") or 0) > BASIS_AGE:
+            return T("core.busstate.basis_old", "{id} is older than a day").format(id=src), None
+        if any(o.get("files_basis") == src or o.get("basis") == src for o in bus["out"].values()
+               if o.get("status") != "refused"):
+            return T("core.busstate.basis_sent", "{id} is already sent (or waits for a card)").format(id=src), None
+        if not (isinstance(skip, list) and all(type(n) is int for n in skip)
+                and set(skip) <= {r["n"] for r in rows}):
+            return T("core.busstate.skip_numbers", "--skip: the numbers of {id}'s files, 1 to {most}").format(
+                id=src, most=len(rows)), None
+        rows = [r for r in rows if r["n"] not in skip]
+    if not rows:
+        return None, None
+    if any(r.get("state") != "asked" for r in rows):
+        return busfilesfold.CODES["files_gone"].format(id=mid), None
+    why = files_refusal(bus, name)
+    if why:
+        return why, None
+    return rows, mid
+
+
 def _send_request(st, ev, data, actions):
     """hub bus send: the liaison asks to send the words of a session by reference (--text-from mN), or its own (--text);
     the core checks what the liaison cannot know or must not choose, and the daemon decides: a card to the owner or,
@@ -2068,6 +2125,9 @@ def _send_request(st, ev, data, actions):
         return EMPTY_TEXT
     if len(text.encode("utf-8")) > SEND_MAX:
         return T("core.busstate.send_too_big", "text over 60 KB — the bus has no attachments, only a text or a link")
+    files, files_basis = _files_of(st, bus, ts, name, basis, data)
+    if isinstance(files, str):
+        return files
     # the owner message the request of a session is in the chain of (core/chain.py), and whether that chain passed a
     # schedule firing: of its words, else of the liaison's turn on them (the hub passed his "ask them" with --for; the
     # asker: one session's words, none of the owner's or another hub's). An answer in the thread continues it
@@ -2096,7 +2156,9 @@ def _send_request(st, ev, data, actions):
                                                                       for k in answers or [basis]) else {}),
                        **({"root": root, **({"via_schedule": True} if sched else {})} if root else {}),
                        **({"in_owner_turn": True} if mine else {}),
-                       **({"answers": answers} if answers else {})}
+                       **({"answers": answers} if answers else {}),
+                       **({"files": busfilesfold.to_out(files)} if files else {}),
+                       **({"files_basis": files_basis} if files_basis else {})}
     for req in [bus["requests"][k] for k in [basis] + answers if k in bus["requests"]]:
         if req.get("outcome") == "declined" and req.get("out") and _live_answer(bus, req) is None:
             # the core refused the earlier answer (not the liaison's decline): this one decides, its 30 minutes anew
@@ -2216,6 +2278,8 @@ def _out(st, ev, data):
                            "fp": data.get("fp"), "envelope": data.get("envelope"), "ts": ts, "exp": data.get("exp")}
         if kind == "receipt" and data.get("inbox") in bus["inbox"]:
             bus["inbox"][data["inbox"]]["receipted"] = data.get("status")
+        if kind == "files":   # the outcome of these files is on its way to their sender (or our withdrawal to it)
+            busfilesfold.told(bus, data)
         if j is not None:   # B's introduction by the link and its step are one fact: a cut cannot send a second one
             j.update(step="intro_sent", intro_id=data.get("id"), stepped=ts)
         rec = bus["links"].get(data.get("link_ack") or "")
@@ -2229,6 +2293,8 @@ def _out(st, ev, data):
              signed=ts, approved=data.get("approved"), seq_in_thread=data.get("seq"),
              **({"cls": data["cls"]} if data.get("cls") else {}))
     _drop_card(st, o.pop("card", None))
+    if o.get("files"):   # its files wait for the receiver's pipe until the letter's term
+        busfilesfold.sent(bus, {**o, "_oid": oid}, ts, data.get("exp"))
     if o.get("for") == "owner":   # the owners' chat: no thread of the liaison's
         return _last(bus, data, "signed")
     # the daemon left the thread the core chose by itself (another session took it meanwhile): a new one, as sealed
@@ -2440,7 +2506,7 @@ def _inbound(bus, kind, data, ts):
                             **({"cls": cls} if cls else {})}
     elif kind in ("core.bus_receipt_seen", "core.bus_delivered"):
         bus["seen"][key] = {"kind": "receipt", "result": "receipt", "exp": data.get("exp", ts)}
-    elif kind == "core.bus_card_updated":
+    elif kind in ("core.bus_card_updated", "core.bus_files_outcome"):
         bus["seen"][key] = {"kind": "ctl", "result": "ctl", "exp": data.get("exp", ts)}
     elif data.get("code") == "dup" and data.get("receipted") and key in bus["seen"]:
         bus["seen"][key]["receipted"] = ts
@@ -2453,7 +2519,7 @@ def _inbound(bus, kind, data, ts):
     return None
 
 
-def _received(st, ev, data):
+def _received(st, ev, data, actions=None):
     """An accepted message: the item the liaison decides on, and — for an ordinary one — the message to the liaison in
     the core's frame, made by this same fold (accepted without a message is impossible). Held — a card to the owner
     first; muted — kept, not delivered."""
@@ -2487,18 +2553,30 @@ def _received(st, ev, data):
         **({"cls": data["cls"]} if data.get("cls") in CLASSES else {}),
         **({"route": live["route"]} if live.get("route") else {}),
         **{k: live[k] for k in THREAD_KEYS if live.get(k)}}
-    contact = bus["contacts"].get(name) or {}
-    if remote and _owned(st, ev, bid, item, source):   # no session to give it to: the liaison, nobody reads the page
-        return
+    if data.get("files"):   # the files it offers (spec bus-files §5): each asked of the relay, or refused at once
+        busfilesfold.offered(st, ev, bid, item, data, actions)
+        if data.get("status") == "ok" and not owner and busfilesfold.pending(_bus(st), bid):
+            item["files_hold"] = ts + busfilesfold.busfiles.HOLD   # delivered once they came, or in two minutes
+            return
     if owner:   # the other owner's words: for the page and Telegram, never the liaison or a session — no turn
         return
     if data.get("status") == "ok":
-        if source and not item.get("finding") and not pass_refusal(st, bid, source, ts):   # the answer to a session's request: to it itself
-            _deliver(st, ev, bid, item, source, None, direct=True)
-        else:
-            _to_liaison(st, ev, bid, item, contact)
+        _route(st, ev, bid, item)
     elif data.get("status") == "held":
         item["card"] = _card(st, ev, CARD_TAG + bid, data.get("card") or {}, "held")
+
+
+def _route(st, ev, bid, item):
+    """An accepted item of a known hub to its first reader: the hub session of a hub nobody sits at, the session whose
+    request it answers, else the liaison."""
+    source, ts = item.get("source"), ev["ts"]
+    remote = item.get("status") == "ok" and item["contact"] in owners(st)
+    if remote and _owned(st, ev, bid, item, source):   # no session to give it to: the liaison, nobody reads the page
+        return
+    if source and not item.get("finding") and not pass_refusal(st, bid, source, ts):   # the answer to a session's request: to it itself
+        _deliver(st, ev, bid, item, source, None, direct=True)
+    else:
+        _to_liaison(st, ev, bid, item, _bus(st)["contacts"].get(item["contact"]) or {})
 
 
 def _owned(st, ev, bid, item, source):
@@ -2519,9 +2597,11 @@ def _owned(st, ev, bid, item, source):
 
 def _to_liaison(st, ev, bid, item, contact):
     from core import forms, liaison, reducer
-    msg = reducer.new_message(st, f"m{ev['seq']}", liaison.NAME,
-                              liaison.inbound(bid, item, contact, item["marker"],
-                                              rules_for(_bus(st), item["contact"]), ours=ours(_bus(st), item)),
+    text = liaison.inbound(bid, item, contact, item["marker"], rules_for(_bus(st), item["contact"]),
+                           ours=ours(_bus(st), item))
+    if item.get("files"):   # what came with the words: names only — the liaison does not open them
+        text = coretext.join(text, "\n\n", liaison.files_block(busfilesfold.rows(_bus(st), item), liaison=True))
+    msg = reducer.new_message(st, f"m{ev['seq']}", liaison.NAME, text,
                               ev["ts"],
                               origin=ORIGIN, channel="hubbus",
                               hubbus={"inbox": bid, "contact": item["contact"]}, **_chain(item))
@@ -2561,6 +2641,8 @@ def _deliver(st, ev, bid, item, to, note, direct=False, owned=False):
                       else liaison.passed(shown, item["marker"], note, direct))
     # the answer to the request its source wrote in a turn of the owner's, given to that source: its turn on it is
     # an answer to him (reducer: turn_bus_owner) — to another session it is only words of another hub
+    if item.get("files"):   # the files with their paths, or why they are not here yet — under the words, framed
+        frame = coretext.join(frame, "\n\n", liaison.files_block(busfilesfold.rows(_bus(st), item)))
     asked = item.get("in_owner_turn") and to == item.get("source")
     if asked:
         item["answered_owner"] = True   # the hub answered him (busflow.list_view: "Now" keeps it until he opens it)
@@ -2888,7 +2970,11 @@ def message_refusal(st, data, name, now=0):
         if data.get("bus_to") is not None:
             return T("core.busstate.to_liaison_only", "--to <contact> — only in a message to the liaison: hub send "
                                                       "liaison --to <contact> \"…\"")
+        if "attach" in data:
+            return ATTACH_TO_ONLY
         return None
+    if "attach" in data and data.get("bus_to") is None:
+        return ATTACH_TO_ONLY
     b = st.get("bus") or {}
     if not liaison.needed(st):
         return T("core.busstate.liaison_asleep", "the hub bus is off — the liaison is asleep; the owner turns it on: "
@@ -2905,10 +2991,25 @@ def message_refusal(st, data, name, now=0):
                                                   "is there: hub contacts find <who>").format(name=to)
         if data.get("bus_to_via") not in ("local", "person"):
             return T("core.busstate.bus_to_via", "bus_to_via — local or person")
+        if "attach" in data:   # files: refused at once when they cannot go, before the liaison and any form
+            why = busfilesfold.attach_refusal(b, data["attach"]) or files_refusal(b, to)
+            if why:
+                return why
         t = data.get("bus_thread")
         if t is not None:
             return thread_refusal(b, t, to, data.get("sender"), now)
     return None
+
+
+ATTACH_TO_ONLY = T("core.busstate.attach_to_only", "--attach — only with a request to another hub: hub send liaison --to "
+                                                   "<contact> --attach <file> \"…\"")
+
+
+def files_refusal(bus, name):
+    """Why a letter with files cannot go to this contact now, as the session reads it; None — it can."""
+    c = (bus.get("contacts") or {}).get(name) or {}
+    code = busfilesfold.send_code(bus, c, effective_v(bus, c))
+    return busfilesfold.CODES[code].format(name=name) if code else None
 
 
 def message_taken(st, ev, data, msg):
@@ -2930,12 +3031,18 @@ def message_taken(st, ev, data, msg):
     if msg.get("session") != liaison.NAME or data.get("bus_to") is None:
         return
     msg["bus_to"], msg["bus_to_via"] = data["bus_to"], data["bus_to_via"]
+    if data.get("attach"):   # its files: the request's own, for this contact alone (core/busfilesfold.py)
+        c = (st.get("bus") or {}).get("contacts", {}).get(data["bus_to"]) or {}
+        busfilesfold.attached(_bus(st), msg["id"], data["bus_to"], c.get("fp"), data["attach"], ev["ts"])
+        msg["bus_files"] = [r["id"] for r in data["attach"]]
     if data.get("channel") == "session" and data.get("sender"):
         c = (st.get("bus") or {}).get("contacts", {}).get(data["bus_to"]) or {}
         # the core's service note to the liaison (model-facing, as the other routing notes of the core)
         msg["routing_note"] = (f"A request of {data['sender']} to pass to the hub {data['bus_to']} "
                                f"({liaison.safe_label(shown(c))}; {liaison.whose(c)}): this is not a question to you — "
                                f"send its words by reference: hub bus send {data['bus_to']} --text-from {msg['id']}")
+        if data.get("attach"):   # the liaison sees what goes with the words; it does not open them
+            msg["routing_note"] += "\n" + liaison.files_note(data["attach"])
         rules = rules_for(_bus(st), data["bus_to"])
         if rules:   # the rules about that hub come with its incoming; a request to it needs them too (spec d2505378, part A, outgoing)
             msg["routing_note"] += " " + liaison.IN_RULES + " " + "; ".join(rules)
@@ -2972,7 +3079,9 @@ def view(st):
                              "agents": sorted((c.get("agents") or {}).keys()),
                              # a session's words go straight from the core (`bus.direct_requested`): written by a core
                              # that folds that fact, so the CLI of a newer release never sends it to an older daemon
-                             **({"direct": True} if direct_refusal(st, n, owned) is None else {})}
+                             **({"direct": True} if direct_refusal(st, n, owned) is None else {}),
+                             # why a letter with files cannot go there now (the CLI refuses before it reads a file)
+                             **({"files_no": code} if (code := busfilesfold.send_code(b, c, effective_v(b, c))) else {})}
                          for n, c in sorted((b.get("contacts") or {}).items())},
             # the sessions the liaison may choose from when it passes a message on (it is not given the state): the name
             # and what the session does, never the liaison itself
@@ -3035,7 +3144,15 @@ def transport_view(st):
                      "status": o["status"], **({"handed": o["handed"]} if o.get("handed") else {}),
                      **({"remote": o["remote"]} if o.get("remote") else {})}
                     for oid, o in sorted((b.get("out") or {}).items())
-                    if o.get("status") in ("signed", "handed") and o.get("envelope") and isinstance(o.get("fp"), str)]}
+                    if o.get("status") in ("signed", "handed") and o.get("envelope") and isinstance(o.get("fp"), str)],
+            # files (spec bus-files §4.4): ours to give a contact's pipe when the relay asks (their sealed copies in
+            # serve/<id>/), and theirs to ask the relay for (the parts go to pipes/<fp>-<id>/) — sizes, no keys
+            "serve": [{"id": fid, "to": r["fp"], "padded": r["padded"], "exp": r.get("exp")}
+                      for fid, r in sorted((b.get("files_out") or {}).items())
+                      if r.get("state") == "sent" and isinstance(r.get("fp"), str)],
+            "fetch": [{"from": r["fp"], "id": r["id"], "padded": r["padded"], "exp": r.get("exp")}
+                      for _, r in sorted((b.get("files_in") or {}).items())
+                      if r.get("state") == "pending" and not r.get("held_off") and isinstance(r.get("fp"), str)]}
 
 
 def undelivered(st):

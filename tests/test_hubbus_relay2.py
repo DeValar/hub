@@ -217,7 +217,7 @@ class Relay2(unittest.TestCase):
             self.refused("bad_invite", gone.join, None, "again")
         with contextlib.closing(sqlite3.connect(self.relay.db)) as db:         # a refused join writes no record
             got = dict(db.execute("SELECT fp, bus_v FROM hubs WHERE fp IN (?, ?)", (removed.fp, gone.fp)).fetchall())
-        self.assertEqual(got, {removed.fp: 2, gone.fp: 2})
+        self.assertEqual(got, {removed.fp: bus.BUS_V, gone.fp: bus.BUS_V})
 
     def test_the_version_at_join_and_on_a_new_transport_key(self):
         a = Ident(self.relay, "ja")

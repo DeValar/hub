@@ -106,8 +106,9 @@ Pipes: 32 at once on the relay (`HUB_RELAY_PIPES`), 2 of one hub as a sender and
 wait their turn, oldest first; one file's stream at most 1 GiB and its parts' tags; 30 minutes a pipe, and at least
 32 KiB a second on average over 30 seconds (a slower pipe is cut; the receiver asks again from its first missing part);
 12 GiB a UTC day of pipes a hub sends, and as much it receives (`HUB_RELAY_PIPE_DAY_MB`; over it the pipe is cut between
-two parts — 429 `day_limit` — and the want waits for midnight UTC; the day's count is in the database); 50 MB a
-second of all pipes together (`HUB_RELAY_PIPE_RATE_MB`); 500 live wants of a hub as a receiver, and as a sender. A
+two parts — 429 `day_limit` — and the want waits for midnight UTC; the day's count is in the database); 300 GB a UTC
+day of all pipes, the whole relay (`HUB_RELAY_PIPE_RELAY_DAY_GB`, the same 429); 12 MB a second of all pipes together
+(`HUB_RELAY_PIPE_RATE_MB`, about 100 Mbit/s); 500 live wants of a hub as a receiver, and as a sender. A
 pipe's body is not read under the 30 seconds of a request. A relay that restarts cuts the pipes under way; the wants
 and the counts stay.
 

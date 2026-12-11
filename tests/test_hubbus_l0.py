@@ -205,7 +205,8 @@ class Link(unittest.TestCase):
             bus.read_link(text, NOW + 86400)
         self.assertEqual(e.exception.code, "stale")
         body = json.loads(bus._unb64url(text[len(bus.LINK_PREFIX):]))
-        for change, code in (({"min_bus_v": 3}, "old_hub"), ({"v": 2}, "bad_link"), ({"k": "AAAA"}, "bad_link"),
+        self.assertEqual(body["min_bus_v"], 2)   # a hub of v2 still takes a link of a hub of v3 (bus.LINK_MIN_V)
+        for change, code in (({"min_bus_v": bus.BUS_V + 1}, "old_hub"), ({"v": 2}, "bad_link"), ({"k": "AAAA"}, "bad_link"),
                              ({"id": "X" * 32}, "bad_link"), ({"extra": 1}, "bad_link")):
             bad = bus.LINK_PREFIX + bus._b64url(json.dumps({**body, **change}).encode())
             with self.assertRaises(bus.Error, msg=change) as e:
@@ -349,7 +350,7 @@ class Linking(unittest.TestCase):
         self.assertEqual((ca["fp"], cb["fp"]), (b.bus["me"]["fp"], a.bus["me"]["fp"]))
         for c in (ca, cb):
             self.assertEqual((c["status"], c["verified"], c["via"], c["pair"]), ("known", False, "link", lid))
-            self.assertEqual(c["bus_v"], 2)
+            self.assertEqual(c["bus_v"], bus.BUS_V)
         code = bus.contact_code(ca)   # the pair code with the commitment: tests/test_hubbus_l0b.py
         self.assertEqual(code, bus.contact_code(cb))
         self.assertTrue(any(code in n["text"] for n in notices(a)), notices(a))
@@ -985,9 +986,9 @@ class Gate(unittest.TestCase):
     def test_two_unanswered_v2_messages_turn_the_contact_to_v1(self):
         a = self.a
         c = a.bus["contacts"][self.na]
-        self.assertEqual(busstate.effective_v(a.bus, c), 2)
+        self.assertEqual(busstate.effective_v(a.bus, c), bus.BUS_V)   # the card's version
         a.rec("core.bus_v2_unanswered", {"name": self.na})
-        self.assertEqual(busstate.effective_v(a.bus, c), 2)
+        self.assertEqual(busstate.effective_v(a.bus, c), bus.BUS_V)
         a.rec("core.bus_v2_unanswered", {"name": self.na})
         self.assertEqual(busstate.effective_v(a.bus, c), 1)
         with a.env():

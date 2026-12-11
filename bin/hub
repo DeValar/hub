@@ -2282,10 +2282,14 @@ def main(argv):
         from core import buscli, liaison
         to, words = value_of([w for w in rest if w not in ("--now", "--fyi")], "--to")
         thread, words = value_of(words, "--thread")   # the thread the words answer in (several matters with one hub)
+        attach = []   # files that go with the words (spec bus-files): read once, here, sealed by the core
+        while "--attach" in words:
+            path, words = value_of(words, "--attach")
+            attach += ["--attach", os.path.abspath(path)]
         if len(words) > 1 and words[0] == liaison.NAME:   # `-` and `--file PATH` give the text, as in the ordinary hub send
             words = [words[0], text_or_exit(words[1:], i18n.t("cli.bus.request_usage"))]
-        sys.exit(buscli.main(["request", "--to", to, *(["--thread", thread] if thread else []), *words], put, current,
-                             STATE, me=ME, outsider=OUTSIDER, rejected=REJECT_WHY))
+        sys.exit(buscli.main(["request", "--to", to, *(["--thread", thread] if thread else []), *attach, *words], put,
+                             current, STATE, me=ME, outsider=OUTSIDER, rejected=REJECT_WHY))
     elif cmd == "send" and len(rest) >= 2:
         now = "--now" in rest   # urgent, without the queue: hub or owner (owner decision 2026-10-09)
         fyi = "--fyi" in rest   # for information: does not wake and does not start a turn; arrives with its next turn

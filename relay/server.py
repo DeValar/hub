@@ -32,7 +32,8 @@ X-Forwarded-For), HUB_RELAY_POLLS (long polls at once, 64), HUB_RELAY_JOINS_DAY 
 address's: 500, 5; 0 — no cap), HUB_RELAY_HUB_MINUTE and HUB_RELAY_HUB_BURST (a hub's signed requests a minute, at once:
 120, 300), HUB_RELAY_DB_MAX_MB (the database's ceiling, 8192), HUB_RELAY_SIGNER=ssh-keygen (no library even if
 installed), HUB_RELAY_PIPES (file pipes at once, 32), HUB_RELAY_PIPE_DAY_MB (a hub's bytes of pipes a UTC day each way,
-12288), HUB_RELAY_PIPE_RATE_MB (MB a second of all pipes, 50).
+12288), HUB_RELAY_PIPE_RATE_MB (MB a second of all pipes, 12), HUB_RELAY_PIPE_RELAY_DAY_GB (GB of all pipes a UTC
+day, 300).
 
 Files (version 3, spec bus-files): a letter offers a file whose key is inside it; the receiving hub wants it (a row
 here), a long poll's start pairs the two hubs when both are online, and the sender's PUT is joined to the receiver's
@@ -155,7 +156,10 @@ PIPE_WAIT = 25             # a half waits for the other this long: 408 no_reader
 PIPE_FOR = 1800            # one pipe's time at most: a slow line goes on from the first missing part in the next one
 PIPE_SLOW = (32 * 1024, 30)   # bytes a second on average over so many seconds, at least: a slower pipe is cut
 PIPE_DAY_MB = 12 * 1024    # bytes of pipes a hub sends, and receives, a UTC day; HUB_RELAY_PIPE_DAY_MB sets it
-PIPE_RATE_MB = 50          # MB a second of all pipes together (a bucket, as hub-connect's); HUB_RELAY_PIPE_RATE_MB
+PIPE_RATE_MB = 12          # MB a second of all pipes together (a bucket, as hub-connect's; ~100 Mbit/s — the host's
+#                            share of its network); HUB_RELAY_PIPE_RATE_MB
+PIPE_RELAY_DAY_GB = 300    # GB of all pipes a UTC day, the whole relay (429 day_limit past it, until midnight UTC);
+#                            HUB_RELAY_PIPE_RELAY_DAY_GB
 PIPE_CHUNK = 65536
 PIPE_COUNT_EVERY = 64 * 2 ** 20   # a pipe writes its day's bytes this often, and at its end
 WANTS_HUB = 500            # live wants of one hub — as a receiver, and as a sender
@@ -695,6 +699,7 @@ class Relay:
         self.pipes_max = _setting("HUB_RELAY_PIPES", PIPES, least=1)
         self.pipe_day = _setting("HUB_RELAY_PIPE_DAY_MB", PIPE_DAY_MB, least=1) * 2 ** 20
         self.pipe_rate = _setting("HUB_RELAY_PIPE_RATE_MB", PIPE_RATE_MB, least=1) * 10 ** 6
+        self.pipe_relay_day = _setting("HUB_RELAY_PIPE_RELAY_DAY_GB", PIPE_RELAY_DAY_GB, least=1) * 10 ** 9
         self.bucket = [float(self.pipe_rate), time.monotonic()]   # bytes the pipes may still pass now, when counted
         self.days = {}                      # (fp, day) -> [up, down]: the day's bytes of pipes, read from the database
 #                                             once and written by each pipe every PIPE_COUNT_EVERY and at its end
@@ -1245,20 +1250,23 @@ class Relay:
         counts are read from the database once and kept here; each pipe writes them."""
         day = self.now() // 86400
         with self.pipe_lock:
-            got = self.days.get((fp, day))
-        if got is None:
-            sql = "SELECT up, down FROM pipe_days WHERE fp = ? AND day = ?"
-            row = db.execute(sql, (fp, day)).fetchone() if db is not None else self.store.one(sql, fp, day)
+            got, total = self.days.get((fp, day)), self.days.get(("*", day))
+        if got is None or total is None:
+            one = (lambda sql, *a: db.execute(sql, a).fetchone()) if db is not None else self.store.one
+            row = one("SELECT up, down FROM pipe_days WHERE fp = ? AND day = ?", fp, day)
+            # the relay's own day: every hub's bytes sent (each pipe's bytes once)
+            whole = one("SELECT COALESCE(SUM(up), 0) FROM pipe_days WHERE day = ?", day)
             with self.pipe_lock:
                 for k in [k for k in self.days if k[1] < day - 1]:
                     del self.days[k]
                 got = self.days.setdefault((fp, day), list(row) if row else [0, 0])
+                total = self.days.setdefault(("*", day), [whole[0], 0])
         with self.pipe_lock:
-            return got[way] >= self.pipe_day
+            return got[way] >= self.pipe_day or total[0] >= self.pipe_relay_day
 
     def _count(self, src, dst, day, n):
         with self.pipe_lock:
-            for fp, way in ((src, 0), (dst, 1)):
+            for fp, way in ((src, 0), (dst, 1), ("*", 0)):
                 self.days.setdefault((fp, day), [0, 0])[way] += n
 
     def _write_day(self, src, dst, day):

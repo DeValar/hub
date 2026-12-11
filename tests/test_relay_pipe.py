@@ -51,17 +51,20 @@ class Relay:
         self.thread.join(30)
 
 
-class V3(busrelay.Client):
-    """A hub's client that says version 3 (the core of slice S2 on): its long poll hears pulls and ready. A client of
-    its own, not the core's BUS_V patched: a poll thread of a test outlives it."""
+class Says(busrelay.Client):
+    """A hub's client that says the given version: 3 — its long poll hears pulls and ready; 2 — a hub of the core
+    before files. A client of its own, not the core's BUS_V patched: a poll thread of a test outlives it."""
+    version = "3"
 
     def _signed(self, method, target, body):
         headers, nonce, mine = super()._signed(method, target, body)
-        return {**headers, "X-Hub-Bus-V": "3"}, nonce, mine
+        return {**headers, "X-Hub-Bus-V": self.version}, nonce, mine
 
 
-def v3(h):
-    return V3(h.relay.url, h.relay.key, h.fp, h.tkey)
+def v3(h, version="3"):
+    c = Says(h.relay.url, h.relay.key, h.fp, h.tkey)
+    c.version = version
+    return c
 
 
 def parts(n, part=2 ** 20 + 16):
@@ -327,6 +330,20 @@ class Pipe(unittest.TestCase):
         self.assertTrue(again._over_day(b.fp, 1))
         self.assertEqual(len(again.store.all("SELECT * FROM wants")), 1)   # the want too
 
+    def test_the_relays_own_day_holds_every_hub(self):
+        a, b = self.pair()
+        c = self.joined("c")
+        c.client.allow([a.fp])
+        self.relay.core.pipe_relay_day = 2 * 2 ** 20      # two MiB a day, the whole relay
+        fid = os.urandom(16).hex()
+        self.want(a, b, fid)
+        tp, _ = self.put(a, b, fid, parts(2))
+        self.get_all(a, b, fid)
+        tp.join(30)
+        other = os.urandom(16).hex()
+        self.assertTrue(c.client.pipe_want(a.fp, other, 0, 0, int(time.time()) + 600)["day_limit"])
+        self.refused("day_limit", c.client.pipe_get, a.fp, other, 0, 0)   # another pair: the relay's day is over
+
     def test_gone_drops_the_wants_and_cuts_the_pipe(self):
         a, b = self.pair()
         fid, data = os.urandom(16).hex(), parts(4)
@@ -350,7 +367,7 @@ class Pipe(unittest.TestCase):
         v2box = head_envelope(a, box_head(a, b))
         self.assertEqual(a.client.send(b.fp, v3box)["stored"], "new")
         self.assertEqual(a.client.send(b.fp, v2box)["stored"], "new")
-        got = b.client.poll(0)                           # this core says 2
+        got = v3(b, "2").poll(0)                         # a hub of the core before files
         self.assertEqual(len(got["items"]), 1)
         self.assertNotIn("pulls", got)
         self.assertEqual(len(v3(b).poll(0)["items"]), 2)

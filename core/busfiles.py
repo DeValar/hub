@@ -325,11 +325,12 @@ class TextCheck:
 
 # --- the sender: one pass ------------------------------------------------------------------------------------------
 
-def prepare(state_dir, path, name=None, check=True, thumbs=None, now=None):
+def prepare(state_dir, path, name=None, check=True, thumbs=False, now=None):
     """Read the file once: its hash, its kind, the check of a text, and its sealed parts into `serve/<id>/data`; its
     key into `keys/out-<id>`. → the record the request carries ({id, name, size, padded, parts, type, sha256,
     checked}), or Refused. The space is promised before the first byte and the promise is kept at the end; whatever a
-    refusal or a failure leaves goes. `thumbs` — a folder for an open copy of a picture (≤ THUMB_MAX) for the page."""
+    refusal or a failure leaves goes. `thumbs` — an open copy of a picture (≤ THUMB_MAX) for the page, in
+    `outfiles/<id>/` (it goes with the sealed copy)."""
     name = name or os.path.basename(path)
     try:
         st = os.stat(path)
@@ -345,7 +346,8 @@ def prepare(state_dir, path, name=None, check=True, thumbs=None, now=None):
     fid, key = secrets.token_hex(16), os.urandom(32)
     padded = padme(size)
     n_parts = parts_of(padded)
-    thumb = thumbs is not None and size <= THUMB_MAX
+    thumb = bool(thumbs) and size <= THUMB_MAX
+    thumbs = thumb_dir(state_dir, fid)
     need = sealed_size(padded) + (size if thumb else 0)
     why = promise(state_dir, f"out-{fid}", need, "out", most=OUT_MB * 2 ** 20, used=lambda: out_used(state_dir), now=now)
     if why:
