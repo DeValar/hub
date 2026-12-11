@@ -200,6 +200,13 @@ attaches to each session's next message only what it has not seen yet; the page 
 - In the phone app the ☰ menu rises from below while the page dims, and goes down as it clears, instead of appearing and
   vanishing at once; a quick tap on ☰ or outside turns it where it is. A browser, a wide window and "reduce motion": as
   before. Nothing to enable: reload the page — thanks: @kalimullin (PR #147)
+- The cleanup of finished executors' copies (hub.json `executors.drop_copy_after_hours`, off by default) now takes the
+  copies of executors that sleep after their task too, not only of retired ones: put to sleep by whoever raised them, after
+  their hand-in or parked by a restart, with nothing ahead that would wake them (an open task, a queued message or run,
+  `hub wait`, a fresh `hub waiting`, a job, a turn cut by a limit, the network or its process's exit). Executors you talk
+  to directly keep their copies. `hub session wake` brings the copy back as before. A copy kept for work not in main is looked at again a
+  day later, so it goes once the work is merged; one kept for uncommitted files waits for the next sleep. Takes effect
+  after a restart — thanks: @kalimullin (PR #151)
 
 ### For sessions
 - `hub tools request --withdraw <id> [--of <executor>] ["<why>"]` takes back your own tool request that waits for the
