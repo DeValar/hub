@@ -226,7 +226,7 @@ class BusWeb:
                 text = ", ".join(os.path.basename(p) for p in files)
             if not isinstance(text, str) or not text.strip():
                 return 400, {"error": self.t("web.bus.empty")}
-            records = self.seal_files(name, files) if files else None
+            records = self.seal_files(name, files, confirm=body.get("confirm") is True) if files else None
             if isinstance(records, tuple):
                 return records
             done = flow.chat(name, text, confirm=body.get("confirm") is True, attach=records)
@@ -271,9 +271,11 @@ class BusWeb:
         base = os.path.basename(folder)
         return real if len(base) == 12 and all(c in "0123456789abcdef" for c in base) else None
 
-    def seal_files(self, name, paths):
+    def seal_files(self, name, paths, confirm=False):
         """The owner's files for a hub (spec bus-files §4.1): refused at once when they cannot go there, else each read
-        once and sealed by the core here → their records, or the page's answer (status, {error})."""
+        once and sealed by the core here → their records, or the page's answer (status, {error}). A text file with
+        something like a key is his to confirm (§4.2), as a key-like text: the answer asks, the same press again with
+        `confirm` sends it."""
         b = (self.state() or {}).get("bus") or {}
         c = (b.get("contacts") or {}).get(name) or {}
         code = busfilesfold.send_code(b, c, busstate.effective_v(b, c))
@@ -285,13 +287,16 @@ class BusWeb:
         for p in paths:
             real = self.upload_of(p)
             try:
-                done.append(busfiles.prepare(self.web.state_dir, real, name=os.path.basename(real), thumbs=True))
+                done.append(busfiles.prepare(self.web.state_dir, real, name=os.path.basename(real), thumbs=True,
+                                             check=not confirm))
             except busfiles.Refused as e:
                 for r in done:
                     busfiles.drop_out(self.web.state_dir, r["id"])
                     busfiles.gone(busfiles.thumb_dir(self.web.state_dir, r["id"]))
-                return 409, {"error": self.t("web.bus.file_secret", name=e.name, line=e.line) if e.code == "secret"
-                             else self.t("web.bus.file_refused", name=e.name, code=e.code)}
+                if e.code == "secret":
+                    return 409, {"error": self.t("web.bus.file_secret", name=e.name, line=e.line), "code": "secret",
+                                 "confirm": True}
+                return 409, {"error": self.t("web.bus.file_refused", name=e.name, code=e.code)}
         return done
 
     def answer(self, done, secret=False):

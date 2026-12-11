@@ -559,12 +559,13 @@ class Cli:
                 if req.get("thread") else busstate.THREAD_NEW)))
         return 0
 
-    def attach(self, name, paths):
+    def attach(self, name, paths, ask=None):
         """The files of a request (spec bus-files §4.1): refused at once when they cannot go to this contact (off, the
         relay, its core), then each read once — sealed by the core here, a text checked for keys. → their records, or
-        False (said why; nothing is left behind)."""
+        False (said why; nothing is left behind). `ask` — the owner's own files (§4.2): a text with something like a
+        key is his to confirm, as a key-like text of his words is; a session's is refused."""
         from core import busfiles
-        why = ((busd.read_view(self.state_dir).get("contacts") or {}).get(name) or {}).get("files_no")
+        why = (((busd.read_view(self.state_dir) or {}).get("contacts") or {}).get(name) or {}).get("files_no")
         if why:
             print(i18n.t("cli.bus.rejected", reason=coretext.human(busfilesfold.CODES[why].format(name=name))))
             return False
@@ -574,7 +575,16 @@ class Cli:
         done = []
         for path in paths:
             try:
-                done.append(busfiles.prepare(self.state_dir, path, name=os.path.basename(path), thumbs=True))
+                try:
+                    done.append(busfiles.prepare(self.state_dir, path, name=os.path.basename(path), thumbs=True))
+                except busfiles.Refused as e:
+                    if not (e.code == "secret" and ask is not None):
+                        raise
+                    print(i18n.t("cli.bus.file_secret", name=e.name, line=e.line), file=sys.stderr)
+                    if not ask():
+                        raise
+                    done.append(busfiles.prepare(self.state_dir, path, name=os.path.basename(path), check=False,
+                                                 thumbs=True))
             except busfiles.Refused as e:
                 self.unattach(done)
                 print(i18n.t("cli.bus.file_secret", name=e.name, line=e.line) if e.code == "secret"
@@ -964,7 +974,8 @@ class Cli:
         if not words:
             return self.chat_show(name)
         text = self.stdin.read(65536) if words == ["-"] else " ".join(words)
-        attach = self.attach(name, paths) if paths else None
+        attach = self.attach(name, paths, ask=lambda: self.yes(["--yes"] if yes else [],
+                                                                 i18n.t("cli.bus.chat_secret_q"))) if paths else None
         if attach is False:
             return 1
         flow = self.flow(quiet=True)
@@ -1085,8 +1096,43 @@ class Cli:
             os.unlink(os.path.join(mine, name))
             self.put("bus.offered", None, {"path": path, "sha256": digest, "size": len(raw)}, say=False)
             got += 1
-        print(i18n.t("cli.bus.wired", sent=sent, got=got))
+        sent_f, got_f = self.wire_files(folder, me, b)
+        print(i18n.t("cli.bus.wired", sent=sent + sent_f, got=got + got_f))
         return 0
+
+    def wire_files(self, folder, me, b):
+        """Files on the folder stand (spec bus-files §8.2): our sealed files the receiver may take go as their parts to
+        `<folder>/<receiver>/files/<our fp>-<id>/`; the parts of files we take go from ours into the pipe folder the core
+        opens them from — as the relay's pipe would bring them. → (sent, taken)."""
+        from core import busfiles
+        view = busstate.transport_view({"bus": b})
+        sent = got = 0
+        for s in view.get("serve") or []:
+            src = busfiles.serve_path(self.state_dir, s["id"])
+            box = os.path.join(folder, s["to"], "files", f"{me}-{s['id']}")
+            if os.path.isdir(box) or not os.path.isfile(src):
+                continue
+            tmp = box + ".tmp"
+            os.makedirs(tmp, exist_ok=True)
+            n_parts = busfiles.parts_of(s["padded"])
+            with open(src, "rb") as f:
+                for i in range(n_parts):
+                    with open(os.path.join(tmp, str(i)), "wb") as out:
+                        out.write(f.read(busfiles.last_size(s["padded"], i, n_parts)))
+            os.replace(tmp, box)
+            sent += 1
+        wanted = {f"{j['from']}-{j['id']}" for j in view.get("fetch") or []}
+        mine = os.path.join(folder, me, "files")
+        for name in sorted(os.listdir(mine)) if os.path.isdir(mine) else []:
+            if name not in wanted:
+                continue
+            dst = os.path.join(self.state_dir, "bus", "pipes", name)
+            os.makedirs(dst, exist_ok=True)
+            for part in os.listdir(os.path.join(mine, name)):
+                os.replace(os.path.join(mine, name, part), os.path.join(dst, part))
+            os.rmdir(os.path.join(mine, name))
+            got += 1
+        return sent, got
 
 
 _when = busflow._when

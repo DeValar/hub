@@ -324,7 +324,7 @@ def files_outcome(hub, action):
     item = b["inbox"].get(action.get("inbox") or "") or {}
     contact = b["contacts"].get(item.get("contact") or "")
     if not contact or contact.get("status") not in ("known", "muted"):
-        return None
+        contact = None   # gone or blocked: nothing goes out, what the files left here still goes
     groups = {}
     for r in busfilesfold.rows(b, item):
         if r.get("told") or r.get("state") == "pending" or (r.get("state") == "failed"
@@ -335,8 +335,8 @@ def files_outcome(hub, action):
         kind = "files_taken" if r["state"] == "ready" else "files_refused"
         code = code if code in bus.FILES_CODES["files_refused"] else "bad_files"
         groups.setdefault((kind, None if kind == "files_taken" else code), []).append(r)
-    keys = _keys(hub)
-    for (kind, code), rs in sorted(groups.items(), key=lambda g: (g[0][0], g[0][1] or "")):
+    keys = _keys(hub) if contact and groups else None
+    for (kind, code), rs in sorted(groups.items(), key=lambda g: (g[0][0], g[0][1] or "")) if keys else ():
         inner = {"kind": kind, "of": item["id"], "ids": [r["id"] for r in rs], **({"code": code} if code else {})}
         mid, raw = bus.seal(keys, contact, inner, hub.clock(), cls="ctl", v=bus.V3)
         _put_out(hub, "files", item["contact"], contact["fp"], mid, raw,
@@ -347,6 +347,8 @@ def files_outcome(hub, action):
             busfiles.keep(hub.state_dir, f"in-{k}")
             busfiles.gone(busfiles.pipe_dir(hub.state_dir, r["fp"], r["id"]))
             busfiles.gone(busfiles.in_key_path(hub.state_dir, r["fp"], r["id"]))
+            if r.get("state") == "failed":   # the opened half of a file that will not come
+                busfiles.gone(os.path.join(_attach_root(hub.state_dir), f"bus-{r['inbox']}-{r['n']}"))
     return None
 
 
@@ -406,10 +408,11 @@ def files_tick(hub, now, budget=64 * 2 ** 20):
         path = os.path.join(where, busfiles.landed_name(r["name"], what))
         os.replace(os.path.join(where, ".incoming"), path)
         busfiles.mark_downloaded(path)
-        busfiles.gone(folder)
-        busfiles.gone(busfiles.in_key_path(hub.state_dir, r["fp"], r["id"]))
+        # the fact first, then what it no longer needs: a stop in between leaves the key for the file asked anew
         hub.record("core.bus_file_ready", None, {"key": k, "path": path, "kind": kind or "application/octet-stream",
                                                  "size": os.path.getsize(path)})
+        busfiles.gone(folder)
+        busfiles.gone(busfiles.in_key_path(hub.state_dir, r["fp"], r["id"]))
         item = (b.get("inbox") or {}).get(r["inbox"]) or {}
         if item.get("for") == "owner" or item.get("chat"):   # the other owner's words: his file to the page and Telegram
             from core import i18n

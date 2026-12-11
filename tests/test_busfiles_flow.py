@@ -297,6 +297,64 @@ class Files(unittest.TestCase):
         tick(a)
         self.assertFalse(os.path.exists(thumb))
 
+    def owner_cli(self, hub, argv):
+        """The owner's terminal: `hub bus …` as core/buscli runs it."""
+        import contextlib
+        out = io.StringIO()
+
+        def put(type_, entity, data, say=True):
+            return hub.rec(type_, {**data, "channel": "cli", "owner": True}, entity)["seq"]
+        with hub.env(), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = buscli.main(argv, put, lambda: hub.h.state, hub.h.state_dir)
+        return code, out.getvalue()
+
+    def test_the_folder_stand_carries_a_files_parts(self):
+        a, b = self.a, self.b
+        folder = tempfile.mkdtemp(prefix="wire-")
+        self.addCleanup(platforms.current.rmtree, folder)
+        self.assertEqual(attach(a, [self.paths["before.png"]])[0], 0)
+        self.assertEqual(self.owner_cli(a, ["wire", folder])[0], 0)       # the letter and the file's parts
+        for _ in range(2):                                                # the letter, then the file it offers
+            self.assertEqual(self.owner_cli(b, ["wire", folder])[0], 0)
+        tick(b)
+        (r,) = b.bus["files_in"].values()
+        self.assertEqual(r["state"], "ready")
+        with open(r["path"], "rb") as f:
+            self.assertEqual(f.read(), PNG)
+
+    def test_the_opened_half_of_a_file_that_will_not_come_goes(self):
+        a, b = self.a, self.b
+        path = os.path.join(self.folder, "big.bin")
+        with open(path, "wb") as f:
+            f.write(os.urandom(3 * busfiles.PART))
+        self.assertEqual(attach(a, [path])[0], 0)
+        self.wire.settle()
+        carry(a, b)
+        (r,) = b.bus["files_in"].values()
+        for n in (1, 2):   # only part 0 came
+            os.unlink(os.path.join(busfiles.pipe_dir(b.h.state_dir, r["fp"], r["id"]), str(n)))
+        tick(b)
+        half = os.path.join(b.h.state_dir, "attachments", f"bus-{r['inbox']}-1")
+        self.assertTrue(os.path.exists(os.path.join(half, ".incoming.part")))
+        b.ask("bus.files_requested", {"on": False})
+        self.assertEqual(b.bus["files_in"][busfilesfold.key_of(r["fp"], r["id"])]["state"], "failed")
+        self.assertFalse(os.path.exists(half))
+        self.assertEqual(busfiles._book(b.h.state_dir), {})
+
+    def test_the_owner_confirms_his_own_file_with_a_key_as_his_key_like_words(self):
+        a = self.a
+        path = os.path.join(self.folder, "creds.txt")
+        with open(path, "w") as f:
+            f.write(f"token={TOKEN}\n")
+        code, out = self.owner_cli(a, ["chat", "bee", "--attach", path, "here it is", "--yes"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("creds.txt", out)                                    # he was told what it is
+        self.assertNotIn(TOKEN, out)
+        (o,) = [x for x in a.bus["out"].values() if x.get("files")]
+        self.assertEqual(o["status"], "signed")
+        code, out, _ = attach(a, [path])                                   # a session's — refused
+        self.assertEqual(code, 1)
+
     def test_the_sender_hears_not_confirmed_when_the_term_passes(self):
         a = self.a
         self.assertEqual(attach(a, [self.paths["notes.txt"]])[0], 0)

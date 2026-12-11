@@ -268,8 +268,8 @@ def _failed(st, ev, k, code, actions, quiet=False):
     bus = busstate._bus(st)
     r = bus["files_in"][k]
     r.update(state="failed", code=code, done=ev["ts"])
-    if code != "withdrawn":   # the sender hears every refusal but its own withdrawal
-        actions.append({"do": "bus_files_outcome", "session": None, "inbox": r["inbox"]})
+    # the sender hears every refusal but its own withdrawal (bus_files_outcome skips it); what it left here goes
+    actions.append({"do": "bus_files_outcome", "session": None, "inbox": r["inbox"]})
     if not quiet:
         _late(st, ev, r)
 

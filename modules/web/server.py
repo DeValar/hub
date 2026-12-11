@@ -329,8 +329,15 @@ class Web:
                              close=True)
         if not length:
             return mp.refuse(h, 400, self.t("web.srv.file_empty"))
-        mime =(q.get("mime") or [""])[0] or h.headers.get("Content-Type") or "application/octet-stream"
+        mime = (q.get("mime") or [""])[0] or h.headers.get("Content-Type") or "application/octet-stream"
         path, got, failed = None, 0, None
+        promised = None
+        if (q.get("for") or [""])[0] == "bus":   # a file for another hub takes its place in the bus's book of the disk
+            from core import busfiles             # first: sending and taking files do not share one free gigabyte
+            promised = f"page-{uuid.uuid4().hex}"
+            if busfiles.promise(self.state_dir, promised, length, "page"):
+                mp.drain(h, length)
+                return mp.refuse(h, 507, self.t("web.srv.file_not_written", error="disk"), close=True)
         try:
             h.connection.settimeout(mp.IDLE)
             path = attach.new_path(self.state_dir, (q.get("name") or [""])[0])
@@ -347,6 +354,9 @@ class Web:
                 h.connection.settimeout(getattr(h.server, "conn_timeout", None))
             except OSError:
                 pass
+            if promised:   # written (the disk shows it now) or not: the promise is kept
+                from core import busfiles
+                busfiles.keep(self.state_dir, promised)
         if got == length and not failed:
             return h.send(200, json.dumps({"path": path, "name": os.path.basename(path), "mime": mime[:100],
                                            "size": got}, ensure_ascii=False))
