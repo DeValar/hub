@@ -200,6 +200,10 @@ attaches to each session's next message only what it has not seen yet; the page 
 - In the phone app the ☰ menu rises from below while the page dims, and goes down as it clears, instead of appearing and
   vanishing at once; a quick tap on ☰ or outside turns it where it is. A browser, a wide window and "reduce motion": as
   before. Nothing to enable: reload the page — thanks: @kalimullin (PR #147)
+- `hub journal compact` and `journal.compact_on_rotate` free the space of the page's feed parse too. The parse of an archive
+  kept everything rotation had carried into it, several times the size of the parse of the compacted archive; after the
+  compaction the page reads the old parse as before and replaces it with the smaller one in the background, so the feed's
+  past and its search stay open meanwhile. Nothing to enable: update the hub — thanks: @kalimullin (PR #149)
 
 ### For sessions
 - `hub tools request --withdraw <id> [--of <executor>] ["<why>"]` takes back your own tool request that waits for the
