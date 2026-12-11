@@ -227,6 +227,10 @@ export function comeIn() {
   return true;
 }
 
+// a chat on its way in that a back may take: the screen it brings is still the one shown (the address has not moved on
+// meanwhile; one that has is let come to rest, a gesture then belongs to the screen now shown)
+const catchable = () => !!run?.enter && run.to === target();
+
 // a chat on its way in, stopped where it is now (the p it has reached): its motion ends, the screens stay there, held
 function stopEnter() {
   const r = run;
@@ -379,7 +383,7 @@ function build() {
     cancelDrag();   // a new primary finger means the one before is gone: a pull it left without an end goes back
     g = null;
     // a chat on its way in is taken where it is (p0): the finger goes on from there, as a phone's own screen is caught mid-way
-    const caught = !!run?.enter, p0 = caught ? stopEnter() : 0;
+    const caught = catchable(), p0 = caught ? stopEnter() : 0;
     if (busy || (run && !caught)) return;
     n.setPointerCapture(e.pointerId);
     g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, y: e.clientY, rtl: sign() < 0, samples: [{ t: e.timeStamp, dx: 0 }], mode: "wait", p0, caught };
@@ -463,7 +467,10 @@ function release(was) {
 // Pressed again while the screen is on its way (or a finger pulls it), it does not start a second motion: true. What was asked
 // is not lost: if the screens come to rest where they were, it is made then (a plugin's own close, "‹" pressed during a pull)
 export function goBack(to) {
-  if (run?.enter && to === run.to) { settle(stopEnter(), 1); return true; }   // a chat on its way in goes back from where it is
+  if (catchable() && to === run.to) { settle(stopEnter(), 1); return true; }   // a chat on its way in goes back from where it is
+  // a back elsewhere (a plugin's close, a screen the address moved to) during the coming in: it stops where it is and the back
+  // is made at once, not after the chat has come to rest (it would come in and then jump away)
+  if (run?.enter) { stopEnter(); clear(); }
   if (busy || run) { if (to) later = to; return true; }
   if (!usable() || !to || to !== target()) return false;
   if (reduced.matches || !start()) { leave(to); return true; }
@@ -484,7 +491,7 @@ window.__hubBack = {
   started(side) {
     ignoring = false;   // a gesture that ended without an ended() leaves nothing behind
     // a chat on its way in is taken where it is: the gesture's 0…1 runs over the rest of the way from there
-    if (run?.enter) { run.base = stopEnter(); run.app = true; return true; }
+    if (catchable()) { run.base = stopEnter(); run.app = true; return true; }
     if (busy || run) { ignoring = true; return true; }
     if (!usable() || reduced.matches) return false;
     if (!start(side < 0 ? -1 : side > 0 ? 1 : sign())) return false;
@@ -506,7 +513,7 @@ window.__hubBack = {
   },
   // a back with nothing before it (the keyboard's, the button): the button's motion
   back() {
-    if (run?.enter) return goBack(run.to);
+    if (catchable()) return goBack(run.to);
     if (busy || run) return true;
     const to = target();
     return !!to && goBack(to);

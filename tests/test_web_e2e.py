@@ -29896,6 +29896,29 @@ class CleanTheme(PageInChrome):
         self.assertTrue(held["sb"] and abs(held["main"] - (mid["main"] + 40)) <= 2, got)
         self.assertEqual((after["hash"], after["view"], after["main"]), ("#/s/a", "session", 0), after)
 
+    def test_a_back_during_the_coming_in_belongs_to_the_screen_now_shown(self):
+        # review of #146: the address moves on while the chat comes in (here to a section of Settings, whose back leads to the
+        # list of sections): the system's back is not taken for the chat's own (it went to the list of sessions); the coming in is
+        # let come to rest and the page stays where it went
+        done = "(document.getAnimations().forEach((n) => { n.play(); n.finish(); }), 1)"
+        got = self.back_page("#/sessions", {"eval": self.HOLD}, *self.OPEN, {"eval": self.ENTER_AT % 120},
+                             {"eval": "(location.hash = '#/settings/look', 1)"}, {"until": "location.hash === '#/settings/look'", "ms": 6000},
+                             {"eval": "window.__hubBack.back()"}, {"eval": done},
+                             {"until": "!document.documentElement.classList.contains('sb')", "ms": 6000}, {"sleep": 500}, {"eval": done},
+                             {"sleep": 300}, {"eval": "location.hash"})
+        self.assertEqual(got[-1], "#/settings/look", got)
+
+    def test_a_back_elsewhere_during_the_coming_in_stops_it_and_goes_at_once(self):
+        # review of #146: a back elsewhere asked during the coming in (a plugin's close, Settings' own) was kept for later: the
+        # chat came to rest and then jumped away. Now the chat stops where it is, nothing is left to be made after it, and the
+        # caller goes at once
+        ask = ("(window.__r = undefined, import('/static/js/swipeback.js').then((m) => { window.__r = m.goBack('#/settings'); }), 1)")
+        got = self.back_page("#/sessions", {"eval": self.HOLD}, *self.OPEN, {"eval": self.ENTER_AT % 120}, {"eval": ask},
+                             {"until": "window.__r !== undefined", "ms": 6000},
+                             {"eval": "JSON.stringify([window.__r, document.documentElement.classList.contains('sb'),"
+                                       " document.getAnimations().filter((n) => n.effect.target?.matches?.('#app > :is(main, aside), .sb-dim')).length])"})
+        self.assertEqual(got[-1], [False, False, 0], got)
+
     def test_with_reduced_motion_or_in_a_browser_a_chat_opened_from_the_list_is_simply_there(self):
         seen = ("(window.__sb = false, new MutationObserver(() => { window.__sb ||= document.documentElement.classList.contains('sb'); })"
                 ".observe(document.documentElement, { attributes: true }), 1)")
