@@ -151,6 +151,12 @@ attaches to each session's next message only what it has not seen yet; the page 
   and a window made wide (a turn, a resize) leaves that screen; the rows are a radio group for screen readers (a choice
   among rows, the chosen one "checked"); an address with a tail that is no screen (`#/settings/hubs/x`) no longer opens the
   section of its head. Nothing to enable: reload the page — thanks: @kalimullin (PR #117)
+- A chat of many phone photos and clips opens faster: a picture's size is read from the first 64 KB of a photo and from the
+  headers of a clip's boxes (before, up to 512 KB of a photo and 4 MB of a clip), and the list of what the page may show is
+  read once per answer, not once per picture. A rare photo whose frame lies past its first 64 KB has no box kept for it
+  and grows when it loads. The card of another session's question, shown by the hub and answered elsewhere, keeps saying
+  "Already answered" after the page let go of that chat's feed (it said "Question closed"). Nothing to enable: restart
+  the hub (`hub restart web`) and reload the page — thanks: @kalimullin (PR #129, #130)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap

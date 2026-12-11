@@ -432,10 +432,6 @@ class Web:
         raster, audio or video is served by /api/file only as a download, in a sandbox."""
         return self.shown.shown(path)
 
-    def servable_file(self, path):
-        """The real path of a file /api/file would serve (an attachment or a shown one), or None."""
-        return self.own_file(path) or self.shown_file(path)
-
     def put(self, type, entity, data):
         return spool.put(self.spool, type, entity, {**data, "channel": "web", "owner": True}, src="web")
 
@@ -3661,7 +3657,7 @@ class Web:
                     else:
                         page = web.history.older(name, before, n, live, build=False, keep=keep, names=known)
                     if isinstance(page.get("items"), list):
-                        attach.sized(page["items"], web.servable_file)   # the pictures' sizes, as in /api/timeline
+                        page = {**page, "items": attach.sized(page["items"], web.shown.servable_many)}   # the pictures' sizes, as in /api/timeline
                     return self.send(200, json.dumps({**page, "files": True} if files else page, ensure_ascii=False))
                 if self.path.startswith("/api/history/search?"):  # text search in the feed's past (older than what is loaded)
                     q = parse_qs(urlparse(self.path).query)
@@ -3855,7 +3851,7 @@ class Web:
                     since = query_number(q, "since", 0)
                     with self.reading():  # the reader is modified in the journal polling thread
                         out = web.tail.reader.timeline(name, since, (q.get("epoch") or [""])[0])
-                    attach.sized(out["items"], web.servable_file)   # the pictures' sizes: the page keeps their boxes before they load
+                    out = {**out, "items": attach.sized(out["items"], web.shown.servable_many)}   # the pictures' sizes: the page keeps their boxes before they load
                     return self.send(200, json.dumps(out, ensure_ascii=False))
                 if self.path == "/api/snapshot":
                     if httpd.gone(self.connection):   # waited for the GIL while the client left: a 6 MB snapshot with nobody to send it to
