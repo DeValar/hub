@@ -180,6 +180,37 @@ class Files(unittest.TestCase):
         self.assertEqual(bf.open_parts(self.state, fp, rec, target)[0], "more")
         self.assertEqual(bf.next_part(folder, rec["parts"]), 0)    # asked from the first part, not stuck
 
+    def test_a_received_file_carries_the_systems_mark_and_never_runs(self):
+        """Spec bus-files §5.2, probe P-7: a file another hub sent lies 0600 with the system's own mark of a file from
+        the network — macOS com.apple.quarantine, Windows the Zone.Identifier stream of the Internet zone — and on Linux
+        a runnable one ends with .blocked; nothing gives it the right to run."""
+        import subprocess
+        script = b"#!/bin/sh\necho ran > \"$(dirname \"$0\")/ran\"\n"
+        rec = bf.prepare(self.state, self.file(script, "run.sh"), name="run.sh")
+        fp = self.carry(rec)
+        where = os.path.join(self.state, "attachments", "bus-b5-1")
+        got, kind = bf.open_parts(self.state, fp, rec, os.path.join(where, ".incoming"))
+        self.assertEqual(got, "ready")
+        path = os.path.join(where, bf.landed_name("run.sh", kind))
+        os.replace(os.path.join(where, ".incoming"), path)
+        bf.mark_downloaded(path)
+        os_name = platforms.current.APP_OS
+        if os_name == "mac":
+            r = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", path], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(r.stdout.startswith("0081;"), r.stdout)
+        elif os_name == "windows":
+            with open(path + ":Zone.Identifier", encoding="ascii") as f:
+                self.assertIn("ZoneId=3", f.read())
+        else:
+            self.assertTrue(path.endswith("run.sh.blocked"), path)
+        if os_name != "windows":
+            self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
+            self.assertFalse(os.access(path, os.X_OK))
+            with self.assertRaises(PermissionError):   # tried as a program: the system refuses it, nothing ran
+                subprocess.run([path], capture_output=True)
+        self.assertFalse(os.path.exists(os.path.join(where, "ran")))
+
     def test_another_files_key_does_not_open_it(self):
         rec = bf.prepare(self.state, self.file(os.urandom(5000)))
         fp = self.carry(rec)
