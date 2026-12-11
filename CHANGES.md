@@ -177,7 +177,7 @@ attaches to each session's next message only what it has not seen yet; the page 
   each other (Clean), the "Restart for …" band has its own tone instead of the page's gray (Clean), and while the hub
   does not answer, the update band is one line ("Update 1.14.0 is ready. The hub does not answer, trying again in 5 s")
   with one Retry; this one line is the same in Classic. Buttons on these tinted bands are translucent black, never
-  white. Reload the page, no restart needed — thanks: @kalimullin (PR #97)
+  white. A failed reconnect keeps the keyboard focus on "Retry" of the update band. Reload the page, no restart needed — thanks: @kalimullin (PR #97, #154)
 - The parts of a status line (under the field, the working row, the chat header, the direction recap, the filter pill)
   are parted by a middle dot paler than the text next to it, as before the thin lines of the "no middle dot" change.
   The strings still use the comma. Reload the page, no restart needed — thanks: @kalimullin (PR #98)

@@ -30,9 +30,10 @@ const drafts = {}, mine = {};   // field drafts and the person's own refusals, k
 let pressedUntil = 0;   // a step was started here: the page looks every FAST until it shows (a run may not be "running" yet)
 let quickUntil = 0;   // "Update" pressed (updates.js says so): the band looks every FAST for a while
 addEventListener("hub-update-pressed", () => { quickUntil = Date.now() + 15 * 60000; load(); });
-// the link to the hub went, came back or got a new time for the next try: the band that speaks about it repaints. Any other
-// band is drawn by its own model (a field keeps its node, text and focus through every failed try)
-addEventListener("hub-link", () => { if (setupBar.dataset.link !== undefined) bandPainted = ""; paintBand(); });
+// the link to the hub went, came back or got a new time for the next try: the band is painted again. One that speaks about the
+// link keeps its nodes through every failed try (only the time of the next one changes, in place: "Retry" keeps its focus), and
+// any other band is drawn by its own model (a field keeps its node, text and focus too)
+addEventListener("hub-link", paintBand);
 
 export const setupOn = () => !!S.snap?.features?.includes("setup");
 // the app (app spec §4a): its steps run by themselves (modules/setup/auto.py) and the band is their only view: what
@@ -424,8 +425,15 @@ function paintBand() {
   // a refusal is said under the band it came from, not under the next one; a device code that came after it wins
   const own = steps.map((k) => mine[k]).concat(mine.band?.kind === band.kind ? [mine.band] : []).find((m) => m?.error);
   if (own && !band.device) band.why = own.error;
-  const model = JSON.stringify([band, steps.map((k) => mine[k] || null), mine.band || null, drafts.login ? 1 : 0]);
-  if (model === bandPainted && setupBar.childNodes.length) return;   // a field keeps its focus: no redraw for nothing
+  // the countdown and the time of the next try are not part of what the band is: they move in the nodes (below), so that a
+  // failed try does not rebuild the band under a finger or a focused "Retry"
+  const shape = band.link ? { ...band, text: "", link: { version: band.link.version } } : band;
+  const model = JSON.stringify([shape, steps.map((k) => mine[k] || null), mine.band || null, drafts.login ? 1 : 0]);
+  if (model === bandPainted && setupBar.childNodes.length) {   // a field keeps its focus: no redraw for nothing
+    const eye = band.link && setupBar.querySelector(`[data-link-at]${OWN}`);
+    if (eye) { eye.dataset.linkAt = band.link.at; eye.textContent = band.text; }
+    return;
+  }
   bandPainted = model;
   setupBar.dataset.kind = band.kind;
   setupBar.dataset.level = band.level;
