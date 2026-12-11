@@ -338,6 +338,28 @@ def told(bus, data):
             r["told"] = True
 
 
+def switch(st, ev, on_, actions):
+    """The owner turns Files on or off (both ways). Off: requests not sent yet lose their files here, quietly (the
+    other hub never knew of them); files already offered are withdrawn — their receivers hear it; files we were taking
+    are refused — their senders hear it."""
+    from core import busstate
+    bus = busstate._bus(st)
+    if on_:
+        bus.pop("files_off", None)
+        return
+    bus["files_off"] = True
+    out = bus.get("files_out") or {}
+    dropped(bus, sorted(fid for fid, r in out.items() if r.get("state") == "asked"), actions, "files_off")
+    gone = sorted(fid for fid, r in out.items() if r.get("state") == "sent")
+    for fid in gone:
+        out[fid].update(state="withdrawn", code="files_off", done=ev["ts"])
+    if gone:
+        actions.append({"do": "bus_files_withdraw", "session": None, "ids": gone, "code": "files_off"})
+    for k, r in sorted((bus.get("files_in") or {}).items()):
+        if r.get("state") == "pending":
+            _failed(st, ev, k, "files_off", actions)
+
+
 def due(st, now, basis_age):
     """The timers of our copies: a sent file past its letter's term — expired; a file whose request can no longer go
     (the core's own request refused, or the request a day old with no message on the way) — dropped."""

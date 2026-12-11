@@ -20,7 +20,8 @@ from core import busfiles, busfilesfold, busstate, liaison
 
 ACTIONS = ("bus_send", "bus_seal", "bus_offered", "bus_pass", "bus_receipt", "bus_system", "bus_liaison_sleep",
            "bus_link", "bus_link_files", "bus_join", "bus_join_next", "bus_join_drop", "bus_reset",
-           "bus_offer", "bus_offer_take", "bus_files_drop", "bus_files_fetch", "bus_files_outcome")
+           "bus_offer", "bus_offer_take", "bus_files_drop", "bus_files_fetch", "bus_files_outcome",
+           "bus_files_withdraw")
 
 
 def in_dir(state_dir):
@@ -167,6 +168,8 @@ def execute(hub, action):
             return files_fetch(hub, action)
         if do == "bus_files_outcome":
             return files_outcome(hub, action)
+        if do == "bus_files_withdraw":
+            return files_withdraw(hub, action)
         return {"bus_send": send, "bus_seal": seal, "bus_offered": offered, "bus_pass": pass_on,
                 "bus_receipt": receipt, "bus_link": link, "bus_link_files": link_files, "bus_join": join,
                 "bus_join_next": join_next, "bus_join_drop": join_drop, "bus_offer": offer,
@@ -338,7 +341,31 @@ def files_outcome(hub, action):
         mid, raw = bus.seal(keys, contact, inner, hub.clock(), cls="ctl", v=bus.V3)
         _put_out(hub, "files", item["contact"], contact["fp"], mid, raw,
                  files_told=[busfilesfold.key_of(r["fp"], r["id"]) for r in rs])
+    for r in busfilesfold.rows(b, item):   # decided: its promise of the disk, its parts and its key are not needed
+        if r.get("state") != "pending":
+            k = busfilesfold.key_of(r["fp"], r["id"])
+            busfiles.keep(hub.state_dir, f"in-{k}")
+            busfiles.gone(busfiles.pipe_dir(hub.state_dir, r["fp"], r["id"]))
+            busfiles.gone(busfiles.in_key_path(hub.state_dir, r["fp"], r["id"]))
     return None
+
+
+def files_withdraw(hub, action):
+    """Files we offered and hold no more (the owner turned Files off): their receivers hear it — one control letter of
+    v3 per letter that offered them — and our copies go."""
+    from core import bus
+    b = hub.state["bus"]
+    ids = set(action.get("ids") or [])
+    keys = _keys(hub)
+    for oid, o in sorted((b.get("out") or {}).items()):
+        mine = [f["id"] for f in o.get("files") or [] if f["id"] in ids]
+        contact = b["contacts"].get(o.get("contact") or "")
+        if not mine or not contact or not o.get("id"):
+            continue
+        inner = {"kind": "files_withdrawn", "of": o["id"], "ids": mine, "code": action.get("code") or "files_off"}
+        mid, raw = bus.seal(keys, contact, inner, hub.clock(), cls="ctl", v=bus.V3)
+        _put_out(hub, "files", o["contact"], contact["fp"], mid, raw, withdrawn_told=mine)
+    return files_drop(hub, {"ids": sorted(ids)})
 
 
 def files_tick(hub, now, budget=64 * 2 ** 20):

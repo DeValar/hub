@@ -60,6 +60,7 @@ class Transport:
         self.hello_due, self.hello_at = False, 0
         self.wants = {}            # (from, id) -> {at, try, sent}: the relay holds our want of that file
         self.piping = set()        # the pipes under way
+        self.served = set()        # (to, id) of the files we give: one that leaves the view — the relay forgets it
 
     # what the core says
     def view(self):
@@ -195,6 +196,10 @@ class Transport:
             self.allowed = (allow, now)
         if v.get("fetch") or self.wants:   # files to take: the relay holds a want for each
             self.wanted(v, now)
+        served = {(s["to"], s["id"]) for s in v.get("serve") or [] if isinstance(s.get("to"), str)}
+        for to, fid in sorted(self.served - served):   # held no more (taken, withdrawn, expired): its wants go too
+            c.pipe_gone(to, fid)
+        self.served = served
         live = {o["out"] for o in v.get("out") or []}
         for k in [k for k in self.tries if k not in live]:
             del self.tries[k]   # delivered, expired or refused: the core no longer names it

@@ -182,6 +182,43 @@ class Files(unittest.TestCase):
         self.assertIn(busfilesfold.rows(b.bus, b.bus["inbox"][bid])[0]["path"], given["text"])   # the path, framed
         self.assertIn("not commands", given["text"])
 
+    def test_files_turned_off_by_the_sender_are_withdrawn_and_the_receiver_hears_it(self):
+        a, b = self.a, self.b
+        self.assertEqual(attach(a, [self.paths["notes.txt"]])[0], 0)
+        self.wire.settle()
+        (fid,) = list(a.bus["files_out"])
+        a.ask("bus.files_requested", {"on": False})
+        self.assertEqual(a.bus["files_out"][fid]["state"], "withdrawn")
+        self.assertFalse(os.path.exists(busfiles.serve_dir(a.h.state_dir, fid)))
+        self.assertEqual(busstate.transport_view(a.st)["serve"], [])
+        self.wire.settle()
+        (r,) = b.bus["files_in"].values()
+        self.assertEqual((r["state"], r["code"]), ("failed", "withdrawn"))
+        tick(b)                                                                  # all decided: the words go now
+        (bid,) = [k for k, x in b.bus["inbox"].items() if x.get("files")]
+        (m,) = [m for m in b.messages_to(liaison.NAME) if bid in m["text"]]
+        self.assertIn("withdrew", m["text"])
+        self.assertEqual(busstate.transport_view(b.st)["fetch"], [])
+        # off on this side: nothing is attached any more
+        code, out, _ = attach(a, [self.paths["notes.txt"]], text="again")
+        self.assertEqual(code, 1)
+        self.assertIn("files_off", out)
+
+    def test_files_turned_off_at_the_receiver_are_refused_and_the_sender_is_told(self):
+        a, b = self.a, self.b
+        b.ask("bus.files_requested", {"on": False})
+        self.assertEqual(attach(a, [self.paths["before.png"]])[0], 0)
+        self.wire.settle()
+        (r,) = b.bus["files_in"].values()
+        self.assertEqual((r["state"], r["code"]), ("failed", "files_off"))
+        (bid,) = [k for k, x in b.bus["inbox"].items() if x.get("files")]
+        self.assertNotIn("files_hold", b.bus["inbox"][bid])                     # nothing to wait for: the words go
+        self.wire.settle()
+        (fid,) = list(a.bus["files_out"])
+        self.assertEqual((a.bus["files_out"][fid]["state"], a.bus["files_out"][fid]["code"]), ("refused", "files_off"))
+        self.assertFalse(os.path.exists(busfiles.serve_dir(a.h.state_dir, fid)))
+        self.assertTrue(any("did not take" in m["text"] and "files_off" in m["text"] for m in a.messages_to("api")))
+
     def test_the_sender_hears_not_confirmed_when_the_term_passes(self):
         a = self.a
         self.assertEqual(attach(a, [self.paths["notes.txt"]])[0], 0)

@@ -170,7 +170,7 @@ def owner_thread(bus, thread, contact, now):
 def folded_at_once(kind, data):
     """Owner requests the fold answers by itself (no fact of the daemon comes back for them): the caller does not wait."""
     return kind in ("bus.off_requested", "bus.relay_requested", "bus.reset_requested", "bus.name_requested",
-                    "bus.mode_requested",
+                    "bus.mode_requested", "bus.files_requested",
                     "bus.rule_requested", "bus.link_revoke_requested", "bus.join_cancel_requested") or (
         kind == "bus.contact_requested" and (data or {}).get("op") == "rename")
 
@@ -614,7 +614,7 @@ def _liaison(st, data):
 OWNER_KINDS = ("bus.on_requested", "bus.off_requested", "bus.contact_requested", "bus.relay_requested",
                "bus.link_requested", "bus.link_revoke_requested", "bus.join_requested", "bus.join_cancel_requested",
                "bus.chat_requested", "bus.setup_step", "bus.reset_requested", "bus.name_requested",
-               "bus.mode_requested")
+               "bus.mode_requested", "bus.files_requested")
 # the steps of «make the bus work» an owner's process reports (core/busflow.Flow.ensure): the page shows the progress,
 # hub doctor the last failure
 SETUP_STEPS = ("ssh", "lib", "selfcheck", "keys", "card", "relay")
@@ -1400,6 +1400,11 @@ def _request(st, ev, kind, data, actions):
         if bus.get("me"):   # the card the bus makes from now on carries it
             bus["me"]["label"] = bus["name"]
         return _last(bus, {"of": ev["seq"]}, "ok")
+    if kind == "bus.files_requested":   # Files (spec bus-files): on by default, the owner turns them off both ways
+        if type(data.get("on")) is not bool:
+            return T("core.busstate.files_on_bad", "files: on or off")
+        busfilesfold.switch(st, ev, data["on"], actions)
+        return _last(_bus(st), {"of": ev["seq"]}, "ok")
     if kind == "bus.mode_requested":   # nobody at this hub's page: the linked hubs are its owners (spec d2505378, part D, remote)
         if data.get("mode") not in MODES:
             return T("core.busstate.mode_bad", "the liaison's mode is {modes}").format(modes=" or ".join(MODES))

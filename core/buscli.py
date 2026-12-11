@@ -228,6 +228,21 @@ class Cli:
         print(i18n.t("cli.bus.mode_remote" if args[0] == "remote" else "cli.bus.mode_secretary"))
         return 0
 
+    def files(self, args):
+        """`hub bus files [on|off]`: files over the bus — shown, or turned on or off by the owner (both ways; off
+        withdraws the files offered and refuses the ones on their way here)."""
+        if len(args) > 1 or (args and args[0] not in ("on", "off")):
+            raise SystemExit(i18n.t("cli.bus.files_usage"))
+        if not args:
+            print(i18n.t("cli.bus.files_off" if self.bus().get("files_off") else "cli.bus.files_on"))
+            return 0
+        self.owner("hub bus files")
+        code, reason = self.ask("bus.files_requested", {"on": args[0] == "on"})
+        if code != "ok":
+            return self.refused(code, reason)
+        print(i18n.t("cli.bus.files_on" if args[0] == "on" else "cli.bus.files_off"))
+        return 0
+
     def off(self):
         self.owner("hub bus off")
         code, reason = self.ask("bus.off_requested", {})
@@ -1123,6 +1138,8 @@ def main(argv, put, current, state_dir, me=None, outsider=None, rejected=None, n
             return cli.reset_cmd(rest)
         if cmd == "chat":
             return cli.chat_cmd(rest)
+        if cmd == "files":
+            return cli.files(rest)
     except bus.Error as e:
         print(i18n.t("cli.bus.refused", reason=_why(e.code, str(e))))
         return 1
