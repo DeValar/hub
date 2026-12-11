@@ -127,6 +127,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   pages before repeating it; a late reply is dropped. A browser brought up on demand also replaces that chrome-devtools-mcp
   before the next call; an always-on or remote one restarts nothing. A call the session cancelled gets no error. Nothing to
   enable: update the hub — thanks: @skalingclouds (PR #136)
+- The phone app can keep its loading screen until the hub's sessions are really there: the page now marks the moment its
+  list is drawn from the hub's first state (until now the app went by the connection mark, which goes on when the stream
+  opens, seconds before the sessions on a big hub). Nothing changes until the app reads the mark; a browser sees nothing
+  new. Nothing to enable: update the hub — thanks: @kalimullin (PR #138)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap

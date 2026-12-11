@@ -939,6 +939,34 @@ class PageInChrome(test_web.WebTest):
         self.assertIs(got[2]["eval"], False, "the page said it was connecting while the stream moved")
         self.assertEqual(got[3]["eval"], 1)
 
+    def test_the_page_marks_its_first_snapshot_apart_from_the_open_stream(self):
+        # the phone app's loading screen waited for the connection mark, which goes on when the stream opens — before
+        # its first snapshot (megabytes on a big hub): the screen went with no sessions to show. The page marks the
+        # step that draws the list from the first snapshot: html[data-snap]. The test holds the snapshot event back
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        hold = ("window.__held = []; window.__es = []; const E = window.EventSource; window.EventSource = class extends E {"
+                " constructor(...a) { super(...a); window.__es.push(this); }"
+                " addEventListener(type, f, ...a) { if (type !== 'snapshot') return super.addEventListener(type, f, ...a);"
+                " return super.addEventListener(type, (e) => window.__let ? f(e) : window.__held.push(() => f(e)), ...a); } };")
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/", "init": hold},
+                        {"until": "window.__held.length > 0 && document.querySelector('#conn .dot')?.dataset.s === 'ok'",
+                         "ms": 15000},
+                        {"eval": "document.documentElement.dataset.snap || ''"},
+                        {"eval": "window.__let = true, window.__held.forEach((f) => f()), 1"},
+                        {"until": "document.documentElement.dataset.snap === '1'", "ms": 15000},
+                        {"eval": "!!document.querySelector('#list [data-s=\"a\"]')"})
+        self.assertTrue(got[2]["until"], "the stream opened and its snapshot is held")
+        self.assertEqual(got[3]["eval"], "", "no mark while the first snapshot has not come")
+        self.assertTrue(got[5]["until"], "the mark goes on with the first snapshot")
+        self.assertTrue(got[6]["eval"], "the list is drawn when the mark is on")
+        # a reconnect: the old stream fails, the new one's snapshot is held — the mark stays (the list is there)
+        got = self.page({"eval": "window.__let = false, window.__held = [], window.__es.at(-1).onerror(), 1"},
+                        {"until": "window.__es.length > 1 && window.__held.length > 0", "ms": 30000},
+                        {"eval": "document.documentElement.dataset.snap || ''"})
+        self.assertTrue(got[1]["until"], "a new stream opened, its snapshot held")
+        self.assertEqual(got[2]["eval"], "1", "the mark stays through a reconnect")
+
     def test_a_background_tab_lets_its_stream_go_and_keeps_the_waiting_count(self):
         # another tab leads the background (its lock is taken before the page scripts): this one, hidden for a while,
         # closes its stream, asks the streaming tabs for the count and shows the one they tell; in front again — a new

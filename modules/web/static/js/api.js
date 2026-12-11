@@ -251,6 +251,9 @@ function stream() {
     if (reloadIfUpdated()) return;
     saveSoon();
     renderLive();   // do not break the text selection (state.js)
+    // the list is drawn from a snapshot: the mark the phone app's loading screen waits for (the connection mark goes on
+    // when the stream opens, before its first snapshot — megabytes on a big hub); it stays through a reconnect
+    if (!document.documentElement.dataset.snap) document.documentElement.dataset.snap = "1";
     sync(S.cur?.name || S.selected);   // without #/s/... the hub is shown — load its feed (otherwise "Loading the feed..." hung forever)
   };
   me.addEventListener("snapshot", (e) => {
