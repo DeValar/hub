@@ -1323,6 +1323,18 @@ def tools_cmd(rest):
         if held:
             print(i18n.t("cli.tools.remove_held", names=held))
         return
+    if sub == "request" and ME and "--withdraw" in rest[1:]:
+        # hub tools request --withdraw <tool> [--of <executor>] [why]: the asker takes back a request that waits for the
+        # owner — its own, or of the executor it raised; the card goes away. The flags in any place: "request mail
+        # --withdraw" must not file a new request with "--withdraw" as its why
+        from core import clihelp, identity
+        from core.tools import resolve
+        of, words = value_of([w for w in rest[1:] if w != "--withdraw"], "--of")
+        if not words:
+            sys.exit(clihelp.load().advice("tools", rest))
+        name = (identity.address(st, of) or of) if of else ME
+        return put("tools.denied", name, {"tool": resolve(st, st["sessions"].get(name), words[0]), "withdrawn": True,
+                                          **({"reason": " ".join(words[1:])} if words[1:] else {})})
     if sub == "request" and len(rest) >= 3 and ME:
         from core.tools import grant_note, resolve   # a name without @catalog goes to the journal as a full id if there is only one (the core checks again)
         tool = resolve(st, st["sessions"].get(ME), rest[1])

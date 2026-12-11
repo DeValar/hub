@@ -2237,6 +2237,20 @@ class TelegramTest(unittest.TestCase):
         self.assertEqual((got["type"], got["entity"], got["data"]["tool"], got["data"]["channel"]),
                          ("tools.approved", "w", "browser:mac", "telegram"))
 
+    def test_a_withdrawn_tool_card_says_withdrawn_not_refused(self):
+        # hub tools request --withdraw: the session took its request back — the owner did not refuse anything
+        self.j.append("catalog.loaded", None, {"tools": {"browser:mac": {"kind": "mcp", "risk": ["owner-data"], "server": {}}}})
+        self.j.append("session.requested", "w", {"cwd": "/w", "session_id": "w"})
+        self.j.append("session.started", "w", {"session_id": "w"})
+        self.j.append("tools.granted", "w", {"tool": "browser:mac", "channel": "session", "owner": False, "sender": "hub"})
+        self.bot.tick()
+        self.j.append("tools.denied", "w", {"tool": "browser:mac", "withdrawn": True, "channel": "session", "owner": False,
+                                            "sender": "w"})
+        self.bot.tick()
+        (edit,) = self.edits()
+        self.assertIn(i18n.t("telegram.tool_withdrawn", name="w"), edit)
+        self.assertNotIn(i18n.t("telegram.tool_denied"), edit)
+
     def test_quiet_holds_questions_and_tool_requests_until_it_is_turned_off(self):
         # 14.10, feedback from colleagues and the owner: add a setting to the Telegram module — a button to turn the
         # notifications off. When on — session questions, permissions and tool connections do not go to Telegram; when

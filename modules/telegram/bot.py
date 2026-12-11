@@ -2733,7 +2733,10 @@ class Bot:
             key = f"{name}:{tools.resolve(st, st['sessions'].get(name), data.get('tool'))}"   # the card — by request id
             card = self.st["cards"].get(key)
             if card:
-                self.edit_done(card, i18n.t("telegram.tool_approved" if kind == "tools.approved" else "telegram.tool_denied"),
+                # taken back by whoever asked (hub tools request --withdraw): nobody refused it for the owner
+                back = kind == "tools.denied" and data.get("withdrawn") and not tools.from_owner(data)
+                self.edit_done(card, i18n.t("telegram.tool_withdrawn", name=data.get("sender") or name) if back else
+                               i18n.t("telegram.tool_approved" if kind == "tools.approved" else "telegram.tool_denied"),
                                route={"session": name})
                 self.st["cards"].pop(key, None)   # after: a network failure — the repeat will find the card
             return

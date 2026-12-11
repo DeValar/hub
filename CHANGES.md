@@ -181,8 +181,18 @@ attaches to each session's next message only what it has not seen yet; the page 
 - The parts of a status line (under the field, the working row, the chat header, the direction recap, the filter pill)
   are parted by a middle dot paler than the text next to it, as before the thin lines of the "no middle dot" change.
   The strings still use the comma. The dot under the field is skipped by a screen reader. Reload the page, no restart needed — thanks: @kalimullin (PR #98, #155)
+- A tool card nobody needs any more goes away without you. A session that asked for a risky tool, or the session that
+  raised it as an executor, can now take its request back (the task was done another way, the plan changed): the card
+  leaves the page and Telegram, where it reads "withdrawn by <session>", and the session's feed says the same. Nobody
+  else can close a card that waits for you, and your own "yes" or "no" works as before. Nothing to enable: update and
+  restart the hub — thanks: @visualpharm (issue #63)
 - A tap on an item of a group's or a session's menu and on the "All | Now" tabs now shows at once, as a tap on a list row
   does, instead of nothing until the page has done its work. Nothing to enable: reload the page — thanks: @kalimullin (PR #144)
+
+### For sessions
+- `hub tools request --withdraw <id> [--of <executor>] ["<why>"]` takes back your own tool request that waits for the
+  owner (or that of an executor you raised): its card goes away. A lead whose executor withdrew is told when its own
+  request is left with nobody waiting on it.
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap

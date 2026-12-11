@@ -1637,7 +1637,8 @@ def _apply(st, ev, actions):
                                                                                            or WHO_HUB_HEAD)
             text = (T("core.msg.granted_asleep",
                       "{who} connected {tool} while the process was not up: it is already in your set.").format(
-                who=who, tool=data.get("tool")) if req["state"] == "granted" else _denied_text(WHO_OWNER_HEAD, data))
+                who=who, tool=data.get("tool")) if req["state"] == "granted" else _denied_text(
+                    data["sender"] if req.get("withdrawn") else WHO_OWNER_HEAD, data))   # its raiser took it back
             new_message(st, f"m{ev['seq']}", name, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True)
         return out
     if kind == "browser.reset":
@@ -8981,9 +8982,17 @@ TOOL_DENIED = T("core.msg.tool_denied",
                 "{who} refused {tool}{reason}. Do not wait for it: go on without it or as the reason says.")
 
 
+TOOL_WITHDRAWN = T("core.msg.tool_withdrawn",
+                   "{who} withdrew your request for {tool}{reason}. Do not wait for it: go on without it or as the reason "
+                   "says.")
+
+
 def _denied_text(who, data):
-    """A tool refusal told to the session in words (a message to a live one, an "FYI" to one not running)."""
-    return TOOL_DENIED.format(who=who, tool=data.get("tool"), reason=f": {data['reason']}" if data.get("reason") else "")
+    """A tool refusal told to the session in words (a message to a live one, an "FYI" to one not running); taken back
+    by its raiser (hub tools request --withdraw --of) — said so."""
+    back = data.get("withdrawn") and not tools.from_owner(data)
+    return (TOOL_WITHDRAWN if back else TOOL_DENIED).format(
+        who=who, tool=data.get("tool"), reason=f": {data['reason']}" if data.get("reason") else "")
 
 
 def _ride(st, msg):
