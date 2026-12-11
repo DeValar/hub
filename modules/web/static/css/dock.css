@@ -307,17 +307,20 @@ html:not(.th-clean) .composer.rec:has(> .attach):not(:has(> .to-line, > .reply-b
 .stat-dir { color: inherit; text-decoration: none; white-space: nowrap; }   /* session folder: a link into "Files" */
 .stat-dir:hover { color: var(--foreground); text-decoration: underline; }
 [dir="rtl"] .stat-dir { direction: ltr; unicode-bidi: isolate; }   /* a path reads left to right in any page */
-/* line parts: the separator (a thin line) goes before a part rather than being text between parts: a part squeezed to zero leaves no line */
+/* line parts: the separator (a middle dot, in the color of the text next to it) goes before a part rather than being text between parts: a part squeezed to zero leaves no dot */
 .status > .stat-left { gap: 0; }
-.stat-left > * + *::before { content: ""; display: inline-block; width: 1px; height: 0.9em; margin-inline: var(--space-2); vertical-align: -0.1em; background: currentColor; color: var(--muted-foreground); }
-.stat-left > .stat-main:empty:first-child + *::before { content: none; }   /* a hidden empty first part — no line at the start */
+/* the mark's look is two variables a theme may set on .status (Clean: its pale text color at full strength): a selector with a
+   pseudo-element cannot stand inside :is(), and a theme rule that has to beat these by its weight is easy to lose */
+.stat-left > * + *::before { content: "·"; padding: 0 var(--space-2); color: var(--dot-color, var(--muted-foreground)); opacity: var(--dot-opacity, 0.6); }
+.stat-left > .stat-main:empty:first-child + *::before { content: none; }   /* a hidden empty first part — no dot at the start */
 .dir-short { display: none; }   /* before the narrow rule below: that one must override */
-/* narrow (phone): effort is a section in the model menu; the model, folder and conversation size are visible (the line used to read "| | |") */
-@container status (max-width: 520px) { .status > .stat-left > .stat-main { display: none; }
+/* narrow (phone): effort is a section in the model menu; the model, folder and conversation size are visible (the line used to read "· · ·").
+   The dot is about 3 px wider than the thin line was, so its padding is a little less here: the folder keeps the room it had */
+@container status (max-width: 520px) { .stat-left > * + *::before { padding: 0 6px; } .status > .stat-left > .stat-main { display: none; }
   .status > .stat-left > .stat-dir::before, .status > .stat-left > .stat-main + .stat-ctx::before { content: none; } .stat-ctx-tok, .dir-long { display: none; } .dir-short { display: inline; } }
 .stat-ctx-tok { white-space: nowrap; }
-/* narrow: the folder lost its line above (the model is hidden before it); after the compaction note it needs one back (Clean draws the folder with an icon there) */
-@container status (max-width: 520px) { html:not(.th-clean) .status > .stat-left > .stat-compact + .stat-dir::before { content: ""; } }
+/* narrow: the folder lost its dot above (the model is hidden before it); after the compaction note it needs one back (Clean draws the folder with an icon there) */
+@container status (max-width: 520px) { html:not(.th-clean) .status > .stat-left > .stat-compact + .stat-dir::before { content: "·"; } }
 .status > .stat-left > .stat-main:empty { display: none; }
 /* the session's own executor count: first in the line, doesn't shrink; a custom (non-default) value takes the text color */
 .status > .stat-par { flex: none; }
@@ -332,10 +335,10 @@ html:not(.th-clean) .composer.rec:has(> .attach):not(:has(> .to-line, > .reply-b
 .par-short { display: none; }
 @container status (max-width: 520px) { .par-long { display: none; } .par-short { display: inline; } }
 /* the session model and the reasoning level: after the executors chip, they don't shrink; the menu opens above the
-   line; a thin line between them and before the rest of the line */
+   line; a middle dot between them and before the rest of the line */
 .status > :is(.stat-mod, .stat-eff) { flex: none; margin-inline-end: calc(var(--space-2) - var(--space-4)); }
 .status > .stat-mod:has(+ .stat-eff)::after,
-.status > :is(.stat-mod, .stat-eff):has(+ .stat-left > :is(.stat-dir, .stat-ctx, .stat-main:not(:empty)))::after { content: ""; display: inline-block; width: 1px; height: 0.9em; margin-inline-start: var(--space-2); vertical-align: -0.1em; background: currentColor; }
+.status > :is(.stat-mod, .stat-eff):has(+ .stat-left > :is(.stat-dir, .stat-ctx, .stat-main:not(:empty)))::after { content: "·"; padding-inline-start: var(--space-2); color: var(--dot-color, var(--muted-foreground)); opacity: var(--dot-opacity, 0.6); }
 :is(.stat-mod, .stat-eff) > .menu-btn:hover:not(:disabled) { color: var(--foreground); }
 :is(.stat-mod, .stat-eff) > .menu-btn:disabled { opacity: .6; cursor: progress; }
 :is(.stat-mod, .stat-eff) > .menu { min-width: min(250px, calc(100vw - 16px)); max-width: min(320px, calc(100vw - 16px)); }

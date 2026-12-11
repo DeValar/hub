@@ -140,6 +140,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   HEAD and committed lost that work with the copy, and no branch pointed at it. Now such a copy stays with a note saying how
   many commits only it holds, and it goes once they are in a branch, a remote or a tag. A clean copy on its branch, or at a
   commit main already has, goes as before. Nothing to enable: update the hub
+- The parts of a status line (under the field, the working row, the chat header, the direction recap, the filter pill)
+  are parted by a middle dot paler than the text next to it, as before the thin lines of the "no middle dot" change.
+  The strings still use the comma. Reload the page, no restart needed — thanks: @kalimullin (PR #98)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap
