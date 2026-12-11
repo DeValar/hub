@@ -331,6 +331,69 @@ class Prepare(unittest.TestCase):
         self.assertIn("the branch task/a-4 kept", why)
         self.assertIn("task/a-4", git(self.repo, "branch"))
 
+    def reachable(self, sha):
+        """The commit is held by a ref of the repo (a branch, a remote branch, a tag), not by a copy's HEAD alone."""
+        return bool(git(self.repo, "for-each-ref", "--contains", sha).strip())
+
+    def test_a_commit_only_in_the_detached_head_of_a_copy_is_not_lost_on_removal(self):
+        # the removal checked the status, not HEAD: a session that detached HEAD and committed lost the commit with the copy
+        _, info, _ = worktree.prepare(self.repo, "dt-1")
+        git(info["path"], "checkout", "-q", "--detach")
+        git(info["path"], "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "only here")
+        sha = git(info["path"], "rev-parse", "HEAD").strip()
+        self.assertFalse(self.reachable(sha))
+        ok, why = worktree.remove(info)
+        self.assertFalse(ok)
+        self.assertIn("is in no branch, remote or tag", why)
+        self.assertTrue(os.path.isdir(info["path"]))   # the copy stays: HEAD of it is the only holder
+        self.assertEqual(git(info["path"], "rev-parse", "HEAD").strip(), sha)
+        # the same through the handed-in path (drop) — it keeps the copy as before
+        self.assertFalse(worktree.drop(info)[0])
+        # the owner (or the session) saves the commit on a branch: the copy goes, the commit stays
+        git(info["path"], "branch", "saved", sha)
+        ok, _ = worktree.remove(info)
+        self.assertTrue(ok)
+        self.assertFalse(os.path.exists(info["path"]))
+        self.assertTrue(self.reachable(sha))
+
+    def test_a_commit_of_a_detached_copy_that_a_ref_holds_does_not_keep_the_copy(self):
+        main = git(self.repo, "branch", "--show-current").strip()
+        # already in main (what a merged-and-cleaned copy looks like): nothing to keep, not kept for ever
+        _, info, _ = worktree.prepare(self.repo, "dt-2")
+        git(info["path"], "checkout", "-q", "--detach")
+        git(info["path"], "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "to main")
+        merged = git(info["path"], "rev-parse", "HEAD").strip()
+        git(self.repo, "merge", "-q", "--ff-only", merged)
+        self.assertIn(main, git(self.repo, "branch", "--contains", merged))
+        self.assertEqual(worktree.remove(info), (True, "the working copy and the branch were removed"))
+        self.assertFalse(os.path.exists(info["path"]))
+        self.assertTrue(self.reachable(merged))
+        # in a branch of its own (not main), in a remote branch: the same
+        for n, ref in ((3, "refs/heads/side"), (4, "refs/remotes/origin/side")):
+            _, info, _ = worktree.prepare(self.repo, f"dt-{n}")
+            git(info["path"], "checkout", "-q", "--detach")
+            git(info["path"], "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                "-m", f"held {n}")
+            sha = git(info["path"], "rev-parse", "HEAD").strip()
+            git(self.repo, "update-ref", ref, sha)
+            ok, _ = worktree.remove(info)
+            self.assertTrue(ok, ref)
+            self.assertFalse(os.path.exists(info["path"]), ref)
+            self.assertTrue(self.reachable(sha), ref)
+            git(self.repo, "update-ref", "-d", ref)
+
+    def test_a_detached_copy_at_a_commit_of_the_branch_is_removed(self):
+        # the usual detach (checkout of the branch's commit, no new work) loses nothing: the branch holds the commit
+        _, info, _ = worktree.prepare(self.repo, "dt-5")
+        git(info["path"], "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "work")
+        sha = git(info["path"], "rev-parse", "HEAD").strip()
+        git(info["path"], "checkout", "-q", "--detach")
+        ok, why = worktree.remove(info)
+        self.assertTrue(ok)
+        self.assertIn("kept", why)
+        self.assertTrue(self.reachable(sha))
+        self.assertFalse(os.path.exists(info["path"]))
+
     def test_only_compiled_bytecode_untracked_does_not_hold_the_copy(self):
         # 05.11: a copy with an untracked tools/__pycache__/ (a test run, no .gitignore entry) was never removed
         def untracked(name, files):

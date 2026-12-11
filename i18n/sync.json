@@ -66597,6 +66597,7 @@
   "core.worktree.kept_branch": "42a147c71e17",
   "core.worktree.kept_commits": "febcbedbce87",
   "core.worktree.kept_dirty": "008c4b5d27d8",
+  "core.worktree.kept_head": "6c5dd2e57d87",
   "core.worktree.kept_junction": "8fd835d03966",
   "core.worktree.lock_busy": "5047f89c8f53",
   "core.worktree.no_branch": "ea3aba8ab323",

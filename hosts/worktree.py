@@ -102,6 +102,10 @@ FOREIGN_KEPT = T("core.worktree.foreign_kept", "{path} is another hub's ({hub}) 
 # a handed-in executor's finished copy goes after a term (hub.json executors.drop_copy_after_hours, drop): its branch stays
 DROP_AHEAD = T("core.worktree.drop_ahead", {"one": "{count} commit is in no remote and not in {base} — keeping the copy",
                                             "other": "{count} commits are in no remote and not in {base} — keeping the copy"})
+KEPT_HEAD = T("core.worktree.kept_head",
+              {"one": "{count} commit is in no branch, remote or tag — only HEAD of {path} holds it, keeping the copy",
+               "other": "{count} commits are in no branch, remote or tag — only HEAD of {path} holds them, keeping the "
+                        "copy"})
 DROP_IGNORED = T("core.worktree.drop_ignored", "{path} holds an ignored file that is not build junk ({file}) — keeping the "
                  "copy")
 DROP_IN_USE = T("core.worktree.drop_in_use", "a program works in {path} — keeping the copy")
@@ -1338,6 +1342,9 @@ def remove(info, owner=None, foreign=None):
         return None, STATUS_SLOW.format(path=path, minutes=COPY_TIMEOUT // 60)
     if code != 0:
         return False, NOT_A_COPY
+    why = _only_in_head(path)   # a clean copy whose HEAD is detached with commits no ref holds: the copy is their only holder
+    if why:
+        return (None if _key(why) == DROP_GIT.key else False), why
     junk = _bytecode_junk(path, dirty)
     if junk is None:
         return False, KEPT_DIRTY.format(path=path)
@@ -1785,6 +1792,20 @@ def _wipe(repo, path):
         return False
     _git(repo, "worktree", "remove", "-f", "-f", path)   # the folder is gone: git removes the one record
     return True
+
+
+def _only_in_head(path):
+    """Why the copy must not be removed although it is clean: HEAD holds commits that no branch, remote branch or tag of
+    the repo holds (a session detached HEAD and committed) — removing the copy would leave them in no ref. The commits of
+    the copy's own branch, of main, of a remote are in a ref: not counted. None — nothing to lose; DROP_GIT — git did not answer."""
+    if _git(path, "rev-parse", "--verify", "--quiet", "HEAD")[0] != 0:
+        return None   # an unborn branch: no commit yet
+    code, out, err = _git(path, "rev-list", "HEAD", "--not", "--branches", "--remotes", "--tags")
+    if code != 0:
+        return DROP_GIT.format(error=err[:200])
+    if out:
+        return KEPT_HEAD.format(count=len(out.splitlines()), path=path)
+    return None
 
 
 def _merged_into_base(info):

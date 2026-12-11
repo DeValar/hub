@@ -3350,7 +3350,13 @@
  "core.worktree.kept_branch": "рабочая копия убрана, ветка оставлена",
  "core.worktree.kept_commits": "рабочая копия убрана, ветка {branch} оставлена: в ней коммиты, которые никуда не влиты",
  "core.worktree.kept_dirty": "в {path} незакоммиченные правки — копию оставляю",
- "core.worktree.kept_junction": "в {path} не снять junction ({error}) — копию оставляю: git пошёл бы по ней и стёр то, на что она ведёт",
+ "core.worktree.kept_head": {
+  "few": "{count} коммита нет ни в ветке, ни в remote, ни в теге — их держит только HEAD в {path}, копию оставляю",
+  "many": "{count} коммитов нет ни в ветке, ни в remote, ни в теге — их держит только HEAD в {path}, копию оставляю",
+  "one": "{count} коммита нет ни в ветке, ни в remote, ни в теге — его держит только HEAD в {path}, копию оставляю",
+  "other": "{count} коммита нет ни в ветке, ни в remote, ни в теге — их держит только HEAD в {path}, копию оставляю"
+ },
+ "core.worktree.kept_junction":"в {path} не снять junction ({error}) — копию оставляю: git пошёл бы по ней и стёр то, на что она ведёт",
  "core.worktree.no_branch": "нет ветки {branch} в {top} (ни своей, ни на origin)",
  "core.worktree.no_dot_git": "в {path} нет .git — не трогаю: работу в ней проверьте сами",
  "core.worktree.no_folder": "папки {path} нет",
