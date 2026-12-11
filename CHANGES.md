@@ -136,6 +136,11 @@ attaches to each session's next message only what it has not seen yet; the page 
   its fullest window ("Claude 48%  Codex 41%"), coloured as before; every window stays in the tooltip. On a narrow screen only
   the engine with the larger share stays. There are 12 between the chips and the limits on every width. Nothing to enable:
   update the hub and the app — thanks: @kalimullin (PR #139, #140)
+- The cleanup of finished executors' copies (hub.json `executors.drop_copy_after_hours`, off by default) no longer keeps a
+  copy for good when its work went elsewhere by cherry-pick. A commit on the copy's own branch counted as unsaved, so a hub
+  that hands work over into another repo kept every copy on disk. Now such a commit counts as saved: the branch stays and
+  `hub session wake` brings the copy back with it. A commit only in a detached HEAD, uncommitted changes and untracked files
+  still keep the copy. Takes effect after a restart — thanks: @kalimullin (PR #148)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap
