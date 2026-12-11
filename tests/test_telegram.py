@@ -1531,6 +1531,23 @@ class TelegramTest(unittest.TestCase):
         third.drain_voice()
         self.assertEqual(self.spooled(), [])
 
+    def test_getfile_of_a_voice_message_waits_longer_than_the_other_calls(self):
+        # getFile ran into the 15 s read of call() when Telegram was slow: voice messages failed "could not make out" a
+        # few seconds after they came. A network failure itself is retried by the voice wait (voice_net_wait); here only
+        # the read time of getFile
+        waits = []
+        real = self.bot.api.keep_alive
+
+        def spy(verb, url, data, headers, wait, **k):
+            waits.append((url.rsplit("/", 1)[-1], wait))
+            return real(verb, url, data, headers, wait, **k)
+        self.bot.api.keep_alive = spy
+        self.bot.api.download("v2")
+        self.assertGreater(dict(waits)["getFile"], 15)   # more than the 15 s of the other calls
+        self.assertEqual(dict(waits)["getFile"], tg.FILE_WAIT)
+        self.bot.api.call("getMe")
+        self.assertEqual(dict(waits)["getMe"], 15)   # the other calls keep their read time
+
     def test_a_transcribed_voice_is_not_lost_when_the_bot_fails_on_it(self):
         # an exception while parsing already transcribed text: from drain_voice it crashed the bot loop and the text was lost
         def boom(m):
