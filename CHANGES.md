@@ -136,6 +136,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   its fullest window ("Claude 48%  Codex 41%"), coloured as before; every window stays in the tooltip. On a narrow screen only
   the engine with the larger share stays. There are 12 between the chips and the limits on every width. Nothing to enable:
   update the hub and the app — thanks: @kalimullin (PR #139, #140)
+- Telegram: a voice message or a file sent to the bot is no longer held up when Telegram is slow to say where the file is.
+  The bot waits up to 60 s for that answer instead of 15 s. Before, a slower answer counted as a network failure: "The
+  network to Telegram is flickering" and a retry, and when every answer was that slow the voice message ended in "send it
+  again" after 15 minutes. Takes effect after a restart — thanks: @kalimullin (PR #150)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap
