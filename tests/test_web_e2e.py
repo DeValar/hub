@@ -29280,6 +29280,45 @@ class CleanTheme(PageInChrome):
     def test_the_message_field_follows_its_text_in_clean(self):
         self.check_the_message_field_follows_its_text(self.go("#/s/a"))
 
+    def test_the_message_field_in_dark_clean_is_one_fill_with_a_neutral_rim_only_in_focus(self):
+        # variant B of the dark-field contrast: the field is #3a3a3c at rest and in focus (no lighter step), the 1 px frame
+        # (--c-line-strong, no blue) shows only in focus, and it does not move the layout; the placeholder and the text keep
+        # --c-t2 / --c-t1; light Clean keeps its card with the frame in focus. A real click puts the focus, empty and with text
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        field = "document.querySelector('#main form.composer')"
+        text = "document.querySelector('#main form.composer textarea')"
+        look = ("(() => { const f = %s, t = %s, cs = getComputedStyle(f), r = f.getBoundingClientRect(), tok = (v) => {"
+                " const s = document.createElement('span'); s.style.color = 'var(' + v + ')'; document.body.append(s);"
+                " const c = getComputedStyle(s).color; s.remove(); return c; };"
+                " return {bg: cs.backgroundColor, shadow: cs.boxShadow, border: cs.borderTopWidth, box: [r.x, r.y, r.width, r.height].map(Math.round),"
+                " focus: document.activeElement === t, ph: getComputedStyle(t, '::placeholder').color, ink: getComputedStyle(t).color,"
+                " t1: tok('--c-t1'), t2: tok('--c-t2'), edge: tok('--c-line-strong'), card: tok('--card')}; })()" % (field, text))
+        blur = "(document.activeElement.blur(), 1)"
+        ready = {"until": f"!!({text}) && !!({text}).offsetParent", "ms": 15000}
+        for theme, dark in (("core:clean-dark", True), ("core:clean-light", False)):
+            with self.subTest(theme=theme):
+                got = self.page({"go": "about:blank", "look": None}, {"local": {"hub.theme": json.dumps({"id": theme})}},
+                                self.go("#/s/a"), ready, {"sleep": 800},
+                                {"eval": look},                                                   # rest, empty
+                                {"mclick": "#main form.composer textarea"}, {"sleep": 300}, {"eval": look},   # focus, empty
+                                {"typed": "Check the field contrast"}, {"sleep": 200}, {"eval": look},       # focus, text
+                                {"eval": blur}, {"sleep": 300}, {"eval": look},                   # rest, text
+                                {"eval": "(window.scrollTo(0, 0), 1)"})
+                rest, focus, focus_text, rest_text = [g["eval"] for g in got if isinstance(g.get("eval"), dict)]
+                self.assertTrue(focus["focus"] and focus_text["focus"] and not rest["focus"] and not rest_text["focus"], got)
+                ring = lambda s: "0px 0px 0px 1px" in s["shadow"] and s["edge"] in s["shadow"]
+                for s in (focus, focus_text):
+                    self.assertTrue(ring(s), s)                         # the frame: the line-strong colour, 1 px, in focus
+                for s in (rest, rest_text):
+                    self.assertFalse("0px 0px 0px 1px" in s["shadow"], s)    # none at rest
+                for s in (rest, focus, focus_text, rest_text):
+                    self.assertEqual(s["border"], "0px", s)                  # a frame by shadow, never a border
+                    self.assertEqual(s["bg"], "rgb(58, 58, 60)" if dark else s["card"], s)   # one fill, focus does not lighten it
+                    self.assertEqual(s["box"], rest["box"], s)               # the frame moves nothing
+                self.assertEqual(rest["ph"], rest["t2"], rest)
+                self.assertEqual(rest_text["ink"], rest_text["t1"], rest_text)
+
     # the hub's phone app: its window adds "AgentsHub/<version> (iOS)" to the User-Agent (the test adds it for one address)
     AS_APP = ("{ const u = navigator.userAgent + ' AgentsHub/0.1.0 (iOS)';"
               " Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => u }); }")
