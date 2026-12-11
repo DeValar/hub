@@ -6,6 +6,9 @@ The "### For sessions" subsection under a date is what changed for the sessions 
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
 ## 2026-12-11
+- In the phone app a chat opened from the list comes in from the right over it, as "back" takes it away: the list shifts
+  aside and dims under it. "‹", the system's back or a finger at the edge stops it where it is. A browser, a wide window and
+  "reduce motion": the chat is simply there, as before. Nothing to enable: reload the page — thanks: @kalimullin (PR #146)
 - The phone app has one bar instead of two. A chat's header in the app keeps the session's name whole, with its status and
   chips under it. The list is headed by one row: the hub's name with ▾ (it opens the app's menu of hubs and "Add a hub", with
   one hub too), the account's limits and the ☰, whose menu opens as a sheet from below with "Settings" last; the app's own
