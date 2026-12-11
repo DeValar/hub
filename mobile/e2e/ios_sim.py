@@ -289,6 +289,11 @@ class Run:
                 self.sh(["xcrun", "simctl", "ui", self.udid, "appearance", theme])
                 self.env_extra = {"TEST_RUNNER_HUB_E2E_THEME": theme}
                 self.ui("test46LoadingScreen")
+                if theme == "light":
+                    for m in ("up", "down", "release"):
+                        if os.path.exists(os.path.join(self.tmp, m)):
+                            os.remove(os.path.join(self.tmp, m))
+                    self.ui("test46bAStreamOpenSnapshotLate")   # the first snapshot held after the stream opened
         finally:
             self.env_extra = {}
             self.sh(["xcrun", "simctl", "ui", self.udid, "appearance", "light"])

@@ -504,6 +504,35 @@ test("a slow first state: the loading screen stays until the list is drawn", { s
   await until("back in the list", () => cdp("localhost", "document.querySelector('h1')?.textContent"));
 });
 
+// the owner's recording (11.12): the stream had opened, so the page's connection mark said "ok", and the loading screen
+// went — the first snapshot (the sessions) came many seconds later. Now the screen goes with the list the page draws
+// from the first snapshot (html[data-snap]): the stand opens the stream at once and holds its first snapshot
+test("a stream opened, its first snapshot late: the loading screen stays until the list is drawn", { skip, timeout: 120000 }, async () => {
+  fs.writeFileSync(path.join(tmp, "late-snapshot"), "10");
+  try { await nothingKept(async () => {
+    await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
+    const port = await until("the window", async () => {
+      const t = await (await fetch(`http://127.0.0.1:${devtools}/json`)).json();
+      return t.map((x) => x.url).find((u) => u.startsWith("http://127.0.0.1:"))?.split(":")[2].replace(/\D.*$/, "");
+    });
+    const waiting = await until("the stream open, no snapshot yet, the screen still there", async () => {
+      if (!screen().includes("Getting the hub's sessions")) return false;
+      const p = await cdp(`127.0.0.1:${port}`, "({ s: document.querySelector('#conn .dot')?.dataset.s, snap: document.documentElement.getAttribute('data-snap') })");
+      return p.s === "ok" && p;
+    }, 20000);
+    assert.equal(waiting.snap, "", `the connection mark is on, the first snapshot is not: ${JSON.stringify(waiting)}`);
+    await sleep(2000);
+    assert.ok(screen().includes("Getting the hub's sessions"), "the screen holds while the connection mark is on and the list is not");
+    await until("the screen gone", () => !/Getting the hub's sessions|Loading the hub|Connecting/.test(screen()), 30000);
+    const p = await cdp(`127.0.0.1:${port}`, "({ snap: document.documentElement.dataset.snap, rows: document.querySelectorAll('[data-session], .srow, .feed [data-key]').length })");
+    assert.equal(p.snap, "1", `the list was there when the screen went: ${JSON.stringify(p)}`);
+  }); } finally {
+    fs.rmSync(path.join(tmp, "late-snapshot"), { force: true });
+  }
+  adb("shell", "input", "keyevent", "KEYCODE_BACK");
+  await until("back in the list", () => cdp("localhost", "document.querySelector('h1')?.textContent"));
+});
+
 // the owner (08.12): from Files there was no way back — a link of the page took the window to Files' own address,
 // the hub's page gone. Now Files opens over the page in a layer of its own: its arrow or the system's back returns to
 // the page as it was (not loaded again: a mark set on it before is still there)
