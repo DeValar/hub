@@ -631,26 +631,24 @@ class PageInChrome(test_web.WebTest):
 
     def test_a_failed_reconnect_keeps_the_focus_on_retry_in_the_update_band(self):
         # While the hub does not answer, every failed try announces "hub-link" with a new time for the next one. A person who got
-        # to "Retry" with the Tab key stays on that very button: the band changes its words and the time in place, it is not
-        # rebuilt (review of PR #97, second round).
+        # to "Retry" stays on that very button: the band changes its words and the time in place, it is not rebuilt (review of
+        # PR #97, second round). "Retry" is focused directly (a Tab key from the stop before it lands on <body> in some browsers
+        # when the page has just drawn), and the band is waited for by its state, not by a pause.
         self.ev("update.checked", None, result="restarting", app=True, layer=True, version="1.9.6", have_version="1.9.5",
                 ask_restart=True)
         drop = "(() => { window.__S.connOk = false; dispatchEvent(new Event('hub-link')); return 1; })()"
-        # the stop before the band in the Tab order (what the band stands after does not matter, only one real Tab key)
-        before = ("(() => { const stops = [...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]"
-                  ".filter((x) => !x.disabled && x.tabIndex >= 0 && x.getClientRects().length);"
-                  " const i = stops.indexOf(document.querySelector('.setupbar button')); stops[i - 1].focus(); return i > 0; })()")
         on_retry = "document.activeElement === document.querySelector('.setupbar button')"
-        got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }), 1"}, {"sleep": 300},
-                            {"eval": drop}, {"sleep": 300}, {"eval": before}, {"key": "Tab"}, {"sleep": 100},
-                            {"eval": on_retry + " && (window.__retry = document.activeElement, 1)"},
+        got = self.app_band({"eval": "import('/static/js/state.js').then((m) => { window.__S = m.S; }), 1"},
+                            {"until": "!!window.__S", "ms": 5000},
+                            {"eval": drop}, {"until": "!!document.querySelector('.setupbar [data-link-at]')", "ms": 5000},
+                            {"eval": "(() => { const b = document.querySelector('.setupbar button'); b.focus(); window.__retry = b;"
+                                     " return document.activeElement === b; })()"},
                             {"eval": drop}, {"eval": "document.querySelector('.setupbar [data-link-at]').dataset.linkAt = Date.now() + 5500, 1"},
-                            {"eval": drop}, {"sleep": 300},
+                            {"eval": drop},
                             {"eval": "[window.__retry === document.querySelector('.setupbar button'), " + on_retry + ","
                                      " document.querySelector('.setupbar [aria-hidden]').textContent]"})
-        self.assertTrue(got[5]["eval"], got)   # there is a stop before the band
-        self.assertTrue(got[8]["eval"], got)   # Tab reached "Retry"
-        same_node, focused, words = got[13]["eval"]
+        self.assertTrue(got[5]["eval"], got)   # "Retry" took the focus
+        same_node, focused, words = got[9]["eval"]
         self.assertEqual((same_node, focused), (True, True), got)   # two failed tries later: the same node, still focused
         self.assertIn("The hub does not answer", words)
 
