@@ -140,6 +140,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   HEAD and committed lost that work with the copy, and no branch pointed at it. Now such a copy stays with a note saying how
   many commits only it holds, and it goes once they are in a branch, a remote or a tag. A clean copy on its branch, or at a
   commit main already has, goes as before. Nothing to enable: update the hub
+- A chat opened while its messages are still on their way no longer flashes the last hundred rows as "earlier history" (with
+  "Start of history" over them) and then redraws itself when its messages come: the loading plates stay until then. Most
+  visible on a phone over a slow link. Nothing to enable: reload the page — thanks: @kalimullin (PR #143)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap
