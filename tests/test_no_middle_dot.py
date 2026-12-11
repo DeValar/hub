@@ -85,12 +85,13 @@ class NoMiddleDot(unittest.TestCase):
             self.assertIn('content: "\u00b7"', body.group(1), f"{rule}: the dot is the mark")
             self.assertNotRegex(body.group(1), r"width: 1px|background", f"{rule}: no thin line")
 
-    def test_the_dot_of_the_status_line_is_not_read_and_not_underlined_with_the_folder(self):
-        # a screen reader skips the mark (the empty alternative text); the dot before the folder is the folder's own ::before, so
-        # its underline on hover (.stat-dir:hover) would run under the dot in Classic: the mark takes no decoration
+    def test_the_dot_of_the_status_line_is_not_read_by_a_screen_reader_and_still_drawn_where_alt_text_is_unknown(self):
+        # the empty alternative text keeps a screen reader from reading the mark; a browser without that syntax (Firefox before
+        # 128, Safari before 17.4) drops the declaration whole, so the plain one stands first and it keeps the dot
         body = re.search(r"\.stat-left > \* \+ \*::before\s*\{([^}]*)\}", code_of("modules/web/static/css/dock.css")).group(1)
-        self.assertIn('content: "·" / ""', body)
-        self.assertIn("text-decoration: none", body)
+        plain, alt = body.find('content: "·";'), body.find('content: "·" / "";')
+        self.assertGreaterEqual(plain, 0, "the plain declaration is there")
+        self.assertGreater(alt, plain, "the one with alt text comes after it: an old browser keeps the first")
 
 
 if __name__ == "__main__":
