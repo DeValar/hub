@@ -140,6 +140,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   HEAD and committed lost that work with the copy, and no branch pointed at it. Now such a copy stays with a note saying how
   many commits only it holds, and it goes once they are in a branch, a remote or a tag. A clean copy on its branch, or at a
   commit main already has, goes as before. Nothing to enable: update the hub
+- Clean dark: the message field is a step lighter at rest (#3a3a3c) and keeps that fill in focus, where a neutral 1 px frame now
+  shows the focus (the same frame after a file is added and while one is dragged over the field); light Clean is unchanged.
+  Nothing to enable: reload the page — thanks: @kalimullin (PR #153)
 - The parts of a status line (under the field, the working row, the chat header, the direction recap, the filter pill)
   are parted by a middle dot paler than the text next to it, as before the thin lines of the "no middle dot" change.
   The strings still use the comma. Reload the page, no restart needed — thanks: @kalimullin (PR #98)

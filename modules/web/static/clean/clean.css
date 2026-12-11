@@ -49,9 +49,8 @@ html.th-clean {
   --c-busy: light-dark(#a35d1c, #f2b25a); --c-busy-bg: light-dark(rgb(255 200 0 / 0.08), rgb(255 190 40 / 0.14));
   --c-key: 0 0 0 1px light-dark(#18181b0d, #ffffff14), 0 1px 2px light-dark(#18181b0d, #0000004d);   /* white key */
   --c-field: 0 0 2px light-dark(#18181b12, #00000066), 0 2px 4px light-dark(#18181b0a, #0000004d), 0 8px 20px light-dark(#18181b1f, #00000080);
-  --c-field-bg: light-dark(var(--card), #2c2c2e);   /* the message field: the card in light; in dark one step lighter than the feed (#1c1c1f), without a border */
-  --c-field-focus: light-dark(var(--c-field-bg), #3a3a3c);   /* the field in focus and just after a file was added: the field color in light; in dark one more step lighter (the focus is shown by the fill, not by a rim) */
-  --c-field-edge: light-dark(var(--c-line-strong), transparent);   /* the field's edge in focus, flash and drag: the grey frame in light; in dark none (the field is lighter than the feed, no rim) */
+  --c-field-bg: light-dark(var(--card), #3a3a3c);   /* the message field: the card in light; in dark two steps lighter than the feed (#1c1c1f): 1.50:1 to it, 5.24:1 to the placeholder, 9.53:1 to the text. The fill does not change in focus */
+  --c-field-edge: var(--c-line-strong);   /* the field's edge in focus, flash and drag: the neutral grey frame (no blue) in both themes; at rest there is none */
   --c-queue-fill: var(--c-tab-fill);   /* the queue plate over the tokens tab: the tab's fill in both themes (light grey 5%, dark the field color), so the plate and the tab read as one piece */
   --c-tab-fill: light-dark(rgb(0 0 0 / 0.05), var(--c-field-bg));   /* the tokens tab over the field: the fill as it was in light; in dark the field's own color (opaque), so the tab and the field read as one piece */
   --ease-io: cubic-bezier(0.77, 0, 0.175, 1);
@@ -1340,7 +1339,7 @@ html.th-clean main > .btn.jumpnew:has(~ .dock .menu-btn[aria-expanded="true"]) {
 html.th-clean .composer { border: 0; border-radius: 20px; background: var(--c-field-bg); box-shadow: var(--c-field); padding: 12px; gap: 12px; }
 /* focus — on the field itself; the plugin slot above the field is also a div.composer, it gets neither the field's border nor its shadow (otherwise the record button
    grew an r20 capsule with a border and shadow after a press) */
-html.th-clean form.composer:focus-within { background: var(--c-field-focus); box-shadow: 0 0 0 1px var(--c-field-edge), var(--c-field); }
+html.th-clean form.composer:focus-within { background: var(--c-field-bg); box-shadow: 0 0 0 1px var(--c-field-edge), var(--c-field); }
 html.th-clean .slot-host.composer:focus-within { box-shadow: none; }
 html.th-clean .composer textarea { min-height: 28px; padding: 4px; font: 400 var(--c-fs)/var(--c-lh) var(--font); letter-spacing: -0.1px; color: var(--c-t1); }
 html.th-clean .composer textarea::placeholder { color: var(--c-t2); }
@@ -2430,7 +2429,7 @@ html.th-clean form.composer > p.error-text > :is(.btn.quiet, .linkbtn ~ .linkbtn
 html.th-clean form.composer.dragging { padding: 11px; border: 1px dashed var(--c-field-edge); box-shadow: none;
   background: linear-gradient(var(--c-hover), var(--c-hover)), var(--c-field-bg); }
 /* a file just added: the focus frame for a moment, not the core's accent ring */
-html.th-clean form.composer.flash { background: var(--c-field-focus); box-shadow: 0 0 0 1px var(--c-field-edge), var(--c-field); }
+html.th-clean form.composer.flash { background: var(--c-field-bg); box-shadow: 0 0 0 1px var(--c-field-edge), var(--c-field); }
 /* no composer (the session crashed or is closed): the reason in text size, grey */
 html.th-clean .dock-inner > p.hint { margin: 0; padding: 0; font: 400 var(--c-fs)/var(--c-lh) var(--font); letter-spacing: -0.1px; color: var(--c-t2); }
 
