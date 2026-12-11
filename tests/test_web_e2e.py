@@ -952,12 +952,13 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/", "init": hold},
                         {"until": "window.__held.length > 0 && document.querySelector('#conn .dot')?.dataset.s === 'ok'",
                          "ms": 15000},
-                        {"eval": "document.documentElement.dataset.snap || ''"},
+                        {"eval": "document.documentElement.getAttribute('data-snap')"},
                         {"eval": "window.__let = true, window.__held.forEach((f) => f()), 1"},
                         {"until": "document.documentElement.dataset.snap === '1'", "ms": 15000},
                         {"eval": "!!document.querySelector('#list [data-s=\"a\"]')"})
         self.assertTrue(got[2]["until"], "the stream opened and its snapshot is held")
-        self.assertEqual(got[3]["eval"], "", "no mark while the first snapshot has not come")
+        self.assertEqual(got[3]["eval"], "", "the attribute is there from the start (an earlier page has none), empty while the first "
+                         "snapshot has not come")
         self.assertTrue(got[5]["until"], "the mark goes on with the first snapshot")
         self.assertTrue(got[6]["eval"], "the list is drawn when the mark is on")
         # a reconnect: the old stream fails, the new one's snapshot is held — the mark stays (the list is there)

@@ -15,6 +15,11 @@ import { on as appCache, live as cacheGone, saveSoon } from "./appcache.js";
 // document, an earlier copy — the snapshot's page_v says when it is behind (reloadIfUpdated)
 const PAGE_V = new URL(import.meta.url).pathname.match(/\/static\/v\/([^/]+)\//)?.[1] || "";
 
+// html[data-snap] is on from the page's start, empty, and "1" from its first snapshot (take(), below). A page of an
+// earlier hub has no such attribute at all: that is how the phone app's loading screen tells a hub that has not sent
+// its state yet from one that never marks it
+document.documentElement.dataset.snap = "";
+
 let bannerTimer, bannerStays = false;
 // another banner faded or was closed while there is no connection: the connection status comes back at once, not with
 // the next attempt (a pause is up to 60 s)
