@@ -180,7 +180,7 @@ attaches to each session's next message only what it has not seen yet; the page 
   white. A failed reconnect keeps the keyboard focus on "Retry" of the update band. Reload the page, no restart needed — thanks: @kalimullin (PR #97, #154)
 - The parts of a status line (under the field, the working row, the chat header, the direction recap, the filter pill)
   are parted by a middle dot paler than the text next to it, as before the thin lines of the "no middle dot" change.
-  The strings still use the comma. Reload the page, no restart needed — thanks: @kalimullin (PR #98)
+  The strings still use the comma. The dot under the field is skipped by a screen reader. Reload the page, no restart needed — thanks: @kalimullin (PR #98, #155)
 - A tap on an item of a group's or a session's menu and on the "All | Now" tabs now shows at once, as a tap on a list row
   does, instead of nothing until the page has done its work. Nothing to enable: reload the page — thanks: @kalimullin (PR #144)
 

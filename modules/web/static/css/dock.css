@@ -310,8 +310,10 @@ html:not(.th-clean) .composer.rec:has(> .attach):not(:has(> .to-line, > .reply-b
 /* line parts: the separator (a middle dot, in the color of the text next to it) goes before a part rather than being text between parts: a part squeezed to zero leaves no dot */
 .status > .stat-left { gap: 0; }
 /* the mark's look is two variables a theme may set on .status (Clean: its pale text color at full strength): a selector with a
-   pseudo-element cannot stand inside :is(), and a theme rule that has to beat these by its weight is easy to lose */
-.stat-left > * + *::before { content: "·"; padding: 0 var(--space-2); color: var(--dot-color, var(--muted-foreground)); opacity: var(--dot-opacity, 0.6); }
+   pseudo-element cannot stand inside :is(), and a theme rule that has to beat these by its weight is easy to lose.
+   The second `content` gives the mark an empty alternative text (a screen reader skips it); a browser that does not know that
+   syntax drops the whole declaration and keeps the first one, so the line stays first */
+.stat-left > * + *::before { content: "·"; content: "·" / ""; padding: 0 var(--space-2); color: var(--dot-color, var(--muted-foreground)); opacity: var(--dot-opacity, 0.6); }
 .stat-left > .stat-main:empty:first-child + *::before { content: none; }   /* a hidden empty first part — no dot at the start */
 .dir-short { display: none; }   /* before the narrow rule below: that one must override */
 /* narrow (phone): effort is a section in the model menu; the model, folder and conversation size are visible (the line used to read "· · ·").
