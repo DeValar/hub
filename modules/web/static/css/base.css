@@ -198,6 +198,7 @@ button.chip:hover { color: var(--foreground); border-color: var(--input); }
   /* in the copy, a video, a frame or a canvas is a blank box of its size (swipeback.js ghostOf) */
   .sb-box { display: inline-block; vertical-align: top; background: color-mix(in srgb, currentColor 8%, transparent); }
   .sb-dim { position: absolute; inset: 0; z-index: 1; background: oklch(0 0 0); opacity: 0; pointer-events: none; }
+  html.sb-in .app > main { pointer-events: auto; }   /* a chat on its way in (comeIn) takes taps: "‹" sends it back from there */
   /* the strip a finger pulls the screen from (the leading edge; the browser takes no pan from it, the script hands a vertical one
      to the feed beside it); the script sets where it starts under the header and where it ends over the field. No wider than
      the margin of the feed and of a section (16 px): a tap on the strip is lost, so nothing a finger taps may lie under it */

@@ -29643,7 +29643,69 @@ class CleanTheme(PageInChrome):
     BACK_DONE = {"until": "location.hash === '#/sessions' && !document.documentElement.classList.contains('sb')", "ms": 6000}
     OPEN_CHAT = ({"eval": "(location.hash = '#/s/a', 1)"},
                  {"until": "document.getElementById('app').dataset.view === 'session' && location.hash === '#/s/a'"
-                          " && document.elementFromPoint(4, 300)?.classList.contains('sb-edge')", "ms": 6000})   # (a view transition holds touches until it ends)
+                          " && document.elementFromPoint(4, 300)?.classList.contains('sb-edge')"
+                          " && !document.documentElement.classList.contains('sb')", "ms": 6000})   # (a chat has come in over the list; touches are held until then)
+    # the motions the page starts from here on are held still where they begin: a test walks them by their own time, not the clock
+    HOLD = ("(window.__held = true, Element.prototype.animate = ((o) => function (...a) { const n = o.apply(this, a); if (window.__held) n.pause();"
+            " return n; })(Element.prototype.animate), 1)")
+    # the chat on its way in, held at `ms` of its motion: where its screens are
+    ENTER_AT = ("JSON.stringify((() => { const app = document.getElementById('app'), m = app.querySelector(':scope > main'), a = app.querySelector(':scope > aside'),"
+                " d = app.querySelector('.sb-dim'); document.getAnimations().filter((n) => [m, a, d].includes(n.effect.target)).forEach((n) => { n.currentTime = %d; });"
+                " const x = (n) => Math.round(new DOMMatrix(getComputedStyle(n).transform).m41); return { main: x(m), aside: x(a) }; })())")
+    OPEN = ({"eval": "(location.hash = '#/s/a', 1)"}, {"until": "document.documentElement.classList.contains('sb-in')", "ms": 6000})
+
+    def test_in_the_phone_app_a_chat_opened_from_the_list_comes_in_over_it_as_the_back_run_backward(self):
+        # the owner (11.12): "everything is abrupt, no native feel"; he chose the chat coming in from the right as the mirror of
+        # "back". It starts beyond the trailing edge and comes to rest over the list in 300 ms on the drawer curve; the list
+        # under it goes a third of the way aside and dims, by transform and opacity only. Then the screens are as before
+        for look in ("core:clean-light", "core:classic"):
+            with self.subTest(look=look):
+                got = self.back_page("#/sessions", {"eval": self.HOLD}, *self.OPEN, {"eval": self.SB}, {"eval": self.SB_WALK},
+                                     {"until": "!document.documentElement.classList.contains('sb')", "ms": 6000}, {"eval": self.SB},
+                                     {"eval": "document.elementFromPoint(200, 400)?.closest('main') ? 'main' : 'other'"}, look=look)
+                on, walk, after = got[2], got[3], got[4]
+                self.assertEqual((on["hash"], on["view"], on["sb"], on["asideShown"]), ("#/s/a", "session", True, True), got)
+                self.assertEqual(walk["props"], ["transform", "opacity"], walk)
+                self.assertEqual(walk["ms"], [300, 300, 300], walk)
+                self.assertEqual(set(walk["ease"]), {"cubic-bezier(0.32, 0.72, 0, 1)"}, walk)
+                mains, asides = [p["main"] for p in walk["at"]], [p["aside"] for p in walk["at"]]
+                self.assertEqual((mains[0], mains[-1]), (390, 0), walk)              # from beyond the edge to its place
+                self.assertEqual(mains, sorted(mains, reverse=True), walk)
+                self.assertEqual((asides[0], asides[-1]), (0, round(-0.3 * 390)), walk)   # the list a third aside
+                self.assertEqual((walk["at"][0]["dim"], walk["at"][-1]["dim"]), (0, 0.18), walk)
+                self.assertEqual((after["sb"], after["main"], after["aside"], after["asideShown"], after["dim"]), (False, 0, 0, False, None), after)
+                self.assertEqual(got[5], "main", got)                                 # and it takes taps
+
+    def test_a_chat_on_its_way_in_goes_back_from_where_it_is_and_a_finger_takes_it_there(self):
+        # "back" in the middle of the coming in: no jump to either end. "‹" (and the system's back) sends the chat back from the
+        # place it has reached; a finger at the edge takes it there and it follows the finger from it
+        stop = [{"eval": self.HOLD}, *self.OPEN, {"eval": self.ENTER_AT % 120}]
+        for how, go in (("the button", "document.querySelector('main .head .btn.back').click(), 1"), ("the hook", "window.__hubBack.back()")):
+            with self.subTest(how=how):
+                got = self.back_page("#/sessions", *stop, {"eval": go}, {"eval": self.SB_WALK}, self.BACK_DONE, {"eval": self.SB})
+                mid, walk, after = got[2], got[4], got[5]
+                self.assertTrue(0 < mid["main"] < 390, got)
+                mains = [p["main"] for p in walk["at"]]
+                self.assertEqual(mains[0], mid["main"], walk)                         # it goes on from where it was
+                self.assertEqual((mains, mains[-1]), (sorted(mains), 390), walk)      # and back out
+                self.assertTrue(all(0 < ms <= 280 for ms in walk["ms"]), walk)
+                self.assertEqual((after["hash"], after["view"], after["sb"]), ("#/sessions", "list", False), after)
+        # a finger at the edge: the chat stops where it is and goes with the finger from there; let go early, it comes in
+        got = self.back_page("#/sessions", *stop, {"eval": "window.__held = false, 1"}, self.down(4, 300), {"move": [4 + 40, 300], "steps": 6},
+                             {"sleep": 200}, {"eval": self.SB}, {"sleep": 200}, {"lift": 1}, {"until": "!document.documentElement.classList.contains('sb')", "ms": 6000}, {"eval": self.SB})
+        mid, held, after = got[2], got[4], got[5]
+        self.assertTrue(held["sb"] and abs(held["main"] - (mid["main"] + 40)) <= 2, got)
+        self.assertEqual((after["hash"], after["view"], after["main"]), ("#/s/a", "session", 0), after)
+
+    def test_with_reduced_motion_or_in_a_browser_a_chat_opened_from_the_list_is_simply_there(self):
+        seen = ("(window.__sb = false, new MutationObserver(() => { window.__sb ||= document.documentElement.classList.contains('sb'); })"
+                ".observe(document.documentElement, { attributes: true }), 1)")
+        for what, opts in (("reduced motion", {"reduce": True}), ("a browser", {"app": False})):
+            with self.subTest(what=what):
+                got = self.back_page("#/sessions", {"eval": seen}, {"eval": "(location.hash = '#/s/a', 1)"},
+                                     {"until": "document.getElementById('app').dataset.view === 'session'", "ms": 6000}, {"sleep": 400},
+                                     {"eval": "window.__sb"}, {"eval": self.SB}, **opts)
+                self.assertEqual((got[2], got[3]["main"], got[3]["asideShown"]), (False, 0, False), got)
 
     def test_the_back_leaves_no_entry_in_the_history_for_the_screen_it_left(self):
         # review of #123: the back set the address as a new step, so the system's back from the list returned to the chat and the
@@ -29912,6 +29974,7 @@ class CleanTheme(PageInChrome):
         wait_stay = {"until": f"location.hash === {json.dumps(view)} && !document.documentElement.classList.contains('sb') && {shown}", "ms": 8000}
         wait_go = {"until": f"location.hash === {json.dumps(back)} && !document.documentElement.classList.contains('sb') && {there}", "ms": 8000}
         got = self.back_page(start if open_view else view, *open_view, {"until": shown, "ms": 8000},
+                             {"until": "!document.documentElement.classList.contains('sb')", "ms": 3000},   # (a view opened from the list has come in over it)
                              {"until": "true" if hooks else "document.elementFromPoint(4, 300)?.classList.contains('sb-edge')", "ms": 3000},   # a view transition has the touches until it ends
                              {"eval": self.SB},
                              *pull(0.3, 1), wait_stay, {"eval": self.SB},
@@ -30100,7 +30163,7 @@ class CleanTheme(PageInChrome):
               {"until": "(window.__hubBack.ended(true, 0.6), true)", "ms": 1000},
               {"until": "!document.documentElement.classList.contains('sb') && location.hash === '#/x/bk2' && !!document.querySelector('main .bk2-body')", "ms": 8000},
               {"sleep": 400}]
-        got = self.back_page("#/sessions", {"eval": "(location.hash = '#/x/bk2', 1)"}, {"until": "!!document.querySelector('main .bk2-body')", "ms": 8000},
+        got = self.back_page("#/sessions", {"eval": "(location.hash = '#/x/bk2', 1)"}, {"until": "!!document.querySelector('main .bk2-body') && !document.documentElement.classList.contains('sb')", "ms": 8000},
                              {"eval": "(location.hash = '#/x/bk', 1)"}, {"until": "!!document.querySelector('main .bk-body') && window.__bkn.open === 1", "ms": 8000},
                              *go, {"eval": "JSON.stringify({ one: window.__bkn, two: window.__bk2n, hash: location.hash, body: !!document.querySelector('main .bk2-body') })"})
         end = got[-1]

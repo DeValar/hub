@@ -157,6 +157,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   and grows when it loads. The card of another session's question, shown by the hub and answered elsewhere, keeps saying
   "Already answered" after the page let go of that chat's feed (it said "Question closed"). Nothing to enable: restart
   the hub (`hub restart web`) and reload the page — thanks: @kalimullin (PR #129, #130)
+- In the phone app a chat opened from the list comes in from the right over it, as "back" takes it away: the list shifts
+  aside and dims under it. "‹", the system's back or a finger at the edge stops it where it is. A browser, a wide window and
+  "reduce motion": the chat is simply there, as before. Nothing to enable: reload the page — thanks: @kalimullin (PR #146)
 
 ## 2026-12-10
 - Clean in the phone app: while nobody writes, the message card is one row — «+», the placeholder and the mic — and a tap

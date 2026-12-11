@@ -16,6 +16,9 @@
 //     else the address is replaced (a system back from the list then does not return to the chat it came from)
 //   - only in the phone app (html.in-app), only on a narrow screen: a browser keeps its own back, and there is one gesture
 //     of the system there
+//   - a chat opened from the list comes in the same way run backward (comeIn): from the trailing edge over the list, which
+//     shifts and dims, ENTER ms on the same curve. It can be stopped on its way: "‹" (or the system's back) sends it back from
+//     where it is, a finger at the edge takes it where it is; "reduce motion": the chat simply is there
 //
 // The app asks the page whether it takes the swipe that has begun at a point (window.__hubBack.usable(x, y)) and leaves it to
 // the page where the page has its strip. Where the page has a back but no strip (the header, the field, the other edge of a
@@ -28,6 +31,7 @@ const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
 const SLOP = 8;         // px before the direction is decided
 const SETTLE = 280;     // ms for the whole width
+const ENTER = 300;      // ms for a chat that comes in over the list (comeIn)
 const MIN = 120;        // ms for the shortest rest of the way
 const PARALLAX = 0.3;   // the screen under moves this part of its width
 const DIM = 0.18;       // how dark the screen under is at the start
@@ -39,7 +43,7 @@ let target = () => null;   // set by init: the address of the screen to go back 
 let stripHere = () => true;   // set by init: does a finger's strip stand over this screen (a plugin's view has none)
 let hold = () => {};       // set by init: (on, dropped) the page keeps the view being left alive while its copy is pulled
 let g = null;              // the finger: { x0, y0, id, rtl, W, samples, mode: "wait"|"drag"|"no" }
-let run = null;            // what moves now: { top, below, ghost, dim, to, W, dir, p, app, undo, pending, kept }
+let run = null;            // what moves now: { top, below, ghost, dim, to, W, dir, p, app, undo, pending, kept, enter }
 let busy = false;          // the screen is settling: a new touch waits
 let later = null;          // a "back" asked (ctx.close(), "‹") while the screen was held: made when it is let go, if it stays
 
@@ -186,17 +190,16 @@ function clear() {
   for (const n of [run.top, run.below]) n.style.transform = "";
   run.dim.remove();
   run.ghost?.remove();
-  root.classList.remove("sb", "sb-rev", "sb-m");
+  root.classList.remove("sb", "sb-rev", "sb-m", "sb-in");
   run = null;
   busy = false;
 }
 
 // the rest of the way from p to the end (1 — going back, 0 — staying)
-function settle(from, end, done) {
+function settle(from, end, done, ms = Math.round(MIN + (SETTLE - MIN) * Math.abs(end - from))) {
   const r = run;
   busy = true;
   if (reduced.matches) { place(end); finish(end, done); return; }
-  const ms = Math.round(MIN + (SETTLE - MIN) * Math.abs(end - from));
   const at = (p) => {
     const { W, dir } = r;
     return [`translate3d(${dir * p * W}px, 0, 0)`, `translate3d(${dir * -PARALLAX * (1 - p) * W}px, 0, 0)`, DIM * (1 - p)];
@@ -207,7 +210,34 @@ function settle(from, end, done) {
     r.below.animate([{ transform: a0 }, { transform: a1 }], opts),
     r.dim.animate([{ opacity: d0 }, { opacity: d1 }], opts)];
   place(end);   // what stays when the animations are gone (finish() cancels them)
-  Promise.all(anims.map((a) => a.finished)).then(() => finish(end, done), () => finish(end, done));
+  r.anims = anims;   // a motion stopped on its way (stopEnter) is no longer this one: its end does nothing
+  const over = () => { if (run === r && r.anims === anims) finish(end, done); };
+  Promise.all(anims.map((a) => a.finished)).then(over, over);
+}
+
+// a chat opened from the list, already drawn by the page: it comes in from the trailing edge, the list under it shifts and
+// dims — the back run backward. Taps reach the chat on its way (html.sb-in): "‹" sends it back from where it is
+export function comeIn() {
+  if (busy || run || reduced.matches || !usable() || !sideScreen(target()) || !start()) return false;   // only the list lies under it: no history to move
+  run.enter = true;
+  root.classList.add("sb-in");
+  place(1);
+  settle(1, 0, null, ENTER);
+  return true;
+}
+
+// a chat on its way in, stopped where it is now (the p it has reached): its motion ends, the screens stay there, held
+function stopEnter() {
+  const r = run;
+  const x = new DOMMatrixReadOnly(getComputedStyle(r.top).transform).m41;
+  const p = Math.max(0, Math.min(1, x / (r.dir * r.W) || 0));
+  r.anims = null;
+  for (const n of [r.top, r.below, r.dim]) n.getAnimations().forEach((a) => a.cancel());
+  r.enter = false;
+  root.classList.remove("sb-in");
+  place(p);
+  busy = false;
+  return p;
 }
 
 // the address, changed under the screens as they are; the page draws in the same step, and only then the screens stop being
@@ -347,9 +377,11 @@ function build() {
     if (e.pointerType !== "touch" || !e.isPrimary) return;
     cancelDrag();   // a new primary finger means the one before is gone: a pull it left without an end goes back
     g = null;
-    if (busy || run) return;
+    // a chat on its way in is taken where it is (p0): the finger goes on from there, as a phone's own screen is caught mid-way
+    const caught = !!run?.enter, p0 = caught ? stopEnter() : 0;
+    if (busy || (run && !caught)) return;
     n.setPointerCapture(e.pointerId);
-    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, y: e.clientY, rtl: sign() < 0, samples: [{ t: e.timeStamp, dx: 0 }], mode: "wait" };
+    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, y: e.clientY, rtl: sign() < 0, samples: [{ t: e.timeStamp, dx: 0 }], mode: "wait", p0, caught };
   });
   n.addEventListener("pointermove", (e) => {
     if (!g || g.mode === "no" || e.pointerId !== g.id) return;
@@ -358,12 +390,14 @@ function build() {
       if (Math.hypot(dx, dy) < SLOP) return;
       if (dx > 0 && Math.abs(dx) >= Math.abs(dy) * 1.2) {
         g.mode = "drag";
-        if (!reduced.matches && !start()) { g.mode = "no"; return; }
+        if (!reduced.matches && !run && !start()) { g.mode = "no"; return; }
       } else if (dx <= 0 && Math.abs(dx) > Math.abs(dy)) {
         g.mode = "no";   // back toward the edge
+        release(g);
         return;
       } else {   // up or down: the feed beside scrolls
         g.mode = "scroll";
+        release(g);
         g.box = scrollerBeside();
         g.samples = [{ t: e.timeStamp, dx: 0, y: e.clientY }];
       }
@@ -378,7 +412,7 @@ function build() {
     g.samples.push({ t: e.timeStamp, dx });
     if (g.samples.length > 20) g.samples.shift();
     g.dx = dx;
-    if (run) place(Math.max(0, Math.min(1, dx / run.W)));
+    if (run) place(at(g));
   });
   n.addEventListener("pointerup", (e) => {
     const was = g;
@@ -389,14 +423,14 @@ function build() {
       if (was.box && !reduced.matches && e.timeStamp - last.t <= 100 && last.t > old.t) fling(was.box, -(last.y - old.y) / (last.t - old.t));
       return;
     }
-    if (was.mode !== "drag") return;
+    if (was.mode !== "drag") { release(was); return; }
     const v = speed(was, e.timeStamp);
     const dx = was.dx || 0;
     if (reduced.matches) {   // nothing moved: a swipe of a few steps goes back
       if (dx >= 48 || v >= FLICK) { const to = target(); if (to) leave(to); }
       return;
     }
-    const p = Math.max(0, Math.min(1, dx / run.W));
+    const p = at(was);
     settle(p, (p >= HALF && v > -FLICK / 2) || (v >= FLICK && dx >= 16) ? 1 : 0);
   });
   n.addEventListener("pointercancel", () => cancelDrag());
@@ -408,7 +442,18 @@ function build() {
 function cancelDrag() {
   const was = g;
   g = null;
-  if (was?.mode === "drag" && run) settle(Math.max(0, Math.min(1, (was.dx || 0) / run.W)), 0);
+  if (was?.mode === "drag" && run) settle(at(was), 0);
+  else release(was);
+}
+
+// where a finger has the screen: the way it moved, from where it took it (a chat caught on its way in starts at p0)
+const at = (was) => Math.max(0, Math.min(1, (was.p0 || 0) + (was.dx || 0) / run.W));
+// a finger that caught a chat on its way in and does not pull it (a tap, a scroll, back toward the edge): the chat comes the
+// rest of the way in
+function release(was) {
+  if (!was?.caught || !run || busy || was.done) return;
+  was.done = true;
+  settle(was.p0, 0);
 }
 
 // ---- the button and the app's own back
@@ -417,6 +462,7 @@ function cancelDrag() {
 // Pressed again while the screen is on its way (or a finger pulls it), it does not start a second motion: true. What was asked
 // is not lost: if the screens come to rest where they were, it is made then (a plugin's own close, "‹" pressed during a pull)
 export function goBack(to) {
+  if (run?.enter && to === run.to) { settle(stopEnter(), 1); return true; }   // a chat on its way in goes back from where it is
   if (busy || run) { if (to) later = to; return true; }
   if (!usable() || !to || to !== target()) return false;
   if (reduced.matches || !start()) { leave(to); return true; }
@@ -431,10 +477,13 @@ export function goBack(to) {
 // A gesture that begins while the screen is still on its way from the one before is taken and ignored to its end: the app
 // must not take it for a back of its own and leave
 let ignoring = false;
+const fromApp = (p) => { const b = run?.base || 0; return b + (1 - b) * Math.max(0, Math.min(1, Number(p) || 0)); };
 window.__hubBack = {
   usable: takes,
   started(side) {
     ignoring = false;   // a gesture that ended without an ended() leaves nothing behind
+    // a chat on its way in is taken where it is: the gesture's 0…1 runs over the rest of the way from there
+    if (run?.enter) { run.base = stopEnter(); run.app = true; return true; }
     if (busy || run) { ignoring = true; return true; }
     if (!usable() || reduced.matches) return false;
     if (!start(side < 0 ? -1 : side > 0 ? 1 : sign())) return false;
@@ -445,18 +494,18 @@ window.__hubBack = {
   pulled(p) {
     if (ignoring) return true;
     if (!run || busy) return false;
-    place(Math.max(0, Math.min(1, Number(p) || 0)));
+    place(fromApp(p));
     return true;
   },
   ended(go, p) {
     if (ignoring) { ignoring = false; return true; }
     if (!run || busy) return false;
-    const at = Math.max(0, Math.min(1, Number(p) || 0));
-    settle(at, go ? 1 : 0);
+    settle(fromApp(p), go ? 1 : 0);
     return true;
   },
   // a back with nothing before it (the keyboard's, the button): the button's motion
   back() {
+    if (run?.enter) return goBack(run.to);
     if (busy || run) return true;
     const to = target();
     return !!to && goBack(to);
