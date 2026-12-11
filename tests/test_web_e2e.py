@@ -31790,7 +31790,8 @@ class CleanTheme(PageInChrome):
                  " || (n.textContent.startsWith('Schedule') ? 'schedule' : 'other'))),"
                  " sign: box.hidden ? null : document.getElementById('app-hubs')?.dataset.icon || null }; })())")
         chan = "window.webkit = { messageHandlers: { hubSwitch: { postMessage: () => {} } } };"
-        got = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank"},
+        # (the sheet's rise and fall: their own test below; here it is simply there and gone)
+        got = self.page({"size": [390, 741]}, {"touch": True}, {"motion": "reduce"}, {"go": "about:blank"},
                         {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
                         {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": self.AS_APP_SWITCH + chan},
                         {"until": "!!document.querySelector('#hub-switch')", "ms": 8000}, {"sleep": 400},
@@ -31798,7 +31799,7 @@ class CleanTheme(PageInChrome):
                         {"key": "Escape"}, {"sleep": 200}, {"eval": state},
                         {"key": "Enter"}, {"sleep": 300}, {"eval": state},
                         {"key": "End"}, {"key": "Tab"}, {"sleep": 200}, {"eval": state})
-        self.assertTrue(got[5]["until"], got)
+        self.assertTrue(got[6]["until"], got)
         # a tap gives the sheet itself the focus (no ring on an item, the layout), Enter its first item; the sheet's order is
         # the layout's 1103:61986: "Flow", "Schedule", "Away", "Spending", the plugins' views, a line, "Settings"
         rest = {"row": True, "foot": False, "open": False, "sheet": False, "last": None, "order": None, "sign": None}
@@ -31867,6 +31868,89 @@ class CleanTheme(PageInChrome):
         self.assertTrue(held["active"], got)
         self.assertEqual((held["bg"], held["image"]), (held["plate"], "none"), got)   # the plate, nothing over it
         self.assertNotEqual(rest["bg"], rest["plate"], got)
+
+    # the sheet's motion, held still and walked through at the given shares (nothing waits on a clock): its place and its dim
+    SHEET_WALK = ("JSON.stringify((() => { const box = document.getElementById('nav-extra'), all = box.getAnimations(); all.forEach((n) => n.pause());"
+                  " const ms = all.map((n) => n.effect.getTiming().duration), ease = all.map((n) => n.effect.getTiming().easing),"
+                  " rate = all.map((n) => n.playbackRate);"
+                  " const read = () => ({ y: Math.round(new DOMMatrix(getComputedStyle(box).transform).m42),"
+                  " dim: Math.round(+(getComputedStyle(box).boxShadow.match(/rgba?\\([^)]*\\)/)[0].match(/[\\d.]+/g)[3] ?? 1) * 100) / 100 });"
+                  " const at = [0, 0.5, 1].map((k) => { all.forEach((n) => { n.currentTime = k * n.effect.getTiming().duration; }); return read(); });"
+                  " return { ms, ease, rate, at, h: Math.round(box.offsetHeight), hidden: box.hidden, closing: !!box.dataset.closing }; })())")
+    SHEET_HOLD = ("(window.__held = true, Element.prototype.animate = ((o) => function (...a) { const n = o.apply(this, a); if (window.__held) n.pause();"
+                  " return n; })(Element.prototype.animate), 1)")
+
+    def sheet_page(self, *steps, reduce=False):
+        chan = "window.webkit = { messageHandlers: { hubSwitch: { postMessage: () => {} } } };"
+        got = self.page({"size": [390, 741]}, {"touch": True}, *([{"motion": "reduce"}] if reduce else []), {"go": "about:blank"},
+                        {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
+                        {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": self.AS_APP_SWITCH + chan},
+                        {"until": "!!document.querySelector('#hub-switch')", "ms": 8000}, {"sleep": 400}, *steps)
+        return [json.loads(g["eval"]) if isinstance(g["eval"], str) and g["eval"][:1] in "{[" else g["eval"] for g in got if "eval" in g]
+
+    def test_in_the_phone_app_the_menu_sheet_rises_over_a_dimming_page_and_goes_down_as_it_clears(self):
+        # the owner (11.12) chose the sheet that rises from below with the page dimming: in 300 ms on the drawer curve, the
+        # dim with it; it goes down in 200 ms as the page clears, and is hidden only then (closed at once: no taps on it)
+        got = self.sheet_page({"eval": self.SHEET_HOLD}, {"tap": "#navmenu"}, {"eval": self.SHEET_WALK},
+                              {"eval": "document.getElementById('nav-extra').getAnimations().forEach((n) => { n.play(); n.finish(); }), 1"},
+                              {"key": "Escape"}, {"eval": self.SHEET_WALK},
+                              {"eval": "document.getElementById('navmenu').getAttribute('aria-expanded')"},
+                              {"eval": "document.getElementById('nav-extra').getAnimations().forEach((n) => { n.play(); n.finish(); }), 1"},
+                              {"until": "document.getElementById('nav-extra').hidden", "ms": 3000},
+                              {"eval": "[document.getElementById('nav-extra').hidden, !!document.getElementById('nav-extra').dataset.closing]"})
+        up, down = got[1], got[3]
+        self.assertEqual((up["ms"], up["ease"], up["hidden"]), ([300], ["cubic-bezier(0.32, 0.72, 0, 1)"], False), up)
+        self.assertEqual([p["y"] for p in up["at"]][::2], [up["h"], 0], up)        # from below the screen to its place
+        self.assertEqual((up["at"][0]["dim"], up["at"][-1]["dim"]), (0, 0.32), up)  # the page dims with it
+        self.assertEqual((down["ms"], down["ease"], down["closing"], down["hidden"]), ([200], ["cubic-bezier(0.23, 1, 0.32, 1)"], True, False), down)
+        self.assertEqual(([p["y"] for p in down["at"]][::2], down["at"][0]["dim"], down["at"][-1]["dim"]), ([0, down["h"]], 0.32, 0), down)
+        self.assertEqual(got[4], "false", got)                                       # closed at once
+        self.assertEqual(got[-1], [True, False], got)                                # and hidden at its end
+
+    def test_the_menu_sheet_turned_on_its_way_goes_back_from_where_it_is(self):
+        # quick taps: ☰ while the sheet rises, a tap outside, ☰ again — each turns the motion where it is, with no jump and no
+        # second motion; with "reduce motion" the sheet is simply there and gone
+        mid = ("JSON.stringify((() => { const box = document.getElementById('nav-extra'), [n] = box.getAnimations(); n.currentTime = 150;"
+               " return { y: Math.round(new DOMMatrix(getComputedStyle(box).transform).m42), count: box.getAnimations().length }; })())")
+        now = ("JSON.stringify((() => { const box = document.getElementById('nav-extra'), all = box.getAnimations();"
+               " return { y: Math.round(new DOMMatrix(getComputedStyle(box).transform).m42), count: all.length, rate: all.map((n) => n.playbackRate),"
+               " closing: !!box.dataset.closing, hidden: box.hidden, expanded: document.getElementById('navmenu').getAttribute('aria-expanded') }; })())")
+        # (the motions go a hundred times slower here: a turn keeps going where the test can read it)
+        slow = ("(Element.prototype.animate = ((o) => function (...a) { const n = o.apply(this, a); n.playbackRate = 0.01; return n; })"
+                "(Element.prototype.animate), 1)")
+        # (reverse() takes the new rate on the next frame: the read waits for it, a wrong turn still fails below)
+        rate = "document.getElementById('nav-extra').getAnimations()[0]?.playbackRate %s 0"
+        got = self.sheet_page({"eval": slow}, {"tap": "#navmenu"}, {"eval": mid}, {"tap": "#navmenu"}, {"until": rate % "<", "ms": 2000},
+                              {"eval": now}, {"tap": "#navmenu"}, {"until": rate % ">", "ms": 2000}, {"eval": now})
+        at, back, again = got[1], got[2], got[3]
+        self.assertTrue(0 < at["y"] and at["count"] == 1, got)
+        self.assertLessEqual(abs(back["y"] - at["y"]), 8, got)                       # no jump: it turned where it was
+        self.assertEqual((back["count"], back["rate"], back["closing"], back["expanded"]), (1, [-0.01], True, "false"), got)
+        self.assertLessEqual(abs(again["y"] - at["y"]), 16, got)
+        self.assertEqual((again["count"], again["rate"], again["closing"], again["hidden"], again["expanded"]), (1, [0.01], False, False, "true"), got)
+        got = self.sheet_page({"tap": "#navmenu"}, {"eval": now}, {"key": "Escape"}, {"eval": now}, reduce=True)
+        self.assertEqual([(s["count"], s["hidden"], s["y"]) for s in got], [(0, False, 0), (0, True, 0)], got)
+
+    def test_the_menu_sheet_opened_at_the_very_end_of_going_down_is_open_and_closes_again(self):
+        # the review of #147: ☰ tapped just as the going down reached its end (not "on its way" any more, not yet hidden)
+        # started a new rise but left the sheet "closing" — it took no taps and a tap outside did not close it
+        state = ("JSON.stringify((() => { const box = document.getElementById('nav-extra');"
+                 " return { closing: !!box.dataset.closing, hidden: box.hidden, count: box.getAnimations().length,"
+                 " expanded: document.getElementById('navmenu').getAttribute('aria-expanded') }; })())")
+        end = ("document.getElementById('nav-extra').getAnimations().forEach((n) => { n.currentTime = n.effect.getTiming().duration; }), 1")
+        done = "document.getElementById('nav-extra').getAnimations().forEach((n) => { n.play(); n.finish(); }), 1"
+        got = self.sheet_page({"eval": self.SHEET_HOLD}, {"tap": "#navmenu"}, {"eval": done}, {"key": "Escape"}, {"eval": end},
+                              {"eval": state}, {"tap": "#navmenu"}, {"eval": state}, {"eval": "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), 1"}, {"eval": state})
+        at_end, opened, shut = got[3], got[4], got[6]
+        self.assertEqual((at_end["closing"], at_end["hidden"]), (True, False), got)   # at the end, before it is let go
+        self.assertEqual((opened["closing"], opened["hidden"], opened["count"], opened["expanded"]), (False, False, 1, "true"), got)
+        self.assertEqual((shut["closing"], shut["expanded"]), (True, "false"), got)    # a tap outside closes it again
+        # and while it goes down, Esc is not the menu's any more: it goes on to whoever it is meant for
+        seen = "(window.__esc = 0, document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.__esc++; }), 1)"
+        got = self.sheet_page({"eval": self.SHEET_HOLD}, {"eval": seen}, {"tap": "#navmenu"}, {"eval": done}, {"key": "Escape"},
+                              {"eval": state}, {"key": "Escape"}, {"eval": "window.__esc"})
+        self.assertEqual(got[3]["closing"], True, got)
+        self.assertEqual(got[-1], 1, got)
 
     def test_in_the_phone_app_the_line_under_a_chats_header_stands_under_the_bar(self):
         # the review of the one bar: a session with a line under its header (.head-meta: background work, a direction's

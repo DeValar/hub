@@ -197,6 +197,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   again" after 15 minutes. Takes effect after a restart — thanks: @kalimullin (PR #150)
 - A tap on an item of a group's or a session's menu and on the "All | Now" tabs now shows at once, as a tap on a list row
   does, instead of nothing until the page has done its work. Nothing to enable: reload the page — thanks: @kalimullin (PR #144)
+- In the phone app the ☰ menu rises from below while the page dims, and goes down as it clears, instead of appearing and
+  vanishing at once; a quick tap on ☰ or outside turns it where it is. A browser, a wide window and "reduce motion": as
+  before. Nothing to enable: reload the page — thanks: @kalimullin (PR #147)
 
 ### For sessions
 - `hub tools request --withdraw <id> [--of <executor>] ["<why>"]` takes back your own tool request that waits for the
