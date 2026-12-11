@@ -97,18 +97,44 @@ class ToolRequestWithdraw(unittest.TestCase):
         (note,) = [m for m in self.st["messages"].values() if m["session"] == "teams-ask"
                    and int(m["id"][1:].split("x")[0]) > mark]
         self.assertTrue(note.get("fyi"))   # rides with its next message, wakes nothing
-        self.assertIn("hub refused mail: plan changed", note["text"])
-        self.assertNotIn("owner", note["text"].split(" refused")[0])
+        self.assertIn("hub withdrew your request for mail: plan changed", note["text"])
+
+    def test_a_live_executor_hears_its_raiser_withdrew_it(self):
+        self.raise_it()
+        mark = self.seq
+        self.assertIsNone(self.ev("tools.denied", "teams-ask", tool="mail", withdrawn=True, **by("hub")))
+        (note,) = self.to("teams-ask", mark)
+        self.assertIn("hub withdrew your request for mail", note["text"])
+
+    def to(self, who, since):
+        return [m for m in self.st["messages"].values() if m["session"] == who and int(m["id"][1:].split("x")[0]) > since]
 
     def test_the_hub_hears_a_request_it_was_asked_to_decide_is_withdrawn(self):
+        for who in ("teams-ask", "other"):   # the executor itself, or the session that raised it
+            with self.subTest(who):
+                self.setUp()
+                if who == "other":
+                    self.ev("task.run_requested", "teams-ask", task="read", **by("other"))
+                    for type, entity, data in executors.events_for(self.st, "teams-ask", self.st["runs"]["teams-ask"],
+                                                                   cwd="/sb", worktree=None, repo_tools=()):
+                        self.ev(type, entity, **data)
+                    self.ev("session.started", "teams-ask")
+                else:
+                    self.raise_it(tools=())
+                self.assertIsNone(self.ev("tools.requested", "teams-ask", tool="mail", why="the letters",
+                                          **by("teams-ask")))
+                mark = self.seq
+                self.assertIsNone(self.ev("tools.denied", "teams-ask", tool="mail", withdrawn=True, **by(who)))
+                (note,) = self.to("hub", mark)
+                self.assertIn("The request of teams-ask for mail is withdrawn", note["text"])
+                self.assertTrue(note.get("fyi"))   # nothing to do: an aside
+
+    def test_the_hub_that_withdrew_it_is_not_told(self):
         self.raise_it(tools=())
         self.assertIsNone(self.ev("tools.requested", "teams-ask", tool="mail", why="the letters", **by("teams-ask")))
         mark = self.seq
-        self.assertIsNone(self.ev("tools.denied", "teams-ask", tool="mail", withdrawn=True, **by("teams-ask")))
-        (note,) = [m for m in self.st["messages"].values() if m["session"] == "hub"
-                   and int(m["id"][1:].split("x")[0]) > mark]
-        self.assertIn("teams-ask withdrew its request for mail", note["text"])
-        self.assertTrue(note.get("fyi"))   # nothing to do: an aside
+        self.assertIsNone(self.ev("tools.denied", "teams-ask", tool="mail", withdrawn=True, **by("hub")))
+        self.assertEqual(self.to("hub", mark), [])
 
 
 class Command(unittest.TestCase):
@@ -151,20 +177,46 @@ class LeadWithdraw(unittest.TestCase):
         mark = self.seq
         self.assertIsNone(self.ev("tools.denied", "maps-a", tool="mail", withdrawn=True, reason="found another way",
                                   **by("maps-a")))
-        (note,) = self.lead_notes(mark)
-        self.assertIn("maps-a withdrew its request for mail: found another way", note)
-        self.assertIn("hub tools request --withdraw mail", note)
+        (note,) = self.to("maps", mark)
+        self.assertIn("The request of your executor maps-a for mail is withdrawn: found another way", note["text"])
+        self.assertIn("hub tools request --withdraw mail", note["text"])
+        self.assertFalse(note.get("fyi"))   # a live lead with a card on the owner: a message of its own
         self.assertEqual(self.cards(), [("maps", "mail")])   # the lead's card is the lead's to take back
         self.assertIsNone(self.ev("tools.denied", "maps", tool="mail", withdrawn=True, **by("maps")))
         self.assertEqual(self.cards(), [])
 
-    def test_another_executor_still_waits_so_the_lead_is_not_told_to_take_its_card_back(self):
-        self.raise_("maps-a", tools=["mail"])
-        self.raise_("maps-b", tools=["mail"])
+    def test_a_lead_asked_and_not_asking_yet_gets_an_aside(self):
+        self.raise_("maps-a")
+        self.assertIsNone(self.ev("tools.requested", "maps-a", tool="mail", why="orders", **by("maps-a")))
         mark = self.seq
         self.assertIsNone(self.ev("tools.denied", "maps-a", tool="mail", withdrawn=True, **by("maps-a")))
-        self.assertEqual(self.lead_notes(mark), [])   # it asked at the start itself, maps-b still waits
-        self.assertEqual(self.cards(), [("maps", "mail")])
+        (note,) = self.to("maps", mark)
+        self.assertIn("no need to ask for it", note["text"])
+        self.assertTrue(note.get("fyi"))
+
+    def test_a_sleeping_lead_is_not_brought_up_for_it(self):
+        self.raise_("maps-a", tools=["mail"])
+        self.st["sessions"]["maps"]["state"] = "parked"
+        mark = self.seq
+        self.assertIsNone(self.ev("tools.denied", "maps-a", tool="mail", withdrawn=True, **by("maps-a")))
+        (note,) = self.to("maps", mark)
+        self.assertTrue(note.get("fyi"))   # rides with its next message
+        self.assertFalse([a for a in self.actions if a.get("session") == "maps" and self.st["sessions"]["maps"]
+                          ["state"] != "parked"])
+        self.assertEqual(self.st["sessions"]["maps"]["state"], "parked")
+
+    def test_another_executor_still_waits_so_the_lead_is_not_told(self):
+        for start in (True, False):   # asked at the start (task run --tools) or later (LEAD_ASK)
+            with self.subTest(start=start):
+                self.setUp()
+                for name in ("maps-a", "maps-b"):
+                    self.raise_(name, **({"tools": ["mail"]} if start else {}))
+                    if not start:
+                        self.ev("tools.requested", name, tool="mail", why="orders", **by(name))
+                mark = self.seq
+                self.assertIsNone(self.ev("tools.denied", "maps-a", tool="mail", withdrawn=True, **by("maps-a")))
+                self.assertEqual(self.to("maps", mark), [])   # maps-b still waits: the ask or the card serves it
+                self.assertEqual(self.cards(), [("maps", "mail")] if start else [])
 
 
 if __name__ == "__main__":

@@ -294,28 +294,31 @@ def deny_down(st, lead, tool, ev, reason, ctx):
                 lead=lead["name"], tool=tool, reason=f": {reason}" if reason else ""), ev["ts"], origin=forms.ORIGIN_CORE)
 
 
-def _withdrawn_told(st, sess, req, was, tool, ev, reason, ctx):
-    """The session took its own request back (hub tools request --withdraw): whoever it went to hears it, so that it does
-    not ask the owner for a tool nobody waits on. Its lead: when the lead's own request for it (the owner's card) is
-    open and no other executor of the lead waits on it — with a hint to take that back; when the lead was asked
-    (LEAD_ASK) and has not asked yet — that it need not. The hub: when it was to decide a plain request — an aside."""
-    from core import identity
+def _withdrawn_told(st, sess, req, was, tool, ev, sender, reason, ctx):
+    """A request taken back (hub tools request --withdraw, by the session or its raiser): whoever it went to hears it,
+    unless that is the one who took it back, so that it does not ask the owner for a tool nobody waits on. Its lead,
+    when no other executor of it waits on the tool: its own request for it (the owner's card) still open — a message
+    with how to take that back (an aside to a lead that is not up: it is not brought up for this); asked (LEAD_ASK)
+    and not asked yet — an aside that it need not. Not a retired lead: its messages go to its raiser. The hub, when it
+    was to decide a plain request — an aside."""
+    from core import executors, identity
     why = f": {reason}" if reason else ""
     if req.get("lead"):
         up = st["sessions"].get(req["lead"])
-        if not up or up["state"] == "removed":
+        if not up or up["name"] == sender or up["state"] == "removed" or executors.dormant(up):
             return
-        others = any(r["tool"] == tool and r.get("lead") == up["name"] and r["state"] == "requested"
-                     for kid in _kids(st, up) if kid is not sess for r in kid.get("requests") or ())
+        if any(r["tool"] == tool and r.get("lead") == up["name"] and r["state"] == "requested"
+               for kid in _kids(st, up) if kid is not sess for r in kid.get("requests") or ()):
+            return   # another executor still waits on it: the lead's ask or card still serves it
         mine = _open_request(st, up, tool)
-        text = (LEAD_WITHDRAWN_CARD if mine and not others else LEAD_WITHDRAWN if req.get("asked") and not mine
-                else None)
+        text = LEAD_WITHDRAWN_CARD if mine else LEAD_WITHDRAWN if req.get("asked") else None
         if text:
             ctx["new_message"](st, f"m{ev['seq']}x1", up["name"], text.format(name=sess["name"], tool=tool, reason=why),
-                               ev["ts"], origin=forms.ORIGIN_CORE)
+                               ev["ts"], origin=forms.ORIGIN_CORE,
+                               **({} if mine and up["state"] in LIVE else {"fyi": True}))
         return
     hub = identity.address(st, "hub")
-    if was == "requested" and req.get("asked") and hub and hub != sess["name"]:
+    if was == "requested" and req.get("asked") and hub and hub not in (sess["name"], sender):
         ctx["new_message"](st, f"m{ev['seq']}x1", hub, HUB_WITHDRAWN.format(name=sess["name"], tool=tool, reason=why),
                            ev["ts"], origin=forms.ORIGIN_CORE, fyi=True)
 
@@ -808,8 +811,8 @@ def apply(st, ev, data, ctx=None):
         if asleep or own and not live and data["sender"] != name:
             # reducer: an "FYI" note for a session that is not up — its raiser took the request back while it slept
             req["asleep_decided"] = ev["seq"]
-        if own and data["sender"] == name and ctx:
-            _withdrawn_told(st, sess, req, was, tool, ev, data.get("reason"), ctx)
+        if own and ctx:
+            _withdrawn_told(st, sess, req, was, tool, ev, data["sender"], data.get("reason"), ctx)
         deny_down(st, sess, tool, ev, data.get("reason"), ctx)
         return
     raise Rejected("unknown tools event")
@@ -895,14 +898,14 @@ LEAD_DENIED = T("core.tools.lead_denied",
                 "{lead} did not get {tool}{reason}, so you will not get it from it either. Do not wait for it: go on "
                 "without it or as the reason says.")
 LEAD_WITHDRAWN = T("core.tools.lead_withdrawn",
-                   "Your executor {name} withdrew its request for {tool}{reason}: it no longer waits for it, no need to "
-                   "ask for it on its behalf.")
+                   "The request of your executor {name} for {tool} is withdrawn{reason}: no executor of yours waits for "
+                   "it now, no need to ask for it on their behalf.")
 LEAD_WITHDRAWN_CARD = T("core.tools.lead_withdrawn_card",
-                        "Your executor {name} withdrew its request for {tool}{reason}: no executor of yours waits for it "
-                        "now. Your own request for it is still open — if you do not need {tool} yourself, take it back: "
-                        "hub tools request --withdraw {tool}")
+                        "The request of your executor {name} for {tool} is withdrawn{reason}: no executor of yours waits "
+                        "for it now. Your own request for it is still open — if you do not need {tool} yourself, take it "
+                        "back: hub tools request --withdraw {tool}")
 HUB_WITHDRAWN = T("core.tools.hub_withdrawn",
-                  "{name} withdrew its request for {tool}{reason}: nothing to decide.")
+                  "The request of {name} for {tool} is withdrawn{reason}: nothing to decide.")
 APPROVED_HAD = T("core.tools.approved_had",
                  "The owner allowed {tool} for {name}: the session already had it, there will be no restart.")
 APPROVED = T("core.tools.approved", "The owner connected {tool} for {name}: the session comes up with it and continues by "
