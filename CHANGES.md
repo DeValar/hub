@@ -186,6 +186,15 @@ attaches to each session's next message only what it has not seen yet; the page 
   leaves the page and Telegram, where it reads "withdrawn by <session>", and the session's feed says the same. Nobody
   else can close a card that waits for you, and your own "yes" or "no" works as before. Nothing to enable: update and
   restart the hub — thanks: @visualpharm (issue #63)
+- The cleanup of finished executors' copies (hub.json `executors.drop_copy_after_hours`, off by default) no longer keeps a
+  copy for good when its work went elsewhere by cherry-pick. A commit on the copy's own branch counted as unsaved, so a hub
+  that hands work over into another repo kept every copy on disk. Now such a commit counts as saved: the branch stays and
+  `hub session wake` brings the copy back with it. A commit only in a detached HEAD, uncommitted changes and untracked files
+  still keep the copy. Takes effect after a restart — thanks: @kalimullin (PR #148)
+- Telegram: a voice message or a file sent to the bot is no longer held up when Telegram is slow to say where the file is.
+  The bot waits up to 60 s for that answer instead of 15 s. Before, a slower answer counted as a network failure: "The
+  network to Telegram is flickering" and a retry, and when every answer was that slow the voice message ended in "send it
+  again" after 15 minutes. Takes effect after a restart — thanks: @kalimullin (PR #150)
 - A tap on an item of a group's or a session's menu and on the "All | Now" tabs now shows at once, as a tap on a list row
   does, instead of nothing until the page has done its work. Nothing to enable: reload the page — thanks: @kalimullin (PR #144)
 

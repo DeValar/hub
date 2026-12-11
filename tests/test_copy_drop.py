@@ -171,7 +171,8 @@ class Drop(unittest.TestCase):
 
     def test_unfinished_copies_stay_with_the_reason_once_per_sleep(self):
         cases = {}
-        a = self.raise_("maps-a")   # a commit in no remote and not in main
+        a = self.raise_("maps-a")   # a commit in no remote, not in main and not on the copy's branch (detached HEAD)
+        git(a["cwd"], "switch", "-q", "--detach")
         with open(os.path.join(a["cwd"], "b.txt"), "w") as f:
             f.write("b\n")
         git(a["cwd"], "add", "b.txt")
@@ -738,25 +739,66 @@ class Unfinished(unittest.TestCase):
     def test_a_clean_copy_on_main_is_finished(self):
         self.assertIsNone(worktree.unfinished(self.info))
 
+    def commit(self, name="b.txt"):
+        with open(os.path.join(self.cwd, name), "w") as f:
+            f.write("b\n")
+        git(self.cwd, "add", name)
+        git(self.cwd, "commit", "-q", "-m", "w")
+
     def test_a_commit_pushed_to_a_remote_is_finished(self):
         remote = os.path.join(self.tmp, "remote.git")
         git(self.tmp, "init", "-q", "--bare", remote)
         git(self.repo, "remote", "add", "origin", remote)
-        with open(os.path.join(self.cwd, "b.txt"), "w") as f:
-            f.write("b\n")
-        git(self.cwd, "add", "b.txt")
-        git(self.cwd, "commit", "-q", "-m", "w")
+        git(self.cwd, "switch", "-q", "--detach")
+        self.commit()
         self.assertIn("not in main", worktree.unfinished(self.info))
         git(self.cwd, "push", "-q", "origin", "HEAD:refs/heads/pr")
         self.assertIsNone(worktree.unfinished(self.info))
 
-    def test_the_branch_ahead_while_head_moved_keeps_it(self):
-        with open(os.path.join(self.cwd, "b.txt"), "w") as f:
-            f.write("b\n")
-        git(self.cwd, "add", "b.txt")
-        git(self.cwd, "commit", "-q", "-m", "w")
+    def test_a_commit_on_the_copys_branch_is_finished_the_drop_keeps_the_branch(self):
+        # a hub that hands work over by cherry-pick into another repo never merges the copy's branch into main
+        self.commit()
+        self.assertIsNone(worktree.unfinished(self.info))
+
+    def test_the_branch_ahead_while_head_moved_is_finished(self):
+        self.commit()
         git(self.cwd, "switch", "-q", "--detach", "main")
+        self.assertIsNone(worktree.unfinished(self.info))
+
+    def test_a_commit_only_in_a_detached_head_keeps_the_copy(self):
+        git(self.cwd, "switch", "-q", "--detach")
+        self.commit()
         self.assertIn("not in main", worktree.unfinished(self.info))
+
+    def test_the_drop_and_the_removal_agree_on_the_own_branch_and_on_a_detached_head(self):
+        # unfinished counts the copy's own branch as saved, remove's look at HEAD (_only_in_head) counts every branch:
+        # a commit on the branch lets both go, one only in a detached HEAD above it keeps the copy in both
+        self.commit()
+        git(self.cwd, "switch", "-q", "--detach")
+        self.commit("c.txt")
+        self.assertIn("1 commit is", worktree.unfinished(self.info))
+        self.assertIn("only HEAD of", worktree._only_in_head(self.cwd))
+        ok, why, size = worktree.drop(self.info, cwds=frozenset())
+        self.assertFalse(ok, why)
+        self.assertEqual(size, 0)
+        self.assertTrue(os.path.isdir(self.cwd))
+        ok, why = worktree.remove(dict(self.info))   # a removed session's copy: the detached commit keeps it too
+        self.assertFalse(ok, why)
+        self.assertIn("only HEAD of", why)
+        self.assertTrue(os.path.isdir(self.cwd))
+        git(self.cwd, "switch", "-q", self.info["branch"])   # back on the branch: its commit is in a ref
+        self.assertIsNone(worktree._only_in_head(self.cwd))
+        head = git(self.cwd, "rev-parse", "HEAD")
+        ok, why, _ = worktree.drop(self.info, cwds=frozenset())
+        self.assertTrue(ok, why)
+        self.assertFalse(os.path.exists(self.cwd))
+        self.assertEqual(git(self.repo, "rev-parse", f"refs/heads/{self.info['branch']}"), head)
+
+    def test_head_ahead_of_its_branch_keeps_the_copy(self):
+        self.commit()
+        git(self.cwd, "switch", "-q", "--detach")
+        self.commit("c.txt")
+        self.assertIn("1 commit is", worktree.unfinished(self.info))
 
     def test_pycache_and_ds_store_are_junk(self):
         os.makedirs(os.path.join(self.cwd, "pkg", "__pycache__"))
