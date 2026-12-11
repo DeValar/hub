@@ -29870,6 +29870,7 @@ class CleanTheme(PageInChrome):
         wait_stay = {"until": f"location.hash === {json.dumps(view)} && !document.documentElement.classList.contains('sb') && {shown}", "ms": 8000}
         wait_go = {"until": f"location.hash === {json.dumps(back)} && !document.documentElement.classList.contains('sb') && {there}", "ms": 8000}
         got = self.back_page(start if open_view else view, *open_view, {"until": shown, "ms": 8000},
+                             {"until": "!document.documentElement.classList.contains('sb')", "ms": 3000},   # (a view opened from the list has come in over it)
                              {"until": "true" if hooks else "document.elementFromPoint(4, 300)?.classList.contains('sb-edge')", "ms": 3000},   # a view transition has the touches until it ends
                              {"eval": self.SB},
                              *pull(0.3, 1), wait_stay, {"eval": self.SB},
@@ -30058,7 +30059,7 @@ class CleanTheme(PageInChrome):
               {"until": "(window.__hubBack.ended(true, 0.6), true)", "ms": 1000},
               {"until": "!document.documentElement.classList.contains('sb') && location.hash === '#/x/bk2' && !!document.querySelector('main .bk2-body')", "ms": 8000},
               {"sleep": 400}]
-        got = self.back_page("#/sessions", {"eval": "(location.hash = '#/x/bk2', 1)"}, {"until": "!!document.querySelector('main .bk2-body')", "ms": 8000},
+        got = self.back_page("#/sessions", {"eval": "(location.hash = '#/x/bk2', 1)"}, {"until": "!!document.querySelector('main .bk2-body') && !document.documentElement.classList.contains('sb')", "ms": 8000},
                              {"eval": "(location.hash = '#/x/bk', 1)"}, {"until": "!!document.querySelector('main .bk-body') && window.__bkn.open === 1", "ms": 8000},
                              *go, {"eval": "JSON.stringify({ one: window.__bkn, two: window.__bk2n, hash: location.hash, body: !!document.querySelector('main .bk2-body') })"})
         end = got[-1]
