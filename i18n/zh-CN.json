@@ -2735,6 +2735,8 @@
  "core.marketplaces.builtin_failed": "✗ {name}：开箱即连的目录未能下载——{error}",
  "core.marketplaces.builtin_name": "名称 {name} 属于 Hub 开箱即连的目录（{source}）——其他来源不能使用",
  "core.marketplaces.can_update": "可更新：{entry}@{catalog}（{what} {name}）— hub marketplace install {entry}@{catalog}",
+ "core.marketplaces.auto_updated": "已自动更新：{entry}@{catalog}（{what} {name}）— 新版本不需要新权限（marketplaces_auto_update）",
+ "core.marketplaces.auto_update_failed": "✗ 未能自动更新：{entry}@{catalog}（{what} {name}）— {error}",
  "core.marketplaces.foreign_code": "! 这是他人的代码，将以你的权限在你的机器上运行：只安装你信任的内容",
  "core.marketplaces.kind_module": "模块",
  "core.marketplaces.kind_plugin": "插件",

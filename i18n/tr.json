@@ -2756,6 +2756,8 @@
  "core.marketplaces.builtin_failed": "✗ {name}: hazır bağlı katalog indirilemedi — {error}",
  "core.marketplaces.builtin_name": "{name} adı, hub'ın hazır olarak bağladığı kataloğa ait ({source}) — başka bir kaynak bu adı alamaz",
  "core.marketplaces.can_update": "güncellenebilir: {entry}@{catalog} ({what} {name}) — hub marketplace install {entry}@{catalog}",
+ "core.marketplaces.auto_updated": "kendiliğinden güncellendi: {entry}@{catalog} ({what} {name}) — yeni sürüm yeni izin istemiyor (marketplaces_auto_update)",
+ "core.marketplaces.auto_update_failed": "✗ kendiliğinden güncellenmedi: {entry}@{catalog} ({what} {name}) — {error}",
  "core.marketplaces.foreign_code": "! bu, makinenizde sizin erişiminizle çalışan başkasının kodu: güvendiğiniz şeyi kurun",
  "core.marketplaces.kind_module": "modül",
  "core.marketplaces.kind_plugin": "eklenti",

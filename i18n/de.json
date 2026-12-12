@@ -2756,6 +2756,8 @@
  "core.marketplaces.builtin_failed": "✗ {name}: Der standardmäßig verbundene Katalog wurde nicht heruntergeladen – {error}",
  "core.marketplaces.builtin_name": "Der Name {name} gehört dem Katalog, den der Hub standardmäßig verbindet ({source}) – eine andere Quelle kann ihn nicht verwenden",
  "core.marketplaces.can_update": "Update verfügbar: {entry}@{catalog} ({what} {name}) – hub marketplace install {entry}@{catalog}",
+ "core.marketplaces.auto_updated": "von selbst aktualisiert: {entry}@{catalog} ({what} {name}) – die neue Version verlangt keine neuen Rechte (marketplaces_auto_update)",
+ "core.marketplaces.auto_update_failed": "✗ nicht von selbst aktualisiert: {entry}@{catalog} ({what} {name}) – {error}",
  "core.marketplaces.foreign_code": "! das ist fremder Code auf deinem Rechner mit deinen Rechten: installiere nur, was du vertraust",
  "core.marketplaces.kind_module": "Modul",
  "core.marketplaces.kind_plugin": "Plugin",

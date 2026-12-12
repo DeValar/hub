@@ -2735,6 +2735,8 @@
  "core.marketplaces.builtin_failed": "✗ {name}: 標準のカタログをダウンロードできませんでした — {error}",
  "core.marketplaces.builtin_name": "{name} という名前はハブが標準で接続するカタログ（{source}）のものです — 別のソースには使えません",
  "core.marketplaces.can_update": "更新できます: {entry}@{catalog} ({what} {name}) — hub marketplace install {entry}@{catalog}",
+ "core.marketplaces.auto_updated": "自動で更新しました: {entry}@{catalog} ({what} {name}) — 新しいバージョンは新しい権限を求めません (marketplaces_auto_update)",
+ "core.marketplaces.auto_update_failed": "✗ 自動で更新できませんでした: {entry}@{catalog} ({what} {name}) — {error}",
  "core.marketplaces.foreign_code": "! これはあなたの権限で動く他人のコードです: 信頼できるものだけをインストールしてください",
  "core.marketplaces.kind_module": "モジュール",
  "core.marketplaces.kind_plugin": "プラグイン",

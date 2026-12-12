@@ -694,6 +694,54 @@ def refresh_of(cfg):
     return REFRESH
 
 
+def auto_update_of(cfg):
+    """hub.json `marketplaces_auto_update`: true — the hub's own catalog pass (hub-up, `update --auto`) installs a newer
+    version of what was installed from a catalog when it asks for no new rights (_auto_install); anything else — off,
+    the pass only says what can be updated."""
+    return cfg.get("marketplaces_auto_update") is True
+
+
+def _unattended(rec, what, name, source, ref, e, src):
+    """An install the pass may update by itself: a plugin or a skill set entry installed from this catalog's entry
+    (`market`) while the catalog had the source and ref it has now (`market_source`, `market_ref`: the catalog picks
+    the commit — another repo connected under the catalog's name, or the same one read by another ref, may pin
+    someone else's commit, say the head of a pull request, which GitHub serves by its sha), from the very source and
+    subdir the entry has now (src: an entry moved to another repo or folder is new code from elsewhere), not bound to it
+    later (`bound`: it may stand on its author's head), not installed despite a revocation, and for a skill set entry
+    not to a lower version of the entry (a rollback; a plugin's version is its manifest's, which only its code says —
+    mpinstall._held compares it after the download: an entry's `version` may lag behind its manifest). A core module, an install from before catalogs or from before `market_source` and `market_ref` were
+    written, one the core moved to the other official catalog (_retire, _follow) — the owner's word, as without the
+    setting (the owner's next "Update" writes them)."""
+    return what in ("plugin", "skillset") and bool(rec) and rec.get("market") == name and not rec.get("bound") \
+        and same(rec.get("market_source"), source) \
+        and "market_ref" in rec and (rec["market_ref"] or None) == (ref or None) \
+        and not rec.get("revoked") and same(_installed_url(rec.get("source")), src["url"]) \
+        and (rec.get("subdir") or None) == src.get("subdir") \
+        and (e["type"] != "skillset" or version_order(e.get("version"), rec.get("version")) != -1)
+
+
+def _auto_install(state_dir, cfg_path, name, e, what, key, rec, commit, restart, events):
+    """The owner's "Update" (mpinstall.install, without consent) of a newer entry at the catalog commit just read, over
+    the installed record rec as the pass read it -> (lines, offer): offer — the "can be updated" line stays for the
+    owner's word. A version that asks for new rights or is older than the installed one (mpinstall.Held "older") is
+    not installed and offered; a record gone or changed meanwhile (Held "changed") — nothing, the next pass reads it
+    anew; any failure — its reason and the offer, and the pass goes on with the next entry."""
+    from core import mpinstall
+    label = f"{e['name']}@{name}"
+    try:
+        said = mpinstall.install(state_dir, cfg_path, label, via="auto", events=events, restart=restart, at=commit,
+                                 was=(what, key, rec))
+    except mpinstall.NeedsConsent:
+        return [], True
+    except mpinstall.Held as held:
+        return [], held.why != "changed"
+    except Exception as err:   # one entry's failure does not stop the pass: it is in the log, the rest is updated
+        return [i18n.t("core.marketplaces.auto_update_failed", entry=e["name"], catalog=name, what=_what(what),
+                       name=key, error=err)], True
+    return [i18n.t("core.marketplaces.auto_updated", entry=e["name"], catalog=name, what=_what(what), name=key)] + \
+        ["  " + x for x in said], False
+
+
 def _stale(m, now, period=REFRESH):
     """A catalog is due for an update: the period since the last attempt has passed (or it is "in the future" — a typo,
     the machine clock). Without a source — never (the owner fixes it)."""
@@ -701,10 +749,11 @@ def _stale(m, now, period=REFRESH):
     return bool(m.get("source")) and (now - last >= period or last > now + period)
 
 
-def _refresh(state_dir, cfg_path, n, m, now, ref=None, restart=None, notify=None, events=None):
+def _refresh(state_dir, cfg_path, n, m, now, ref=None, restart=None, notify=None, events=None, unattended=False):
     """One catalog (m is a _clean record) -> (lines, ok): a fresh commit in hub.json and what of the installed can be
     updated. If the download failed — `error` (or `pending` if there was no commit yet) and `tried`. ref — new from the
-    owner: written only together with the commit downloaded by it, a failure does not record it."""
+    owner: written only together with the commit downloaded by it, a failure does not record it. unattended — the
+    hub's own pass (update): with `marketplaces_auto_update` it installs what asks for no new rights (_auto_install)."""
     if not m.get("source"):
         return [i18n.t("core.marketplaces.refresh_no_source", name=n)], False
     official = bool(m.get("official")) and is_official(m["source"])
@@ -732,7 +781,7 @@ def _refresh(state_dir, cfg_path, n, m, now, ref=None, restart=None, notify=None
     if official:   # a revocation by the official one disables what was installed from the entry; a third-party one — a warning
         from core import mpinstall
         lines += ["  " + x for x in mpinstall.revoke(cfg_path, n, rows, restart=restart, notify=notify, events=events)]
-    cats = None
+    cats, unattended, tried = None, unattended and auto_update_of(cfg), {}   # tried: entry -> offered to the owner
     for e, what, key, have in rows:
         rec = _installation(cfg, what, key)
         if e.get("revoked") and not official:
@@ -743,27 +792,39 @@ def _refresh(state_dir, cfg_path, n, m, now, ref=None, restart=None, notify=None
                 cats = readable(state_dir, cfg) if cats is None else cats
                 if entry_for(state_dir, cfg, key, cats) != f"{e['name']}@{n}":
                     continue
+            if unattended:   # a plugin with a page and skills is two rows of one install: decided once, by either row
+                if e["name"] not in tried:
+                    tried[e["name"]] = True
+                    if _unattended(rec, what, n, m["source"], ref or m.get("ref"), e,
+                                   marketplace.source_of(m["source"], got["commit"], e)):
+                        said, tried[e["name"]] = _auto_install(state_dir, cfg_path, n, e, what, key, rec,
+                                                               got["commit"], restart, events)
+                        lines += ["  " + x for x in said]
+                if not tried[e["name"]]:   # installed by itself, or left as it is (removed or changed meanwhile)
+                    continue
             lines.append("  " + i18n.t("core.marketplaces.can_update", entry=e["name"], catalog=n, what=_what(what),
                                          name=key))
     return lines, True
 
 
-def update(state_dir, cfg_path, name=None, now=None, auto=False, **hooks):
+def update(state_dir, cfg_path, name=None, now=None, auto=False, unattended=False, **hooks):
     """`hub marketplace update [<catalog>]` -> (lines, ok): a fresh commit of the catalog(s) and what of the installed
     can be updated. auto (hub-up) — the official one at first start and only those that are due (REFRESH); a second such
-    process, while the first runs (hub-up restarted in the middle), exits at once."""
+    process, while the first runs (hub-up restarted in the middle), exits at once. unattended — the pass is hub-up's
+    own process, not a session's command (bin/hub: no HUB_SESSION): with `marketplaces_auto_update` it installs what
+    asks for no new rights."""
     now = time.time() if now is None else now
     if not auto:
-        return _update(state_dir, cfg_path, name, now, auto, hooks)
+        return _update(state_dir, cfg_path, name, now, auto, False, hooks)
     os.makedirs(marketplace.store_root(state_dir), exist_ok=True)
     held = lock.acquire(os.path.join(marketplace.store_root(state_dir), AUTO_LOCK))
     if held is None:
         return [i18n.t("core.marketplaces.update_running")], True
     with held:
-        return _update(state_dir, cfg_path, name, now, auto, hooks)
+        return _update(state_dir, cfg_path, name, now, auto, unattended, hooks)
 
 
-def _update(state_dir, cfg_path, name, now, auto, hooks):
+def _update(state_dir, cfg_path, name, now, auto, unattended, hooks):
     lines, ok = (_retire(state_dir, cfg_path, now, **hooks), True) if auto else ([], True)
     if auto:
         more, ok = adopt(state_dir, cfg_path, now, **hooks)
@@ -774,7 +835,7 @@ def _update(state_dir, cfg_path, name, now, auto, hooks):
         raise RuntimeError(i18n.t("core.marketplaces.no_catalog", name=name))
     names = [name] if name is not None else sorted(mps)
     for n in [x for x in names if _stale(mps[x], now, period)] if auto else names:
-        more, good = _refresh(state_dir, cfg_path, n, mps[n], now, **hooks)
+        more, good = _refresh(state_dir, cfg_path, n, mps[n], now, unattended=unattended, **hooks)
         lines += more
         ok = ok and good
     lines += ["  " + x for x in _follow(state_dir, cfg_path, **hooks)]

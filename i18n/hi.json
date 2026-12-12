@@ -2756,6 +2756,8 @@
  "core.marketplaces.builtin_failed": "✗ {name}: पहले से जुड़ा कैटलॉग डाउनलोड नहीं हुआ — {error}",
  "core.marketplaces.builtin_name": "नाम {name} उस कैटलॉग का है जिसे हब पहले से जोड़ता है ({source}) — कोई दूसरा स्रोत इसे नहीं ले सकता",
  "core.marketplaces.can_update": "अपडेट उपलब्ध: {entry}@{catalog} ({what} {name}) — hub marketplace install {entry}@{catalog}",
+ "core.marketplaces.auto_updated": "अपने आप अपडेट हुआ: {entry}@{catalog} ({what} {name}) — नया संस्करण नए अधिकार नहीं माँगता (marketplaces_auto_update)",
+ "core.marketplaces.auto_update_failed": "✗ अपने आप अपडेट नहीं हुआ: {entry}@{catalog} ({what} {name}) — {error}",
  "core.marketplaces.foreign_code": "! यह आपकी मशीन पर आपकी पहुँच के साथ किसी और का कोड है: वही इंस्टॉल करें जिस पर भरोसा हो",
  "core.marketplaces.kind_module": "मॉड्यूल",
  "core.marketplaces.kind_plugin": "प्लगइन",

@@ -4483,6 +4483,8 @@
  "core.mpinstall.rights": "права: {rights}",
  "core.mpinstall.third_party": "! сторонний каталог: код этой версии никто не проверял за вас — ставьте то, чему доверяете",
  "core.marketplaces.can_update": "можно обновить: {entry}@{catalog} ({what} {name}) — hub marketplace install {entry}@{catalog}",
+ "core.marketplaces.auto_updated": "обновлено само: {entry}@{catalog} ({what} {name}) — новая версия не просит новых прав (marketplaces_auto_update)",
+ "core.marketplaces.auto_update_failed": "✗ само не обновилось: {entry}@{catalog} ({what} {name}) — {error}",
  "core.marketplaces.list_installed": "установлен ({name})",
  "core.marketplaces.revoked_third": "! {catalog} отозвал {entry} ({what} {name}): {why} — сторонний каталог, стоящее не выключено",
  "core.mpinstall.clash_ext": "{name} уже стоит из {source} — другой плагин с тем же ключом",

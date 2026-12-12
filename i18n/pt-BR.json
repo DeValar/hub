@@ -2756,6 +2756,8 @@
  "core.marketplaces.builtin_failed": "✗ {name}: o catálogo de fábrica não foi baixado — {error}",
  "core.marketplaces.builtin_name": "o nome {name} pertence ao catálogo que o hub conecta de fábrica ({source}) — outra origem não pode usá-lo",
  "core.marketplaces.can_update": "pode ser atualizado: {entry}@{catalog} ({what} {name}) — hub marketplace install {entry}@{catalog}",
+ "core.marketplaces.auto_updated": "atualizado sozinho: {entry}@{catalog} ({what} {name}) — a nova versão não pede novas permissões (marketplaces_auto_update)",
+ "core.marketplaces.auto_update_failed": "✗ não foi atualizado sozinho: {entry}@{catalog} ({what} {name}) — {error}",
  "core.marketplaces.foreign_code": "! este é código de terceiros na sua máquina com o seu acesso: instale o que for confiável",
  "core.marketplaces.kind_module": "módulo",
  "core.marketplaces.kind_plugin": "plugin",

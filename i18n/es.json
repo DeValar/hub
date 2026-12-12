@@ -2773,6 +2773,8 @@
  "core.marketplaces.builtin_failed": "✗ {name}: no se ha descargado el catálogo de serie — {error}",
  "core.marketplaces.builtin_name": "el nombre {name} pertenece al catálogo que el hub conecta de serie ({source}); otra fuente no puede usarlo",
  "core.marketplaces.can_update": "se puede actualizar: {entry}@{catalog} ({what} {name}) — hub marketplace install {entry}@{catalog}",
+ "core.marketplaces.auto_updated": "actualizado por sí solo: {entry}@{catalog} ({what} {name}) — la nueva versión no pide derechos nuevos (marketplaces_auto_update)",
+ "core.marketplaces.auto_update_failed": "✗ no se actualizó por sí solo: {entry}@{catalog} ({what} {name}) — {error}",
  "core.marketplaces.foreign_code": "! es código ajeno en tu máquina con tus permisos: instala solo lo que sea de confianza",
  "core.marketplaces.kind_module": "módulo",
  "core.marketplaces.kind_plugin": "plugin",

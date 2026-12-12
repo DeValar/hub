@@ -4405,6 +4405,8 @@
  "core.mpinstall.rights": "rights: {rights}",
  "core.mpinstall.third_party": "! third-party catalog: nobody checked the code of this version for you — install what you trust",
  "core.marketplaces.can_update": "can be updated: {entry}@{catalog} ({what} {name}) — hub marketplace install {entry}@{catalog}",
+ "core.marketplaces.auto_updated": "updated by itself: {entry}@{catalog} ({what} {name}) — the new version asks for no new rights (marketplaces_auto_update)",
+ "core.marketplaces.auto_update_failed": "✗ not updated by itself: {entry}@{catalog} ({what} {name}) — {error}",
  "core.marketplaces.list_installed": "installed ({name})",
  "core.marketplaces.revoked_third": "! {catalog} revoked {entry} ({what} {name}): {why} — a third-party catalog, what is installed is not switched off",
  "core.mpinstall.clash_ext": "{name} is already installed from {source} — another plugin with the same key",
