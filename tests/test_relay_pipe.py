@@ -392,8 +392,9 @@ class Pipe(unittest.TestCase):
             with mock.patch.object(core, "pipe_meet", late_cut):
                 self.refused("gone", b.client.pipe_get, a.fp, fid, 0, 0)
             tp.join(5)
-            self.assertFalse(tp.is_alive())
-        self.assertEqual(put[0].code, "gone")
+            self.assertFalse(tp.is_alive())                      # ended now, not at the pipe's term
+        # the relay answers while the sender still sends its body: the answer may be lost in the reset, as any cut's
+        self.assertIn(put[0].code, ("gone", "network"))
         self.assertEqual(core.pipes, {})
 
     # the version: v3 only to a hub that reads it

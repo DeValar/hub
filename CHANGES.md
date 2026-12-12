@@ -88,6 +88,8 @@ attaches to each session's next message only what it has not seen yet; the page 
   kept everything rotation had carried into it, several times the size of the parse of the compacted archive; after the
   compaction the page reads the old parse as before and replaces it with the smaller one in the background, so the feed's
   past and its search stay open meanwhile. Nothing to enable: update the hub — thanks: @kalimullin (PR #149)
+- Clean: a switch that is on in Settings has one knob again, inside its track. The rows' switches drew two knobs, a large one
+  on the track's bottom and end edges.
 - In the phone app the mark on a hub's tile in the list is drawn as in the app icon: the same rays, with the same gaps
   between them and the same thin stroke, where it was a heavier and larger copy. Nothing to enable: update the app.
 
