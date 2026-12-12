@@ -2485,7 +2485,8 @@ def _inbound(bus, kind, data, ts):
         for o in [o for o, x in (bus.get("out") or {}).items()
                   if x.get("status") in ("delivered", "refused", "expired") and x.get("done", ts) + INBOX_KEEP < ts]:
             del bus["out"][o]
-        knocked = (bus.get("knocks") or {}).get("fps") or {}
+        busfilesfold.prune(bus, ts, INBOX_KEEP)   # the files' records go with their letters
+        knocked =(bus.get("knocks") or {}).get("fps") or {}
         for f in [f for f, t in knocked.items() if t + KNOCK_FP < ts]:
             del knocked[f]
         for part in ("links", "joins"):   # finished ones are kept two weeks for the page; a join waiting for A stays

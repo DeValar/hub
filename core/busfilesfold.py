@@ -395,6 +395,19 @@ def due(st, now, basis_age):
     return facts
 
 
+def prune(bus, ts, keep):
+    """The records of files whose letter the fold no longer keeps (the hourly prune): a decided file we got goes with
+    its item of the inbox; a file we hold no more goes with its outgoing record, at least `keep` after its fate."""
+    inbox, outs = bus.get("inbox") or {}, bus.get("out") or {}
+    ins = bus.get("files_in") or {}
+    for k in [k for k, r in ins.items() if r.get("state") != "pending" and r.get("inbox") not in inbox]:
+        del ins[k]
+    out = bus.get("files_out") or {}
+    for fid in [f for f, r in out.items() if r.get("state") in GONE and r.get("out") not in outs
+                and (r.get("done") or r.get("ts") or 0) + keep < ts]:
+        del out[fid]
+
+
 def dropped(bus, ids, actions, why):
     """Files that will never go (the request declined or old, the files turned off before sending): the copies go;
     nothing goes out — the receiver never knew of them."""

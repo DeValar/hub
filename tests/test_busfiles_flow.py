@@ -368,6 +368,22 @@ class Files(unittest.TestCase):
                 with open(got["path"], "rb") as f:
                     self.assertEqual(f.read(), data)
 
+    def test_the_files_records_go_with_their_letters(self):
+        """The fold's hourly prune: the record of a file we got goes with its item of the inbox, of a file we sent —
+        with its outgoing record; the state does not keep every file ever sent."""
+        a, b = self.a, self.b
+        self.assertEqual(attach(a, [self.paths["before.png"]])[0], 0)
+        self.wire.settle()
+        carry(a, b)
+        tick(b)
+        self.wire.settle()
+        self.assertEqual([r["state"] for r in a.bus["files_out"].values()], ["taken"])
+        self.assertEqual([r["state"] for r in b.bus["files_in"].values()], ["ready"])
+        for hub in (a, b):
+            hub.now += busfiles.TERM + 15 * 86400
+            busstate._inbound(hub.bus, "core.bus_received", {}, hub.now)   # the next envelope's hourly prune
+        self.assertEqual((a.bus["files_out"], b.bus["files_in"]), ({}, {}))
+
     def test_a_muted_hubs_file_to_the_owner_is_kept_and_not_shown_to_him(self):
         """The other owner's chat with a file (a letter written as the chat of the previous release, `for: owner`): the
         file of a known hub goes to the page and Telegram as his words do; of a muted one it is kept, never shown — as
