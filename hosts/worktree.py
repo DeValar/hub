@@ -1584,6 +1584,12 @@ def _key(text):
     return spans[0][2] if len(spans) == 1 and spans[0][0] == 0 and spans[0][1] == len(text) else None
 
 
+def merges_away(why):
+    """drop kept the copy only for commits that are in no remote and not in its base (DROP_AHEAD): merging them finishes
+    it, so it is worth another look later; anything else kept (changes, files) only the executor changes."""
+    return _key(why) == DROP_AHEAD.key
+
+
 def drop(info, owner=None, foreign=None, cwds=frozenset()):
     """A handed-in executor's finished copy goes, its branch stays (`hub session wake` brings the copy back from it:
     restore). The check is made here, under the caller's repo_lock, right before git removes the copy; cwds — the

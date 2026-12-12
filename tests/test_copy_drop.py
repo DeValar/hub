@@ -131,6 +131,101 @@ class Drop(unittest.TestCase):
         self.clean()   # nothing more to do: no second fact
         self.assertEqual(len(self.facts("session.worktree_dropped")), 1)
 
+    def sleep(self, name, state, hours_ago, task="done"):
+        """Asleep after its report without the retirement tick: put to sleep by its raiser (asleep) or by a hub restart
+        (parked); its task in `task` state, its brief delivered (the stub host types nothing)."""
+        self.retire(name, hours_ago)
+        self.h.state["sessions"][name]["state"] = state
+        for d in self.h.state["delegations"].values():
+            if d["session"] == name:
+                d["state"] = task
+        for m in self.h.state["messages"].values():
+            if m["session"] == name:
+                m["state"] = "delivered"
+
+    def test_an_executor_asleep_or_parked_after_its_task_loses_its_finished_copy_and_a_wake_brings_it_back(self):
+        # only retired was looked at: one put to sleep after its HANDOFF or parked by a restart kept its copy for good
+        for name, state in (("maps-a", "asleep"), ("maps-p", "parked")):
+            with self.subTest(state=state):
+                x = self.raise_(name)
+                path, branch = x["worktree"]["path"], x["worktree"]["branch"]
+                sha = git(self.repo, "rev-parse", branch)
+                self.sleep(name, state, 3)
+                self.clean()
+                self.assertFalse(os.path.exists(path))
+                sess = self.h.state["sessions"][name]
+                self.assertEqual(sess["state"], state)
+                self.assertTrue(sess["worktree"]["dropped"])
+                self.actions.clear()
+                self.h.record("session.wake_requested", name, {**OWNER})
+                action = self.spawn_of(name)
+                self.assertTrue(self.bring_back(action))
+                self.assertEqual(git(path, "rev-parse", "HEAD"), sha)
+                self.assertNotIn("dropped", self.h.state["sessions"][name]["worktree"])
+
+    def test_an_asleep_executor_with_work_ahead_keeps_its_copy(self):
+        # its task still open, a queued run, its own `hub wait` or a job that wakes it: dropped, the copy would come back
+        # at the next wake (a recurring job: drop, wake, bring back, over and over)
+        x = self.raise_("maps-x")
+        path = x["worktree"]["path"]
+        st = self.h.state
+        jobs = {"open task": None,
+                "a queued run": lambda: st.setdefault("runs", {}).update({"maps-x": {}}),
+                "a recurring job": lambda: st.setdefault("schedule", {}).update(
+                    {"j1": {"id": "j1", "state": "active", "kind": "every", "session": "maps-x"}}),
+                "a command waking it": lambda: st.setdefault("schedule", {}).update(
+                    {"j2": {"id": "j2", "state": "active", "kind": "every", "command": "hub session wake maps-x"}}),
+                "its hub wait": lambda: st.setdefault("schedule", {}).update(
+                    {"maps-x-wait-ab12-1": {"id": "maps-x-wait-ab12-1", "state": "active", "kind": "at",
+                                            "at": self.now + HOUR, "session": "maps-x"}})}
+        for what, put in jobs.items():
+            with self.subTest(what):
+                self.sleep("maps-x", "asleep", 3, task="working" if put is None else "done")
+                st.pop("runs", None)
+                st.pop("schedule", None)
+                if put:
+                    put()
+                self.assertEqual(executors.copies_to_drop(st, self.now, 2 * HOUR), [])
+                self.clean()
+                self.assertTrue(os.path.isdir(path))
+        self.assertEqual(self.facts("session.worktree_dropped"), [])
+
+    def test_an_executor_the_core_or_the_owner_still_needs_keeps_its_copy(self):
+        # its `hub run` queued or going (the result wakes it in that folder: a run from the queue failed with "the
+        # folder is not there"), a turn cut by a limit or the network the core continues itself (it woke in a fresh copy
+        # without its build), the owner talking to it directly (retiring keeps it for him) - as delegations.free has it
+        x = self.raise_("maps-x")
+        path = x["worktree"]["path"]
+        st = self.h.state
+        sess = st["sessions"]["maps-x"]
+        cases = {"its hub run queued": lambda: st.setdefault("hub_runs", {}).update(
+                     {"r1": {"id": "r1", "session": "maps-x", "state": "queued", "ts": self.now}}),
+                 "its hub run going": lambda: st.setdefault("hub_runs", {}).update(
+                     {"r1": {"id": "r1", "session": "maps-x", "state": "running", "ts": self.now}}),
+                 "a turn cut by a limit": lambda: sess.update(limit_cut={"ts": self.now - 3 * HOUR, "resets": None}),
+                 "a turn cut by the network": lambda: sess.update(net_cut={"ts": self.now - 3 * HOUR}),
+                 # session.exited while busy: the core tells it to continue on its next launch
+                 "a turn cut with its process": lambda: sess.update(cut_turn={"ts": self.now - 3 * HOUR, "background": []}),
+                 "a cut turn to continue": lambda: sess.update(resume_due=True),
+                 "the owner talks to it": lambda: sess.update(owner_talks=self.now - 4 * HOUR)}
+        for what, put in cases.items():
+            with self.subTest(what):
+                self.sleep("maps-x", "asleep", 3)
+                st.pop("hub_runs", None)
+                for key in ("limit_cut", "net_cut", "cut_turn", "resume_due", "owner_talks"):
+                    sess.pop(key, None)
+                self.assertTrue(executors.copies_to_drop(st, self.now, 2 * HOUR))   # nothing ahead: it would go
+                put()
+                self.assertEqual(executors.copies_to_drop(st, self.now, 2 * HOUR), [])
+                self.clean()
+                self.assertTrue(os.path.isdir(path))
+        self.assertEqual(self.facts("session.worktree_dropped"), [])
+
+    def test_a_sleeping_session_that_is_not_an_executor_keeps_its_folder(self):
+        sess = self.h.state["sessions"]["maps"]
+        sess["state"], sess["since"] = "asleep", self.now - 100 * HOUR
+        self.assertEqual(executors.copies_to_drop(self.h.state, self.now, 2 * HOUR), [])
+
     def test_removing_the_session_later_takes_its_merged_branch_as_before(self):
         # the removal of a session takes its branch when nothing in it is unmerged (git branch -d); a dropped copy's
         # session must not leave its branch behind for good
@@ -299,8 +394,9 @@ class Drop(unittest.TestCase):
         self.assertFalse(os.path.exists(x["cwd"]))
         self.assertFalse(os.path.exists(y["cwd"]))
 
-    def test_a_copy_kept_for_a_lasting_reason_waits_for_the_next_sleep_as_before(self):
+    def test_a_copy_kept_for_a_lasting_reason_is_not_looked_at_again_within_a_day(self):
         # uncommitted work or commits merged nowhere do not go away by themselves: no git every few minutes on them
+        # (looked at again after DROP_RECHECK: the work is often merged later)
         x = self.raise_("maps-x")
         with open(os.path.join(x["cwd"], "a.txt"), "a") as f:
             f.write("work\n")
@@ -308,21 +404,56 @@ class Drop(unittest.TestCase):
         self.clean()
         (f,) = self.facts("session.worktree_dropped")
         self.assertNotIn("again", f["data"])
-        self.now += executors.DROP_RETRY[1] * 4
+        self.now += 24 * 3600 - 60
         self.clean()
         self.assertEqual(len(self.facts("session.worktree_dropped")), 1)
         self.assertTrue(os.path.isdir(x["cwd"]))
 
-    def test_a_mark_an_earlier_core_wrote_is_not_looked_at_again(self):
-        # the state as before the retry: {since, ok} — which reason kept the copy is not in it
+    def test_uncommitted_work_is_looked_at_once_per_sleep(self):
+        # only the executor changes its files, after a wake - a new sleep: a look every day would find the same forever
+        x = self.raise_("maps-x")
+        with open(os.path.join(x["cwd"], "a.txt"), "a") as f:
+            f.write("work\n")
+        with open(os.path.join(x["cwd"], "new.txt"), "w") as f:
+            f.write("n\n")
+        self.retire("maps-x", 3)
+        for _ in range(3):
+            self.clean()
+            self.now += executors.DROP_RECHECK + 60
+        self.assertEqual([f["data"]["ok"] for f in self.facts("session.worktree_dropped")], [False])
+        self.assertTrue(os.path.isdir(x["cwd"]))
+        self.retire("maps-x", 3)   # slept again: looked at again
+        self.clean()
+        self.assertEqual(len(self.facts("session.worktree_dropped")), 2)
+
+    def test_a_copy_kept_for_work_not_in_main_goes_a_day_after_the_work_is_merged(self):
+        # a copy judged "commits not in main" was never looked at again after the merge: it stayed on disk for days
+        x = self.raise_("maps-x")
+        git(x["cwd"], "switch", "-q", "--detach")   # the commit is only in HEAD: not saved by the copy's branch either
+        with open(os.path.join(x["cwd"], "b.txt"), "w") as f:
+            f.write("b\n")
+        git(x["cwd"], "add", "b.txt")
+        git(x["cwd"], "commit", "-q", "-m", "work")
+        self.retire("maps-x", 3)
+        self.clean()
+        self.assertTrue(os.path.isdir(x["cwd"]))
+        git(self.repo, "merge", "-q", "--ff-only", git(x["cwd"], "rev-parse", "HEAD"))
+        self.now += executors.DROP_RETRY[1]
+        self.clean()   # a lasting reason: not every few hours
+        self.assertEqual(len(self.facts("session.worktree_dropped")), 1)
+        self.now += 24 * 3600
+        self.clean()
+        self.assertFalse(os.path.exists(x["cwd"]))
+        self.assertEqual([e["data"]["ok"] for e in self.facts("session.worktree_dropped")], [False, True])
+
+    def test_a_copy_kept_by_an_older_core_is_looked_at_once_more(self):
+        # a mark of a kept copy without the time of the look: the copies kept before the update are not left for good
         x = self.raise_("maps-x")
         self.retire("maps-x", 3)
-        sess = self.h.state["sessions"]["maps-x"]
-        sess["copy_drop"] = {"since": sess["since"], "ok": False}
-        self.now += executors.DROP_RETRY[1] * 4
+        self.h.state["sessions"]["maps-x"]["copy_drop"] = {"since": self.h.state["sessions"]["maps-x"]["since"],
+                                                           "ok": False}
         self.clean()
-        self.assertEqual(self.facts("session.worktree_dropped"), [])
-        self.assertTrue(os.path.isdir(x["cwd"]))
+        self.assertFalse(os.path.exists(x["cwd"]))
 
     def test_a_live_session_in_the_copy_holds_it_without_a_fact(self):
         x = self.raise_("maps-x")
