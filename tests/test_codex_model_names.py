@@ -203,7 +203,8 @@ class AfterAnUpdate(Base):
         with open(self.bin, "w", encoding="utf-8") as f:
             f.write(f'#!/bin/sh\nexec "{sys.executable}" "{fake}" "$@"\n')
         os.chmod(self.bin, 0o755)
-        self.env.update({"HUB_CODEX_BIN": self.bin, "FAKE_CODEX_REPLIES": self.replies})
+        self.calls = os.path.join(self.tmp, "calls.jsonl")
+        self.env.update({"HUB_CODEX_BIN": self.bin, "FAKE_CODEX_REPLIES": self.replies, "FAKE_CODEX_CALLS": self.calls})
         new = {"id": "gpt-10-astra", "title": "GPT-10-Astra", "efforts": ["low", "high"], "effort": "low",
                "default": False}
         self.answer({"data": [{"model": m["id"], "displayName": m["title"]} for m in [new, *LISTED]]})
@@ -217,9 +218,19 @@ class AfterAnUpdate(Base):
                         "--model", model)
 
     def updated(self):
-        """The list read 5 min ago (young for the page too, modellist.FRESH), the program replaced after it."""
+        """The list read 5 min ago (young for the page too, modellist.FRESH), the program installed after it — its
+        mtime the release's build time, two days back, as an unpacked standalone release keeps it; the install shows
+        only in ctime (now: the wrapper was written in setUp)."""
         self.listed(age=300)
-        os.utime(self.bin, (time.time() - 60, time.time() - 60))
+        os.utime(self.bin, (time.time() - 2 * 86400, time.time() - 2 * 86400))
+
+    def started(self):
+        """How many times the program was started for model/list."""
+        try:
+            with open(self.calls, encoding="utf-8") as f:
+                return sum(json.loads(line)["method"] == "model/list" for line in f)
+        except OSError:
+            return 0
 
     def test_a_new_model_after_codex_update_is_taken(self):
         self.updated()
@@ -228,37 +239,42 @@ class AfterAnUpdate(Base):
         self.assertEqual(self.spooled()[0]["data"]["model"], "codex/gpt-10-astra")
         with open(os.path.join(self.state, "codex-models.json"), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["models"][0]["id"], "gpt-10-astra")   # kept for the page and the next command
+        self.assertEqual(self.run_with("gpt-10-astra").returncode, 0)
+        self.assertEqual(self.started(), 1)   # the next command takes it from the list
 
     def test_a_typo_is_still_refused_after_the_new_reading(self):
         self.updated()
         self.refused(self.run_with("codex/gpt-10-astar"))
+        self.assertEqual(self.started(), 1)
 
     def test_nothing_changed_no_reading(self):
-        """The program older than the list: a missing name is a typo, no program start — also past the page's 15 min
-        (modellist.FRESH) and after a token refresh."""
-        self.listed(age=1800)
+        """The program older than the list: a missing name is a typo, no program start — also after a token
+        refresh of the sign-in (modellist.stale would read anew for it)."""
+        self.listed()
         os.makedirs(os.path.join(self.state, "codex-home"), exist_ok=True)
         with open(os.path.join(self.state, "codex-home", "auth.json"), "w", encoding="utf-8") as f:
             f.write("{}")
-        os.utime(self.bin, (time.time() - 3600, time.time() - 3600))
         self.refused(self.run_with("codex/gpt-10-astra"))
-        with open(os.path.join(self.state, "codex-models.json"), encoding="utf-8") as f:
-            self.assertEqual(len(json.load(f)["models"]), len(LISTED))
+        self.assertEqual(self.started(), 0)
 
     def test_a_claude_name_starts_no_reading(self):
         """A Claude name is never on Codex's list: refused as before, the program is not started for it."""
         self.updated()
-        self.refused(self.run_with("opus"))
-        with open(os.path.join(self.state, "codex-models.json"), encoding="utf-8") as f:
-            self.assertEqual(len(json.load(f)["models"]), len(LISTED))
+        for typed in ("opus", "codex/opus"):
+            self.assertNotEqual(self.run_with(typed).returncode, 0, typed)
+        self.assertEqual(self.spooled(), [])
+        self.assertEqual(self.started(), 0)
 
-    def test_a_failed_reading_lets_the_formed_name_through(self):
-        """The program does not answer: the list counts as old, the host refuses what Codex lacks."""
+    def test_a_failed_reading_lets_the_formed_name_through_once(self):
+        """The program does not answer: the list counts as old, the host refuses what Codex lacks; the same program is
+        not started again for the next command (a hanging one would hold each for half a minute)."""
         self.updated()
         self.answer({"error": {"code": -32603, "message": "broken install"}})
-        r = self.run_with("codex/gpt-10-astra")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.spooled()[0]["data"]["model"], "codex/gpt-10-astra")
+        for _ in range(2):
+            r = self.run_with("codex/gpt-10-astra")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(self.spooled()[0]["data"]["model"], "codex/gpt-10-astra")
+        self.assertEqual(self.started(), 1)
 
 
 class Pairs(unittest.TestCase):

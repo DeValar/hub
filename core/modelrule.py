@@ -204,26 +204,46 @@ def _reread(state_dir, ids):
     """A model missing from a list young by age (codex_name): when the program changed after the list was read (a
     codex update; the standalone install moves its `current` link, so the real file behind it), the list may predate
     the model — it is read anew now, as the page does -> (ids, fresh). Only the program: the list's age and the
-    sign-in's token refreshes (modellist.stale's other reasons) would start Codex for every typo. The program older —
-    the list as it was; a reading that failed or came back empty — the list counts as old (the host refuses what Codex
-    lacks)."""
+    sign-in's token refreshes (modellist.stale's other reasons) would start Codex for every typo. When it changed is
+    the later of its mtime and ctime: an unpacked release keeps its build time as mtime (and npm its fixed 1985 one),
+    the install shows in ctime. The program older — the list as it was; a reading that failed or came back empty — the
+    list counts as old (the host refuses what Codex lacks), and that program is not read again (REREAD's stamp): a
+    hanging app-server would hold every command."""
     from core import codexcli
     from hosts.codex import codex_bin
     if state_dir is None:
         from core.daemon import default_state_dir
         state_dir = default_state_dir()
-    exe = codex_bin(state_dir)
+    exe, ts = codex_bin(state_dir), codexcli.models(state_dir)[1]
     try:
-        moved = os.path.getmtime(os.path.realpath(exe) if os.path.isabs(exe) else exe) > codexcli.models(state_dir)[1]
-    except (OSError, TypeError):   # no program where it is looked for, no list
-        moved = False
-    if not moved:
+        st = os.stat(os.path.realpath(exe))
+        stamp = max(st.st_mtime, st.st_ctime)
+    except OSError:
+        stamp = None
+    if not (os.path.isabs(exe) and ts and stamp and stamp > ts):   # no program where it is looked for, no list
         return ids, True
+    mark = os.path.join(state_dir, REREAD)
+    try:
+        with open(mark, encoding="utf-8") as f:
+            if f.read().strip() == repr(stamp):   # this program's reading failed already
+                return ids, False
+    except OSError:
+        pass
     try:
         got = codexcli.fetch_models(state_dir)
     except Exception:   # noqa: BLE001 — no program, a broken install, a silent app-server: the command still answers
         got = []
-    return ([m["id"] for m in got], True) if got else (ids, False)
+    if got:
+        return [m["id"] for m in got], True
+    try:
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(repr(stamp))
+    except OSError:
+        pass
+    return ids, False
+
+
+REREAD = "codex-models.reread"   # in the state folder: the stamp of the program whose list a command failed to read
 
 
 def codex_name(model, cfg, state_dir=None, host=None):
