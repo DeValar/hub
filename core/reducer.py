@@ -2050,8 +2050,7 @@ def _apply(st, ev, actions):
     if kind.startswith("net."):  # the Hubnet network was removed from the hub (02.10); its events in old journals are skipped
         raise Rejected(NO_HUBNET)
     if kind in ("run.requested", "run.stop_requested", "core.run_started", "core.run_ended"):   # `hub run` (core/hubrun.py)
-        return hubrun.apply(st, ev, data, {"new_message": new_message, "chain": lambda sess: _run_chain(st, sess),
-                                           "insert": lambda msg: _insert_now(st, msg, ev["ts"], actions)})
+        return hubrun.apply(st, ev, data, {"new_message": new_message, "chain": lambda sess: _run_chain(st, sess)})
     if kind.startswith("schedule."):
         return schedule.apply(st, ev, data, {"new_message": new_message, "hub": _hub, "executor": _job_wakes})
     if kind.startswith("hub.restart_") or kind == "page.held":   # page.held: the page holds a restart (core/restart.py)
@@ -9242,9 +9241,10 @@ def _queue_into_turn(st, mine, ts, actions):
 
 
 def _insert_now(st, msg, ts, actions):
-    """A run's outcome within the turn that started it (hubrun.same_turn) goes into that turn now, as the watchdog's
-    insertion does; when the core's own rule refuses it (the turn ended, held for the hub) or the hub is in a dark wake
-    (_rush) it waits in the queue as before."""
+    """A queued message of a Codex session goes into its running turn now (_queue_into_turn), as the watchdog's insertion
+    does; when the core's own rule refuses it (the turn ended, a task, held for the hub) or the hub is in a dark wake
+    (_rush) it waits in the queue as before. Not for Claude Code: there an insertion is a line in stdin that goes with
+    the process if it is relaunched before reading it; Codex's host starts a new turn with a steer that came too late."""
     if inject_refused(st, msg) or "dark" in st:
         return False
     _typed_mid_turn(st, msg, ts, actions)

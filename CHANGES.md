@@ -116,12 +116,13 @@ attaches to each session's next message only what it has not seen yet; the page 
   the hub's own folders, the session works alone; a session that moves to another folder works alone until the hub has
   checked it, and its executor requests still in the queue are dropped. To skip it: answer «Keep solo», or make the
   folder a repository yourself — thanks: @kalimullin (PR #62)
-- A `hub run` that ends while the turn that started it is still going no longer costs an extra turn: its outcome goes
-  into that turn at once ("came in the middle of your turn"), as an urgent message does. It used to wait in the queue
-  for the end of the turn and then take a turn of its own, in which the session only said "already read in the log". A
-  Codex session takes in what comes during a turn and works in one turn for hours, so it gathered such outcomes by the
-  dozen (in a week: 89 empty turns on two engines, and 52 more were waiting). The outcome of a run of an earlier turn
-  waits in the queue as before. Nothing to enable: restart the hub (`hub restart`)
+- A Codex session now gets its messages while it works: everything in its queue goes into the running turn at once ("came
+  in the middle of your turn"), oldest first — letters of other sessions, the end of a `hub run`, the core's notes. Codex
+  takes in what comes during a turn and goes on, so one turn lasts hours; what the watchdog did not find urgent waited
+  all that time (a letter came 3 hours late and was answered from stale context), and after the turn went one message
+  per turn (20 turns in a row, most of them "already read in the log"). A task, and what its sender wrote after it,
+  still waits for the end of the turn; Claude sessions keep the watchdog's choice. Nothing to enable: restart the hub
+  (`hub restart`)
 - A Codex session's conversation size in the status line ("125k · 63%") is no longer stale. Codex compacts a long turn
   by itself, and the line kept the size from the end of the previous turn, hours ago; now, as with Claude, after such a
   compaction the size is not shown until the turn ends. Nothing to enable: restart the hub (`hub restart`)
@@ -137,7 +138,7 @@ attaches to each session's next message only what it has not seen yet; the page 
   request is left with nobody waiting on it.
 - On Codex a short command (a test, `hub critic`) runs right in the shell; `hub run` is for work over ~5 minutes (and,
   on any engine, over 2 hours or past a hub restart). The rule used to read "on Codex — `hub run`", and a Codex session
-  ran even a minute of the critic through it.
+  ran even a minute of the critic through it. Sessions get it with their next task and the hub skill after a hub restart.
 
 ## 2026-12-11
 - The phone app tells hubs apart by colour. The phone gives each hub its own colour (ten colours, readable on the light and on the

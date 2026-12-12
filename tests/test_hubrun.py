@@ -135,7 +135,7 @@ class Fold(unittest.TestCase):
         self.ok("core.run_ended", rid, {"code": 0, "reason": "exit"})
         self.assertNotIn("for_delegation", self.told()[-1])
 
-    # --- the outcome within the turn that started the run --------------------------------------------------------------
+    # --- the outcome to a session in a turn ------------------------------------------------------------------------------
 
     def turn(self, name="maps"):
         self.ok("turn.started", name, {})
@@ -144,9 +144,10 @@ class Fold(unittest.TestCase):
     def typed(self, mid):
         return [a for a in self.acts if a.get("do") == "type" and a.get("message") == mid]
 
-    def test_an_outcome_within_the_turn_that_started_it_goes_into_that_turn(self):
+    def test_on_codex_the_outcome_goes_into_the_running_turn(self):
         # journal 12.12: a Codex turn took in messages for hours; the outcomes of its runs waited for its end and then
-        # took one turn each ("already read in the log, no rerun needed") — ten in a row
+        # took one turn each ("already read in the log, no rerun needed") — twenty in a row (reducer._whole_queue)
+        self.st["sessions"]["maps"]["engine"] = "codex"
         self.turn()
         rid = self.start()
         self.ok("core.run_ended", rid, {"code": 0, "reason": "exit", "tail": "ok\n"})
@@ -158,29 +159,11 @@ class Fold(unittest.TestCase):
         self.ok("turn.stopped", "maps", {})
         self.assertEqual([m["id"] for m in self.st["messages"].values() if m["state"] == "queued"], [])
 
-    def test_an_outcome_of_an_earlier_turn_waits_for_the_end_of_this_one(self):
+    def test_on_claude_the_outcome_waits_for_the_end_of_the_turn(self):
+        # an insertion into Claude Code is a line in stdin that goes with the process if it is relaunched unread: the
+        # outcome keeps the queue there
         self.turn()
         rid = self.start()
-        self.ok("turn.stopped", "maps", {})
-        self.turn()   # another turn: about something else
-        self.ok("core.run_ended", rid, {"code": 0, "reason": "exit"})
-        (msg,) = self.told()
-        self.assertEqual(msg["state"], "queued")
-        self.assertEqual(self.typed(msg["id"]), [])
-
-    def test_an_outcome_after_its_turn_ended_starts_a_turn_as_before(self):
-        self.turn()
-        rid = self.start()
-        self.ok("turn.stopped", "maps", {})
-        self.ok("core.run_ended", rid, {"code": 0, "reason": "exit"})
-        (msg,) = self.told()
-        self.assertFalse(msg.get("injected"))
-        self.assertIn(msg["state"], ("queued", "typing"))
-
-    def test_an_outcome_while_the_turn_asks_the_owner_waits_in_the_queue(self):
-        self.turn()
-        rid = self.start()
-        self.st["sessions"]["maps"]["state"] = "dialog"   # the turn waits for the owner's answer to its form
         self.ok("core.run_ended", rid, {"code": 0, "reason": "exit"})
         (msg,) = self.told()
         self.assertEqual((msg["state"], self.typed(msg["id"])), ("queued", []))

@@ -86,6 +86,11 @@ class CodexHostTest(unittest.TestCase):
     def said(self, name):
         return [e["data"]["text"] for e in self.events("session.said", name)]
 
+    def settled(self, name):
+        """Free, and nothing on its way to it."""
+        return self.sess(name).get("state") == "idle" and not any(
+            m["session"] == name and m["state"] in ("queued", "typing") for m in self.hub.state["messages"].values())
+
     def codex_session(self, name):
         """A new session the owner moved to a codex/… model: the process is restarted, now as codex app-server."""
         self.cli("session.requested", name, cwd=self.state, session_id=f"sid-{name}")
@@ -140,6 +145,8 @@ class CodexHostTest(unittest.TestCase):
         self.send("a", "/crash")
         self.until(lambda: self.events("session.exited", "a"))
         self.until(lambda: self.sess("a").get("state") == "idle" and self.events("session.started", "a", source="resume"))
+        # the core's "continue the cut turn" note has its turn first: a message sent during it goes into that turn
+        self.until(lambda: self.settled("a"))
         mid = self.send("a", "after the crash")
         self.until(lambda: self.delivered(mid) and any("after the crash" in t for t in self.said("a")))
         self.assertTrue(any("after the crash" in t and "remembers" in t for t in self.said("a")), self.said("a"))
@@ -166,6 +173,8 @@ class CodexHostTest(unittest.TestCase):
         self.send("a", "/crash")
         self.until(lambda: self.events("session.exited", "a"))
         self.until(lambda: self.sess("a").get("state") == "idle" and self.events("session.started", "a", source="resume"))
+        # the core's "continue the cut turn" note has its turn first: a message sent during it goes into that turn
+        self.until(lambda: self.settled("a"))
         (params,) = self.resumes()
         self.assertIs(params.get("excludeTurns"), True)
         mid = self.send("a", "after the crash")   # the conversation is restored from the thread, not from the answer
@@ -182,6 +191,8 @@ class CodexHostTest(unittest.TestCase):
             self.send("a", "/crash")
             self.until(lambda: self.events("session.exited", "a"))
             self.until(lambda: self.sess("a").get("state") == "idle" and self.events("session.started", "a", source="resume"))
+        # the core's "continue the cut turn" note has its turn first: a message sent during it goes into that turn
+        self.until(lambda: self.settled("a"))
         first, again = self.resumes()
         self.assertEqual((first.get("excludeTurns"), again.get("excludeTurns")), (True, True))
         self.assertEqual(first["threadId"], again["threadId"])

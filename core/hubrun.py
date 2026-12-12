@@ -126,8 +126,7 @@ def _valid(data, ts):
 
 def apply(st, ev, data, ctx):
     """run.requested / run.stop_requested / core.run_started / core.run_ended. ctx: new_message, chain(sess) — the
-    turn's chain fields (root, re or for_delegation) the outcome message continues, insert(msg) — type a queued message
-    into the session's running turn (same_turn)."""
+    turn's chain fields (root, re or for_delegation) the outcome message continues."""
     kind = ev["type"]
     if kind == "run.requested":
         name = ev.get("entity")
@@ -145,8 +144,6 @@ def apply(st, ev, data, ctx):
         command, cwd, until = _valid(data, ev["ts"])
         sess = st["sessions"][run["session"]]
         run.update(command=command, cwd=cwd, until_at=until, ts=ev["ts"], **ctx["chain"](sess))
-        if sess.get("turn_seq"):
-            run["turn"] = sess["turn_seq"]   # the turn that started it: an outcome within it goes into it (_ended)
         st.setdefault("hub_runs", {})[run["id"]] = run
     run["state"], run["since"] = to, ev["ts"]
     if "started" in todo:
@@ -173,20 +170,9 @@ def _ended(st, ev, run, data, ctx):
     run["ended_at"] = ev["ts"]
     sess = st["sessions"].get(run["session"])
     if sess is not None and sess["state"] not in GONE and not run.get("quiet"):
-        msg = ctx["new_message"](st, f"m{ev['seq']}", run["session"], outcome(run, data, ev["ts"]), ev["ts"],
-                                 origin=forms.ORIGIN_CORE, **_chain_now(st, run))
-        if same_turn(sess, run):
-            ctx["insert"](msg)
+        ctx["new_message"](st, f"m{ev['seq']}", run["session"], outcome(run, data, ev["ts"]), ev["ts"],
+                           origin=forms.ORIGIN_CORE, **_chain_now(st, run))
     _prune(st, run["session"])
-
-
-def same_turn(sess, run):
-    """The run ends while the turn that started it still goes: its outcome goes into that turn at once, as a line
-    inserted mid-turn, not into the queue. Queued, it waited for the end of the turn and then took a turn of its own —
-    on Codex a turn takes in the messages that come during it and goes on for hours, so its runs' outcomes came after
-    it one turn each, all already read in the log (journal 12.12: ten empty turns in a row). A run of an earlier turn
-    keeps the queue: the turn going now is about something else."""
-    return sess["state"] == "busy" and bool(run.get("turn")) and sess.get("turn_seq") == run["turn"]
 
 
 def _chain_now(st, run):

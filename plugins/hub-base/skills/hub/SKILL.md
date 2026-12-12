@@ -35,10 +35,11 @@ person or an outside service (Jira, review, Teams, mail, CI) — `hub wait "<who
 ~10 min — the same or a `--check` job; a session or the owner — the answer comes by itself: `hub waiting "<it>"` and end
 the turn. Your own background (run_in_background, Monitor) tells you when it ends — don't poll its `.output` in a loop;
 work that ends by itself, over 2 h, past a hub restart or on Codex over ~5 min — `hub run` (a shorter command, `hub
-critic` too — in the shell itself), not nohup, setsid, systemd-run or crontab; a time — `hub schedule add` with `--at`, not ScheduleWakeup. Done — `hub waiting --clear`, `hub wait done`. A
-check is not only "did it happen": once a day (or on the 3rd empty one) see if it moves (reviewer assigned and aware?
-approval?); stuck — nudge whoever must act yourself, to the owner one line: the fact and what you did ("MR !49 hangs
-27 h, no reviewer — wrote to them"); in their name or a choice — via the form. Empty check — "—", at most a day.
+critic` too — in the shell itself), not nohup, setsid, systemd-run or crontab; a time — `hub schedule add` with
+`--at`, not ScheduleWakeup. Done — `hub waiting --clear`, `hub wait done`. A check is not only "did it happen": once a
+day (or on the 3rd empty one) see if it moves (reviewer assigned and aware? approval?); stuck — nudge whoever must act
+yourself, to the owner one line: the fact and what you did ("MR !49 hangs 27 h, no reviewer — wrote to them"); in their
+name or a choice — via the form. Empty check — "—", at most a day.
 
 ## Commands
 
