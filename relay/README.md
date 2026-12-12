@@ -9,15 +9,21 @@ Hubs never trust the relay with a text: an envelope is sealed by the sending hub
 and signed by the sender before it leaves the hub. The relay keeps bytes until their expiry and checks only their outer
 form.
 
+Files go through a pipe and are never kept: a letter offers a file (its key is inside the sealed letter), the
+receiving hub asks for it, and while both hubs are online the relay joins the sender's upload to the receiver's
+download, a 64 KiB buffer at a time. What goes through is the sending hub's ciphertext of the file, padded.
+
 ## What the operator sees and can do
 
 Sees: which hubs are registered (their fingerprints and the labels they gave), who invited whom, which hub writes to
 which and when, the size of each envelope (rounded up to a bucket: 1, 2, 4 … 32 KiB, then 48, 64, 80 KiB), when a hub
 asks for its mail, the cards of introductions (public by design: keys, label, the relay's address, the sessions a hub
 shows). The relay does not store or log IP addresses; whatever stands in front of it (a proxy, a CDN, the host) may.
+For files: which hub wants a file of which, when, and the padded length of its stream; each hub's bytes of pipes a day
+(`server.py hubs`).
 
 Does not see: the text, the sessions' names, threads, receipts — they are inside the sealed box; a receipt and a message
-of the same bucket look the same.
+of the same bucket look the same. A file's name, type, exact size and content — the key is in the letter.
 
 Can: refuse, drop or delay an envelope until it expires (the sending hub sees it as not delivered), remove a hub, count
 activity. Cannot: read or change an envelope, write as a hub, replay a hub's request (each is signed for this relay,
@@ -95,6 +101,20 @@ with an unsigned 503 `connections` / `connections_addr` and nothing of it is rea
 Behind a trusted proxy every connection is the proxy's: the address's cap counts the requests under way of the address
 the proxy names. Reading one request — its line, headers and body — has 30 seconds in all (the socket's 15 seconds are
 for one read), so a client sending a byte at a time does not keep its place; a long poll's waiting is not reading.
+
+Pipes: 32 at once on the relay (`HUB_RELAY_PIPES`), 2 of one hub as a sender and a receiver together — the other wants
+wait their turn, oldest first; one file's stream at most 1 GiB and its parts' tags; 30 minutes a pipe, and at least
+32 KiB a second on average over 30 seconds (a slower pipe is cut; the receiver asks again from its first missing part);
+12 GiB a UTC day of pipes a hub sends, and as much it receives (`HUB_RELAY_PIPE_DAY_MB`; over it the pipe is cut between
+two parts — 429 `day_limit` — and the want waits for midnight UTC; the day's count is in the database); 300 GB a UTC
+day of all pipes, the whole relay (`HUB_RELAY_PIPE_RELAY_DAY_GB`, the same 429); 12 MB a second of all pipes together
+(`HUB_RELAY_PIPE_RATE_MB`, about 100 Mbit/s); 500 live wants of a hub as a receiver, and as a sender. A
+pipe's body is not read under the 30 seconds of a request. A relay that restarts cuts the pipes under way; the wants
+and the counts stay.
+
+A proxy in front must pass a pipe as a stream: for `/v1/pipe/` no request or answer buffering, no temporary files, a
+body up to 1100 MiB (for nginx: `proxy-request-buffering off`, `proxy-buffering off`, `proxy-max-temp-file-size 0`,
+`proxy-body-size 1100m`). Behind a proxy that buffers, files are slow or fail; letters go as before.
 
 The database has a ceiling: 8 GiB of pages in use (`HUB_RELAY_DB_MAX_MB`, 8192 — under a volume of 10 GiB, with room for
 its write-ahead log); free pages do not count, they take the next writes. Over it new letters, introductions,
@@ -182,16 +202,29 @@ is written in the same transaction as the request's nonce: a repeated request ca
 | `GET /v1/peer?fp=F` | — (registered hubs only) | `{fp, bus_v}`; not here, left or removed — 404 `unknown_to` |
 | `POST /v1/allow` | `{from: [fingerprint…]}` (≤ 1000) | `{allowed}` |
 | `POST /v1/send` | `{to, envelope}` (base64) | `{stored: "new" \| "already"}` |
-| `GET /v1/inbox?wait=N` | — (N ≤ 25 s) | `{items: [{from, id, envelope}]}` |
+| `GET /v1/inbox?wait=N` | — (N ≤ 25 s) | `{items: [{from, id, envelope}]}`; to a hub of version 3 also `pulls: [{to, id, at, try}]` (met: send these now) and `ready: [{from, id, at, try}]` (met: take these now) |
 | `POST /v1/ack` | `{items: [[from, id]…]}` (≤ 256; only one's own) | `{removed}` |
 | `POST /v1/leave` | — | `{left}` |
+| `POST /v1/pipe/want` | `{from, id, at, try, exp}`: file `id` of hub `from`, from part `at`, attempt `try`, until the letter's term | `{wanted: "new" \| "again" \| "same", online, day_limit}`; `from` not allowed — 403 `not_allowed` |
+| `POST /v1/pipe/gone` | `{to, id}`: the sender holds the file no more | `{gone}` |
+| `PUT /v1/pipe/<to>/<id>?at=A&try=T` | the stream from part A (`Content-Length`, no chunks) | after the copy `{sent}`; no want of this attempt — 409 `stale`; no reader in 25 s — 408 `no_reader`; cut — the reason |
+| `GET /v1/pipe/<from>/<id>?at=A&try=T` | — | 200 with `X-Hub-Pipe: <from> <to> <id> <at> <try> <length>` and then the stream; no writer in 25 s — 408 `no_writer` |
 
-`GET /v1/hello` (unsigned) answers `{v, key, bus_v}`: `bus_v` is the newest envelope version the relay takes (2; a
-relay of older code has no such field and takes only version 1).
+A long poll's start pairs the wants its hub is a side of whose other side is online (polling now or a moment ago); both
+hear the meeting once, in `pulls` and `ready`. A want not met is paired again at most once a minute. The PUT's body
+is not covered by the request's signature (zeros stand for its SHA-256): its bytes are checked by the receiving hub,
+part by part, with the file's key from the signed letter. The GET's answer is signed over its `X-Hub-Pipe` line
+(`agents-hub-relay-v1 pipe`, the nonce, the status, the line, the request), not over the stream. Pipe requests end their
+connection (`Connection: close`).
+
+`GET /v1/hello` (unsigned) answers `{v, key, bus_v, pipes}`: `bus_v` is the newest envelope version the relay takes
+(3; a relay of older code says 2 or has no such field and takes only version 1); `pipes: {max, part}` — the longest
+stream and one sealed part (a relay without it carries no files).
 
 Refusals are JSON `{code, error?}`: `unsigned`, `bad_signature`, `clock`, `replay`, `unknown_hub`, `removed`,
 `bad_invite`, `quota`, `joins_day`, `not_allowed`, `not_yours`, `unknown_to`, `conflict`, `bad_envelope`,
-`busy`, `rate`, `bad_request`, `no_invite`, `used`, `connections`, `connections_addr`.
+`busy`, `rate`, `bad_request`, `no_invite`, `used`, `connections`, `connections_addr`, `stale`, `no_reader`,
+`no_writer`, `day_limit`, `gone`, `slow`, `pipe_time`.
 
 ### The envelope's outer form
 
@@ -203,6 +236,7 @@ minutes ahead.
 |---|---|
 | box v1 | `v: 1, t: "box", id, ts, exp, from, to, ct` |
 | box v2 | the same with `v: 2` and `cls` ∈ `chat`, `line`, `liaison`, `ctl` (the receiving core counts by class before it opens the box) |
+| box v3 | the same as v2 with `v: 3`: a letter with files; the relay gives it only to a hub that says 3 (a hub rolled back does not get it — it waits out its term) |
 | intro v1 | `v: 1, t: "intro", id, ts, exp, card` |
 | intro v2 | the same with `v: 2`, and at most one of: `link {id, sig}` (the hub came by a link: `sig` — the one-time key's signature, printable ASCII ≤ 1024), `link_ack {id, fpB, intro_id}` (the answer, bound to that hub and its introduction), `link_refused {id, fpB, code}` (`code` — lower-case letters and `_`) |
 

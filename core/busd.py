@@ -16,11 +16,12 @@ import secrets
 import stat
 import threading
 
-from core import busstate, liaison
+from core import busfiles, busfilesfold, busstate, liaison
 
 ACTIONS = ("bus_send", "bus_seal", "bus_offered", "bus_pass", "bus_receipt", "bus_system", "bus_liaison_sleep",
            "bus_link", "bus_link_files", "bus_join", "bus_join_next", "bus_join_drop", "bus_reset",
-           "bus_offer", "bus_offer_take")
+           "bus_offer", "bus_offer_take", "bus_files_drop", "bus_files_fetch", "bus_files_outcome",
+           "bus_files_withdraw")
 
 
 def in_dir(state_dir):
@@ -159,8 +160,16 @@ def execute(hub, action):
         bus_state = hub.state.get("bus") or {}
         if do == "bus_link_files":   # the files no longer needed go, with the bus off too (`hub bus off` leaves offers behind)
             return link_files(hub, action)
+        if do == "bus_files_drop":   # our copies of files that will not go (or went): with the bus off too
+            return files_drop(hub, action)
         if not bus_state.get("enabled"):
             return None
+        if do == "bus_files_fetch":
+            return files_fetch(hub, action)
+        if do == "bus_files_outcome":
+            return files_outcome(hub, action)
+        if do == "bus_files_withdraw":
+            return files_withdraw(hub, action)
         return {"bus_send": send, "bus_seal": seal, "bus_offered": offered, "bus_pass": pass_on,
                 "bus_receipt": receipt, "bus_link": link, "bus_link_files": link_files, "bus_join": join,
                 "bus_join_next": join_next, "bus_join_drop": join_drop, "bus_offer": offer,
@@ -236,14 +245,252 @@ def _seal(hub, oid, approved, of=None):
     v2 = busstate.effective_v(b, contact) >= 2
     if owner:
         inner = {**inner, "for": "owner", "agent_from": "owner"}
-    cls = bus.class_of(inner) if v2 else None
-    mid, raw = bus.seal(keys, contact, inner, hub.clock(), cls=cls)
+    files = o.get("files") or []
+    if files:   # a letter with files (spec bus-files §4.4): checked again now — the owner may have turned them off
+        code = busfilesfold.send_code(b, contact, busstate.effective_v(b, contact))
+        given = [busfiles.read_secret(busfiles.out_key_path(hub.state_dir, f["id"])) for f in files]
+        if code is None and not all(k and os.path.isfile(busfiles.serve_path(hub.state_dir, f["id"]))
+                                    for f, k in zip(files, given)):
+            code = "files_gone"
+        if code:
+            hub.record("core.bus_send_refused", None, {"out": oid, "code": code, **({"of": of} if of else {})})
+            return None
+        inner = {**inner, "files": [{"id": f["id"], "name": f["name"], "size": f["size"], "padded": f["padded"],
+                                     "parts": f["parts"], "type": f["type"], "sha256": f["sha256"],
+                                     "key": bus._b64(k)} for f, k in zip(files, given)]}
+    cls = bus.class_of(inner) if v2 or files else None
+    mid, raw = bus.seal(keys, contact, inner, hub.clock(), cls=cls, v=bus.V3 if files else None)
     head = json.loads(json.loads(raw)["head"])
     hub.record("core.bus_out", None, {"out": oid, "kind": "message", "id": mid, "contact": o["contact"],
                                       "fp": contact["fp"], "exp": head["exp"], "approved": approved,
                                       "seq": inner["seq"], "size": len(raw), **({"cls": cls} if cls else {}),
                                       "envelope": base64.b64encode(raw).decode("ascii"), **({"of": of} if of else {}),
-                                      **({"thread_new": True} if new else {})})
+                                      **({"thread_new": True} if new else {}),
+                                      **({"files": [f["id"] for f in files]} if files else {})})
+    for f in files:   # the envelope is written: a repeat hands the same bytes, the keys are not needed any more
+        busfiles.gone(busfiles.out_key_path(hub.state_dir, f["id"]))
+    return None
+
+
+def _attach_root(state_dir):
+    from modules.web import attach
+    return attach.root(state_dir)
+
+
+def _in_used(state_dir):
+    """What the hub keeps of files it took over the bus: their folders in attachments/ and the parts on their way."""
+    root = _attach_root(state_dir)
+    try:   # the files other hubs sent (bus-b…), not our own pictures' copies (bus-out-…: counted as what we send)
+        names = [n for n in os.listdir(root) if n.startswith("bus-b")]
+    except OSError:
+        names = []
+    return sum(busfiles.folder_bytes(os.path.join(root, n)) for n in names) + busfiles.folder_bytes(
+        os.path.join(state_dir, "bus", "pipes"))
+
+
+def _mb(hub, key, default):
+    v = ((hub.config or {}).get("bus") or {}).get(key) if isinstance(hub.config, dict) else None
+    return (v if type(v) is int and v > 0 else default) * 2 ** 20
+
+
+def files_fetch(hub, action):
+    """The files a letter offers, one decision at a time: the disk promised for each (its padded size and a part —
+    the sealed part and its opened bytes lie side by side a moment) within this contact's day and the hub's whole,
+    or the file fails `files_full`; the transport asks the relay for the promised ones (the transport view)."""
+    b = hub.state["bus"]
+    item = b["inbox"].get(action.get("inbox") or "") or {}
+    now = hub.clock()
+    day_start = int(now) - int(now) % 86400
+    for r in busfilesfold.rows(b, item):
+        if r.get("state") != "pending":
+            continue
+        k = busfilesfold.key_of(r["fp"], r["id"])
+        today = sum(x.get("size") or 0 for x in (b.get("files_in") or {}).values()
+                    if x.get("contact") == r["contact"] and (x.get("ts") or 0) >= day_start
+                    and x.get("state") != "failed" and busfilesfold.key_of(x["fp"], x["id"]) != k)
+        why = "files_full" if today + r["size"] > _mb(hub, "files_day_mb", busfiles.DAY_MB) else busfiles.promise(
+            hub.state_dir, f"in-{k}", r["padded"] + busfiles.SEALED, "in", most=_mb(hub, "files_disk_mb", busfiles.IN_MB),
+            used=lambda: _in_used(hub.state_dir))
+        if why:
+            hub.record("core.bus_file_failed", None, {"key": k, "code": "files_full"})
+    return None
+
+
+def files_outcome(hub, action):
+    """The fate of a letter's files to their sender, one control letter of v3 a kind: taken (ready) and refused (by
+    code); a file the sender withdrew is not answered. Written as a one-shot envelope with the files it tells."""
+    from core import bus
+    b = hub.state["bus"]
+    item = b["inbox"].get(action.get("inbox") or "") or {}
+    contact = b["contacts"].get(item.get("contact") or "")
+    if not contact or contact.get("status") not in ("known", "muted"):
+        contact = None   # gone or blocked: nothing goes out, what the files left here still goes
+    groups = {}
+    for r in busfilesfold.rows(b, item):
+        if r.get("told") or r.get("state") == "pending" or (r.get("state") == "failed"
+                                                             and (b["files_in"][busfilesfold.key_of(r["fp"], r["id"])]
+                                                                  .get("code") == "withdrawn")):
+            continue
+        code = b["files_in"][busfilesfold.key_of(r["fp"], r["id"])].get("code")
+        kind = "files_taken" if r["state"] == "ready" else "files_refused"
+        code = code if code in bus.FILES_CODES["files_refused"] else "bad_files"
+        groups.setdefault((kind, None if kind == "files_taken" else code), []).append(r)
+    keys = _keys(hub) if contact and groups else None
+    for (kind, code), rs in sorted(groups.items(), key=lambda g: (g[0][0], g[0][1] or "")) if keys else ():
+        inner = {"kind": kind, "of": item["id"], "ids": [r["id"] for r in rs], **({"code": code} if code else {})}
+        mid, raw = bus.seal(keys, contact, inner, hub.clock(), cls="ctl", v=bus.V3)
+        _put_out(hub, "files", item["contact"], contact["fp"], mid, raw,
+                 files_told=[busfilesfold.key_of(r["fp"], r["id"]) for r in rs])
+    for r in busfilesfold.rows(b, item):   # decided: its promise of the disk, its parts and its key are not needed
+        if r.get("state") != "pending":
+            k = busfilesfold.key_of(r["fp"], r["id"])
+            busfiles.keep(hub.state_dir, f"in-{k}")
+            busfiles.gone(busfiles.pipe_dir(hub.state_dir, r["fp"], r["id"]))
+            busfiles.gone(busfiles.in_key_path(hub.state_dir, r["fp"], r["id"]))
+            if r.get("state") == "failed":   # the opened half of a file that will not come
+                busfiles.gone(os.path.join(_attach_root(hub.state_dir), f"bus-{r['inbox']}-{r['n']}"))
+    return None
+
+
+def files_withdraw(hub, action):
+    """Files we offered and hold no more (the owner turned Files off): their receivers hear it — one control letter of
+    v3 per letter that offered them — and our copies go."""
+    from core import bus
+    b = hub.state["bus"]
+    ids = set(action.get("ids") or [])
+    keys = _keys(hub)
+    for oid, o in sorted((b.get("out") or {}).items()):
+        mine = [f["id"] for f in o.get("files") or [] if f["id"] in ids]
+        contact = b["contacts"].get(o.get("contact") or "")
+        if not mine or not contact or not o.get("id"):
+            continue
+        inner = {"kind": "files_withdrawn", "of": o["id"], "ids": mine, "code": action.get("code") or "files_off"}
+        mid, raw = bus.seal(keys, contact, inner, hub.clock(), cls="ctl", v=bus.V3)
+        _put_out(hub, "files", o["contact"], contact["fp"], mid, raw, withdrawn_told=mine)
+    return files_drop(hub, {"ids": sorted(ids)})
+
+
+def files_tick(hub, now, budget=64 * 2 ** 20):
+    """The files we take: the parts the transport brought opened (a budget a tick: the daemon stays responsive); a file
+    past its letter's term fails; a held letter goes once its files are decided or its two minutes passed."""
+    b = hub.state["bus"]
+    ins = b.get("files_in") or {}
+    if not hub.__dict__.get("bus_files_started"):   # once a process: what a process that is gone left behind
+        hub.bus_files_started = True
+        files_start(hub, now)
+    for k, r in sorted(ins.items()):
+        if r.get("state") != "pending":
+            continue
+        if (r.get("exp") or 0) <= now:
+            busfiles.keep(hub.state_dir, f"in-{k}")
+            hub.record("core.bus_file_failed", None, {"key": k, "code": "expired"})
+            continue
+        folder = busfiles.pipe_dir(hub.state_dir, r["fp"], r["id"])
+        if budget <= 0 or not os.path.isdir(folder):
+            continue
+        done = busfiles.done_of(folder)
+        if not os.path.exists(os.path.join(folder, str(done))):
+            continue
+        where = os.path.join(_attach_root(hub.state_dir), f"bus-{r['inbox']}-{r['n']}")
+        spent = []
+        got, what = busfiles.open_parts(hub.state_dir, r["fp"], r, os.path.join(where, ".incoming"), budget, spent)
+        budget -= max(busfiles.SEALED, sum(spent))   # what it read: the parts, and a hash caught up after a restart
+        if got == "more":
+            continue
+        busfiles.keep(hub.state_dir, f"in-{k}")
+        if got == "bad":
+            busfiles.gone(where)
+            busfiles.gone(folder)
+            busfiles.gone(busfiles.in_key_path(hub.state_dir, r["fp"], r["id"]))
+            hub.record("core.bus_file_failed", None, {"key": k, "code": what})
+            continue
+        kind = what or ("text/plain" if r.get("type") == "text/plain" else None)
+        path = os.path.join(where, busfiles.landed_name(r["name"], what))
+        os.replace(os.path.join(where, ".incoming"), path)
+        busfiles.mark_downloaded(path)
+        # the fact first, then what it no longer needs: a stop in between leaves the key for the file asked anew
+        hub.record("core.bus_file_ready", None, {"key": k, "path": path, "kind": kind or "application/octet-stream",
+                                                 "size": os.path.getsize(path)})
+        busfiles.gone(folder)
+        busfiles.gone(busfiles.in_key_path(hub.state_dir, r["fp"], r["id"]))
+        item = (b.get("inbox") or {}).get(r["inbox"]) or {}
+        if item.get("for") == "owner" or item.get("chat"):   # the other owner's words: his file to the page and Telegram
+            from core import i18n
+            c = b["contacts"].get(r["contact"]) or {}
+            label = busstate.shown(c) or r["contact"]
+            hub.record("owner.notify", None, {"title": i18n.tr(_lang(hub), "core.bus.chat_title", label=label),
+                                              "text": r["name"], "source": "bus", "channel": "core", "owner": False,
+                                              "bus": {"kind": "chat_file", "contact": r["contact"], "label": label,
+                                                      "path": path, "name": r["name"], "size": r["size"]}})
+    for bid, item in sorted((b.get("inbox") or {}).items()):
+        hold = item.get("files_hold")
+        if not hold:
+            continue
+        waiting = [r for r in busfilesfold.rows(b, item) if r.get("state") == "pending"]
+        if waiting and now < hold:
+            continue
+        why = {}
+        for r in waiting:
+            try:
+                with open(os.path.join(busfiles.pipe_dir(hub.state_dir, r["fp"], r["id"]), "status.json"),
+                          encoding="utf-8") as f:
+                    status = json.load(f)
+            except (OSError, ValueError):
+                status = {}
+            why[busfilesfold.key_of(r["fp"], r["id"])] = busfilesfold.waiting_why(
+                status if isinstance(status, dict) else {})
+        hub.record("core.bus_files_release", None, {"inbox": bid, **({"why": why} if why else {})})
+
+
+ORPHAN_AGE = 3600   # a sealed copy no record names: older than this it was never a request (a CLI may be sealing now)
+
+
+def files_start(hub, now):
+    """At the daemon's start: the disk promises of processes that are gone (a CLI killed mid-seal) go from the book;
+    sealed copies and keys no record names any more (or names as gone) go, and so do pipe folders of files no longer
+    taken."""
+    b = hub.state.get("bus") or {}
+    ins = b.get("files_in") or {}
+    pending = {k for k, r in ins.items() if r.get("state") == "pending"}
+    busfiles.forget_promises(hub.state_dir, {f"in-{k}" for k in pending}, now=now)
+    files_sweep(hub, now)
+    pipes = os.path.join(hub.state_dir, "bus", "pipes")
+    for name in (os.listdir(pipes) if os.path.isdir(pipes) else []):
+        if name not in pending:
+            busfiles.gone(os.path.join(pipes, name))
+
+
+def files_sweep(hub, now):
+    """Our copies no record names any more (or names as gone): a sealed copy, a key, a picture's open copy — older
+    than ORPHAN_AGE when no record names them (a request a process sealed and the core never took), at once when the
+    record says gone. Every minute: a long-running hub does not keep them till its restart."""
+    b = hub.state.get("bus") or {}
+    outs = b.get("files_out") or {}
+    live = {fid for fid, r in outs.items() if r.get("state") not in busfilesfold.GONE}
+    places = ((os.path.join(hub.state_dir, "bus", "serve"), "", lambda fid: busfiles.drop_out(hub.state_dir, fid)),
+              (os.path.join(hub.state_dir, "bus", "keys"), "out-",
+               lambda fid: busfiles.gone(busfiles.out_key_path(hub.state_dir, fid))),
+              (_attach_root(hub.state_dir), "bus-out-",
+               lambda fid: busfiles.gone(busfiles.thumb_dir(hub.state_dir, fid))))
+    for folder, prefix, drop in places:
+        for name in (os.listdir(folder) if os.path.isdir(folder) else []):
+            fid = name[len(prefix):]
+            if not name.startswith(prefix) or len(fid) != 32 or fid in live:
+                continue
+            try:
+                age = now - os.path.getmtime(os.path.join(folder, name))
+            except OSError:
+                continue
+            if fid in outs or age > ORPHAN_AGE:
+                drop(fid)
+
+
+def files_drop(hub, action):
+    """Our copies of files that went to the receiver, or never will: their sealed parts, keys and open copies."""
+    for fid in action.get("ids") or []:
+        if isinstance(fid, str) and len(fid) == 32 and all(c in "0123456789abcdef" for c in fid):
+            busfiles.drop_out(hub.state_dir, fid)
+            busfiles.gone(busfiles.thumb_dir(hub.state_dir, fid))
     return None
 
 
@@ -347,6 +594,8 @@ def offered(hub, action):
             notice = busstate.knock_notice(b, data.get("hub"), now)
             quiet = (b.get("knocks") or {}).get("quiet", 0) if notice else 0
             v = {**v, "fact": ("core.bus_rejected", {**data, "notice": notice, **({"quiet": quiet} if quiet else {})})}
+    for fid, key in (v.get("file_keys") or {}).items():   # a letter's files: their keys before its fact, never in it
+        busfiles.write_secret(busfiles.in_key_path(hub.state_dir, v["fact"][1]["hub"], fid), key)
     if v["fact"]:
         type_, data = v["fact"]
         if type_ == "core.bus_intro":
@@ -924,6 +1173,12 @@ def tick(hub):
     now = hub.clock()
     told = hub.__dict__.setdefault("bus_told", {})
     linking(hub, now)
+    if now - hub.__dict__.get("bus_files_at", 0) >= 60:   # the files' timers: once a minute is enough
+        hub.bus_files_at = now
+        for type_, data in busfilesfold.due(hub.state, now, busstate.BASIS_AGE):
+            hub.record(type_, None, data)
+        files_sweep(hub, now)
+    files_tick(hub, now)
     for type_, data in busstate.due(hub.state, now):
         hub.record(type_, None, data)
         _after(hub, type_, data)   # what a timer's fact brings: a notice (a join that did not come about)

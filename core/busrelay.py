@@ -15,6 +15,7 @@ agents-hub-relay-v1, not the bus's agents-hub-bus-v1: no signature of one protoc
 """
 import base64
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -29,6 +30,7 @@ from core import bus, net, nethttp  # noqa: F401 — net: the hub reaches a rela
 NS = "agents-hub-relay-v1"
 REQUEST_TAG = "agents-hub-relay-v1 request"
 RESPONSE_TAG = "agents-hub-relay-v1 response"
+PIPE_TAG = "agents-hub-relay-v1 pipe"
 BIND_TAG = "agents-hub-relay-v1 bind"
 INVITE_TAG = "agents-hub-relay-v1 invite"
 INVITE_PREFIX = "hub-relay-invite-1:"
@@ -53,20 +55,30 @@ class Error(Exception):
 
 # --- lines that are signed -------------------------------------------------------------------------------------------
 
+def body_digest(body):
+    """A body's digest in the signed lines; None — a pipe's stream, which the signature does not cover (zeros): the
+    file's own key, in the signed letter, keeps its bytes."""
+    return "0" * 64 if body is None else hashlib.sha256(body).hexdigest()
+
+
 def request_line(relay_key, method, target, ts, nonce, body):
-    return "\n".join((REQUEST_TAG, relay_key, method, target, str(ts), nonce,
-                      hashlib.sha256(body).hexdigest())).encode("ascii")
+    return "\n".join((REQUEST_TAG, relay_key, method, target, str(ts), nonce, body_digest(body))).encode("ascii")
 
 
 def request_digest(fp, ts, nonce, sig, method, target, body):
     """The request as it was sent (its headers, method, path and body): an answer is signed for this one request — a
     request changed on the way (another signature, fingerprint, path) gets an answer the hub does not take."""
     return hashlib.sha256("\n".join((fp or "", str(ts or ""), nonce, sig or "", method, target,
-                                     hashlib.sha256(body).hexdigest())).encode("utf-8")).hexdigest()
+                                     body_digest(body))).encode("utf-8")).hexdigest()
 
 
 def response_line(nonce, status, body, request):
     return "\n".join((RESPONSE_TAG, nonce, str(status), hashlib.sha256(body).hexdigest(), request)).encode("ascii")
+
+
+def pipe_line(nonce, status, head, request):
+    """What the relay signs for a pipe's answer: its X-Hub-Pipe line, not the stream after it."""
+    return "\n".join((PIPE_TAG, nonce, str(status), head, request)).encode("ascii")
 
 
 def bind_line(relay_key, fp, transport_pub):
@@ -227,9 +239,8 @@ class Client:
             raise Error("network", f"{type(e).__name__}: {e}"[:300]) from None
         return status, got, head.get("X-Relay-Sig")
 
-    def call(self, method, path, payload=None, query="", wait=0):
-        target = path + (f"?{query}" if query else "")
-        body = b"" if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    def _signed(self, method, target, body):
+        """(headers, nonce, the request's digest) of a signed request; body None — a pipe's stream (zeros sign it)."""
         ts, nonce = int(time.time()), secrets.token_hex(16)
         sig = bus.ssh_sign(self.key_file, request_line(self.key, method, target, ts, nonce, body), NS)
         sig64 = base64.b64encode(sig.encode("ascii")).decode("ascii")
@@ -237,9 +248,18 @@ class Client:
         # the old line); a request without it — a hub rolled back — sets the relay's record back to 1
         headers = {"Content-Type": "application/json", "User-Agent": "agents-hub-bus-relay/1", "X-Hub-Fp": self.fp,
                    "X-Hub-Time": str(ts), "X-Hub-Nonce": nonce, "X-Hub-Sig": sig64, "X-Hub-Bus-V": str(bus.BUS_V)}
-        mine = request_digest(self.fp, ts, nonce, sig64, method, target, body)
+        return headers, nonce, request_digest(self.fp, ts, nonce, sig64, method, target, body)
+
+    def call(self, method, path, payload=None, query="", wait=0):
+        target = path + (f"?{query}" if query else "")
+        body = b"" if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        headers, nonce, mine = self._signed(method, target, body)
         status, got, rsig = self._http(method, target, body if method == "POST" else None, headers, self.timeout + wait,
                                        ANSWER_MAX + 1)
+        return self._answer(status, got, rsig, nonce, mine)
+
+    def _answer(self, status, got, rsig, nonce, mine):
+        """The data of a signed JSON answer — or Error with the relay's code."""
         if len(got) > ANSWER_MAX:
             raise Error("bad_answer", "the answer is too big", status)
         try:
@@ -325,11 +345,95 @@ class Client:
     def inbox(self, wait=WAIT):
         return self.call("GET", "/v1/inbox", query=f"wait={int(wait)}", wait=wait).get("items") or []
 
+    def poll(self, wait=WAIT):
+        """The whole answer of a long poll: items, and from a relay with pipes (to a hub of v3) pulls and ready."""
+        return self.call("GET", "/v1/inbox", query=f"wait={int(wait)}", wait=wait)
+
     def ack(self, items):
         return self.call("POST", "/v1/ack", {"items": [list(x) for x in items]})
 
+    # the pipe (spec bus-files §6.1): a file from the sender's hub to the receiver's, both online, nothing kept between
+    def pipe_want(self, frm, fid, at, attempt, exp):
+        """We want file `fid` of hub `frm` from part `at`: {wanted, online, day_limit}."""
+        return self.call("POST", "/v1/pipe/want", {"from": frm, "id": fid, "at": int(at), "try": int(attempt),
+                                                   "exp": int(exp)})
+
+    def pipe_gone(self, to, fid):
+        """We hold file `fid` for hub `to` no more: its wants on the relay go."""
+        return self.call("POST", "/v1/pipe/gone", {"to": to, "id": fid})
+
+    def pipe_put(self, to, fid, at, attempt, source, length, timeout=60):
+        """Our half: the sealed parts from `at` on (`source` — a file object or an iterable of bytes, `length` of them)
+        for hub `to`. → {sent} once the receiver had them all; Error with why the pipe ended otherwise."""
+        target = f"/v1/pipe/{to}/{fid}?at={int(at)}&try={int(attempt)}"
+        headers, nonce, mine = self._signed("PUT", target, None)
+        headers.update({"Content-Type": "application/octet-stream", "Content-Length": str(int(length))})
+        try:
+            conn, resp = nethttp.send("PUT", self.url + target, source, headers, timeout)
+        except (OSError, ValueError) as e:
+            raise Error("network", f"{type(e).__name__}: {e}"[:300]) from None
+        try:
+            status, got, rsig = resp.status, resp.read(ANSWER_MAX + 1), resp.headers.get("X-Relay-Sig")
+        except (OSError, http.client.HTTPException) as e:
+            raise Error("network", type(e).__name__) from None
+        finally:
+            conn.close()
+        return self._answer(status, got, rsig, nonce, mine)
+
+    def pipe_get(self, frm, fid, at, attempt, timeout=60):
+        """The receiver's half: (length, stream) once the sender's half came — the stream's read(n) gives its bytes,
+        close() ends it. The answer's line X-Hub-Pipe is checked by the relay's signature and against this request;
+        the bytes themselves only by the file's key (the caller). A refusal — Error with the relay's code."""
+        target = f"/v1/pipe/{frm}/{fid}?at={int(at)}&try={int(attempt)}"
+        headers, nonce, mine = self._signed("GET", target, b"")
+        try:
+            conn, resp = nethttp.send("GET", self.url + target, None, headers, timeout)
+        except (OSError, ValueError) as e:
+            raise Error("network", f"{type(e).__name__}: {e}"[:300]) from None
+        rsig = resp.headers.get("X-Relay-Sig")
+        if resp.status != 200:
+            try:
+                got = resp.read(ANSWER_MAX + 1)
+            except (OSError, http.client.HTTPException) as e:
+                raise Error("network", type(e).__name__) from None
+            finally:
+                conn.close()
+            self._answer(resp.status, got, rsig, nonce, mine)
+            raise Error("bad_answer", "a pipe's answer without its bytes", resp.status)
+        head = resp.headers.get("X-Hub-Pipe") or ""
+        try:
+            sig_text = base64.b64decode(rsig or "", validate=True).decode("ascii")
+        except ValueError:
+            sig_text = ""
+        words = head.split(" ")
+        if not (sig_text and head.isascii() and bus.ssh_verify(self.relay_pub, pipe_line(nonce, 200, head, mine),
+                                                               sig_text, NS)):
+            conn.close()
+            raise Error("not_relay", "the pipe's answer is not signed by the relay's key from the invitation", 200)
+        if not (len(words) == 6 and words[:5] == [frm, self.fp, fid, str(int(at)), str(int(attempt))]
+                and words[5].isdigit() and resp.length == int(words[5])):
+            conn.close()
+            raise Error("bad_answer", "the pipe's answer is for another file or attempt", 200)
+        return int(words[5]), _Stream(conn, resp)
+
     def leave(self):
         return self.call("POST", "/v1/leave", {})
+
+
+class _Stream:
+    """A pipe's bytes as they come: read(n) (fewer at the end; b"" — it ended, early or not), close()."""
+
+    def __init__(self, conn, resp):
+        self.conn, self.resp = conn, resp
+
+    def read(self, n):
+        try:
+            return self.resp.read(n)
+        except (OSError, http.client.HTTPException) as e:   # IncompleteRead: the pipe broke off
+            raise Error("network", type(e).__name__) from None
+
+    def close(self):
+        self.conn.close()
 
 
 def transport_key_of(key_file):

@@ -8,7 +8,8 @@
 // The core decides everything (core/busflow.py in the page server, modules/web/busweb.py); the page only asks. Nothing
 // here depends on a new server: an older one has no /api/bus… and no "bus" in the snapshot's features — then the tab
 // says so and the list has no group.
-import { el, time, chevron, icon } from "./dom.js";
+import { el, time, chevron, icon, kb } from "./dom.js";
+import { attachList } from "./feed.js";
 import { goBack } from "./swipeback.js";   // the phone app: "back" moves the screen away
 import { group, row, foldRow } from "./setrows.js";
 import { post, banner } from "./api.js";
@@ -313,6 +314,7 @@ function tabNodes() {
   if ((v.links || []).length) out.push(group(t("web.bus.open_links"), [linksList(v)], { count: v.links.length }));
   const body = el("div", "bus-adv");
   if (v.enabled && v.mode) body.append(modeRow(v));   // a server of the previous release has no mode: no switch
+  if (v.enabled && v.files) body.append(filesRow(v));   // nor files
   body.append(el("p", "hint", t("web.bus.advanced_text")));
   if (v.me) body.append(el("p", "hint", t("web.bus.me", { label: v.me.label || "", fp: v.me.fp })));
   if (v.relay) body.append(el("p", "hint", t("web.bus.relay_is", { url: v.relay.url })));
@@ -451,6 +453,30 @@ function modeRow(v) {
     const r = await act("mode", { mode: want ? "remote" : "secretary" });
     sw.disabled = false;
     if (r.error) { sw.checked = !want; return void refuse("mode", r); }
+    load(true);
+  });
+  return box;
+}
+
+// Files over the bus (spec bus-files): on by default; off — none go out and none are taken, both ways
+function filesRow(v) {
+  const on = v.files !== "off";
+  const box = el("div", "bus-mode");
+  box.dataset.part = "files";
+  const sw = el("input", "switch");
+  sw.type = "checkbox";
+  sw.checked = on;
+  sw.dataset.act = "bus-files";
+  sw.setAttribute("role", "switch");
+  sw.setAttribute("aria-label", t("web.bus.files"));
+  box.append(row({ label: t("web.bus.files"), hint: t(on ? "web.bus.files_on" : "web.bus.files_off"), actions: [sw] }), ...under("files"));
+  sw.addEventListener("change", async () => {
+    const want = sw.checked;
+    sw.disabled = true;
+    V.fails.delete("files");
+    const r = await act("files", { on: want });
+    sw.disabled = false;
+    if (r.error) { sw.checked = !want; return void refuse("files", r); }
     load(true);
   });
   return box;
@@ -1135,13 +1161,16 @@ function buildView(name) {
   st.feed = feed;
   const label = () => (S.snap?.bus?.contacts || []).find((x) => x.name === name)?.label || name;
   const composer = buildComposer({
-    key: "hub:" + name, files: false, cls: "bus-composer",
+    // the paperclip: files for that hub (spec bus-files), up to the bus's ceiling; the hub seals each once
+    key: "hub:" + name, files: true, cls: "bus-composer",
     label: t("web.bus.write_to", { label: label() }),
     placeholder: t("web.dock.message_ph") + spaceHint(),
     hint: t("web.bus.to_hub_hint", { label: label() }),
-    body: (text) => ({ session: ":hub:" + name, text, attachments: [] }),
+    body: (text, files) => ({ session: ":hub:" + name, text, attachments: (files || []).map((p) => p.meta).filter(Boolean) }),
     send: async (body) => {
-      const r = await act("chat", { name, text: body.text, ...(st.again === body.text ? { confirm: true } : {}) });
+      const paths = (body.attachments || []).map((a) => a.path);
+      const r = await act("chat", { name, text: body.text, ...(paths.length ? { files: paths } : {}),
+        ...(st.again === body.text ? { confirm: true } : {}) });
       st.again = r.data?.confirm ? body.text : null;
       if (r.data?.ok) { history(name, true); return { ok: true, receipt: "accepted" }; }
       if (!r.data) return { error: r.error || t("web.api.no_answer"), receipt: "unknown" };   // the same text goes again with the same id
@@ -1296,6 +1325,33 @@ function inFate(r, outcomes) {
 // the addresses in the words of a hub whose code was not compared stay text: they open nothing until the owner has checked who wrote
 const words = (c, node) => c.verified ? linkUrls(node) : node;
 
+// the files of a letter (spec bus-files §5.4): the ones here — a picture shown, another file a line to open; the ones
+// not here — a line with their fate. A file opens from the page's own address as any attachment (/api/file: shown or
+// downloaded, never a page)
+const FILE_OUT = () => ({ asked: t("web.bus.file_out_asked"), sent: t("web.bus.file_out_sent"), taken: t("web.bus.file_out_taken"),
+  refused: t("web.bus.file_out_refused"), expired: t("web.bus.file_out_expired"), withdrawn: t("web.bus.file_out_withdrawn"),
+  dropped: t("web.bus.file_out_dropped") });
+const FILE_WHY = () => ({ files_full: t("web.bus.file_why_full"), files_off: t("web.bus.file_why_off"),
+  bad_files: t("web.bus.file_why_bad"), expired: t("web.bus.file_why_expired"), withdrawn: t("web.bus.file_why_withdrawn"),
+  no_key: t("web.bus.file_why_no_key") });
+function fileWord(way, f) {
+  if (way === "in") return f.state === "failed" ? t("web.bus.file_failed", { code: FILE_WHY()[f.code] || f.code || "" }) : t("web.bus.file_coming");
+  const words = FILE_OUT();
+  return words[f.state] || words.dropped;
+}
+function filesNode(r) {
+  const box = el("div", "bus-files");
+  const here = (r.files || []).filter((f) => f.path && (r.way !== "in" || f.state === "ready"));
+  if (here.length) box.append(attachList(here.map((f) => ({ path: f.path, name: f.name, size: f.size, mime: f.type }))));
+  for (const f of r.files || []) {
+    if (r.way === "in" && f.state === "ready") continue;   // shown above
+    const line = el("div", "bus-file" + (f.state === "failed" || f.state === "refused" ? " bad" : ""));
+    line.append(icon("attach"), el("span", "nm", `${f.name}, ${kb(f.size || 0)}`), el("span", "hint", fileWord(r.way, f)));
+    box.append(line);
+  }
+  return box;
+}
+
 function msgNode(r, c, statuses, outcomes) {
   const m = el("div", "bus-m " + r.way);
   m.dataset.id = r.id;
@@ -1305,6 +1361,7 @@ function msgNode(r, c, statuses, outcomes) {
       : t("web.bus.m_out", { from: r.source || t("web.bus.liaison_name"), to: agent })),
     el("span", "bus-when", when(r.ts)));
   m.append(by, words(c, el("div", "bus-t", r.text ?? t("web.bus.archived"))));   // its addresses open in a new tab
+  if (r.files?.length) m.append(filesNode(r));
   const foot = el("div", "bus-foot");
   if (r.way === "in") {
     const [word, tone] = inFate(r, outcomes);
@@ -1366,6 +1423,7 @@ function draw(inner, st, c) {
       row.dataset.id = r.id;
       if (r.way === "in") row.append(el("div", "fr", t(r.reply ? "web.bus.reply_from" : "web.bus.from_other", { label: hubName(c) })));
       row.append(words(c, el("div", "bub" + (r.text == null ? " gone" : ""), r.text ?? t("web.bus.archived"))));
+      if (r.files?.length) row.append(filesNode(r));
       const [mark, word] = r.way === "out" ? statuses[r.status] || ["", r.status || ""] : ["", ""];
       const meta = el("div", "st " + (r.status || ""), [mark, word, when(r.ts)].filter(Boolean).join(" "));
       if (r.way === "out") meta.dataset.status = r.status || "";

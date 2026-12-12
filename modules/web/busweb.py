@@ -17,7 +17,8 @@ import threading
 import time
 import traceback
 
-from core import bus, busflow, busrelay, busstate
+from core import bus, busfiles, busfilesfold, busflow, busrelay, busstate
+from modules.web import attach
 
 TTLS = {"1h": 3600, "24h": 86400, "7d": 604800}
 DECIDE = 10.0       # seconds for the core to record a request (hub in the terminal waits 5; a page job may wait longer)
@@ -117,7 +118,7 @@ class BusWeb:
         and whether there are older ones; the words of ours the state no longer keeps and the journal's tail has not —
         once from the archives (core/journal.events_at: the owner's request, or the session's message a liaison's send
         named)."""
-        rows = busflow.chat_rows(st, name, most=most + 1, said=self.said())
+        rows = busflow.chat_rows(st, name, most=most + 1, said=self.said(), state_dir=self.web.state_dir)
         more = len(rows) > most and most < busflow.CHAT_ROWS_MAX   # at the cap a press would bring nothing
         rows = rows[-most:]
         lost = [r for r in rows if r["way"] == "out" and r.get("text") is None]
@@ -148,7 +149,7 @@ class BusWeb:
     # --- /api/bus/act ------------------------------------------------------------------------------------------------
 
     OPS = ("view", "preview", "history", "link_text", "revoke", "cancel", "off", "chat", "verify", "unlink", "rename",
-           "name", "people", "person", "mode")
+           "name", "people", "person", "mode", "files")
 
     def act(self, body):
         op = body.get("op")
@@ -204,6 +205,11 @@ class BusWeb:
                 return 400, {"error": self.t("web.bus.bad_op")}
             done, _ = flow.ask("bus.name_requested", {"name": text})
             return self.answer(done)
+        if op == "files":   # files over the bus, both ways (spec bus-files): the owner's switch
+            if type(body.get("on")) is not bool:
+                return 400, {"error": self.t("web.bus.bad_op")}
+            done, _ = flow.ask("bus.files_requested", {"on": body["on"]})
+            return self.answer(done)
         if op == "mode":   # nobody sits at this hub's page: the linked hubs are its owners (spec d2505378, part D, remote)
             if body.get("mode") not in busstate.MODES:
                 return 400, {"error": self.t("web.bus.bad_op")}
@@ -213,9 +219,23 @@ class BusWeb:
             return 404, {"error": busflow.why("no_contact")}
         if op == "chat":
             text = body.get("text")
+            files = body.get("files") or []
+            if not (isinstance(files, list) and all(isinstance(p, str) and self.upload_of(p) for p in files)):
+                return 400, {"error": self.t("web.bus.bad_op")}
+            if isinstance(text, str) and not text.strip() and files:   # files alone: their names are the words
+                text = ", ".join(os.path.basename(p) for p in files)
             if not isinstance(text, str) or not text.strip():
                 return 400, {"error": self.t("web.bus.empty")}
-            done = flow.chat(name, text, confirm=body.get("confirm") is True)
+            records = self.seal_files(name, files, confirm=body.get("confirm") is True) if files else None
+            if isinstance(records, tuple):
+                return records
+            done = flow.chat(name, text, confirm=body.get("confirm") is True, attach=records)
+            # the uploads stay his attachments, as any; refused — the sealed copies go (the next press seals anew),
+            # not decided in time — they may still go
+            if not done.ok and done.code not in busflow.UNDECIDED:
+                for r in records or []:
+                    busfiles.drop_out(self.web.state_dir, r["id"])
+                    busfiles.gone(busfiles.thumb_dir(self.web.state_dir, r["id"]))
             return self.answer(done, secret=done.code == "secret")
         if op == "verify":
             code = body.get("code")
@@ -239,6 +259,45 @@ class BusWeb:
             done, _ = flow.ask("bus.contact_requested", {"op": "rename", "name": name, "alias": alias})
             return self.answer(done)
         return 400, {"error": self.t("web.bus.bad_op")}
+
+    def upload_of(self, path):
+        """The real path of a file the page uploaded (attachments/<12 hex>/<name>), or None: never a file another hub
+        sent (bus-b…), a copy of ours (bus-out-…) or anything outside."""
+        real = attach.inside(self.web.state_dir, path)
+        folder = os.path.dirname(real or "")
+        root = os.path.realpath(attach.root(self.web.state_dir))
+        if not real or os.path.dirname(folder) != root:
+            return None
+        base = os.path.basename(folder)
+        return real if len(base) == 12 and all(c in "0123456789abcdef" for c in base) else None
+
+    def seal_files(self, name, paths, confirm=False):
+        """The owner's files for a hub (spec bus-files §4.1): refused at once when they cannot go there, else each read
+        once and sealed by the core here → their records, or the page's answer (status, {error}). A text file with
+        something like a key is his to confirm (§4.2), as a key-like text: the answer asks, the same press again with
+        `confirm` sends it."""
+        b = (self.state() or {}).get("bus") or {}
+        c = (b.get("contacts") or {}).get(name) or {}
+        code = busfilesfold.send_code(b, c, busstate.effective_v(b, c))
+        if code:
+            return 409, {"error": str(busfilesfold.CODES[code].format(name=name))}
+        if len(paths) > busfiles.FILES_MAX:
+            return 409, {"error": self.t("web.bus.files_many", most=busfiles.FILES_MAX)}
+        done = []
+        for p in paths:
+            real = self.upload_of(p)
+            try:
+                done.append(busfiles.prepare(self.web.state_dir, real, name=os.path.basename(real), thumbs=True,
+                                             check=not confirm))
+            except busfiles.Refused as e:
+                for r in done:
+                    busfiles.drop_out(self.web.state_dir, r["id"])
+                    busfiles.gone(busfiles.thumb_dir(self.web.state_dir, r["id"]))
+                if e.code == "secret":
+                    return 409, {"error": self.t("web.bus.file_secret", name=e.name, line=e.line), "code": "secret",
+                                 "confirm": True}
+                return 409, {"error": self.t("web.bus.file_refused", name=e.name, code=e.code)}
+        return done
 
     def answer(self, done, secret=False):
         if done.ok:

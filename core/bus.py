@@ -28,12 +28,15 @@ import types
 import unicodedata
 
 import platforms
-from core import cryptolib
+from core import busfiles, cryptolib
 
 NS = "agents-hub-bus-v1"
 V = 1                      # the envelope of version 1 (the card's head stays v1: older hubs read it)
 V2 = 2                     # the envelope of version 2: a box with a class, an introduction with a link field
-BUS_V = 2                  # the hub's protocol version, named in its card (`bus_v`) and to the relay (X-Hub-Bus-V)
+V3 = 3                     # the envelope of version 3: a letter with files and the files' outcomes (spec bus-files §8);
+#                            the same head as v2 — a letter without files goes as v1 or v2, as before
+BUS_V = 3                  # the hub's protocol version, named in its card (`bus_v`) and to the relay (X-Hub-Bus-V)
+LINK_MIN_V = 2             # a link asks no more of the hub that reads it: a hub of v2 takes a link of a hub of v3
 MIN_LIB = (47, 0)
 CARD_PREFIX = "hub-bus-card-1:"
 INFO = b"agents-hub-bus-v1 box\0"
@@ -74,6 +77,12 @@ CARD_KEYS = {"label", "sign_pub", "enc_pub", "relays", "agents", "bus_v"}
 MESSAGE_KEYS = {"kind", "agent_from", "agent_to", "label", "thread", "in_reply_to", "seq", "text", "of"}
 # the inner kinds of version 2, each of exactly these keys (a message: MESSAGE_KEYS and, only in v2, `for: "owner"`)
 V2_KINDS = {"unlink": {"kind", "pair_id"}, "card_update": {"kind", "label", "agents"}}
+# a file a letter of v3 offers (spec bus-files §8.1): exactly these keys; and the files' outcomes, control letters of v3
+FILE_KEYS = {"id", "name", "size", "padded", "parts", "type", "sha256", "key"}
+V3_KINDS = {"files_taken": {"kind", "of", "ids"}, "files_refused": {"kind", "of", "ids", "code"},
+            "files_withdrawn": {"kind", "of", "ids", "code"}}
+FILES_CODES = {"files_refused": ("files_full", "files_off", "bad_files", "expired"),
+               "files_withdrawn": ("files_off", "expired")}
 RECEIPT_STATUS = ("ok", "held", "refused")
 REFUSE_CODES = ("not_allowed", "rate", "unknown_thread", "declined", "expired")
 LATER_KINDS = ("rotate", "revoke")   # valid in the format, handled by a later slice (S5)
@@ -476,7 +485,7 @@ def parse_head(text):
     h = strict(text)
     if not isinstance(h, dict) or h.get("t") not in HEAD_KEYS or set(h) != _head_keys(h):
         raise Error("bad_format", "keys")
-    if not (_is_int(h["v"]) and h["v"] in (V, V2) and ID.fullmatch(str(h["id"])) and isinstance(h["id"], str)
+    if not (_is_int(h["v"]) and h["v"] in (V, V2, V3) and ID.fullmatch(str(h["id"])) and isinstance(h["id"], str)
             and _is_int(h["ts"]) and _is_int(h["exp"]) and h["ts"] < h["exp"] <= h["ts"] + TTL):
         raise Error("bad_format", "fields")
     if h["t"] == "box":
@@ -485,7 +494,7 @@ def parse_head(text):
         n = len(_unb64(h["ct"]))
         if not NENC + BUCKETS[0] + TAG <= n <= NENC + BUCKETS[-1] + TAG:
             raise Error("bad_format", "ct size")
-        if h["v"] == V2 and h["cls"] not in CLASSES:
+        if h["v"] in (V2, V3) and h["cls"] not in CLASSES:
             raise Error("bad_format", "cls")
     else:
         _card_fields(h["card"])
@@ -497,6 +506,8 @@ def parse_head(text):
 def _head_keys(h):
     """The exact keys of this head: v1 as it was; v2 — a box with `cls`, an introduction with at most one link field."""
     t = h["t"]
+    if h.get("v") == V3:   # a box of v3 is a v2 box with files inside; an introduction of v3 does not exist
+        return HEAD_KEYS[t] | {"cls"} if t == "box" else set()
     if h.get("v") != V2:
         return HEAD_KEYS[t]
     if t == "box":
@@ -640,14 +651,18 @@ def _inner(blob, v=V):
         ok = v == V2 and set(d) == V2_KINDS[kind] and (
             isinstance(d["pair_id"], str) and bool(ID.fullmatch(d["pair_id"])) if kind == "unlink"
             else _catalog_ok(d["label"], d["agents"]))
+    elif kind in V3_KINDS:   # a files' outcome: only in a v3 box, ids of one letter
+        ok = (v == V3 and set(d) == V3_KINDS[kind] and isinstance(d["of"], str) and bool(ID.fullmatch(d["of"]))
+              and isinstance(d["ids"], list) and 0 < len(d["ids"]) <= busfiles.FILES_MAX
+              and all(isinstance(i, str) and ID.fullmatch(i) for i in d["ids"]) and len(set(d["ids"])) == len(d["ids"])
+              and (kind == "files_taken" or d["code"] in FILES_CODES[kind]))
+    elif kind == "message" and v == V3:   # a letter with files: the message of v2 and `files`, at least one
+        keys = set(d) - {"for"}
+        ok = (keys == MESSAGE_KEYS | {"files"} and d.get("for", "owner") == "owner" and _message_ok(d)
+              and _files_ok(d["files"]))
     elif kind == "message":
         keys = set(d) - ({"for"} if v == V2 else set())
-        ok = (keys == MESSAGE_KEYS and d.get("for", "owner") == "owner"
-              and isinstance(d["agent_from"], str) and AGENT.fullmatch(d["agent_from"])
-              and (d["agent_to"] is None or isinstance(d["agent_to"], str) and AGENT.fullmatch(d["agent_to"]))
-              and _text(d["label"], 100) and isinstance(d["thread"], str) and ID.fullmatch(d["thread"])
-              and (d["in_reply_to"] is None or isinstance(d["in_reply_to"], str) and ID.fullmatch(d["in_reply_to"]))
-              and _is_int(d["seq"]) and isinstance(d["text"], str) and d["of"] is None)
+        ok = keys == MESSAGE_KEYS and d.get("for", "owner") == "owner" and _message_ok(d)
     elif kind == "receipt":
         ok = (set(d) - {"code"} == {"kind", "of", "status"} and isinstance(d["of"], str) and ID.fullmatch(d["of"])
               and d["status"] in RECEIPT_STATUS
@@ -657,6 +672,35 @@ def _inner(blob, v=V):
     if not ok:
         raise Error("bad_box", "inner fields")
     return d
+
+
+def _message_ok(d):
+    return bool(isinstance(d["agent_from"], str) and AGENT.fullmatch(d["agent_from"])
+                and (d["agent_to"] is None or isinstance(d["agent_to"], str) and AGENT.fullmatch(d["agent_to"]))
+                and _text(d["label"], 100) and isinstance(d["thread"], str) and ID.fullmatch(d["thread"])
+                and (d["in_reply_to"] is None or isinstance(d["in_reply_to"], str) and ID.fullmatch(d["in_reply_to"]))
+                and _is_int(d["seq"]) and isinstance(d["text"], str) and d["of"] is None)
+
+
+def _files_ok(files):
+    """The files of a letter: 1 to FILES_MAX, each exactly FILE_KEYS, sizes that agree (the padded size is Padmé's, the
+    parts are the padded size's), at most FILE_MAX together, distinct ids; the kind is the sender's hint only."""
+    if not (isinstance(files, list) and 0 < len(files) <= busfiles.FILES_MAX):
+        return False
+    total = 0
+    for f in files:
+        if not (isinstance(f, dict) and set(f) == FILE_KEYS and isinstance(f["id"], str) and ID.fullmatch(f["id"])
+                and busfiles.name_ok(f["name"]) and _is_int(f["size"]) and 0 < f["size"] <= busfiles.FILE_MAX
+                and f["padded"] == busfiles.padme(f["size"]) and f["parts"] == busfiles.parts_of(f["padded"])
+                and f["type"] in busfiles.TYPES and isinstance(f["sha256"], str)
+                and re.fullmatch(r"[0-9a-f]{64}", f["sha256"]) and isinstance(f["key"], str)):
+            return False
+        try:
+            _unb64(f["key"], 32)
+        except Error:
+            return False
+        total += f["size"]
+    return total <= busfiles.FILE_MAX and len({f["id"] for f in files}) == len(files)
 
 
 def _catalog_ok(label, agents):
@@ -671,7 +715,7 @@ def class_of(inner):
     kind = inner.get("kind")
     if kind == "message":
         return "chat" if inner.get("for") == "owner" else "liaison"
-    if kind in V2_KINDS:
+    if kind in V2_KINDS or kind in V3_KINDS:
         return "ctl"
     return None
 
@@ -683,9 +727,10 @@ def _envelope(keys, head):
     return _dumps({"head": text, "sig": sign(keys.sign_key, text.encode("utf-8"))}).encode("utf-8")
 
 
-def seal(keys, contact, inner, now, id=None, cls=None):
+def seal(keys, contact, inner, now, id=None, cls=None, v=None):
     """(id, envelope bytes) of the inner layer for a contact: sealed for its exchange key, signed by ours. With a class
-    — a box of version 2 (only for a contact whose hub reads it: busstate.effective_v)."""
+    — a box of version 2 (only for a contact whose hub reads it: busstate.effective_v); v=3 — a letter with files or a
+    files' outcome (a class too)."""
     mid = id or secrets.token_hex(16)
     if inner.get("kind") == "message" and inner.get("thread") is None:
         inner = {**inner, "thread": mid}
@@ -693,7 +738,7 @@ def seal(keys, contact, inner, now, id=None, cls=None):
     if len(plain) > INNER_MAX:
         raise Error("too_big", f"{len(plain)} bytes of {INNER_MAX}")
     ts = int(now)
-    head = {"v": V2 if cls else V, "t": "box", "id": mid, "ts": ts, "exp": ts + TTL, "from": keys.fp,
+    head = {"v": (v or V2) if cls else V, "t": "box", "id": mid, "ts": ts, "exp": ts + TTL, "from": keys.fp,
             "to": contact["fp"], **({"cls": cls} if cls else {})}
     head["ct"] = _b64(seal_box(keys.lib, _unb64(contact["enc_pub"], 32), plain, info_of(head)))
     raw = _envelope(keys, head)
@@ -779,7 +824,7 @@ def make_link(keys, label, now, relay=None, ttl=LINK_TTL):
     invite = invite_id = None
     if relay:
         invite, invite_id, _ = busrelay.make_invite(keys, relay, now, exp=exp)
-    body = {"v": 1, "min_bus_v": BUS_V, "id": lid, "card": card[len(CARD_PREFIX):], "relay": invite,
+    body = {"v": 1, "min_bus_v": LINK_MIN_V, "id": lid, "card": card[len(CARD_PREFIX):], "relay": invite,
             "k": _b64url(sk.private_bytes_raw()), "c": _b64url(commit(lid, nonce)), "exp": exp}
     text = LINK_PREFIX + _b64url(_dumps(body).encode("utf-8"))
     return text, {"id": lid, "pub": _b64(pub), "exp": exp, "invite": invite_id, "nonce": nonce, "made_at": int(now)}, \
@@ -977,6 +1022,10 @@ def receive(bus_state, keys, raw, now):
             "name": name, "unlinked": {"fp": fp, "pair": inner["pair_id"], "label": busstate.shown(contact), "id": mid}}))
     if inner["kind"] == "card_update":   # the catalog and a new name: shown once the owner checked the pair (busstate)
         return out("card", ("core.bus_card_updated", {**seen, "label": inner["label"], "agents": inner["agents"]}))
+    if inner["kind"] in V3_KINDS:   # a files' outcome: the fold takes it only from the hub the letter `of` went to
+        return out("files", ("core.bus_files_outcome", {**seen, "kind": inner["kind"], "of": inner["of"],
+                                                        "ids": inner["ids"],
+                                                        **({"code": inner["code"]} if "code" in inner else {})}))
     owner = inner.get("for") == "owner"
     muted = contact.get("status") == "muted"
     finding = None if muted else precheck(inner["text"]) or precheck(inner["label"])
@@ -987,10 +1036,15 @@ def receive(bus_state, keys, raw, now):
             **{k: inner[k] for k in ("agent_from", "agent_to", "label", "thread", "in_reply_to", "seq", "text")},
             "marker": marker_for(inner["text"]), **({"finding": finding} if finding else {}),
             **({"for": "owner"} if owner else {})}
+    if inner.get("files"):   # the files it offers: their facts without the keys — the keys go to files of the core
+        data["files"] = [{k: f[k] for k in sorted(FILE_KEYS - {"key"})} for f in inner["files"]]
     receipt = {"kind": "receipt", "of": mid, "status": "held" if status == "unverified" else "ok"}
     reply = seal(keys, contact, receipt, now, cls=cls)[1]
     # the fact keeps its own type: an older core (a rollback) refuses it whole instead of folding it the old way
-    return out(status, ("core.bus_chat_received" if owner else "core.bus_received", data), reply)
+    v = out(status, ("core.bus_chat_received" if owner else "core.bus_received", data), reply)
+    if inner.get("files"):
+        v["file_keys"] = {f["id"]: _unb64(f["key"], 32) for f in inner["files"]}
+    return v
 
 
 def marker_for(text):

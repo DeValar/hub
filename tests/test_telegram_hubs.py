@@ -22,7 +22,8 @@ from unittest import mock
 
 from core import bus, busflow, busrelay, i18n, journal, liaison, redact, spool
 from modules.telegram import bot as tg
-from modules.telegram import hubs
+from modules.telegram import hubs, rich
+import platforms
 from tests.test_hubbus import need_lib, need_ssh
 from tests import test_telegram as base   # not its TestCase by name: the loader would run its tests again here
 from tests.test_telegram import OWNER, FakeBotApi
@@ -428,6 +429,24 @@ class Faked(unittest.TestCase):
         chat.assert_called_once_with("a", "And the same to you", confirm=False)
         self.assertEqual(self.spooled(), [])                          # not to the hub: no turn
         self.assertEqual(self.fake.sent("setMessageReaction")[-1]["reaction"][0]["emoji"], "👌")
+
+    def test_a_file_of_the_other_owner_comes_as_a_photo_or_a_line_past_the_bots_limit(self):
+        """Spec bus-files §5.4: a picture of the owners' chat goes to the owner as a photo; a file over the 50 MB a bot
+        may send — a line pointing to the page."""
+        folder = tempfile.mkdtemp(prefix="tg-busfile-")
+        self.addCleanup(platforms.current.rmtree, folder)
+        path = os.path.join(folder, "shot.png")
+        with open(path, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n" + bytes(200))
+        for size in (208, rich.UPLOAD_MAX + 1):
+            self.j.append("owner.notify", None, {"title": "💬 Hub A", "text": "shot.png", "source": "bus",
+                                                 "channel": "core", "owner": False,
+                                                 "bus": {"kind": "chat_file", "contact": "a", "label": "Hub A",
+                                                         "path": path, "name": "shot.png", "size": size}})
+            self.bot.tick()
+        self.assertEqual(len(self.fake.sent("sendPhoto")), 1)
+        self.assertIn("shot.png", self.fake.sent()[-1]["text"])
+        self.assertIn("50", self.fake.sent()[-1]["text"])
 
     def test_reply_button_asks_for_an_answer_that_goes_to_that_owner(self):
         notice = self.chat_notice()

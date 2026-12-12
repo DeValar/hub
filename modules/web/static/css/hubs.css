@@ -126,6 +126,14 @@
 /* a long text of the foot (the core's «went into the thread «…»» names the thread by its head) wraps inside the message, it does not widen it */
 .bus-ex, .bus-m { grid-template-columns: minmax(0, 1fr); }
 .bus-m .bus-foot .hint { min-width: 0; overflow-wrap: anywhere; }
+/* the files of a letter: the ones here as attachments (feed.css), the rest a line each with their fate */
+/* a file's fate wraps right under its name on a narrow screen: no space inside a file, a gap between files — the line
+   is read as the fate of the file above it, not of the next one */
+.bus-files { display: grid; gap: var(--space-2); min-width: 0; }
+.bus-file { display: flex; column-gap: var(--space-2); row-gap: 0; align-items: center; flex-wrap: wrap; font-size: var(--text-sm); min-width: 0; }
+.bus-file .nm { overflow-wrap: anywhere; min-width: 0; }
+.bus-file .hint { color: var(--muted-foreground); }
+.bus-file.bad .hint { color: var(--destructive); }
 .bus-chip.bad { background: color-mix(in oklab, var(--destructive) 16%, var(--card)); color: var(--destructive); }
 .bus-empty { text-align: center; margin: var(--space-6) auto; max-width: 460px; display: grid; gap: var(--space-2); }
 .bus-empty h3 { margin: 0; font-size: var(--text-base); }

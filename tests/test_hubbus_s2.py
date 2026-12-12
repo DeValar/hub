@@ -262,7 +262,8 @@ class Network(unittest.TestCase):
             with self.assertRaises(busrelay.Error) as e:   # the fake does not sign its answer
                 client.invites()
         self.assertEqual((e.exception.code, e.exception.status), ("not_relay", 200))
-        self.assertEqual(seen, [("/v1/hello", None, None), ("/v1/invites", base64.b64encode(b"sig").decode(), "2")])
+        self.assertEqual(seen, [("/v1/hello", None, None), ("/v1/invites", base64.b64encode(b"sig").decode(),
+                                                             str(bus.BUS_V))])
         self.assertEqual(made, [("http", "127.0.0.1", srv.server_port, client.timeout)] * 2)
 
 
@@ -587,6 +588,9 @@ class FakeClient:
     def inbox(self, wait=0):
         self.calls.append(("inbox", wait))
         return list(self.items)
+
+    def poll(self, wait=0):   # the long poll's whole answer (a relay of the pipes adds pulls and ready)
+        return {"items": self.inbox(wait)}
 
     def ack(self, items):
         self.calls.append(("ack", list(items)))
