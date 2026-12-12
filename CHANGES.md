@@ -90,6 +90,8 @@ attaches to each session's next message only what it has not seen yet; the page 
   past and its search stay open meanwhile. Nothing to enable: update the hub — thanks: @kalimullin (PR #149)
 - Clean: a switch that is on in Settings has one knob again, inside its track. The rows' switches drew two knobs, a large one
   on the track's bottom and end edges.
+- In the phone app the mark on a hub's tile in the list is drawn as in the app icon: the same rays, with the same gaps
+  between them and the same thin stroke, where it was a heavier and larger copy. Nothing to enable: update the app.
 - Plugins and skill sets installed from a catalog can update themselves. With `"marketplaces_auto_update": true` in
   `hub.json` (off by default) the hub's daily pass of the catalogs installs a newer version of what you installed from a
   catalog, the same way your "Update" does, when it asks for no rights beyond the ones you approved; a plugin's process
