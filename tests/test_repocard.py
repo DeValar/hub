@@ -61,8 +61,10 @@ class Make(Tmp):
         self.assertEqual(git(folder, "rev-list", "--count", "HEAD"), "1")
 
     def test_the_commit_is_the_owners_when_git_knows_who_he_is_and_the_hubs_when_it_does_not(self):
-        folder = plain(self.tmp, "one")
-        worktree.make_repo(folder)
+        bare = self.config("[user]\n\tuseConfigOnly = true\n", "bare")           # git may not guess an author from the machine
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": bare, "GIT_CONFIG_NOSYSTEM": "1"}):
+            folder = plain(self.tmp, "one")
+            worktree.make_repo(folder)
         self.assertEqual(git(folder, "log", "-1", "--format=%an <%ae>"), "Agents Hub <hub@localhost>")   # no identity here
         cfg = os.path.join(self.tmp, "gitconfig")
         with open(cfg, "w") as f:
@@ -260,19 +262,44 @@ class Make(Tmp):
                 self.assertEqual(worktree.make_repo(folder), ("taken", secret))
                 self.assertFalse(os.path.exists(os.path.join(folder, ".git")))
 
-    def test_a_git_that_knows_only_the_name_or_only_the_address_gets_the_missing_half_for_this_commit(self):
-        for i, (config, want) in enumerate((("\tname = Some Owner\n", "Some Owner <hub@localhost>"),
-                                            ("\temail = owner@example.test\n", "Agents Hub <owner@example.test>"))):
+    def config(self, text, name):
+        path = os.path.join(self.tmp, "gitconfig-" + name)
+        with open(path, "w") as f:
+            f.write(text)
+        return path
+
+    def test_a_git_that_cannot_name_an_author_gets_the_half_its_config_lacks_for_this_commit(self):
+        only = "[user]\n\tuseConfigOnly = true\n"                               # git does not guess a half from the machine
+        for i, (config, want) in enumerate(((only + "\tname = Some Owner\n", "Some Owner <hub@localhost>"),
+                                            (only + "\temail = dev@example.com\n", "Agents Hub <dev@example.com>"))):
             with self.subTest(config=config):
-                cfg = os.path.join(self.tmp, f"gitconfig{i}")
-                with open(cfg, "w") as f:
-                    f.write("[user]\n" + config)
-                with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": cfg, "GIT_CONFIG_NOSYSTEM": "1"}):
+                env = {"GIT_CONFIG_GLOBAL": self.config(config, f"half{i}"), "GIT_CONFIG_NOSYSTEM": "1"}
+                with mock.patch.dict(os.environ, env):
                     folder = plain(self.tmp, f"half{i}")
                     self.assertEqual(worktree.make_repo(folder), ("made", None))
                 self.assertEqual(git(folder, "log", "-1", "--format=%an <%ae>"), want)
                 with open(os.path.join(folder, ".git", "config"), encoding="utf-8") as f:
                     self.assertNotIn("[user]", f.read())                        # nothing is written to the owner's config
+
+    def test_a_git_that_names_an_author_by_itself_is_given_nothing(self):
+        # an address in the config and a name that git finds by itself (here: the environment, as the machine's own user
+        # name would be): the owner's name stays, the hub gives no half
+        cfg = self.config("[user]\n\temail = dev@example.com\n", "mixed")
+        env = {"GIT_CONFIG_GLOBAL": cfg, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "Machine User",
+               "GIT_COMMITTER_NAME": "Machine User"}
+        calls = []
+        real = worktree._git
+
+        def spy(cwd, *args, **kw):
+            calls.append(args)
+            return real(cwd, *args, **kw)
+        with mock.patch.dict(os.environ, env), mock.patch.object(worktree, "_git", spy):
+            folder = plain(self.tmp, "mixed")
+            self.assertEqual(worktree.make_repo(folder), ("made", None))
+        (commit,) = [a for a in calls if "commit" in a]
+        self.assertEqual([a for a in commit if a.startswith("user.")], [])      # the commit carries no identity of the hub's
+        self.assertEqual(git(folder, "log", "-1", "--format=%an|%ae").split("|"),
+                         ["Machine User", git(folder, "config", "-f", cfg, "user.email")])   # the owner's address, git's own name
 
     def test_a_folder_with_another_repository_inside_is_refused_and_nothing_is_made(self):
         folder = plain(self.tmp, files=["a.txt"])
