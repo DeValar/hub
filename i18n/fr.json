@@ -7487,6 +7487,7 @@
  "web.srv.receipt_busy": "La page relit le journal du hub : redemandez dans quelques secondes",
  "web.srv.receipt_query": "Il faut session et client_id (une chaîne de {n} caractères au plus)",
  "web.srv.recording_empty": "L'enregistrement est vide",
+ "web.srv.voice_path_bad": "L'enregistrement ne fait pas partie des pièces jointes du hub",
  "web.srv.recording_too_long": "L'enregistrement dépasse {size} : trop long pour être envoyé d'un seul bloc. Enregistrez-le en plusieurs parties plus courtes",
  "web.srv.recording_unreadable": "L’enregistrement n’a pas pu être lu",
  "web.srv.ref_bad": "ref doit être une chaîne de {n} caractères au maximum",

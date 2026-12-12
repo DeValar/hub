@@ -7504,6 +7504,7 @@
  "web.srv.receipt_busy": "La página está releyendo el registro del hub: vuelve a preguntar en unos segundos",
  "web.srv.receipt_query": "Se necesitan session y client_id (una cadena de hasta {n} caracteres)",
  "web.srv.recording_empty": "La grabación está vacía",
+ "web.srv.voice_path_bad": "La grabación no está entre los adjuntos del hub",
  "web.srv.recording_too_long": "La grabación supera {size}, es demasiado larga para enviarla de una vez. Grábela en partes más cortas",
  "web.srv.recording_unreadable": "No se pudo leer la grabación",
  "web.srv.ref_bad": "ref debe ser una cadena de hasta {n} caracteres",

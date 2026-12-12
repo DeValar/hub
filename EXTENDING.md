@@ -2411,6 +2411,11 @@ it answers 503 at once and closes; a connection silent for 60 s is closed (with 
   chunk; at most 16 are open, the oldest go first) is 404; a wrong `offset` (not ASCII digits, or none with `id`) is
   400; a chunk that would take the recording past 20 MB is 413 and ends the session; a refusal before the body is read
   closes the connection. Session files are readable by the owner only (0600).
+- A recording that is already an attachment (API 1.47, `voice.send` in `features`, present while voice is on; without it
+  send the sound itself): `POST /api/voice {path, mime?, session?}` or `POST /api/voice/raw?path=<path>&mime=…&session=…`
+  with an empty body, where `path` is what `/api/upload` or `/api/upload/raw` answered. The hub transcribes that file and
+  answers as `/api/voice`; the attachment stays. A path that does not lead to a file inside the hub's attachments (by its
+  real path: `..`, a link out, a folder, a missing file) is 400.
 - Plugin catalogs (API 1.30, the marketplaces spec): `GET /api/marketplaces` → `{catalogs: [{name, source, official, commit, updated, entries, skipped, problem, error, description}], entries: [{name, catalog, type: "plugin" | "module", pinned, version?, description?, category?, author?, tags?, hubs?, added?, rights?, revoked?, icon, repo?, installed?, newer?, wider?}], official}`: `catalogs` are the connected catalogs (`problem` is why it cannot be read, `skipped` is how many entries the
   check discarded), and `entries` are the entries of the readable ones; `installed` is the key of the installed plugin or
   module, `newer: true` means the catalog has a newer version, `wider` is what the new version asks for beyond what was

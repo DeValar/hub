@@ -7631,6 +7631,7 @@
  "web.srv.usage_busy": "Расходы впервые считаются по архивам журнала: спросите через минуту",
  "web.srv.receipt_query": "Нужны session и client_id (строка до {n} знаков)",
  "web.srv.recording_empty": "Запись пустая",
+ "web.srv.voice_path_bad": "Записи нет среди вложений хаба",
  "web.srv.recording_too_long": "Запись больше {size} — слишком длинная, чтобы отправить целиком. Запишите её короче или по частям",
  "web.srv.no_speech": "В записи нет речи.",
  "web.srv.recording_unreadable": "Запись не прочиталась",

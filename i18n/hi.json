@@ -7444,6 +7444,7 @@
  "web.srv.receipt_busy": "पेज हब का जर्नल फिर से पढ़ रहा है: कुछ सेकंड में फिर पूछें",
  "web.srv.receipt_query": "session और client_id (अधिकतम {n} अक्षरों की स्ट्रिंग) चाहिए",
  "web.srv.recording_empty": "रिकॉर्डिंग खाली है",
+ "web.srv.voice_path_bad": "यह रिकॉर्डिंग हब के अटैचमेंट में नहीं है",
  "web.srv.recording_too_long": "रिकॉर्डिंग {size} से बड़ी है, एक बार में भेजने के लिए बहुत लंबी। इसे छोटे हिस्सों में रिकॉर्ड करें",
  "web.srv.recording_unreadable": "रिकॉर्डिंग पढ़ी नहीं जा सकी",
  "web.srv.ref_bad": "ref अधिकतम {n} वर्णों की स्ट्रिंग होनी चाहिए",

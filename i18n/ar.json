@@ -7900,6 +7900,7 @@
  "web.srv.receipt_busy": "تعيد الصفحة قراءة سجل المركز: اسأل مجددًا بعد بضع ثوانٍ",
  "web.srv.receipt_query": "يلزم session وclient_id (نص حتى {n} حرفًا)",
  "web.srv.recording_empty": "التسجيل فارغ",
+ "web.srv.voice_path_bad": "التسجيل ليس من بين مرفقات المركز",
  "web.srv.recording_too_long": "التسجيل أكبر من {size}، وهو أطول من أن يُرسل دفعة واحدة. سجّله على أجزاء أقصر",
  "web.srv.recording_unreadable": "تعذّرت قراءة التسجيل",
  "web.srv.ref_bad": "يجب أن تكون ref سلسلة نصية لا تتجاوز {n} حرفًا",

@@ -7444,6 +7444,7 @@
  "web.srv.receipt_busy": "Sayfa hub günlüğünü yeniden okuyor: birkaç saniye sonra tekrar sorun",
  "web.srv.receipt_query": "session ve client_id gerekli (en fazla {n} karakterlik bir dize)",
  "web.srv.recording_empty": "Kayıt boş",
+ "web.srv.voice_path_bad": "Kayıt, hub'ın ekleri arasında yok",
  "web.srv.recording_too_long": "Kayıt {size} boyutunu aşıyor, tek parça gönderilemeyecek kadar uzun. Daha kısa parçalar hâlinde kaydedin",
  "web.srv.recording_unreadable": "Kayıt okunamadı",
  "web.srv.ref_bad": "ref en fazla {n} karakterlik bir dize olmalıdır",

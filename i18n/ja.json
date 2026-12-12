@@ -7330,6 +7330,7 @@
  "web.srv.receipt_busy": "ページがハブのジャーナルを読み直しています: 数秒後にもう一度お試しください",
  "web.srv.receipt_query": "session と client_id ({n} 文字以内の文字列) が必要です",
  "web.srv.recording_empty": "録音が空です",
+ "web.srv.voice_path_bad": "この録音はハブの添付ファイルにありません",
  "web.srv.recording_too_long": "録音が{size}を超えていて、一度に送るには長すぎます。短く分けて録音してください",
  "web.srv.recording_unreadable": "録音を読み込めませんでした",
  "web.srv.ref_bad": "ref は {n} 文字以内の文字列で指定してください",

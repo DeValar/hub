@@ -7444,6 +7444,7 @@
  "web.srv.receipt_busy": "Die Seite liest das Journal des Hubs neu ein: in ein paar Sekunden erneut fragen",
  "web.srv.receipt_query": "session und client_id (Zeichenkette mit bis zu {n} Zeichen) werden benötigt",
  "web.srv.recording_empty": "Die Aufnahme ist leer",
+ "web.srv.voice_path_bad": "Die Aufnahme ist nicht unter den Anhängen des Hubs",
  "web.srv.recording_too_long": "Die Aufnahme ist größer als {size} und zu lang für einen Versand am Stück. Nimm sie in kürzeren Teilen auf",
  "web.srv.recording_unreadable": "Die Aufnahme konnte nicht gelesen werden",
  "web.srv.ref_bad": "ref muss ein String mit höchstens {n} Zeichen sein",

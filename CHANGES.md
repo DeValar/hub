@@ -103,6 +103,11 @@ attaches to each session's next message only what it has not seen yet; the page 
 - A session with a long name no longer squeezes the time in the name line of its reply. In the Clean theme (and in a narrow Classic
   window) the long name took the whole line and "3 min ago" was torn into a column of one letter each, pushing the text far down; now
   the name is cut with an ellipsis and the time stays whole on one line. Nothing to enable: update the page (reload it)
+- A client no longer sends a voice recording twice (as an attachment and again for transcription): `POST /api/voice`
+  takes `{path}` and `POST /api/voice/raw?path=` (empty body) takes the path of an attachment it has already uploaded,
+  and transcribes that file. The path must be a plain string that leads inside the hub's attachments (a real path;
+  `..`, links out and any other value are refused with 400). The feature `voice.send` in the snapshot says the hub can
+  do it; old clients work as before. Nothing to enable: restart the hub (`hub restart web`)
 
 ### For sessions
 - `hub send liaison --to <hub> --attach <file> "…"` — a file goes with your words to another hub (up to 10, 1 GB together;

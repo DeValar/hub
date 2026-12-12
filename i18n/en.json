@@ -7405,6 +7405,7 @@
  "web.srv.usage_busy": "Spending is being counted from the journal archives for the first time: ask again in a minute",
  "web.srv.receipt_query": "Need session and client_id (a string of up to {n} characters)",
  "web.srv.recording_empty": "The recording is empty",
+ "web.srv.voice_path_bad": "The recording is not among the hub's attachments",
  "web.srv.recording_too_long": "The recording is larger than {size}, too long to send in one piece. Record it in shorter parts",
  "web.srv.no_speech": "No speech in the recording.",
  "web.srv.recording_unreadable": "The recording could not be read",

@@ -7330,6 +7330,7 @@
  "web.srv.receipt_busy": "페이지가 허브 저널을 다시 읽는 중입니다. 몇 초 후 다시 요청하세요",
  "web.srv.receipt_query": "session과 client_id(최대 {n}자의 문자열)가 필요합니다",
  "web.srv.recording_empty": "녹음이 비어 있습니다",
+ "web.srv.voice_path_bad": "허브 첨부 파일에 해당 녹음이 없습니다",
  "web.srv.recording_too_long": "녹음이 {size}보다 커서 한 번에 보낼 수 없습니다. 더 짧게 나눠 녹음하세요",
  "web.srv.recording_unreadable": "녹음을 읽을 수 없어요",
  "web.srv.ref_bad": "ref는 최대 {n}자의 문자열이어야 합니다",

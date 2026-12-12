@@ -7330,6 +7330,7 @@
  "web.srv.receipt_busy": "页面正在重新读取 Hub 的日志：请几秒后再试",
  "web.srv.receipt_query": "需要 session 和 client_id（最多 {n} 个字符的字符串）",
  "web.srv.recording_empty": "录音为空",
+ "web.srv.voice_path_bad": "该录音不在 Hub 的附件中",
  "web.srv.recording_too_long": "录音超过 {size}，太长，无法一次发送。请分段录制",
  "web.srv.recording_unreadable": "无法读取该录音",
  "web.srv.ref_bad": "ref 须为不超过 {n} 个字符的字符串",

@@ -13,6 +13,7 @@ from unittest import mock
 import platforms
 from modules.voice import transcribe as voice
 from modules.web.server import MAX_FILE, Web
+from tests import winsafe
 
 
 class VoiceRawTest(unittest.TestCase):
@@ -306,6 +307,70 @@ class VoiceRawTest(unittest.TestCase):
         import base64
         self.assertEqual(self.web.act("/api/voice", {"data": base64.b64encode(b"rec").decode()})[0], 200)
         self.assertIn("voice.raw", self.web.with_clock({})["features"] if hasattr(self.web, "with_clock") else [])
+
+    def attachment(self, data=b"RIFFsound", name="rec.m4a"):
+        from modules.web import attach
+        path = attach.new_path(self.state, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def test_an_uploaded_attachment_is_transcribed_by_its_path(self):
+        from urllib.parse import quote
+        path = self.attachment()
+        code, out = self.post("?path=" + quote(path), b"")
+        self.assertEqual((code, out), (200, {"text": "hello"}))
+        self.assertEqual(self.heard, [(b"RIFFsound", ".webm")])
+        self.assertTrue(os.path.exists(path))   # the attachment stays: it is the message's file
+        self.assertEqual(self.web.act("/api/voice", {"path": path})[1], {"text": "hello"})
+        self.assertEqual(len(self.heard), 2)
+
+    def test_the_path_must_be_an_attachment(self):
+        from urllib.parse import quote
+        outside = os.path.join(self.state, "secret.txt")
+        with open(outside, "wb") as f:
+            f.write(b"x")
+        folder = os.path.dirname(self.attachment())
+        for bad in (outside, os.path.join(folder, "..", "..", "secret.txt"), os.path.join(folder, "nope.m4a"), folder):
+            self.assertEqual(self.post("?path=" + quote(bad), b"")[0], 400, bad)
+            self.assertEqual(self.web.act("/api/voice", {"path": bad})[0], 400, bad)
+        link = os.path.join(folder, "link.m4a")
+        if winsafe.try_symlink(outside, link):   # a link out of the attachments is no attachment
+            self.assertEqual(self.web.act("/api/voice", {"path": link})[0], 400)
+        self.assertEqual(self.heard, [])
+        self.assertEqual(self.web.act("/api/voice", {"path": self.attachment()})[0], 200)   # and a real one is read
+
+    def test_a_path_that_is_no_plain_string_is_refused(self):
+        from urllib.parse import quote
+        real = self.attachment()
+        for bad in (1, 0, ["a"], [real], True, False, {"p": real}, 1.5, real + "\0", "\0"):
+            self.assertEqual(self.web.act("/api/voice", {"path": bad})[0], 400, repr(bad))
+        self.assertEqual(self.post("?path=" + quote(real + "\0"), b"")[0], 400)
+        self.assertEqual(self.heard, [])
+        self.assertEqual(self.web.act("/api/voice", {"path": real})[0], 200)   # and a plain one is read
+
+    def test_a_file_that_grew_past_the_limit_is_not_read_whole(self):
+        path = self.attachment()
+        with open(path, "r+b") as f:
+            f.truncate(MAX_FILE + 5)
+        got, real_open = [], open
+
+        def counted(*a, **kw):   # how many bytes the hub takes from the file
+            f = real_open(*a, **kw)
+            if os.path.realpath(str(a[0])) != os.path.realpath(path):
+                return f
+            read = f.read
+            f.read = lambda *n: (data := read(*n), got.append(len(data)))[0]
+            return f
+        with mock.patch("os.path.getsize", return_value=9), mock.patch("builtins.open", counted):   # measured small, grew
+            self.assertEqual(self.web.act("/api/voice", {"path": path})[0], 413)
+        self.assertLessEqual(sum(got), MAX_FILE + 1)
+        self.assertEqual(self.heard, [])
+
+    def test_the_feature_is_named(self):
+        self.assertIn("voice.send", self.web.with_clock({})["features"])
+        self.cfg = {}
+        self.assertNotIn("voice.send", self.web.with_clock({})["features"])
 
     def test_the_snapshot_asks_whether_voice_is_on_once(self):
         calls, enabled = [], voice.enabled

@@ -7465,6 +7465,7 @@
  "web.srv.receipt_busy": "A página está relendo o diário do hub: tente de novo em alguns segundos",
  "web.srv.receipt_query": "São necessários session e client_id (uma string de até {n} caracteres)",
  "web.srv.recording_empty": "A gravação está vazia",
+ "web.srv.voice_path_bad": "A gravação não está entre os anexos do hub",
  "web.srv.recording_too_long": "A gravação passa de {size}, longa demais para enviar de uma vez. Grave em partes menores",
  "web.srv.recording_unreadable": "Não foi possível ler a gravação",
  "web.srv.ref_bad": "ref deve ser uma string de até {n} caracteres",

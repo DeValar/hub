@@ -7672,6 +7672,7 @@
  "web.srv.receipt_busy": "Сторінка перечитує журнал хаба: спитайте за кілька секунд",
  "web.srv.receipt_query": "Потрібні session і client_id (рядок до {n} символів)",
  "web.srv.recording_empty": "Запис порожній",
+ "web.srv.voice_path_bad": "Запису немає серед вкладень хаба",
  "web.srv.recording_too_long": "Запис більший за {size}, задовгий, щоб надіслати його одним шматком. Запишіть коротшими частинами",
  "web.srv.recording_unreadable": "Не вдалося прочитати запис",
  "web.srv.ref_bad": "ref — рядок до {n} символів",

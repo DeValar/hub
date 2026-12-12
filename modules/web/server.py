@@ -1447,10 +1447,28 @@ class Web:
         from modules.web import modproxy as mp
         return 413, self.t("web.srv.recording_too_long", size=mp.size_text(MAX_FILE, self.lang_now()))
 
+    def transcribe_attachment(self, path, mime, session):
+        """A recording already uploaded as an attachment (/api/upload, /api/upload/raw) -> (code, answer): the file is
+        read from the hub's attachments, not sent again. Only a path inside the attachments folder (real path)."""
+        plain = isinstance(path, str) and path and "\0" not in path   # 1, ["a"], true or a NUL: 400, not a dropped answer
+        real = attach.inside(self.state_dir, path) if plain and ".." not in path.replace("\\", "/").split("/") else None
+        if not real:
+            return 400, self.t("web.srv.voice_path_bad")
+        try:
+            with open(real, "rb") as f:
+                raw = f.read(MAX_FILE + 1)   # a file still growing is not read past the limit
+        except OSError as e:
+            return 500, self.t("web.srv.file_not_written", error=e.strerror or type(e).__name__)
+        if len(raw) > MAX_FILE:
+            return self.voice_too_long()
+        return self.transcribe_bytes(raw, mime, session)
+
     def transcribe(self, body):
         import base64
         if not voice.enabled(self.config(), state=self.state_dir):
             return 404, self.t("web.srv.voice_off")
+        if body.get("path") not in (None, ""):   # instead of "data": the attachment the client has just uploaded
+            return self.transcribe_attachment(body["path"], body.get("mime"), body.get("session"))
         try:
             raw = base64.b64decode(body.get("data") or "", validate=True)
         except ValueError:
@@ -1531,6 +1549,9 @@ class Web:
         if (off is not None or sid) and not (off and off.isascii() and off.isdigit() and len(off) <= 12):   # "²" passes str.isdigit()
             # a chunk of a session without offset would go at the end: its repeat would double the sound
             return early(400, self.t("web.srv.voice_offset_bad"))
+        if q.get("path") and not sid and not length:   # an uploaded attachment instead of the body: the answer as /api/voice
+            code, out = self.transcribe_attachment(q["path"], q.get("mime"), q.get("session"))
+            return mp.refuse(h, code, out) if not isinstance(out, dict) else h.send(code, json.dumps(out, ensure_ascii=False))
         if not sid and not length:
             return early(400, self.t("web.srv.recording_empty"))
         folder = os.path.join(self.state_dir, "voice-upload")
@@ -1998,7 +2019,7 @@ class Web:
                 # a Claude account pool (the built-in one or a login module's): "Accounts", the account in the usage
                 # block, choosing an account; the open flavor without a login module has none, its clients show none
                 + (["accounts", "accounts.use"] if self.pooled(cfg) else []) + ["send.tasks", "feed.post_by_id", "bus", "about.addresses", "about.lite", "send.app", "setup", "feed.on_behalf", "session.resume", "stream.delta2", "stream.feed", "page.password", "file.thumb", "file.poster"]
-                + (["voice.raw"] if voice_on else [])
+                + (["voice.raw", "voice.send"] if voice_on else [])
                 # the app (app spec §4a): the steps run by themselves, the band is the only view of them
                 + (["setup.app"] if getattr(self.setup(), "app", False) else []),
                 # raw-stream attachment (the body is the file itself) and its limit; max_inline is the /api/upload (base64) limit
