@@ -112,6 +112,37 @@ class TransportWants(unittest.TestCase):
         t.wanted(v, time.time())
         self.assertEqual([a[2] for a in asked], [0, 1])                          # after it — from the next part
 
+    def test_a_pull_of_a_file_we_do_not_hold_drops_its_want_at_the_relay(self):
+        """A pull for a file the core does not name for that hub (gone while the transport was down, or an id nobody
+        offered): the relay hears «gone» at once — the want does not take a pipe's place each minute for days."""
+        import tempfile
+        import platforms
+        from modules.bus_relay.run import Transport
+        state = tempfile.mkdtemp(prefix="tw-")
+        self.addCleanup(platforms.current.rmtree, state)
+        t = Transport(state, put=lambda kind, data: None, log=lambda text: None)
+        gone, put = [], []
+        client = mock.Mock()
+        client.pipe_gone = lambda to, fid: gone.append((to, fid)) or {"gone": 1}
+        client.pipe_put = lambda *a: put.append(a)
+        t.client = lambda v: client
+        to, fid = "hb1-" + "b" * 26, "cd" * 16
+        v = {"serve": [{"id": "ef" * 16, "to": to, "padded": busfiles.PART, "exp": int(time.time()) + 600}]}
+        t.serve_pull(v, {"to": to, "id": fid, "at": 0, "try": 0})
+        t.serve_pull(v, {"to": "hb1-" + "c" * 26, "id": "ef" * 16, "at": 0, "try": 0})   # ours, not for that hub
+        self.assertEqual(gone, [(to, fid), ("hb1-" + "c" * 26, "ef" * 16)])
+        self.assertEqual(put, [])
+        t.serve_pull(v, {"to": 5, "id": None, "at": 0, "try": 0})                # not of the relay's form: nothing
+        self.assertEqual(len(gone), 2)
+        # the poll's view is older than the letter: the file is in the view of now — given, its want stays
+        os.makedirs(busfiles.serve_dir(state, fid), exist_ok=True)
+        with open(busfiles.serve_path(state, fid), "wb") as f:
+            f.write(b"\0" * busfiles.sealed_size(busfiles.PART))
+        now = {"serve": [{"id": fid, "to": to, "padded": busfiles.PART, "exp": int(time.time()) + 600}]}
+        with mock.patch.object(t, "view", return_value=now):
+            t.serve_pull({"serve": []}, {"to": to, "id": fid, "at": 0, "try": 0})
+        self.assertEqual((len(gone), [a[:4] for a in put]), (2, [(to, fid, 0, 0)]))
+
 
 if __name__ == "__main__":
     unittest.main()

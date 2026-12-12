@@ -322,7 +322,18 @@ class Transport:
     def serve_pull(self, v, p):
         """The receiver wants our file from part `at`: its sealed bytes from serve/<id>/data, only to the hub the core
         named for it."""
-        job = next((s for s in v.get("serve") or [] if s.get("id") == p.get("id") and s.get("to") == p.get("to")), None)
+        def job_in(v):
+            return next((s for s in v.get("serve") or [] if s.get("id") == p.get("id") and s.get("to") == p.get("to")),
+                        None)
+        job = job_in(v)
+        if job is None:   # the poll's view may be older than the letter that offered it (the hand loop sent it since)
+            v = self.view() or v
+            job = job_in(v)
+        if job is None and isinstance(p.get("to"), str) and isinstance(p.get("id"), str):
+            # not ours to give that hub (gone while this transport was down, or an id nobody offered): its want goes,
+            # or the relay pairs it again each minute for days and it takes a pipe's place of both hubs
+            self.client(v).pipe_gone(p["to"], p["id"])
+            return
         if job is None or type(p.get("at")) is not int or type(p.get("try")) is not int:
             return
         at = p["at"]
