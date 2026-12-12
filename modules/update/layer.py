@@ -1173,9 +1173,14 @@ class LayerUpdater(base.Updater):
 
     def prune(self, name):
         """Old layers and their archives off the disk: kept are the current, the one left for the restart, the history,
-        the last copy of an edit. A layer a process still holds (Windows) stays for the next pass."""
+        the last copy of an edit, the layer this process runs from (until its restart). A layer a process still holds
+        (Windows) stays for the next pass."""
         codes = self.codes()
         keep = {name, self._next(), *(h["name"] for h in self._history())}
+        # the layer this process runs from: after the watchdog took it back it is no longer the pointer's, and until the
+        # restart its processes still import from it (a pass that removed it broke on its next import)
+        if appcode.on_layer(self.state_dir, self.repo):
+            keep.add(os.path.basename(os.path.realpath(self.repo)))
         trial = self._read(base.TRIAL, dict)
         if trial.get("status") == "waiting" and isinstance(trial.get("layer"), dict):   # the watchdog's way back (review)
             keep.update(v for v in (trial["layer"].get("from"), trial["layer"].get("to")) if isinstance(v, str))

@@ -139,11 +139,13 @@ class Stand(unittest.TestCase):
     def current(self):
         return appcode.current(os.path.join(self.state, "code"), self.codes())
 
-    def updater(self, claude="9.9.9", **update):
+    def updater(self, claude="9.9.9", runs_from=None, **update):
+        """runs_from: the layer the update process runs from, if not the pointer's."""
         from modules.update import layer
         cfg = {"update": {"enabled": True, "channel": "stable", "app": {"runtime": 1, "layer": True}, **update},
                "dev": {"name": "hub-dev"}}
-        return layer.LayerUpdater(os.path.join(self.codes(), self.current()), self.state, cfg, claude=lambda: claude,
+        return layer.LayerUpdater(os.path.join(self.codes(), runs_from or self.current()), self.state, cfg,
+                                  claude=lambda: claude,
                                   spawn=lambda *a: self.spawned.append(a), now=lambda: self.clock[0])
 
     def events(self, kind=None):
@@ -685,6 +687,21 @@ class Watchdog(Stand):
         self.assertFalse(self.exists("update", "rolledback.json"))
         self.clock[0] += 48 * HOUR
         self.assertEqual(self.updater().check(apply=False), "current")   # not offered again
+
+    def test_the_new_layers_update_process_does_not_remove_its_own_code_after_a_rollback(self):
+        # a hub on the app, after a reboot: the watchdog took the new layer back while the new layer's update process was
+        # still running until the restart; its next pass pruned the layer marked as not coming up — its own folder — and
+        # its next lazy import failed (ImportError: cannot import name 'envs' from 'core' of the removed folder)
+        appcode.take_next(self.state)            # the restart happened, the new layer does not come up
+        t = self.read("update", "trial.json")
+        self.assertEqual(self.trial.roll_layer(self.state, t, "timeout"), "rolled-back")
+        self.assertEqual(self.current(), "1.2.3-team")
+        self.clock[0] += 48 * HOUR
+        # its pass before the restart: a pass that got this far has pruned
+        self.assertEqual(self.updater(runs_from="1.3.0-team").check(apply=False), "current")
+        self.assertTrue(os.path.isfile(os.path.join(self.codes(), "1.3.0-team", appcode.MANIFEST)))
+        self.assertEqual(self.updater().check(apply=False), "current")   # the previous code after the restart
+        self.assertFalse(os.path.isdir(os.path.join(self.codes(), "1.3.0-team")))
 
     def run_watchdog(self, about, at=None):
         """The watchdog's loop on the test's clock: each sleep moves it; about — the page's answer at that moment;
