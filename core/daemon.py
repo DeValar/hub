@@ -2345,7 +2345,10 @@ class Hub:
                     self.record("session.worktree_dropped", name, coretext.put(
                         {"ok": bool(ok), "path": path, "since": since, "bytes": size, "after_hours": hours,
                          **({"space": True} if mode == "space" else {}), **({"low_disk": True} if low else {}),
-                         **({"again": True} if ok is None else {})},   # a passing reason: looked at again later
+                         **({"again": True} if ok is None else {}),   # a passing reason: looked at again later
+                         # kept for what only the executor changes (uncommitted or untracked files): not looked at again
+                         # in this sleep; commits not in main — again later, they get merged meanwhile
+                         **({"dirty": True} if ok is False and not worktree.merges_away(why) else {})},
                         "why", why))
                 if low and ok:
                     freed.append((path, size))

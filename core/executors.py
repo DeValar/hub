@@ -784,7 +784,27 @@ def worktrees_to_clean(st):
             and not s["worktree"].get("cleaned")]
 
 
+def handed_in(st, name, s, now):
+    """An executor asleep after its task without the retirement tick — put to sleep by its raiser or after its HANDOFF
+    (asleep), or by a hub restart (parked) — with nothing ahead that would wake it: no open task or queued message, no
+    queued run, no `hub wait` or fresh `hub waiting`, no job that wakes it (any term: a recurring one would drop, wake and
+    bring the copy back over and over), no `hub run` of its queued or going (its result wakes it in that folder), no turn
+    cut by a limit, the network or its process's exit that the core continues itself (limit_cut, net_cut, cut_turn,
+    resume_due: the continuation would start in a fresh copy without its build), and not one the owner
+    talks to directly (owner_talks: retiring keeps it for him). Its copy may go like a retired one's (copies_to_drop).
+    The cheap checks of the session first: it is asked about every sleeping executor on every pass."""
+    if not minihub.runner(s) or s["state"] not in ("asleep", "parked") or s.get("owner_talks") \
+            or s.get("limit_cut") or s.get("net_cut") or s.get("cut_turn") or s.get("resume_due") \
+            or name in (st.get("runs") or {}):
+        return False
+    from core import hubrun, schedule
+    return not hubrun.live_of(st, name) and not _open_work(st, name, now) and not awaits(st, name, s, now) \
+        and not _woken_once(st, name) \
+        and not any(j["state"] == "active" and schedule.wakes(j, name) for j in st.get("schedule", {}).values())
+
+
 DROP_BELOW_GB = 15   # executors.drop_copy_below_gb by default: below it a finished copy goes without waiting out the term
+DROP_RECHECK = 24 * 3600   # a copy kept for a lasting reason (work not in main) is looked at again after this: the work is merged later
 # executors.warn_disk_below_gb by default: below it on the disk of the state or of the copies the owner gets one notice
 # with the biggest folders (hubd watch_disk; 0 — off). Low on purpose: a few GB left is a few executors' copies away
 # from a spawn failing on a full disk, and a machine that lives with a fuller disk is not told every day
@@ -801,23 +821,39 @@ def retry_after(tries):
     return min(first * 2 ** min(max(tries, 1) - 1, 30), most)
 
 
+def judged(mark, since, now):
+    """This sleep's copy was looked at (copy_drop) and is not due again: a passing reason (copy_drop.again — the count of
+    such refusals) holds it retry_after(again) after that look, a lasting one (work not in main) DROP_RECHECK — a
+    handed-in executor's sleep does not end, and its work is often merged after the look (a copy kept for
+    days after its merge). Kept for what only the executor changes (copy_drop.dirty: uncommitted or untracked files) —
+    not again in this sleep: nothing changes there until it is woken, and a wake is a new sleep. A drop done — not again;
+    a kept mark without the time of the look (a fact of an older core) — due once."""
+    if (mark or {}).get("since") != since:
+        return False
+    at = mark.get("at")
+    if mark.get("ok") or mark.get("dirty") and not mark.get("again"):
+        return True
+    if not isinstance(at, (int, float)) or isinstance(at, bool):
+        return False
+    return now - at < (retry_after(mark["again"]) if mark.get("again") else DROP_RECHECK)
+
+
 def copies_to_drop(st, now, after, early=False):
-    """Handed-in executors (retired) asleep at least `after` s whose working copy — or own folder without a repo — may
+    """Handed-in executors (handed_in) asleep at least `after` s whose working copy — or own folder without a repo — may
     go (hub.json executors.drop_copy_after_hours; 0 — never, the default): the session, its conversation and its branch
     stay, `hub session wake` brings the copy back. Whether the copy is
-    finished is checked by git right before the drop (hosts/worktree.drop); a copy kept at this sleep is not looked at
-    again until the next one (copy_drop) — unless a passing reason kept it (copy_drop.again: a program in it, git
-    failed): then again after retry_after (a retired executor seldom sleeps again, and its finished copy stayed for good).
-    early: the ones still within the term too (a low disk, the caller checks it).
+    finished is checked by git right before the drop (hosts/worktree.drop); a copy kept at this sleep is looked at
+    again later (copy_drop, judged): for a passing reason (copy_drop.again: a program in it, git failed) after
+    retry_after, for a lasting one after DROP_RECHECK. early: the ones still within the term too (a low disk, the caller
+    checks it).
     Oldest sleep first. -> [(name, since, "copy" | "space", info)]"""
     if not after or after <= 0:
         return []
     out = []
     for name, s in st["sessions"].items():
-        mark = s.get("copy_drop") or {}
-        if s["state"] != "retired" or not minihub.runner(s) or s.get("here") or not early and now - s["since"] < after \
-                or mark.get("since") == s["since"] and not (
-                    mark.get("again") and now >= (mark.get("at") or 0) + retry_after(mark["again"])):
+        # the checks of the session itself first: handed_in walks tasks, messages and jobs
+        if s.get("here") or not early and now - s["since"] < after or judged(s.get("copy_drop"), s["since"], now) \
+                or not (s["state"] == "retired" and minihub.runner(s) or handed_in(st, name, s, now)):
             continue
         wt = s.get("worktree") or {}
         if wt.get("path"):

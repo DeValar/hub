@@ -1433,13 +1433,18 @@ def _apply(st, ev, actions):
         sess = st["sessions"].get(ev.get("entity"))
         if not sess:
             raise Rejected(T("core.reducer.no_worktree", "no working copy"))
-        # this sleep is judged: a kept copy is looked at again after the next one (the since of the judged sleep); one
-        # kept for a passing reason (again: a program in it, git failed) — sooner, the tries count (executors.retry_after)
+        # this sleep is judged: a kept copy is looked at again later (executors.judged): one kept for a passing reason
+        # (again: a program in it, git failed) — sooner, the tries count (executors.retry_after); a lasting one — after
+        # DROP_RECHECK (at: the time of the look)
         prev = sess.get("copy_drop") or {}
         sess["copy_drop"] = {"since": data.get("since"), "ok": bool(data.get("ok"))}
-        if data.get("again") and not data.get("ok"):
-            tries = (prev.get("again") or 0) + 1 if prev.get("since") == data.get("since") else 1
-            sess["copy_drop"].update(again=tries, at=ev["ts"])
+        if not data.get("ok"):
+            sess["copy_drop"]["at"] = ev.get("ts")
+            if data.get("dirty"):   # kept for what only the executor changes: once per sleep
+                sess["copy_drop"]["dirty"] = True
+            if data.get("again"):
+                tries = (prev.get("again") or 0) + 1 if prev.get("since") == data.get("since") else 1
+                sess["copy_drop"]["again"] = tries
         if data.get("ok") and not data.get("space") and sess.get("worktree"):
             sess["worktree"]["dropped"] = True
         return
