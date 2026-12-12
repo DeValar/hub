@@ -107,7 +107,7 @@ attaches to each session's next message only what it has not seen yet; the page 
   takes `{path}` and `POST /api/voice/raw?path=` (empty body) takes the path of an attachment it has already uploaded,
   and transcribes that file. The path must be a plain string that leads inside the hub's attachments (a real path;
   `..`, links out and any other value are refused with 400). The feature `voice.send` in the snapshot says the hub can
-  do it; old clients work as before. Nothing to enable: restart the hub (`hub restart web`)
+  do it; old clients work as before. Nothing to enable: restart the hub (`hub restart web`) — thanks: @visualpharm (PR #157)
 
 ### For sessions
 - `hub send liaison --to <hub> --attach <file> "…"` — a file goes with your words to another hub (up to 10, 1 GB together;
