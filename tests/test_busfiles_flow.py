@@ -368,6 +368,26 @@ class Files(unittest.TestCase):
                 with open(got["path"], "rb") as f:
                     self.assertEqual(f.read(), data)
 
+    def test_a_muted_hubs_file_to_the_owner_is_kept_and_not_shown_to_him(self):
+        """The other owner's chat with a file (a letter written as the chat of the previous release, `for: owner`): the
+        file of a known hub goes to the page and Telegram as his words do; of a muted one it is kept, never shown — as
+        its words are not."""
+        a, b = self.a, self.b
+        for muted in (False, True):
+            with self.subTest(muted=muted):
+                self.assertEqual(attach(a, [self.paths["before.png"]], text=f"look {muted}")[0], 0)
+                self.wire.settle()
+                (item,) = [x for x in b.bus["inbox"].values() if x["text"] == f"look {muted}"]
+                item.update(chat=True, status="muted" if muted else "ok")   # as the fold keeps such a letter
+                self.assertEqual(carry(a, b), 1)
+                tick(b)
+                (r,) = [x for x in b.bus["files_in"].values() if b.bus["inbox"][x["inbox"]]["text"] == f"look {muted}"]
+                self.assertEqual(r["state"], "ready")
+                with open(os.path.join(b.h.state_dir, "journal.jsonl"), encoding="utf-8") as f:
+                    shown = [e for e in map(json.loads, f) if e["type"] == "owner.notify"
+                             and ((e["data"] or {}).get("bus") or {}).get("path") == r["path"]]
+                self.assertEqual(len(shown), 0 if muted else 1)
+
     def test_the_owner_confirms_his_own_file_with_a_key_as_his_key_like_words(self):
         a = self.a
         path = os.path.join(self.folder, "creds.txt")

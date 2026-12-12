@@ -414,7 +414,9 @@ def files_tick(hub, now, budget=64 * 2 ** 20):
         busfiles.gone(folder)
         busfiles.gone(busfiles.in_key_path(hub.state_dir, r["fp"], r["id"]))
         item = (b.get("inbox") or {}).get(r["inbox"]) or {}
-        if item.get("for") == "owner" or item.get("chat"):   # the other owner's words: his file to the page and Telegram
+        if (item.get("for") == "owner" or item.get("chat")) and item.get("status") == "ok":
+            # the other owner's words: his file to the page and Telegram (a muted or unchecked hub's — kept, not shown,
+            # as its words are not)
             from core import i18n
             c = b["contacts"].get(r["contact"]) or {}
             label = busstate.shown(c) or r["contact"]
