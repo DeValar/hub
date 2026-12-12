@@ -200,21 +200,71 @@ def unnamed(text, model=None, effort=None):
     return out
 
 
+def _reread(state_dir, ids):
+    """A model missing from a list young by age (codex_name): when the program changed after the list was read (a
+    codex update; the standalone install moves its `current` link, so the real file behind it), the list may predate
+    the model — it is read anew now, as the page does -> (ids, fresh). Only the program: the list's age and the
+    sign-in's token refreshes (modellist.stale's other reasons) would start Codex for every typo. When it changed is
+    the later of its mtime and ctime: an unpacked release keeps its build time as mtime (and npm its fixed 1985 one),
+    the install shows in ctime. The program older — the list as it was; a reading that failed or came back empty — the
+    list counts as old (the host refuses what Codex lacks), and that program is not read again (REREAD's stamp): a
+    hanging app-server would hold every command."""
+    from core import codexcli
+    from hosts.codex import codex_bin
+    if state_dir is None:
+        from core.daemon import default_state_dir
+        state_dir = default_state_dir()
+    exe, ts = codex_bin(state_dir), codexcli.models(state_dir)[1]
+    try:
+        st = os.stat(os.path.realpath(exe))
+        stamp = max(st.st_mtime, st.st_ctime)
+    except OSError:
+        stamp = None
+    if not (os.path.isabs(exe) and ts and stamp and stamp > ts):   # no program where it is looked for, no list
+        return ids, True
+    mark = os.path.join(state_dir, REREAD)
+    try:
+        with open(mark, encoding="utf-8") as f:
+            if f.read().strip() == repr(stamp):   # this program's reading failed already
+                return ids, False
+    except OSError:
+        pass
+    try:
+        got = codexcli.fetch_models(state_dir)
+    except Exception:   # noqa: BLE001 — no program, a broken install, a silent app-server: the command still answers
+        got = []
+    if got:
+        return [m["id"] for m in got], True
+    try:
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(repr(stamp))
+    except OSError:
+        pass
+    return ids, False
+
+
+REREAD = "codex-models.reread"   # in the state folder: the stamp of the program whose list a command failed to read
+
+
 def codex_name(model, cfg, state_dir=None, host=None):
     """`hub session model`, `--model` on a hub with the Codex host -> (the model for the core, None) or (None, refusal).
     The host takes only codex/<id>: a bare id of a listed model gets the prefix (the help used to name only Claude's
     models, and a session that typed the bare id was refused). On a hub entirely on Codex a Claude name is refused too,
     the list read or not: the host would silently run the hub's model. codex/<id> not in a list older than
     codexcli.MODELS_MAX_AGE goes as typed (a codex update may have brought the model), and a bare one gets the prefix;
-    a malformed one never. Until model/list is read — a bare id as typed, the core checks the form. A Claude hub — as
-    typed. host: whether the hub has the Codex host (the core's mark codex.host; None — by hub.json and HUB_CODEX)."""
+    a younger list the program changed after is read anew first (_reread); a malformed one never. Until model/list is
+    read — a bare id as typed, the core checks the form. A Claude hub — as typed. host: whether the hub has the Codex
+    host (the core's mark codex.host; None — by hub.json and HUB_CODEX)."""
     cfg = cfg or {}
     if not (catalog.codex_host(cfg) if host is None else host) or model in ("", "default"):
         return model, None
     own = (cfg.get("codex") or {}).get("model") if isinstance(cfg.get("codex"), dict) else None
-    ids, fresh = codex_listed(state_dir, fresh=True)
-    ids += [own] if isinstance(own, str) and MODEL_ID.match(own) and own not in ids else []
     bare = model[len("codex/"):] if model.startswith("codex/") else model
+    ids, fresh = codex_listed(state_dir, fresh=True)
+    if fresh and bare not in ids and bare != own and MODEL_ID.match(bare) and \
+            not catalog.known_model(bare):   # a Claude name (codex/opus too) is never on Codex's list
+        ids, fresh = _reread(state_dir, ids)
+    ids += [own] if isinstance(own, str) and MODEL_ID.match(own) and own not in ids else []
     if bare in ids:
         return f"codex/{bare}", None
     claude = catalog.known_model(model) and not model.startswith("codex/")

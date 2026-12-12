@@ -119,6 +119,9 @@ attaches to each session's next message only what it has not seen yet; the page 
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's
   update check no longer removes its own code before the hub restarts. It used to fail with an import error, and its
   processes could fail too until the restart. Nothing to enable: update the hub
+- Right after `codex update` brings a new model, `hub task run --model codex/<id>` and `hub session model` take it:
+  the command reads the model list of the hub's Codex anew when the program changed after the list was read. Before,
+  the new model was refused for up to 6 hours unless the hub page was open. Nothing to enable
 - A Codex session now gets its messages while it works: everything in its queue goes into the running turn at once ("came
   in the middle of your turn"), oldest first — letters of other sessions, the end of a `hub run`, the core's notes. Codex
   takes in what comes during a turn and goes on, so one turn lasts hours; what the watchdog did not find urgent waited
