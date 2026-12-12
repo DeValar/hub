@@ -88,6 +88,8 @@ attaches to each session's next message only what it has not seen yet; the page 
   kept everything rotation had carried into it, several times the size of the parse of the compacted archive; after the
   compaction the page reads the old parse as before and replaces it with the smaller one in the background, so the feed's
   past and its search stay open meanwhile. Nothing to enable: update the hub — thanks: @kalimullin (PR #149)
+- Clean: a switch that is on in Settings has one knob again, inside its track. The rows' switches drew two knobs, a large one
+  on the track's bottom and end edges.
 - A session with a long name no longer squeezes the time in the name line of its reply. In the Clean theme (and in a narrow Classic
   window) the long name took the whole line and "3 min ago" was torn into a column of one letter each, pushing the text far down; now
   the name is cut with an ellipsis and the time stays whole on one line. Nothing to enable: update the page (reload it)
