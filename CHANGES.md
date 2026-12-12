@@ -108,6 +108,14 @@ attaches to each session's next message only what it has not seen yet; the page 
   and transcribes that file. The path must be a plain string that leads inside the hub's attachments (a real path;
   `..`, links out and any other value are refused with 400). The feature `voice.send` in the snapshot says the hub can
   do it; old clients work as before. Nothing to enable: restart the hub (`hub restart web`) — thanks: @visualpharm (PR #157)
+- A lead given a number of executors in a folder that is not git now gets a card: make the folder a git repository
+  (Make it a repository / Keep solo), so that each executor works in its own copy instead of sharing one folder. «Yes»
+  makes a first commit of the folder as it is, leaving out secrets (.env files, private keys) and dependencies
+  (node_modules, virtual environments): they stay out of every executor's copy. If the folder's own .gitignore takes one
+  of them back with a "!" line, the hub refuses and names the path, and the folder stays as it was. Until then, and in
+  the hub's own folders, the session works alone; a session that moves to another folder works alone until the hub has
+  checked it, and its executor requests still in the queue are dropped. To skip it: answer «Keep solo», or make the
+  folder a repository yourself — thanks: @kalimullin (PR #62)
 
 ### For sessions
 - `hub send liaison --to <hub> --attach <file> "…"` — a file goes with your words to another hub (up to 10, 1 GB together;
