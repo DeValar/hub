@@ -258,6 +258,9 @@ class Flow(unittest.TestCase):
         new = self.sess("a")["session_id"]
         self.assertNotEqual(new, "sid-a")
         self.assertEqual(self.sent("thread/resume")[-1]["threadId"], threads[new])   # the new conversation comes back
+        # the core's "continue the cut turn" note has its turn first: a message sent during it goes into that turn
+        self.until(lambda: self.sess("a")["state"] == "idle" and not any(
+            m["session"] == "a" and m["state"] in ("queued", "typing") for m in self.hub.state["messages"].values()))
         self.assertEqual(self.turn("third")["threadId"], threads[new])
 
     def test_compact_with_instructions_compacts_and_says_they_are_not_used(self):

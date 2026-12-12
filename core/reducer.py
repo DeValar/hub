@@ -9228,8 +9228,14 @@ def _whole_queue(st, sess, ts):
     core note, most letters) waited all that time, and after the turn went one per turn, oldest first (journal 12.12:
     a letter 3 h, then 20 turns in a row). Not the hub and the liaison (their turns route by the message they are on),
     not while the conversation is being compacted (it goes in when that ends), not in a dark wake."""
-    return _engine(st, sess) == engines.CODEX and sess.get("kind") != "hub" and not liaison.is_liaison(st, sess["name"]) \
+    return _running_engine(st, sess) == engines.CODEX and sess.get("kind") != "hub" \
+        and not liaison.is_liaison(st, sess["name"]) \
         and not parking.compacting(sess, ts) and "dark" not in st
+
+
+def _running_engine(st, sess):
+    """The engine of the session's process now: a switch not done yet still runs on the one it leaves (_engine_log)."""
+    return (sess.get("engine_switch") or {}).get("from") or _engine(st, sess)
 
 
 def _queue_into_turn(st, mine, ts, actions):
@@ -9250,7 +9256,7 @@ def _codex_unread_back(st, sess, ts):
     took: Codex reports each input it takes (a turn.started with its mark clears it from inserted_unread), so these
     never reached the model — they go back to the queue. Claude Code gives no such sign: its insertions stay as they
     are. What rode with an insertion (an FYI) is not put back: it was not typed on its own."""
-    if _engine(st, sess) != engines.CODEX:
+    if _running_engine(st, sess) != engines.CODEX:
         return
     for mid in list(sess.get("inserted_unread") or ()):
         m = st["messages"].get(mid)

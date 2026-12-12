@@ -109,6 +109,12 @@ class WholeQueue(unittest.TestCase):
         self.ev("session.gist", "other", text="busy", **letter("other"))
         self.assertEqual(self.state(mid), ("queued", False))
 
+    def test_a_turn_still_on_claude_after_a_switch_to_codex_keeps_the_queue(self):
+        # the model went to Codex mid-turn: this turn still runs in Claude Code (the switch is done at its next process)
+        self.st["sessions"]["a"].update(engine="codex", engine_switch={"from": "claude", "to": "codex"})
+        mid = self.msg("and then this", by="other")
+        self.assertEqual(self.state(mid), ("queued", False))
+
     def test_the_hub_on_codex_keeps_its_queue(self):
         self.st["sessions"]["hub"]["engine"] = "codex"
         self.ev("turn.started", "hub", marker=None, prompt_head="routing")
