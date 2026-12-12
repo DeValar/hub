@@ -686,6 +686,25 @@ class Watchdog(Stand):
         self.clock[0] += 48 * HOUR
         self.assertEqual(self.updater().check(apply=False), "current")   # not offered again
 
+    def test_the_new_layers_update_process_does_not_remove_its_own_code_after_a_rollback(self):
+        # a hub on the app, after a reboot: the watchdog took the new layer back while the new layer's update process was
+        # still running until the restart; its next pass pruned the layer marked as not coming up — its own folder — and
+        # its next lazy import failed (ImportError: cannot import name 'envs' from 'core' of the removed folder)
+        appcode.take_next(self.state)            # the restart happened, the new layer does not come up
+        t = self.read("update", "trial.json")
+        self.assertEqual(self.trial.roll_layer(self.state, t, "timeout"), "rolled-back")
+        self.assertEqual(self.current(), "1.2.3-team")
+        from modules.update import layer
+        cfg = {"update": {"enabled": True, "channel": "stable", "app": {"runtime": 1, "layer": True}},
+               "dev": {"name": "hub-dev"}}
+        theirs = layer.LayerUpdater(os.path.join(self.codes(), "1.3.0-team"), self.state, cfg, claude=lambda: "9.9.9",
+                                    spawn=lambda *a: None, now=lambda: self.clock[0])
+        self.clock[0] += 48 * HOUR
+        theirs.check(apply=False)                # its pass before the restart: a pass prunes
+        self.assertTrue(os.path.isfile(os.path.join(self.codes(), "1.3.0-team", appcode.MANIFEST)))
+        self.updater().check(apply=False)        # the previous code after the restart: the failed layer goes
+        self.assertFalse(os.path.isdir(os.path.join(self.codes(), "1.3.0-team")))
+
     def run_watchdog(self, about, at=None):
         """The watchdog's loop on the test's clock: each sleep moves it; about — the page's answer at that moment;
         at — {seconds after the install: what happens then} (the restart that takes the switch, say)."""

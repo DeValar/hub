@@ -116,6 +116,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   the hub's own folders, the session works alone; a session that moves to another folder works alone until the hub has
   checked it, and its executor requests still in the queue are dropped. To skip it: answer «Keep solo», or make the
   folder a repository yourself — thanks: @kalimullin (PR #62)
+- The app: when an update did not come up in time and the hub went back to the previous release, the new release's
+  update check no longer removes its own code before the hub restarts. It used to fail with an import error, and its
+  processes could fail too until the restart. Nothing to enable: update the hub
 
 ### For sessions
 - `hub send liaison --to <hub> --attach <file> "…"` — a file goes with your words to another hub (up to 10, 1 GB together;
