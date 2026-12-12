@@ -25,6 +25,12 @@ feed of whoever gave the task, the bus's words in the executor's feed — were d
 20.11, PARSE 4: the core's lines on a task — "REPLIED d8: …", "STOPPED d9: …", "TIMEOUT d7: …" — got the label the owner
 reads, without the tag and the numbers, in English hubs too: a parse of an earlier version has the tag in the label or,
 in an English hub, no label).
+
+A parse also remembers the size of the archive it read (the archive field of the pointer). `journal.compact` rewrites an
+archive without its rotation carry: the parse of the whole archive holds the carry too, many times the size of the parse
+of the compacted one, so a parse of another size of the archive counts as an earlier version — read as is until the
+background parse replaces it (the feed past and search stay open meanwhile). A parse begun on the archive before compact
+replaced it records the size it read and is made again too.
 """
 import bisect
 import glob
@@ -80,15 +86,23 @@ class History:
 
     def indexed(self, name, current=False):
         """The archive pointer: {session: [first event, start, end]}; no parse yet — None. A parse of an earlier version
-        (PARSE) is given too, it is read until it is parsed again; current — only a parse of this version."""
+        (PARSE) is given too, it is read until it is parsed again; current — only a parse of this version. A pointer
+        kept from an archive of another size (compact rewrote it meanwhile) is read again: its parse is now an earlier
+        one, made again in the background without a restart of the page."""
+        path = os.path.join(self.dir, name)
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = None
         with self.swap:
             if self.lang != i18n.current():
                 self.index, self.lang = {}, i18n.current()
             lang, got = self.lang, self.index.get(name)
-        if got is None or (current and got[1] != PARSE):   # an earlier one may have been parsed again since
-            got = _read_index(os.path.join(self.dir, name), lang)   # from disk — without the lock
+        if got is None or got[2] != size or (current and got[1] != PARSE):   # an earlier one may be parsed again since
+            got = _read_index(path, lang)   # from disk — without the lock
             if got is None:
                 return None
+            got = (*got, size)
             with self.swap:
                 if self.lang == lang:
                     self.index[name] = got
@@ -390,7 +404,8 @@ def _load_index(path, lang=None, earlier=False):
 
 def _read_index(path, lang=None):
     """The pointer of the parse of archive path and the version of the parse; none, broken, from another parse (another
-    size) or in another language (lang; older parses are Russian; "*" — any) — None."""
+    size) or in another language (lang; older parses are Russian; "*" — any) — None. A parse of the archive as it was before
+    compact rewrote it (another archive size) is of version 0: read until it is parsed again."""
     try:
         with open(path + INDEX, encoding="utf-8") as f:
             got = json.load(f)
@@ -398,20 +413,45 @@ def _read_index(path, lang=None):
             return None
         if lang != "*" and got.get("lang", "ru") != (lang or i18n.current()):
             return None
-        return got["sessions"], got.get("parse", 1)
+        return got["sessions"], got.get("parse", 1) if _same_archive(path, got) else 0
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
+
+
+def _same_archive(path, pointer):
+    """The pointer's parse was made of archive path as it is now: the size it read (no size — a parse of an earlier core:
+    compact marks it, rewritten)."""
+    return pointer.get("archive", os.path.getsize(path)) == os.path.getsize(path)
+
+
+def rewritten(path, was):
+    """compact replaced archive path, of size was: a parse from an earlier core (no archive size) is marked as of that
+    size — read as is, made again in the background. A parse that records its size needs nothing."""
+    try:
+        with open(path + INDEX, encoding="utf-8") as f:
+            got = json.load(f)
+        if not isinstance(got, dict) or "archive" in got:
+            return
+    except (OSError, ValueError):
+        return
+    _save(path + INDEX, {**got, "archive": was})
 
 
 def build(path, lang=None):
     """The parse of archive path in language lang (without it — the process language) and the pointer to it. A parse in
     the same language and of this parse version (PARSE) — the pointer is built from it, the archive is not read again;
-    a parse without a pointer (an older version, or an interrupted write) — again."""
+    a parse without a pointer (an older version, or an interrupted write) or of the archive before compact rewrote it —
+    again. The archive's size is taken before it is read: compact replacing it meanwhile leaves a parse of another size,
+    made again."""
     lang = lang or i18n.current()
+    try:
+        size = os.path.getsize(path)
+    except OSError:   # gone since it was listed: an empty parse, as journal.read gives
+        size = None
     try:
         with open(path + INDEX, encoding="utf-8") as f:
             index = json.load(f) or {}
-        had = index.get("lang", "ru") if index.get("parse", 1) == PARSE else None
+        had = index.get("lang", "ru") if index.get("parse", 1) == PARSE and _same_archive(path, index) else None
     except (OSError, ValueError, AttributeError):
         had = None
     try:
@@ -423,7 +463,7 @@ def build(path, lang=None):
             raise ValueError("not a parse")
     except (OSError, ValueError):
         timelines = parse(path)
-    _write(path, timelines, lang)
+    _write(path, timelines, lang, size)
 
 
 def parse(path):
@@ -433,6 +473,7 @@ def parse(path):
     ones this archive changed. The messages the core sent in an archive come from the facts of sending (_sent): compact
     drops the later snapshots of any archive, the first one too."""
     r = views.Reader(limit=10 ** 9)
+    r.renames = []   # the renames the fold accepted: _sent follows only them
     events = journal.read(path)
     if not events:
         return r.timelines
@@ -502,7 +543,7 @@ def _sent(r, path, events, end, first, lead=()):
     text the session got; a message already gone from it — from the start of the turn it began (200 characters). A
     message created before the first event the reader read (first) has its row in an earlier archive's parse. A row of a
     message that state holds gets that text, unless the core changed the message after the row (handed it to another
-    session, added to it)."""
+    session, added to it). The session typed to is named as the reader names it: through the archive's renames after it."""
     messages = (end or {}).get("messages") or {}
     sent, heads, start = {}, {}, _own(path, events)
     made = {e["seq"]: e for earlier in lead for e in earlier}   # a message may come in an archive before
@@ -516,21 +557,43 @@ def _sent(r, path, events, end, first, lead=()):
         elif e["type"] == "turn.started" and d.get("marker"):
             sent.setdefault(d["marker"], e)
             heads.setdefault(d["marker"], d.get("prompt_head") or "")
-    shown = set()
+    def now_named(name, seq):   # the reader moved a renamed session's feed to the new name: only on a rename it accepted
+        for at, was, to in r.renames or ():
+            if at > seq and was == name and to:
+                name = to
+        return name
+    shown, moved = set(), []
     for name, line in r.timelines.items():
         for it in line:
             if it.get("kind") != "in" or not it.get("id"):
                 continue
             shown.add(it["id"])
+            typed = sent.get(it["id"])
+            typed = typed and now_named(typed.get("entity"), typed["seq"])
+            feed = name
+            if typed and typed != name and it.get("seq", 0) >= start and not it.get("to") and not it.get("relayed"):
+                # the fold put the words in another feed than the core typed them to: a compacted archive keeps no
+                # later snapshots to set its state right, the current code may route them otherwise — the core's
+                # delivery decides, as in the live feed then
+                moved.append((name, it, typed))
+                feed = typed
             msg = messages.get(it["id"])
-            if msg and msg.get("session") == name and isinstance(msg.get("text"), str) and it.get("seq", 0) >= start \
+            if msg and msg.get("session") == feed and isinstance(msg.get("text"), str) and it.get("seq", 0) >= start \
                     and not it.get("relayed") and not msg["text"].startswith(it.get("text") or ""):
                 it["text"] = msg["text"]
                 it.pop("label", None)   # the label of the new text, by the live feed's rule
                 came = made.get(it.get("seq")) or {}   # the event that created it: the pressed button's caption
                 data = came.get("data") if came.get("type") == "message.received" else None
                 it.update({"label": lbl} if (lbl := views.row_label(msg, data)) else {})
-                r.touch(name, it)
+                if feed == name:
+                    r.touch(name, it)
+    for name, it, typed in moved:
+        r.timelines[name].remove(it)
+        r.touch(name)
+        line = r.timelines.setdefault(typed, [])
+        if not any(had.get("id") == it["id"] and not had.get("to") and not had.get("relayed") for had in line):
+            line.insert(bisect.bisect_right([had.get("seq", 0) for had in line], it["seq"]), it)
+            r.touch(typed, it)
     for mid, e in sent.items():
         at = MESSAGE_ID.match(mid)
         if not at or mid in shown or int(at[1]) < first:
@@ -567,6 +630,30 @@ def _sent(r, path, events, end, first, lead=()):
         row["k"] = r.keys
         r.touch(msg["session"], row)
         line.insert(bisect.bisect_right([it.get("seq", 0) for it in line], row["seq"]), row)
+    _replies(r, end, made, start)
+
+
+def _replies(r, end, made, start):
+    """An executor's last result for a task (the delegation's replied_seq in the core's state at the archive's end) has its
+    row where the owner asked, even where the reader's fold did not tie the result to the task (no later snapshots). Only
+    a result the fold made no reply row for anywhere, and only into the feed the end state names (the task's message
+    still in it): a message gone from that state would send the row to the hub's feed, not where it was asked."""
+    have = {it.get("seq") for line in r.timelines.values() for it in line if it.get("kind") == "reply"}
+    messages = (end or {}).get("messages") or {}
+    for d in ((end or {}).get("delegations") or {}).values():
+        seq = d.get("replied_seq") if isinstance(d, dict) else None
+        e = made.get(seq) if isinstance(seq, int) and seq >= start else None
+        asked = (messages.get(d.get("for")) or {}).get("session") if e else None
+        if not e or e["type"] != "turn.result" or seq in have or not asked:
+            continue
+        for who, row in views._items(end, e):
+            if row.get("kind") != "reply" or row.get("delegation") != d.get("id") or who != asked:
+                continue
+            line = r.timelines.setdefault(who, [])
+            r.keys += 1
+            row["k"] = r.keys
+            r.touch(who, row)
+            line.insert(bisect.bisect_right([it.get("seq", 0) for it in line], row["seq"]), row)
 
 
 def _own(path, events):
@@ -602,16 +689,17 @@ def _from_head(mid, session, head):
             "text": head[close + 1:].lstrip() + ("…" if len(head) >= 200 else "")}
 
 
-def _write(path, timelines, lang=None):
+def _write(path, timelines, lang=None, archive=None):
     """The parse is the same JSON {session: [records]} as before (an older version after a rollback reads it), and where
-    in it each session's feed lies. lang is the language of the parse (without it — the process language)."""
+    in it each session's feed lies. lang is the language of the parse (without it — the process language), archive — the
+    size of the archive it was made of (without it — as it is now). The former parse stays readable until the new one is
+    written whole: then it is replaced in one step."""
     lang = lang or i18n.current()
+    try:
+        archive = os.path.getsize(path) if archive is None else archive
+    except OSError:   # no archive: nothing to compare with
+        pass
     index, tmp = {}, f"{path}{CACHE}.{os.getpid()}.tmp"
-    for old in (INDEX, OLD_INDEX):   # pointers go first: an interrupted write will not pass it off as another language
-        try:
-            os.remove(path + old)
-        except FileNotFoundError:
-            pass
     with open(tmp, "wb") as f:
         f.write(b"{")
         for i, (name, items) in enumerate(timelines.items()):
@@ -622,10 +710,16 @@ def _write(path, timelines, lang=None):
                 index[name] = [items[0].get("seq", 0), start, f.tell()]
         f.write(b"}")
         size = f.tell()
+    for old in (INDEX, OLD_INDEX):   # pointers go first: an interrupted write will not pass it off as another language
+        try:
+            os.remove(path + old)
+        except FileNotFoundError:
+            pass
     platforms.current.replace(tmp, path + CACHE)
     # the pointer with the language goes first: an interrupted write will not leave a parse with only .sessions.json
     # (it means "Russian")
-    _save(path + INDEX, {"size": size, "sessions": index, "lang": lang, "parse": PARSE})
+    _save(path + INDEX, {"size": size, "sessions": index, "lang": lang, "parse": PARSE,
+                         **({"archive": archive} if archive is not None else {})})
     _save(path + OLD_INDEX, {k: v[0] for k, v in index.items()})   # for an older version after a rollback
 
 
@@ -721,12 +815,21 @@ def search(state_dir, names, q, before, cursor=None, lang=None, budget=SEARCH_BU
             continue
         if index is None:
             return out(i, unparsed=True)
+        kept, marks = len(hits), set(seen)   # the parse gone mid-archive: none of its hits, as for an unparsed one
         for who, at in ((who, index[who]) for who in (index if names is None else names) if who in index):
             if at[0] >= before:
                 continue
-            with open(os.path.join(folder, name + CACHE), "rb") as f:
-                f.seek(at[1])
-                chunk = f.read(at[2] - at[1])
+            try:
+                with open(os.path.join(folder, name + CACHE), "rb") as f:
+                    f.seek(at[1])
+                    chunk = f.read(at[2] - at[1])
+            except OSError:   # the parse went between reading its pointer and opening it: as unparsed
+                if not terminal:
+                    return out(i, unparsed=True)
+                skipped += 1
+                del hits[kept:]
+                seen = marks
+                break
             if raw not in views.fold(chunk.decode("utf-8", "replace")):
                 continue
             try:

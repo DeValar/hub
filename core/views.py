@@ -155,6 +155,7 @@ class Reader:
         self.tools = {}   # call id -> timeline record (the result is appended to the same one)
         self.ended = {}   # call id -> a record marked stopped: a result that still comes goes on it (ENDED_KEEP latest)
         self.moved = {}   # a busy session renamed -> the name its feed moved to before the core renamed it
+        self.renames = None   # a list to keep the renames whose feed moved here (seq, from, to); the history sets it
         self.todos = {}   # session -> task list (the last TodoWrite)
         self.usage = {}   # session -> the result of the last turn: time, tokens
         self.interrupted = set()  # stopped by the owner: their "turn error" is just a stop
@@ -374,6 +375,8 @@ class Reader:
             self._stop_tools(name)  # the turn ended — unclosed calls are no longer "running"
         if why is None and event["type"] == "session.renamed":  # the timeline, tasks and turn result move to the new name
             new = data.get("to")
+            if self.renames is not None:
+                self.renames.append((event["seq"], name, new))
             if self.moved.get(name) == new and name in self.timelines and new in self.timelines:
                 # renamed again while its turn ran: the feed the first rename moved there stays
                 moved = self.timelines.pop(new) + self.timelines[name]

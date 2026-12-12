@@ -758,6 +758,15 @@ def compact(path, backup_dir=None, apply=True):
                 platforms.current.makedirs_private(backup_dir)
                 os.link(path, os.path.join(backup_dir, os.path.basename(path)))
             platforms.current.replace(tmp, path)
+            tmp = None
+        # the feed parse of the whole archive holds the carry too, many times the size of the parse of the compacted
+        # one: it stays readable and history parses the archive anew in the background, replacing it in one step (a
+        # parse records the archive size it read; one of an earlier core is marked here)
+        from core import history   # history reads the journal: imported here, not at the top
+        try:
+            history.rewritten(path, st.st_size)
+        except OSError:   # held by a reader (Windows): the old parse stays, still valid
+            pass
     except BaseException:
         if tmp:
             try:
