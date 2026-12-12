@@ -2050,7 +2050,8 @@ def _apply(st, ev, actions):
     if kind.startswith("net."):  # the Hubnet network was removed from the hub (02.10); its events in old journals are skipped
         raise Rejected(NO_HUBNET)
     if kind in ("run.requested", "run.stop_requested", "core.run_started", "core.run_ended"):   # `hub run` (core/hubrun.py)
-        return hubrun.apply(st, ev, data, {"new_message": new_message, "chain": lambda sess: _run_chain(st, sess)})
+        return hubrun.apply(st, ev, data, {"new_message": new_message, "chain": lambda sess: _run_chain(st, sess),
+                                           "insert": lambda msg: _insert_now(st, msg, ev["ts"], actions)})
     if kind.startswith("schedule."):
         return schedule.apply(st, ev, data, {"new_message": new_message, "hub": _hub, "executor": _job_wakes})
     if kind.startswith("hub.restart_") or kind == "page.held":   # page.held: the page holds a restart (core/restart.py)
@@ -9200,11 +9201,28 @@ def _inject(st, ev, data, actions):
         if msg and overtaken(data, {NOT_QUEUED: msg.get("since"), NOT_IN_TURN: sess.get("since")}.get(why)):
             return   # the message was already delivered or the turn ended while the watchdog weighed urgency
         raise Rejected(why)
-    _msg_move(msg, "_inject", ev["ts"])
-    msg["injected"], msg["delivered_at"] = True, ev["ts"]
+    _typed_mid_turn(st, msg, ev["ts"], actions)
+
+
+MID_TURN = "(came in the middle of your turn — take it into account now) "
+
+
+def _typed_mid_turn(st, msg, ts, actions):
+    _msg_move(msg, "_inject", ts)
+    msg["injected"], msg["delivered_at"] = True, ts
     _ride(st, msg)
     _unread(st, msg)
-    _typed(msg, ev["ts"], actions, note="(came in the middle of your turn — take it into account now) ")
+    _typed(msg, ts, actions, note=MID_TURN)
+
+
+def _insert_now(st, msg, ts, actions):
+    """A run's outcome within the turn that started it (hubrun.same_turn) goes into that turn now, as the watchdog's
+    insertion does; when the core's own rule refuses it (the turn ended, held for the hub) or the hub is in a dark wake
+    (_rush) it waits in the queue as before."""
+    if inject_refused(st, msg) or "dark" in st:
+        return False
+    _typed_mid_turn(st, msg, ts, actions)
+    return True
 
 
 def by_watch_or_owner(data):
