@@ -8521,6 +8521,8 @@ def _pump(st, ev, actions, pumped=None):
             for m in active.get(name, []):
                 if m.get("urgent") and m["state"] == "queued":
                     _rush(st, m, ts, actions)
+            if name in active and _whole_queue(st, sess, ts):
+                _queue_into_turn(st, active[name], ts, actions)
         if sess["state"] != "idle":
             continue
         if parking.compacting(sess, ts):
@@ -9213,6 +9215,30 @@ def _typed_mid_turn(st, msg, ts, actions):
     _ride(st, msg)
     _unread(st, msg)
     _typed(msg, ts, actions, note=MID_TURN)
+
+
+def _whole_queue(st, sess, ts):
+    """A Codex session in a turn takes its whole queue into that turn (owner 12.12: "the information does not reach it",
+    "it takes up one old message per turn and does not read the input of the others"). Codex takes what comes during
+    a turn into it (turn/steer) and goes on, so its turn runs for hours: what the watchdog did not find urgent (every
+    core note, most letters) waited all that time, and after the turn went one per turn, oldest first (journal 12.12:
+    a letter 3 h, then 20 turns in a row). Not the hub and the liaison (their turns route by the message they are on),
+    not while the conversation is being compacted (it goes in when that ends), not in a dark wake."""
+    return _engine(st, sess) == engines.CODEX and sess.get("kind") != "hub" and not liaison.is_liaison(st, sess["name"]) \
+        and not parking.compacting(sess, ts) and "dark" not in st
+
+
+def _queue_into_turn(st, mine, ts, actions):
+    """Type into the running turn every queued message the core lets in mid-turn (inject_refused), in the queue's order.
+    What it does not (a task, a schedule job, a command, one held for the hub) waits for the end of the turn, and so does
+    everything its sender wrote after it: a letter does not overtake the task it is about (as in _batch)."""
+    stopped = set()
+    for m in sorted(mine, key=queue_key):
+        if m["state"] != "queued":
+            continue
+        who = (forms.sender(m) or {}).get("name") or m.get("origin")
+        if who in stopped or not _insert_now(st, m, ts, actions):
+            stopped.add(who)
 
 
 def _insert_now(st, msg, ts, actions):
