@@ -1,6 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="150 120 724 780">
-  <!-- the hub's mark (brand/mark.svg) with a heavier stroke for a 32 px tile: white on the hub's colour (hubcolor.mjs) -->
-  <g fill="none" stroke="#fff" stroke-width="84" stroke-linecap="round" stroke-linejoin="round">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- the hub's mark (brand/mark.svg: the same paths and the same place in the square as in the app icon) for the
+       tile of the list, white on the hub's colour (hubcolor.mjs); the stroke is that of media/brand/hub-logo.png -->
+  <g fill="none" stroke="#fff" stroke-width="52" stroke-linecap="round" stroke-linejoin="round">
     <path d="M512 162V442M279.9 308L512 442L744.1 308"/>
     <path d="M435 542V822M209.8 412L435 542L209.8 672"/>
     <path d="M589 542V822M814.2 412L589 542L814.2 672"/>
