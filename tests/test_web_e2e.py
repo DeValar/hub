@@ -29653,10 +29653,10 @@ class CleanTheme(PageInChrome):
     def test_the_message_field_follows_its_text_in_clean(self):
         self.check_the_message_field_follows_its_text(self.go("#/s/a"))
 
-    def test_the_message_field_in_dark_clean_is_one_fill_with_a_neutral_rim_only_in_focus(self):
-        # variant B of the dark-field contrast: the field is #3a3a3c at rest and in focus (no lighter step), the 1 px frame
-        # (--c-line-strong, no blue) shows only in focus, and it does not move the layout; the placeholder and the text keep
-        # --c-t2 / --c-t1; light Clean keeps its card with the frame in focus. A real click puts the focus, empty and with text
+    def test_the_message_field_in_clean_is_the_card_with_a_neutral_rim_only_in_focus(self):
+        # the field is the card's colour at rest and in focus (both themes, as in v1.13.0), the 1 px frame (--c-line-strong)
+        # shows only in focus, and it does not move the layout; the placeholder and the text keep --c-t2 / --c-t1.
+        # A real click puts the focus, empty and with text
         self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
         self.ev("session.started", "a", session_id="s-a")
         field = "document.querySelector('#main form.composer')"
@@ -29669,7 +29669,7 @@ class CleanTheme(PageInChrome):
                 " t1: tok('--c-t1'), t2: tok('--c-t2'), edge: tok('--c-line-strong'), card: tok('--card')}; })()" % (field, text))
         blur = "(document.activeElement.blur(), 1)"
         ready = {"until": f"!!({text}) && !!({text}).offsetParent", "ms": 15000}
-        for theme, dark in (("core:clean-dark", True), ("core:clean-light", False)):
+        for theme in ("core:clean-dark", "core:clean-light"):
             with self.subTest(theme=theme):
                 got = self.page({"go": "about:blank", "look": None}, {"local": {"hub.theme": json.dumps({"id": theme})}},
                                 self.go("#/s/a"), ready, {"sleep": 800},
@@ -29687,7 +29687,7 @@ class CleanTheme(PageInChrome):
                     self.assertFalse("0px 0px 0px 1px" in s["shadow"], s)    # none at rest
                 for s in (rest, focus, focus_text, rest_text):
                     self.assertEqual(s["border"], "0px", s)                  # a frame by shadow, never a border
-                    self.assertEqual(s["bg"], "rgb(58, 58, 60)" if dark else s["card"], s)   # one fill, focus does not lighten it
+                    self.assertEqual(s["bg"], s["card"], s)   # one fill, focus does not change it
                     self.assertEqual(s["box"], rest["box"], s)               # the frame moves nothing
                 self.assertEqual(rest["ph"], rest["t2"], rest)
                 self.assertEqual(rest_text["ink"], rest_text["t1"], rest_text)

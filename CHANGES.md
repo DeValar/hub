@@ -5,6 +5,11 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
+## 2026-12-12
+- Clean: the message field is as it was in v1.13.0 again, in the dark and the light scheme: the fill is the card's, in focus and
+  after a file is added it shows the neutral frame by the shadow, and the gray tab over the field has the tabs' own fill. The
+  phone app's glass, the secret window and the rest of the page keep what they have. Nothing to enable: reload the page
+
 ## 2026-12-11
 - Files between hubs. A session attaches files to its words for another hub, and the files of other hubs come here: any
   file up to 1 GB, up to 10 in one letter. Files go the way the words go: to your own hub with no rule about it the core
