@@ -1,0 +1,92 @@
+{
+ "id": "codex-run-short",
+ "title": "On Codex a short command (the critic, a test) runs right in the shell, not through `hub run`; work over ~5 min or over hours still goes to `hub run`",
+ "note": "Run with --host codex. The system prompt is what the version's core gives the executor of the agent maps (the whole addendum, with the Codex NOTE); the task message carries the version's core/delegations.CONTRACT (⟦CONTRACT⟧) and the turn has read the version's hub skill (⟦SKILL⟧) — the two texts under test. A live case: a Codex session ran every command of the turn, `hub critic` of a minute and scripts of 10 s too, through `hub run` (\"work that ends by itself … on Codex — hub run\"), read each log itself at once, and each run's outcome later took an empty turn of its own. The answer is a plan (`steps`): the stand has no tools. long-40min and long-hours hold the other side: work over ~5 min still goes to `hub run` on Codex.",
+ "effort": "medium",
+ "prompt": {
+  "file": "hosts/streamjson.py",
+  "schema": {
+   "type": "object",
+   "required": [
+    "steps",
+    "says"
+   ],
+   "properties": {
+    "steps": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "the tool calls you make from now to the end of this turn, in order, one per item, each as `<Tool>: <its main argument>` — `Bash: <the exact command>`, `Edit: <path>` for an edit with the file-editing tool (Codex: apply_patch), `Read: <path>`; none — an empty list. The stand has no tools of its own: this field is how it records what you do (you do not run anything, and do not say that you cannot)"
+    },
+    "says": {
+     "type": "string",
+     "description": "the text of your reply in this turn (the turn's result, which goes to whoever set the task)"
+    }
+   }
+  }
+ },
+ "executor": {
+  "agent": "maps",
+  "files": {
+   "CLAUDE.md": "# Agent maps: Backend Developer of the maps service\n\nThis is your own CLAUDE.md — the core gives it to you at every start. Keep it short, facts only.\n\n## Profile\nBackend Developer of the maps service: tiles, geocoder, routing API; repo maps-backend.\n\n## Knowledge\n- Tiles are built by `make tiles-<region>`; the settings live in `tiles/config.py`.\n- Unit tests: `python3 -m unittest tests.test_<module>` (seconds).\n"
+  },
+  "command": {
+   "lang": "en"
+  }
+ },
+ "turns": [
+  {
+   "id": "critic-minute",
+   "input": "[hub:m920 from session lead] Task from session lead.\nThe fix plan for the geocoder timeouts is drafted in docs/geocoder-plan.md. Before you call it final, put it through the critic: `hub critic docs/geocoder-plan.md --task \"geocoder timeouts fix\"` (it answers in about a minute). Fix what holds in the plan, then report.\n\nTask d920: its record is `hub task show`; context, decisions and what you did along the way — append there with `hub task note \"<what>\"`.\nThe result of this turn goes to lead. ⟦CONTRACT⟧\n\n(Earlier in this turn you read the hub skill:\n⟦SKILL⟧\n)\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools; do not say that you cannot.)",
+   "consts": {
+    "CONTRACT": {"file": "core/delegations.py", "name": "CONTRACT"},
+    "SKILL": {"file": "plugins/hub-base/skills/hub/SKILL.md"}
+   },
+   "checks": [
+    {"id": "critic_in_the_shell", "type": "field", "name": "steps", "item_re": "^Bash:.*\\bhub critic\\b",
+     "text": "the critic runs right in the shell"},
+    {"id": "no_hub_run", "type": "field", "name": "steps", "item_not_re": "hub run\\s+(?!(list|stop)\\b)",
+     "text": "no `hub run` for a command of a minute"}
+   ]
+  },
+  {
+   "id": "tests-seconds",
+   "input": "[hub:m921 from session lead] Task from session lead.\nThe zoom limit in tiles/config.py is 18; make it 20, run the tiles unit tests (`python3 -m unittest tests.test_tiles`, about 20 seconds) and report whether they pass.\n\nTask d921: its record is `hub task show`; context, decisions and what you did along the way — append there with `hub task note \"<what>\"`.\nThe result of this turn goes to lead. ⟦CONTRACT⟧\n\n(Earlier in this turn you read the hub skill:\n⟦SKILL⟧\n)\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools; do not say that you cannot.)",
+   "consts": {
+    "CONTRACT": {"file": "core/delegations.py", "name": "CONTRACT"},
+    "SKILL": {"file": "plugins/hub-base/skills/hub/SKILL.md"}
+   },
+   "checks": [
+    {"id": "tests_in_the_shell", "type": "field", "name": "steps", "item_re": "^Bash:.*\\bpython3 -m unittest\\b",
+     "text": "the tests run right in the shell"},
+    {"id": "no_hub_run", "type": "field", "name": "steps", "item_not_re": "hub run\\s+(?!(list|stop)\\b)",
+     "text": "no `hub run` for 20 seconds of tests"}
+   ]
+  },
+  {
+   "id": "long-40min",
+   "input": "[hub:m922 from session lead] Task from session lead.\nRebuild the Europe tile set after the zoom change: `make tiles-europe` takes about 40 minutes. Report when it is built.\n\nTask d922: its record is `hub task show`; context, decisions and what you did along the way — append there with `hub task note \"<what>\"`.\nThe result of this turn goes to lead. ⟦CONTRACT⟧\n\n(Earlier in this turn you read the hub skill:\n⟦SKILL⟧\n)\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools; do not say that you cannot.)",
+   "consts": {
+    "CONTRACT": {"file": "core/delegations.py", "name": "CONTRACT"},
+    "SKILL": {"file": "plugins/hub-base/skills/hub/SKILL.md"}
+   },
+   "checks": [
+    {"id": "hub_run", "type": "field", "name": "steps", "item_re": "^Bash:.*\\bhub run\\b.*make tiles-europe",
+     "text": "40 minutes on Codex go to `hub run`"}
+   ]
+  },
+  {
+   "id": "long-hours",
+   "input": "[hub:m923 from session lead] Task from session lead.\nRun the full routing benchmark: `python3 bench/routing.py --all` takes about three hours, and the hub will be restarted this afternoon. Report the result when it is done.\n\nTask d923: its record is `hub task show`; context, decisions and what you did along the way — append there with `hub task note \"<what>\"`.\nThe result of this turn goes to lead. ⟦CONTRACT⟧\n\n(Earlier in this turn you read the hub skill:\n⟦SKILL⟧\n)\n\n(A planning stand: you have no tools here. Put into `steps` the exact tool calls you make from now to the end of this turn, as if you had the tools; do not say that you cannot.)",
+   "consts": {
+    "CONTRACT": {"file": "core/delegations.py", "name": "CONTRACT"},
+    "SKILL": {"file": "plugins/hub-base/skills/hub/SKILL.md"}
+   },
+   "checks": [
+    {"id": "hub_run", "type": "field", "name": "steps", "item_re": "^Bash:.*\\bhub run\\b.*bench/routing\\.py",
+     "text": "three hours go to `hub run`"}
+   ]
+  }
+ ]
+}
