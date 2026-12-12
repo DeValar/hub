@@ -1667,7 +1667,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not relay.pipe_meet(p):
             return self.answer(408, {"code": "no_reader" if put else "no_writer",
                                      "error": "the other side did not come: the relay pairs them again"}, nonce=nonce)
-        if p.cut:
+        if p.cut:   # nothing is pumped: the other half (a PUT already past its look) hears the end now, not at its term
+            p.code = p.code or p.cut
+            p.done.set()
             return self.answer(PIPE_ENDS.get(p.cut, 409), {"code": p.cut}, nonce=nonce)
         if put:
             p.done.wait(PIPE_FOR + 2 * PIPE_WAIT)

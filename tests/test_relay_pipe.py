@@ -360,6 +360,42 @@ class Pipe(unittest.TestCase):
         self.assertIn(put[0].code, ("gone", "network"))  # the answer may be lost in the reset, as any cut's
         self.assertEqual(self.wants(), [])
 
+    def test_a_pipe_cut_between_its_halves_checks_ends_both_at_once(self):
+        """The cut (the sender's `gone`, a new attempt) comes after the PUT saw none and before the GET looked: the
+        GET hears the cut, nothing is pumped — and the PUT hears it too, not after the pipe's whole time."""
+        a, b = self.pair()
+        fid = os.urandom(16).hex()
+        self.want(a, b, fid)
+        core = self.relay.core
+        with mock.patch.object(self.srv, "PIPE_FOR", 10), mock.patch.object(self.srv, "PIPE_WAIT", 5):
+            tp, put = self.put(a, b, fid, parts(2))
+            for _ in range(500):   # the PUT waits for its reader
+                with core.pipe_lock:
+                    if (a.fp, b.fp, fid) in core.pipes:
+                        break
+                time.sleep(0.01)
+            waiting = threading.Event()
+
+            class Done(threading.Event):
+                def wait(self, timeout=None):
+                    waiting.set()   # the PUT is past its look at the cut
+                    return super().wait(timeout)
+            with core.pipe_lock:
+                core.pipes[(a.fp, b.fp, fid)].done = Done()
+            meet = core.pipe_meet
+
+            def late_cut(p):   # the GET's own meeting: the PUT has gone past its look at the cut meanwhile
+                met = meet(p)
+                waiting.wait(10)
+                core._cut(p.key, "gone")
+                return met
+            with mock.patch.object(core, "pipe_meet", late_cut):
+                self.refused("gone", b.client.pipe_get, a.fp, fid, 0, 0)
+            tp.join(5)
+            self.assertFalse(tp.is_alive())
+        self.assertEqual(put[0].code, "gone")
+        self.assertEqual(core.pipes, {})
+
     # the version: v3 only to a hub that reads it
     def test_a_v3_envelope_goes_only_to_a_hub_that_says_3(self):
         a, b = self.pair()
