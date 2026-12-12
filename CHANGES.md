@@ -116,6 +116,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   the hub's own folders, the session works alone; a session that moves to another folder works alone until the hub has
   checked it, and its executor requests still in the queue are dropped. To skip it: answer «Keep solo», or make the
   folder a repository yourself — thanks: @kalimullin (PR #62)
+- Right after `codex update` brings a new model, `hub task run --model codex/<id>` and `hub session model` take it:
+  the command reads the model list of the hub's Codex anew when the program changed after the list was read. Before,
+  the new model was refused for up to 6 hours unless the hub page was open. Nothing to enable
 
 ### For sessions
 - `hub send liaison --to <hub> --attach <file> "…"` — a file goes with your words to another hub (up to 10, 1 GB together;

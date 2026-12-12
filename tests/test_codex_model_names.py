@@ -189,6 +189,74 @@ class TaskRunModel(Base):
         self.assertEqual((data.get("model"), data.get("effort")), (None, "medium"))   # the hub's own model
 
 
+@unittest.skipIf(os.name == "nt", "the fake's wrapper is sh")
+class AfterAnUpdate(Base):
+    """`codex update` brought a model: the list the page read an hour ago is young by age (codexcli.MODELS_MAX_AGE) but
+    older than the program, and `--model codex/<new>` was refused for up to 6 h unless the page was open to read it
+    anew. Now the command reads it anew itself, as the page does (modellist.stale)."""
+
+    def setUp(self):
+        super().setUp()
+        self.bin = os.path.join(self.tmp, "codex")
+        self.replies = os.path.join(self.tmp, "replies.json")
+        fake = os.path.join(ROOT, "tests", "fakes", "fake_codex.py")
+        with open(self.bin, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\nexec "{sys.executable}" "{fake}" "$@"\n')
+        os.chmod(self.bin, 0o755)
+        self.env.update({"HUB_CODEX_BIN": self.bin, "FAKE_CODEX_REPLIES": self.replies})
+        new = {"id": "gpt-10-astra", "title": "GPT-10-Astra", "efforts": ["low", "high"], "effort": "low",
+               "default": False}
+        self.answer({"data": [{"model": m["id"], "displayName": m["title"]} for m in [new, *LISTED]]})
+
+    def answer(self, reply):
+        with open(self.replies, "w", encoding="utf-8") as f:
+            json.dump({"model/list": reply}, f)
+
+    def run_with(self, model):
+        return self.hub("task", "run", "tiles-dark", "add a dark tile theme", "--repo", self.tmp, "--work", "risky",
+                        "--model", model)
+
+    def updated(self):
+        """The list read 5 min ago (young for the page too, modellist.FRESH), the program replaced after it."""
+        self.listed(age=300)
+        os.utime(self.bin, (time.time() - 60, time.time() - 60))
+
+    def test_a_new_model_after_codex_update_is_taken(self):
+        self.updated()
+        r = self.run_with("codex/gpt-10-astra")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.spooled()[0]["data"]["model"], "codex/gpt-10-astra")
+        with open(os.path.join(self.state, "codex-models.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["models"][0]["id"], "gpt-10-astra")   # kept for the page and the next command
+
+    def test_a_typo_is_still_refused_after_the_new_reading(self):
+        self.updated()
+        self.refused(self.run_with("codex/gpt-10-astar"))
+
+    def test_nothing_changed_no_reading(self):
+        """The program older than the list: a missing name is a typo, no program start."""
+        self.listed(age=60)
+        os.utime(self.bin, (time.time() - 3600, time.time() - 3600))
+        self.refused(self.run_with("codex/gpt-10-astra"))
+        with open(os.path.join(self.state, "codex-models.json"), encoding="utf-8") as f:
+            self.assertEqual(len(json.load(f)["models"]), len(LISTED))
+
+    def test_a_claude_name_starts_no_reading(self):
+        """A Claude name is never on Codex's list: refused as before, the program is not started for it."""
+        self.updated()
+        self.refused(self.run_with("opus"))
+        with open(os.path.join(self.state, "codex-models.json"), encoding="utf-8") as f:
+            self.assertEqual(len(json.load(f)["models"]), len(LISTED))
+
+    def test_a_failed_reading_lets_the_formed_name_through(self):
+        """The program does not answer: the list counts as old, the host refuses what Codex lacks."""
+        self.updated()
+        self.answer({"error": {"code": -32603, "message": "broken install"}})
+        r = self.run_with("codex/gpt-10-astra")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.spooled()[0]["data"]["model"], "codex/gpt-10-astra")
+
+
 class Pairs(unittest.TestCase):
     CODEX = {"host": "codex"}
 
