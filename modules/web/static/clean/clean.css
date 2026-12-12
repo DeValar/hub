@@ -2903,6 +2903,7 @@ html.th-clean :is(.ac-gw, .feed-opts) > .opt > input[type="checkbox"]:checked { 
 html.th-clean :is(.ac-gw, .feed-opts) > .opt > input[type="checkbox"]::before { content: ""; position: absolute; top: 2px; inset-inline-start: 2px; width: 14px; height: 14px;
   border-radius: 50%; background: var(--background); box-shadow: 0 1px 2px rgb(0 0 0 / 0.15); transition: transform 120ms ease-out; }
 html.th-clean :is(.ac-gw, .feed-opts) > .opt > input[type="checkbox"]:checked::before { transform: translateX(calc(14px * var(--dir-sign, 1))); }
+html.th-clean :is(.ac-gw, .feed-opts) > .opt > input[type="checkbox"]::after { content: none; }   /* the knob is ::before; the core's 16 knob (settings.css, for its 20 track) sat on top of it, on the 18 track's edges */
 /* unavailable: a --c-line track, the knob in place, the name in t3; in progress (the hub is checking the gateway): the track at half
    strength of its own state colour, the cursor is progress, as a module toggle */
 html.th-clean :is(.ac-gw, .feed-opts) > .opt > input[type="checkbox"]:disabled { opacity: 1; background: var(--c-line); cursor: default; }

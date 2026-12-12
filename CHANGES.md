@@ -88,6 +88,8 @@ attaches to each session's next message only what it has not seen yet; the page 
   kept everything rotation had carried into it, several times the size of the parse of the compacted archive; after the
   compaction the page reads the old parse as before and replaces it with the smaller one in the background, so the feed's
   past and its search stay open meanwhile. Nothing to enable: update the hub — thanks: @kalimullin (PR #149)
+- Clean: a switch that is on in Settings has one knob again, inside its track. The rows' switches drew two knobs, a large one
+  on the track's bottom and end edges.
 - Plugins and skill sets installed from a catalog can update themselves. With `"marketplaces_auto_update": true` in
   `hub.json` (off by default) the hub's daily pass of the catalogs installs a newer version of what you installed from a
   catalog, the same way your "Update" does, when it asks for no rights beyond the ones you approved; a plugin's process

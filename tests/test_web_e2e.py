@@ -22004,6 +22004,27 @@ class PageInChrome(test_web.WebTest):
             self.assertTrue(checked, theme)
             self.assertNotEqual(track, knob, (theme, "the knob is the color of the track"))
 
+    def test_an_on_switch_of_a_settings_row_has_one_knob_inside_its_track(self):
+        # Clean draws the rows' switches (.feed-opts > .opt) as a 32×18 track with a 14 knob (::before), while the core's
+        # 16 knob (::after, made for its 20 track) stayed on top of it: two knobs, the big one on the track's bottom and end
+        # edges. Every theme, both widths: one knob, at least 2 px from each edge of the track
+        probe = ("(() => { const e = [...document.querySelectorAll('.set-page .opt > input[type=checkbox]')].find((x) => x.checked && x.getClientRects().length);"
+                 " if (!e) return null; const r = e.getBoundingClientRect(), out = [];"
+                 " for (const p of ['::before', '::after']) { const s = getComputedStyle(e, p); if (s.content === 'none' || s.display === 'none') continue;"
+                 "  const m = new DOMMatrix(s.transform === 'none' ? undefined : s.transform), x = parseFloat(s.left) + m.e, y = parseFloat(s.top) + m.f;"
+                 "  out.push([p, x, y, r.width - x - parseFloat(s.width), r.height - y - parseFloat(s.height)]); }"
+                 " return JSON.stringify(out); })()")
+        for theme in ("core:classic", "core:clean-light", "core:clean-dark"):
+            for width in (390, 1280):
+                got = self.page({"go": "about:blank", "look": None}, {"local": {"hub.theme": json.dumps({"id": theme})}}, {"size": [width, 900]},
+                                {"go": f"http://127.0.0.1:{self.port}/#/settings/general", "look": None},
+                                {"until": "!!document.querySelector('.set-page .opt > input[type=checkbox]:checked')", "ms": 10000},
+                                {"sleep": 300}, {"eval": probe})
+                self.assertTrue(got[4]["until"], (theme, width, got))
+                knobs = json.loads(got[-1]["eval"])
+                self.assertEqual(len(knobs), 1, (theme, width, knobs))
+                self.assertGreaterEqual(min(knobs[0][1:]), 2, (theme, width, knobs))   # left, top, end, bottom gaps
+
     def test_an_installed_release_waiting_for_the_restart_has_the_restart_button(self):
         # the owner's decision of 2026-11-09 (m1917410): a hub on a layer installs in the background and asks the person
         # to restart; no "Update" button, no count of hubs
