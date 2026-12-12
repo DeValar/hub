@@ -88,6 +88,14 @@ attaches to each session's next message only what it has not seen yet; the page 
   kept everything rotation had carried into it, several times the size of the parse of the compacted archive; after the
   compaction the page reads the old parse as before and replaces it with the smaller one in the background, so the feed's
   past and its search stay open meanwhile. Nothing to enable: update the hub — thanks: @kalimullin (PR #149)
+- Plugins and skill sets installed from a catalog can update themselves. With `"marketplaces_auto_update": true` in
+  `hub.json` (off by default) the hub's daily pass of the catalogs installs a newer version of what you installed from a
+  catalog, the same way your "Update" does, when it asks for no rights beyond the ones you approved; a plugin's process
+  restarts on the new code. Everything else still waits for your "Update": a version that asks for more, older code than
+  the installed one (a lower version or an earlier commit), an entry moved to another repo or folder, a catalog connected
+  anew under the same name, a revoked entry. Each install is a line in `logs/marketplaces.log`. A session's
+  `hub marketplace update --auto` only says what can be updated; from your terminal it installs too. To turn it on:
+  update the hub and add the line to `hub.json` — thanks: @DeValar (PR #134)
 
 ### For sessions
 - `hub send liaison --to <hub> --attach <file> "…"` — a file goes with your words to another hub (up to 10, 1 GB together;
