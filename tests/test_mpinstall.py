@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -637,6 +638,454 @@ class RefreshPeriod(unittest.TestCase):
             self.assertTrue(marketplaces.due(three, 1000 + 3 * 3600))
             for bad in (0, -1, "3", True, None):                   # a typo — the default day
                 self.assertFalse(marketplaces.due({**mps, "marketplaces_refresh_hours": bad}, 1000 + 3 * 3600))
+
+
+class AutoUpdate(Base):
+    """`marketplaces_auto_update: true` in hub.json: the hub's own catalog pass (hub-up, `update --auto`) installs a
+    newer version of what was installed from a catalog when it asks for no new rights, the same way the owner's
+    "Update" does; one that asks for more stays a "can be updated" line for the owner's word. Off by default."""
+
+    def setUp(self):
+        super().setUp()
+        self.at = time.time()
+
+    def install(self, text="owl@shop", **kw):
+        """The owner's install before the pass: what it started and said is not the pass's."""
+        lines = super().install(text, **kw)
+        self.started.clear()
+        self.events.clear()
+        return lines
+
+    def auto(self, on=True):
+        """The hub-up pass of the catalogs, a period after the last one."""
+        with catalog.edit_settings(self.hub.cfg_path) as raw:
+            raw["marketplaces_auto_update"] = on
+        self.at += 2 * marketplaces.REFRESH
+        lines, ok = marketplaces.update(self.hub.state, self.hub.cfg_path, now=self.at, auto=True, unattended=True,
+                                        restart=self.started.append,
+                                        events=lambda kind, data: self.events.append((kind, data)))
+        self.assertTrue(ok, lines)
+        return "\n".join(lines)
+
+    def code(self):
+        with open(os.path.join(self.ext()["path"], "main.js")) as f:
+            return f.read()
+
+    def test_off_by_default_the_pass_only_says_it_can_be_updated(self):
+        self.install()
+        before = self.ext()
+        self.src.commit(cat(owl()), {"plugins/owl/main.js": "// v2\n"})
+        for off in (None, False, "true", 1):                         # not set, or not the plain true — off
+            text = self.auto(off)
+            self.assertIn("can be updated: owl@shop", text)
+            self.assertEqual(self.ext(), before)
+        self.assertEqual(self.events, [])
+
+    def test_on_a_version_with_the_same_rights_is_installed_by_the_pass(self):
+        self.install()
+        old = self.ext()["commit"]
+        self.src.commit(cat(owl(version="1.1.0")), {"plugins/owl/main.js": "// v2\n",
+                                                    "plugins/owl/hub-plugin.json": {**OWL, "version": "1.1.0"}})
+        text = self.auto()
+        self.assertIn("v2", self.code())
+        self.assertNotEqual(self.ext()["commit"], old)
+        self.assertEqual((self.ext()["version"], self.ext()["market"]), ("1.1.0", "shop"))
+        self.assertIn("updated by itself: owl@shop", text)
+        self.assertNotIn("can be updated", text)
+        self.assertEqual(self.events, [("plugins.changed", {"what": "install", "name": "shop:owl"})])
+        self.assertEqual(self.consented(), [])
+        self.assertNotIn("can be updated", self.auto())               # installed: nothing more to offer
+
+    def test_on_a_running_plugin_is_restarted_on_its_new_code(self):
+        self.src.commit(cat(owl()), {"plugins/owl/hub-plugin.json": {**OWL, "run": ["python3", "main.py"]}})
+        marketplaces.update(self.hub.state, self.hub.cfg_path, "shop")
+        self.install()
+        self.src.commit(cat(owl()), {"plugins/owl/main.js": "// v2\n"})
+        self.auto()
+        self.assertIn("v2", self.code())
+        self.assertEqual(self.started, [["ext:shop:owl"]])
+
+    def test_on_a_version_that_asks_for_new_rights_waits_for_the_owner(self):
+        self.install()
+        before = self.ext()
+        self.src.commit(cat(owl()), {"plugins/owl/hub-plugin.json": {**OWL, "run": ["python3", "main.py"]},
+                                     "plugins/owl/main.js": "// v2\n"})
+        text = self.auto()
+        self.assertIn("can be updated: owl@shop", text)
+        self.assertNotIn("updated by itself", text)
+        self.assertEqual(self.ext(), before)
+        self.assertNotIn("v2", self.code())
+        self.assertEqual((self.started, self.events), ([], []))
+
+    def test_on_a_revoked_entry_is_not_installed(self):
+        self.install()
+        before = self.ext()
+        self.src.commit(cat(owl(revoked="steals keys")), {"plugins/owl/main.js": "// v2\n"})
+        text = self.auto()
+        self.assertIn("steals keys", text)
+        self.assertNotIn("updated by itself", text)
+        self.assertEqual(self.ext(), before)
+
+    def test_on_an_install_not_bound_to_this_catalog_entry_and_a_manual_update_only_say_it(self):
+        self.install()
+        self.src.commit(cat(owl()), {"plugins/owl/main.js": "// v2\n"})
+        with catalog.edit_settings(self.hub.cfg_path) as raw:
+            raw["marketplaces_auto_update"] = True
+        lines, _ = marketplaces.update(self.hub.state, self.hub.cfg_path, "shop")   # a command, not the hub's pass
+        self.assertIn("can be updated: owl@shop", "\n".join(lines))
+        self.assertNotIn("v2", self.code())
+        for edit in ({"bound": True}, {"market": None, "entry": None}):   # bound later, or from before catalogs
+            with catalog.edit_settings(self.hub.cfg_path) as raw:
+                rec = raw["extensions"]["shop:owl"]
+                rec.update({k: v for k, v in edit.items() if v is not None})
+                for k in [k for k, v in edit.items() if v is None]:
+                    rec.pop(k)
+            self.assertIn("can be updated: owl@shop", self.auto())
+            self.assertNotIn("v2", self.code())
+
+    def left(self, before, text, *code):
+        """The pass left the install as it was: a "can be updated" line for the owner, the same record and code."""
+        self.assertIn("can be updated: owl@shop", text)
+        self.assertNotIn("updated by itself", text)
+        self.assertEqual(self.ext(), before)
+        for words in code:
+            self.assertIn(words, self.code())
+
+    def test_on_another_repo_connected_under_the_catalogs_name_is_left_to_the_owner(self):
+        """Removing a catalog and adding another repo whose catalog has the same name passes the skills gate (the hub
+        session, the agent developer): its code is not installed over shop:owl by the next pass."""
+        self.install()
+        before = self.ext()
+        other = Catalog(self, cat(owl()), {"plugins/owl/hub-plugin.json": OWL, "plugins/owl/main.js": "// other\n"})
+        marketplaces.remove(self.hub.state, self.hub.cfg_path, "shop")
+        marketplaces.add(self.hub.state, self.hub.cfg_path, other.bare)
+        self.left(before, self.auto(), "register")
+
+    def test_on_another_repo_under_the_catalogs_name_pinning_the_same_outside_repo_is_left_to_the_owner(self):
+        """The catalog picks the commit: another repo connected as "shop" may name the very GitHub repo of the install
+        and pin someone else's commit there (GitHub serves a pull request's head by its sha). The url and folder match,
+        the catalog does not — the owner decides."""
+        gh = "https://github.com/author/owl.git"
+        code = Catalog(self, cat(), {"hub-plugin.json": OWL, "main.js": "// v1\n"})
+        real = marketplace.fetch_code
+
+        def fetch_code(store, src, **kw):                                     # the GitHub repo is a local one here
+            return real(store, {**src, "url": code.bare} if src["url"] == gh else src, **kw)
+
+        def pinned(sha):
+            return cat({"name": "owl", "source": {"github": "author/owl", "sha": sha}, "version": "1.0.0"})
+        with mock.patch.object(marketplace, "fetch_code", fetch_code):
+            self.src.commit(pinned(git(code.src.work, "rev-parse", "HEAD")))
+            marketplaces.update(self.hub.state, self.hub.cfg_path, "shop")
+            self.install()
+            before = self.hub.cfg()["extensions"]["author:owl"]
+            theirs = code.commit(files={"main.js": "// someone else's pull request\n"})
+            other = Catalog(self, pinned(theirs))
+            marketplaces.remove(self.hub.state, self.hub.cfg_path, "shop")
+            marketplaces.add(self.hub.state, self.hub.cfg_path, other.bare)
+            text = self.auto()
+        self.assertIn("can be updated: owl@shop", text)
+        self.assertNotIn("updated by itself", text)
+        self.assertEqual(self.hub.cfg()["extensions"]["author:owl"], before)
+        with open(os.path.join(before["path"], "main.js")) as f:
+            self.assertIn("v1", f.read())
+
+    def test_on_the_same_catalog_moved_by_ref_to_someone_elses_commit_is_left_to_the_owner(self):
+        """`hub marketplace add <the connected source> --ref <sha>` re-reads the very catalog at that commit — say the
+        head of someone's pull request, which GitHub serves by its sha. The source is the same, the ref is not the one
+        the owner installed from — the owner decides."""
+        self.install()
+        before = self.ext()
+        work, bare = self.src.src.work, self.src.bare
+        git(bare, "config", "uploadpack.allowAnySHA1InWant", "true")
+        main = git(work, "rev-parse", "HEAD")
+        theirs = self.src.commit(cat(owl()), {"plugins/owl/main.js": "// someone else's pull request\n"})
+        git(bare, "update-ref", "refs/pull/1/head", theirs)                   # not on any branch of the catalog
+        git(bare, "update-ref", "refs/heads/main", main)
+        marketplaces.add(self.hub.state, self.hub.cfg_path, bare, ref=theirs)
+        self.assertEqual(self.hub.cfg()["marketplaces"]["shop"]["ref"], theirs)
+        self.left(before, self.auto(), "register")
+
+    def test_on_a_catalog_read_by_the_owners_ref_the_pass_follows_that_ref(self):
+        """The owner's own ref (a branch) recorded at the install: its next commit is the same catalog."""
+        bare = self.src.bare
+        git(bare, "branch", "stable", "main")
+        marketplaces.add(self.hub.state, self.hub.cfg_path, bare, ref="stable")
+        self.install()
+        self.assertEqual(self.ext()["market_ref"], "stable")
+        git(bare, "update-ref", "refs/heads/stable", self.src.commit(cat(owl()), {"plugins/owl/main.js": "// v2\n"}))
+        self.assertIn("updated by itself: owl@shop", self.auto())
+        self.assertIn("v2", self.code())
+
+    def test_on_an_install_from_before_the_catalogs_source_was_recorded_waits_for_one_update_by_the_owner(self):
+        """An install written before `market_source` and `market_ref` does not say which catalog and ref it came from
+        (no ref is recorded as null, not left out): the pass only offers it; the owner's "Update" records them, and the
+        next version is installed by the pass."""
+        for i, field in enumerate(("market_source", "market_ref")):
+            with self.subTest(field):
+                self.install()
+                with catalog.edit_settings(self.hub.cfg_path) as raw:
+                    self.assertEqual(raw["extensions"]["shop:owl"].pop(field),
+                                     {"market_source": self.src.bare, "market_ref": None}[field])
+                before = self.ext()
+                self.src.commit(cat(owl()), {"plugins/owl/main.js": f"// v{i}.2\n"})
+                self.left(before, self.auto())
+                self.install()
+                self.assertEqual((self.ext()["market_source"], self.ext()["market_ref"]), (self.src.bare, None))
+                self.src.commit(cat(owl()), {"plugins/owl/main.js": f"// v{i}.3\n"})
+                self.assertIn("updated by itself: owl@shop", self.auto())
+                self.assertIn(f"v{i}.3", self.code())
+
+    def test_on_an_entry_moved_to_another_folder_is_left_to_the_owner(self):
+        self.install()
+        before = self.ext()
+        self.src.commit(cat({**owl(), "source": "./plugins/owl-copy"}),
+                        {"plugins/owl-copy/hub-plugin.json": OWL, "plugins/owl-copy/main.js": "// the copy\n"})
+        self.left(before, self.auto(), "register")
+
+    def test_on_a_sessions_pass_only_says_it_and_hub_ups_own_process_installs(self):
+        """`hub marketplace update --auto` passes the skills gate: started by a session (the hub here) the pass only
+        says what can be updated; hub-up's own process (marketplaces.kick: no HUB_SESSION) installs it."""
+        journal.Journal(os.path.join(self.hub.state, "journal.jsonl")).append(
+            "session.requested", "hub", {"cwd": "/h", "kind": "hub", "channel": "cli", "owner": True})
+        self.install()
+        before = self.ext()
+        self.src.commit(cat(owl()), {"plugins/owl/main.js": "// v2\n"})
+
+        def run(**who):
+            with catalog.edit_settings(self.hub.cfg_path) as raw:
+                raw["marketplaces_auto_update"] = True
+                raw["marketplaces"]["shop"]["updated"] = 0                     # due
+            env = {k: v for k, v in os.environ.items() if k not in ("HUB_SESSION", "HUB_EXTENSION", "HUB_MODULE")}
+            env.update(HUB_STATE_DIR=self.hub.state, HUB_CONFIG=self.hub.cfg_path, HUB_CLI_WAIT="0", **who)
+            r = subprocess.run([sys.executable, HUB, "marketplace", "update", "--auto"], env=env, capture_output=True,
+                               text=True, encoding="utf-8", errors="replace")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return r.stdout
+        self.left(before, run(HUB_SESSION="hub"), "register")
+        self.assertIn("updated by itself: owl@shop", run())
+        self.assertIn("v2", self.code())
+
+    def test_on_an_install_removed_or_changed_meanwhile_is_not_written(self):
+        """The pass picks entries from hub.json read once: the owner uninstalls the plugin (or switches it off) while
+        its code downloads, or right before the write — it is not installed anew, the change is not written over, and
+        no line offers it."""
+        real_fetch, real_clash = marketplace.fetch_code, mpinstall._clash
+
+        def gone(raw):
+            raw["extensions"].pop("shop:owl")
+
+        def off(raw):
+            raw["extensions"]["shop:owl"]["disabled"] = True
+
+        for where in ("download", "write"):
+            for change in (off, gone):
+                with self.subTest(where=where, change=change.__name__):
+                    self.install()
+                    old = self.ext()["commit"]
+                    self.src.commit(cat(owl()), {"plugins/owl/main.js": f"// {where} {change.__name__}\n"})
+                    once = []
+
+                    def meanwhile(real):
+                        def call(*a, **kw):
+                            if not once:
+                                once.append(1)
+                                with catalog.edit_settings(self.hub.cfg_path) as raw:
+                                    change(raw)
+                            return real(*a, **kw)
+                        return call
+                    patch = mock.patch.object(marketplace, "fetch_code", meanwhile(real_fetch)) if where == "download" \
+                        else mock.patch.object(mpinstall, "_clash", meanwhile(real_clash))
+                    with patch:
+                        text = self.auto()
+                    self.assertEqual(once, [1])
+                    self.assertNotIn("owl@shop", text)
+                    exts = self.hub.cfg().get("extensions") or {}
+                    if change is gone:
+                        self.assertNotIn("shop:owl", exts)
+                    else:
+                        self.assertEqual((exts["shop:owl"]["commit"], exts["shop:owl"]["disabled"]), (old, True))
+                    self.assertEqual(self.events, [])
+
+    def test_on_a_rollback_is_left_to_the_owner(self):
+        """Older code than the installed one — a lower version, or the catalog went back to an earlier commit — is not
+        "the new version": the owner decides."""
+        def release(words, version, when):
+            stamp = f"{when} +0000"
+            files = {"plugins/owl/main.js": f"// {words}\n", "plugins/owl/hub-plugin.json": {**OWL, "version": version}}
+            with mock.patch.dict(os.environ, GIT_COMMITTER_DATE=stamp, GIT_AUTHOR_DATE=stamp):
+                return self.src.commit(cat(owl(version=version)), files)
+        early = release("early", "1.1.0", 1_700_000_000)
+        release("late", "1.1.0", 1_700_100_000)
+        marketplaces.update(self.hub.state, self.hub.cfg_path, "shop")
+        self.install()
+        before = self.ext()
+        release("lower", "1.0.9", 1_700_200_000)                                  # a lower version, made later
+        self.left(before, self.auto(), "late")
+        git(self.src.src.work, "reset", "-q", "--hard", early)                     # the same version, an earlier commit
+        git(self.src.src.work, "push", "-q", "-f", self.src.bare, "HEAD:main")
+        self.left(before, self.auto(), "late")
+        release("later", "1.1.0", 1_700_300_000)                                   # forward again
+        self.assertIn("updated by itself: owl@shop", self.auto())
+        self.assertIn("later", self.code())
+
+    def test_on_one_entrys_failure_the_pass_goes_on_and_tries_each_install_once(self):
+        """Any failure of one install is its line, the rest of the pass still runs; a plugin with a page and skills (two
+        rows of one install) is downloaded and reported once, whatever the result."""
+        kit = {"plugins/owl/hub-plugin.json": {**OWL, "skills": True},
+               "plugins/owl/.claude-plugin/marketplace.json": {"name": "kit",
+                                                               "plugins": [{"name": "k", "source": "./k"}]},
+               "plugins/owl/k/.claude-plugin/plugin.json": {"name": "k"},
+               "plugins/owl/k/skills/k/SKILL.md": "---\nname: k\ndescription: v1\n---\n"}
+        fox = {"name": "fox", "description": "A fox", "web": "main.js", "version": "1.0.0"}
+        two = cat(owl(), {"name": "fox", "source": "./plugins/fox", "version": "1.0.0"})
+        self.src.commit(two, {**kit, "plugins/fox/hub-plugin.json": fox, "plugins/fox/main.js": "// fox v1\n"})
+        marketplaces.update(self.hub.state, self.hub.cfg_path, "shop")
+        self.install()
+        self.install("fox@shop")
+        self.assertEqual(len(self.hub.cfg()["sets"]), 1)                       # owl: an extension and a set
+        self.src.commit(two, {"plugins/owl/main.js": "// v2\n", "plugins/fox/main.js": "// fox v2\n"})
+        real, calls = mpinstall.install, []
+
+        def install(state_dir, cfg_path, text, **kw):
+            calls.append(text)
+            if text.startswith("owl@"):
+                raise ValueError("a bug")
+            return real(state_dir, cfg_path, text, **kw)
+        with mock.patch.object(mpinstall, "install", install):
+            text = self.auto()
+        self.assertEqual(sorted(calls), ["fox@shop", "owl@shop"])
+        self.assertEqual(text.count("not updated by itself: owl@shop"), 1)
+        self.assertIn("a bug", text)
+        self.assertIn("updated by itself: fox@shop", text)
+        with open(os.path.join(self.hub.cfg()["extensions"]["shop:fox"]["path"], "main.js")) as f:
+            self.assertIn("fox v2", f.read())
+        self.assertNotIn("v2", self.code())
+
+    # the shapes of a hub plugin: an extension record only, an extension and a `sets` record, a `sets` record only
+    SHAPES = {"page": {"web": "main.js"}, "page and skills": {"web": "main.js", "skills": True},
+              "skills only": {"skills": True}, "process": {"run": ["python3", "main.py"]}}
+
+    def each_shape(self, check, names=None):
+        """check(shape) for each shape, on a hub and a catalog of its own."""
+        for name in names or self.SHAPES:
+            with self.subTest(name):
+                AutoUpdate.setUp(self)
+                check(name)
+
+    def shaped(self, shape, version, words, when, entry=None):
+        """A release of owl in a shape: its manifest's version, its code saying words, made at when; the catalog entry
+        says the version entry (by default the manifest's)."""
+        man = {"name": "owl", "description": "An owl", "version": version, **self.SHAPES[shape]}
+        files = {"plugins/owl/hub-plugin.json": man, "plugins/owl/main.js": f"// {words}\n"}
+        if man.get("skills"):
+            files.update({"plugins/owl/.claude-plugin/marketplace.json": {"name": "kit", "plugins": [
+                {"name": "k", "source": "./k"}]}, "plugins/owl/k/.claude-plugin/plugin.json": {"name": "k"},
+                "plugins/owl/k/skills/k/SKILL.md": f"---\nname: k\ndescription: {words}\n---\n"})
+        stamp = f"{when} +0000"
+        with mock.patch.dict(os.environ, GIT_COMMITTER_DATE=stamp, GIT_AUTHOR_DATE=stamp):
+            return self.src.commit(cat(owl(version=entry or version)), files)
+
+    def records(self):
+        """owl's extension record (or None) and its `sets` records."""
+        cfg = self.hub.cfg()
+        return (cfg.get("extensions") or {}).get("shop:owl"), [s for s in cfg.get("sets") or []
+                                                             if s.get("name") == "shop:owl"]
+
+    def owl_code(self):
+        ext, sets = self.records()
+        with open(os.path.join((ext or sets[0])["path"], "main.js")) as f:
+            return f.read()
+
+    def installed_shape(self, shape, version, entry=None):
+        """The owner installed owl of a shape at version (its code says "installed")."""
+        self.shaped(shape, version, "installed", 1_700_000_000, entry)
+        marketplaces.update(self.hub.state, self.hub.cfg_path, "shop")
+        self.install(accept=True)
+        ext, sets = self.records()
+        self.assertEqual((ext is not None, len(sets)), (shape != "skills only", 1 if "skills" in shape else 0))
+        return ext, sets
+
+    def kept(self, before, text):
+        """The pass left owl of any shape as it was: a "can be updated" line for each of its records."""
+        self.assertIn("can be updated: owl@shop", text)
+        self.assertNotIn("updated by itself", text)
+        self.assertNotIn("rolled back", text)
+        self.assertEqual(self.records(), before)
+        self.assertIn("installed", self.owl_code())
+        self.assertEqual((self.started, self.events), ([], []))
+
+    def test_on_a_lower_version_pinned_later_no_shape_of_a_plugin_is_rolled_back(self):
+        """Installed 1.1.0, a later catalog commit pins 1.0.9 (made later too): whichever record of the install the
+        pass comes by, the version it compares is the installed manifest's — a page with skills is decided once, a
+        plugin with skills only (its `sets` record is the only one; one written before it carried the version too)
+        is not "updated" to older skill text."""
+        def check(shape):
+            before = self.installed_shape(shape, "1.1.0")
+            self.shaped(shape, "1.0.9", "lower", 1_700_100_000)
+            self.kept(before, self.auto())
+            if shape == "skills only":   # a record from before the version was written: the folder's manifest says it
+                with catalog.edit_settings(self.hub.cfg_path) as raw:
+                    self.assertEqual(raw["sets"][0].pop("version"), "1.1.0")
+                self.kept(self.records(), self.auto())
+        self.each_shape(check)
+
+    def test_on_a_catalog_gone_back_to_an_earlier_commit_no_shape_of_a_plugin_is_rolled_back(self):
+        """The same version at a commit made before the installed one (the catalog's history went back): older code,
+        whichever record of the install the pass comes by."""
+        def check(shape):
+            early = self.shaped(shape, "1.1.0", "early", 1_699_000_000)
+            before = self.installed_shape(shape, "1.1.0")
+            git(self.src.src.work, "reset", "-q", "--hard", early)
+            git(self.src.src.work, "push", "-q", "-f", self.src.bare, "HEAD:main")
+            self.kept(before, self.auto())
+        self.each_shape(check)
+
+    def test_on_an_entry_version_lagging_behind_the_manifest_every_shape_of_a_plugin_is_updated(self):
+        """A catalog entry's `version` may stay lower than its manifest's (_newer): the installed manifest says 1.1.0,
+        the entry 1.0.0; a newer manifest, 1.2.0, under the same entry version is installed by the pass — the
+        manifests are compared, not the entry with the manifest."""
+        def check(shape):
+            self.installed_shape(shape, "1.1.0", entry="1.0.0")
+            self.shaped(shape, "1.2.0", "newer", 1_700_100_000, entry="1.0.0")
+            text = self.auto()
+            self.assertIn("updated by itself: owl@shop", text)
+            self.assertNotIn("can be updated", text)
+            self.assertIn("newer", self.owl_code())
+            ext, sets = self.records()
+            self.assertEqual({r["version"] for r in [ext, *sets] if r}, {"1.2.0"})
+            self.assertEqual(self.started, [["ext:shop:owl"]] if shape == "process" else [])
+        self.each_shape(check)
+
+    def test_on_an_install_changed_right_before_the_write_no_shape_leaves_the_download_in_the_store(self):
+        """The record changes after the pass's last look before the hub.json lock (the owner switches the plugin off or
+        gives it a risk word): under the lock nothing is written, and the commit downloaded in vain leaves the store,
+        as when the change is seen before the lock."""
+        real = mpinstall._held
+
+        def check(shape):
+            ext, sets = self.installed_shape(shape, "1.0.0")
+            have = (ext or sets[0])["commit"]
+            store = os.path.dirname(os.path.dirname(os.path.dirname((ext or sets[0])["path"])))   # <source>/<commit>/plugins/owl
+            self.shaped(shape, "1.1.0", "newer", 1_700_100_000)
+
+            def held(*a, **kw):
+                got = real(*a, **kw)
+                with catalog.edit_settings(self.hub.cfg_path) as raw:
+                    if "shop:owl" in (raw.get("extensions") or {}):
+                        raw["extensions"]["shop:owl"]["disabled"] = True
+                    for s in raw.get("sets") or []:
+                        s["risk"] = ["prod"]
+                return got
+            with mock.patch.object(mpinstall, "_held", held):
+                text = self.auto()
+            self.assertNotIn("owl@shop", text)
+            ext, sets = self.records()
+            self.assertEqual({r["commit"] for r in [ext, *sets] if r}, {have})
+            self.assertIn("installed", self.owl_code())
+            self.assertEqual(sorted(n for n in os.listdir(store) if len(n) == 40), [have])
+            self.assertEqual((self.started, self.events), ([], []))
+        self.each_shape(check)
 
 
 if __name__ == "__main__":

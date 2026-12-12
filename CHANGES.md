@@ -92,6 +92,14 @@ attaches to each session's next message only what it has not seen yet; the page 
   on the track's bottom and end edges.
 - In the phone app the mark on a hub's tile in the list is drawn as in the app icon: the same rays, with the same gaps
   between them and the same thin stroke, where it was a heavier and larger copy. Nothing to enable: update the app.
+- Plugins and skill sets installed from a catalog can update themselves. With `"marketplaces_auto_update": true` in
+  `hub.json` (off by default) the hub's daily pass of the catalogs installs a newer version of what you installed from a
+  catalog, the same way your "Update" does, when it asks for no rights beyond the ones you approved; a plugin's process
+  restarts on the new code. Everything else still waits for your "Update": a version that asks for more, older code than
+  the installed one (a lower version or an earlier commit), an entry moved to another repo or folder, a catalog connected
+  anew under the same name, a revoked entry. Each install is a line in `logs/marketplaces.log`. A session's
+  `hub marketplace update --auto` only says what can be updated; from your terminal it installs too. To turn it on:
+  update the hub and add the line to `hub.json` — thanks: @DeValar (PR #134)
 - A session with a long name no longer squeezes the time in the name line of its reply. In the Clean theme (and in a narrow Classic
   window) the long name took the whole line and "3 min ago" was torn into a column of one letter each, pushing the text far down; now
   the name is cut with an ellipsis and the time stays whole on one line. Nothing to enable: update the page (reload it)

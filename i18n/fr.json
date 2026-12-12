@@ -2762,6 +2762,8 @@
  "core.marketplaces.builtin_failed": "✗ {name} : le catalogue connecté d'office n'a pas été téléchargé — {error}",
  "core.marketplaces.builtin_name": "le nom {name} appartient au catalogue que le hub connecte d'office ({source}) — une autre source ne peut pas le prendre",
  "core.marketplaces.can_update": "mise à jour possible : {entry}@{catalog} ({what} {name}) — hub marketplace install {entry}@{catalog}",
+ "core.marketplaces.auto_updated": "mis à jour tout seul : {entry}@{catalog} ({what} {name}) — la nouvelle version ne demande pas de nouveaux droits (marketplaces_auto_update)",
+ "core.marketplaces.auto_update_failed": "✗ pas mis à jour tout seul : {entry}@{catalog} ({what} {name}) — {error}",
  "core.marketplaces.foreign_code": "! c'est le code de quelqu'un d'autre sur votre machine avec vos accès : installez ce en quoi vous avez confiance",
  "core.marketplaces.kind_module": "module",
  "core.marketplaces.kind_plugin": "plugin",

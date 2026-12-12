@@ -2840,6 +2840,8 @@
  "core.marketplaces.builtin_failed": "✗ {name}: لم يُنزَّل الفهرس المتصل افتراضيًا — {error}",
  "core.marketplaces.builtin_name": "الاسم {name} يخص الفهرس الذي يربطه المركز افتراضيًا ({source}) — لا يمكن لمصدر آخر استخدامه",
  "core.marketplaces.can_update": "يمكن التحديث: {entry}@{catalog} ({what} {name}) — hub marketplace install {entry}@{catalog}",
+ "core.marketplaces.auto_updated": "تم التحديث تلقائيًا: {entry}@{catalog} ({what} {name}) — الإصدار الجديد لا يطلب صلاحيات جديدة (marketplaces_auto_update)",
+ "core.marketplaces.auto_update_failed": "✗ لم يتم التحديث تلقائيًا: {entry}@{catalog} ({what} {name}) — {error}",
  "core.marketplaces.foreign_code": "! هذه شيفرة طرف آخر على جهازك وبصلاحياتك: ثبّت ما تثق به",
  "core.marketplaces.kind_module": "وحدة",
  "core.marketplaces.kind_plugin": "إضافة",

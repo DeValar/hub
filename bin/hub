@@ -869,7 +869,10 @@ def marketplace_cmd(rest):
             lines = marketplaces.remove(STATE, cfg_path, args[0], uninstall="--uninstall" in flags,
                                         **{k: hooks[k] for k in ("restart", "events")})
         elif sub == "update" and len(args) <= 1 and ref is None and flags <= {"--auto"} and not (flags and args):
-            lines, ok = marketplaces.update(STATE, cfg_path, args[0] if args else None, auto="--auto" in flags, **hooks)
+            # the pass installs by itself (marketplaces_auto_update) only as hub-up's own process (kick: no
+            # HUB_SESSION) or the owner's terminal: a session's --auto, which the skills gate lets through, only says
+            lines, ok = marketplaces.update(STATE, cfg_path, args[0] if args else None, auto="--auto" in flags,
+                                            unattended="--auto" in flags and not ME, **hooks)
         elif sub == "install" and len(args) == 1 and flags <= {"--accept", "--despite-revoked"} and ref is None:
             lines = mpinstall.install(STATE, cfg_path, args[0], accept="--accept" in flags,
                                       despite_revoked="--despite-revoked" in flags, via="hub" if ME else "cli",

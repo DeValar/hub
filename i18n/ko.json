@@ -2735,6 +2735,8 @@
  "core.marketplaces.builtin_failed": "✗ {name}: 기본 연결 카탈로그를 내려받지 못했습니다 — {error}",
  "core.marketplaces.builtin_name": "{name} 이름은 허브가 기본으로 연결하는 카탈로그({source})의 것입니다 — 다른 소스는 사용할 수 없습니다",
  "core.marketplaces.can_update": "업데이트 가능: {entry}@{catalog} ({what} {name}) — hub marketplace install {entry}@{catalog}",
+ "core.marketplaces.auto_updated": "자동으로 업데이트됨: {entry}@{catalog} ({what} {name}) — 새 버전은 새 권한을 요구하지 않음 (marketplaces_auto_update)",
+ "core.marketplaces.auto_update_failed": "✗ 자동으로 업데이트되지 않음: {entry}@{catalog} ({what} {name}) — {error}",
  "core.marketplaces.foreign_code": "! 이 코드는 다른 사람의 코드이며 내 컴퓨터에서 내 권한으로 실행됩니다: 신뢰하는 것만 설치하세요",
  "core.marketplaces.kind_module": "모듈",
  "core.marketplaces.kind_plugin": "플러그인",

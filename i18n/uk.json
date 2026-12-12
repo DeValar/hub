@@ -2798,6 +2798,8 @@
  "core.marketplaces.builtin_failed": "✗ {name}: вбудований каталог не завантажено — {error}",
  "core.marketplaces.builtin_name": "назва {name} належить каталогу, який хаб підключає з коробки ({source}), — інше джерело не може її зайняти",
  "core.marketplaces.can_update": "можна оновити: {entry}@{catalog} ({what} {name}) — hub marketplace install {entry}@{catalog}",
+ "core.marketplaces.auto_updated": "оновлено саме: {entry}@{catalog} ({what} {name}) — нова версія не просить нових прав (marketplaces_auto_update)",
+ "core.marketplaces.auto_update_failed": "✗ саме не оновилося: {entry}@{catalog} ({what} {name}) — {error}",
  "core.marketplaces.foreign_code": "! це чужий код на вашій машині з вашим доступом: встановлюйте те, чому довіряєте",
  "core.marketplaces.kind_module": "модуль",
  "core.marketplaces.kind_plugin": "плагін",
