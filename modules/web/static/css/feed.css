@@ -34,18 +34,23 @@
 .row.out > .b > .byline { margin-bottom: var(--space-1); }
 /* session reply: name, time and "Reply" on one line above the text (saves vertical space — a one-line reply used
    to take 97 px: the time and "Reply" each had a line of their own) */
-.row.out > .b:has(> .byline) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--space-2);
+.row.out > .b:has(> .byline) { display: grid; grid-template-columns: minmax(0, auto) minmax(min-content, 1fr) auto; column-gap: var(--space-2);
   align-items: baseline; width: fit-content; max-width: 100%; }   /* as wide as the message: "Reply" stands at its right edge, not at the feed's */
+/* a long name gives way, the time does not: the name's column may shrink (the name is cut with an ellipsis), the time's column is never
+   narrower than the time itself ("3 min ago" is not torn into a column of letters) */
+.row.out > .b:has(> .byline) > .byline { min-width: 0; }
+.row.out > .b > .byline > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.out > .b > .meta .ago { white-space: nowrap; }
 .row.out > .b:has(> .byline) > * { grid-column: 1 / -1; }
 .row.out > .b:has(> .byline) > .byline { grid-column: 1; grid-row: 1; margin-bottom: 0; }
 .row.out > .b:has(> .byline) > .meta { grid-column: 2; grid-row: 1; }
 .row.out > .b:has(> .byline) > .reply-btn { grid-column: 3; grid-row: 1; margin-top: 0; }
 /* "Reaction" (the reactions module) takes a fourth column; without it the grid stays as it was */
-.row.out > .b:has(> .byline):has(> .react-add) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.row.out > .b:has(> .byline):has(> .react-add) { grid-template-columns: minmax(0, auto) minmax(min-content, 1fr) auto auto; }
 .row.out > .b:has(> .byline) > .react-add { grid-column: 4; grid-row: 1; margin-top: 0; }
 /* "Copy" stands before "Reply", which keeps the right edge: one more column, and the reaction moves one further */
-.row.out > .b:has(> .byline):has(> .copy-btn) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
-.row.out > .b:has(> .byline):has(> .copy-btn):has(> .react-add) { grid-template-columns: auto minmax(0, 1fr) auto auto auto; }
+.row.out > .b:has(> .byline):has(> .copy-btn) { grid-template-columns: minmax(0, auto) minmax(min-content, 1fr) auto auto; }
+.row.out > .b:has(> .byline):has(> .copy-btn):has(> .react-add) { grid-template-columns: minmax(0, auto) minmax(min-content, 1fr) auto auto auto; }
 .row.out > .b:has(> .byline) > .copy-btn { grid-column: 3; grid-row: 1; margin-top: 0; }
 .row.out > .b:has(> .byline):has(> .copy-btn) > .reply-btn { grid-column: 4; }
 .row.out > .b:has(> .byline):has(> .copy-btn) > .react-add { grid-column: 5; }

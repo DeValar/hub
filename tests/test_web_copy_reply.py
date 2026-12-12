@@ -321,6 +321,67 @@ class CopyReply(PageInChrome):
                             {"until": "document.querySelectorAll('.feed .reply-btn-bottom').length > 0", "ms": 6000}, {"eval": probe})
             self.assertEqual(got[-1]["eval"], {"low": 1, "shown": shown, "buttons": 1}, (width, got[-1]))
 
+    # the name line of a reply from a session with a long name, no spaces in it: the name is cut, the time is not
+    LONG = "maps-tile-cache-maintainer-staging"
+    APP_UA = ("Object.defineProperty(navigator, 'userAgent', { configurable: true,"
+              " get: () => 'Mozilla/5.0 (iPhone) AgentsHub/1.0 (iOS) AgentsHubSwitch/1' });")
+    NAMELINE = r"""(() => {
+      const row = [...document.querySelectorAll('.feed .row.out')].find((r) => r.querySelector(':scope > .b > .md')?.textContent.includes('Report ready'));
+      const b = row.querySelector(':scope > .b'), by = b.querySelector(':scope > .byline'), meta = b.querySelector(':scope > .meta'), text = b.querySelector(':scope > .md');
+      const g = document.createRange(); g.selectNodeContents(meta);
+      const lines = new Set([...g.getClientRects()].filter((r) => r.width > 1).map((r) => Math.round(r.top))).size;
+      const q = (n) => n.getBoundingClientRect(), lh = parseFloat(getComputedStyle(meta).lineHeight) || 20;
+      return {top: q(b).top, textTop: q(text).top, by: q(by).width, meta: q(meta).width, metaH: q(meta).height, lines, lh, vw: innerWidth,
+        app: document.documentElement.classList.contains('in-app'), clean: document.documentElement.classList.contains('th-clean'),
+        byRight: q(by).right, bRight: q(b).right, name: by.textContent.trim()};
+    })()"""
+
+    def long_name_line(self, tag, width, clean, app, reactions):
+        self.reactions_module(reactions)
+        name = self.LONG
+        self.ev("session.requested", name, session_id="s-w", cwd="/w")
+        self.ev("session.started", name, session_id="s-w")
+        e = self.j.append("message.received", None, {"to": name, "text": "make a report", "channel": "web", "owner": True})
+        self.ev("turn.started", name, marker=f"m{e['seq']}", prompt_head="make")
+        text = "Report ready: " + "three charts, a table and the notes on every total. " * 4
+        self.j.append("session.said", name, {"text": text})
+        self.ev("turn.result", name, text=text)
+        self.ev("turn.stopped", name)
+        theme = CLEAN if clean else {"local": {"hub.theme": '{"id":"core:classic"}'}}
+        go = {"go": f"http://127.0.0.1:{self.port}/#/s/{name}"}
+        # the tab keeps what an earlier call gave it: the User-Agent is set (app) or taken away (a browser) every time
+        steps = [theme, {"size": [width, 844]}, {"go": "about:blank"},
+                 {**go, "init": self.APP_UA if app else "delete navigator.userAgent;"}]
+        steps += [{"wait": "Report ready"}, {"until": SETTLED}, {"eval": self.NAMELINE},
+                  {"shot": os.path.join(self.state, f"{tag}-{width}.png"), "width": width, "height": 844}]
+        shots = os.environ.get("HUB_TEST_SHOTS")   # a folder: the name line as pictures, light and dark
+        for theme in (("light", "dark") if shots else ()):
+            steps.append({"shot": os.path.join(shots, f"{tag}-{width}-{theme}.png"), "width": width, "height": 844, "theme": theme})
+        got = self.page(*steps)
+        return next(g["eval"] for g in got if "eval" in g)
+
+    def check_long_name(self, tag, width, clean, app, reactions):
+        m = self.long_name_line(tag, width, clean, app, reactions)
+        ctx = (tag, width, clean, app, reactions, m)
+        self.assertEqual(m["app"], app, ctx)
+        self.assertEqual(m["clean"], clean, ctx)
+        self.assertEqual(m["lines"], 1, ctx)                              # "just now" is one line, not a column of letters
+        self.assertLessEqual(m["metaH"], m["lh"] * 1.5, ctx)              # and as tall as one line
+        self.assertLessEqual(m["textTop"] - m["top"], m["lh"] * 3 + 16, ctx)   # the text stands right under the name line
+        self.assertLessEqual(m["byRight"], m["bRight"] + 1, ctx)          # the name stays inside the message
+
+    def test_a_long_name_does_not_squeeze_the_time_on_a_phone(self):
+        for clean in (False, True):
+            for app in (False, True):
+                for width in (390, 360, 1280):
+                    with self.subTest(clean=clean, app=app, width=width):
+                        self.check_long_name(f"longname-{'clean' if clean else 'classic'}-{'app' if app else 'web'}", width, clean, app, False)
+
+    def test_a_long_name_does_not_squeeze_the_time_with_the_reactions_module(self):
+        for clean in (False, True):
+            with self.subTest(clean=clean):
+                self.check_long_name(f"longname-react-{'clean' if clean else 'classic'}", 390, clean, True, True)
+
 
 def load_tests(loader, standard, pattern):
     return unittest.TestSuite(CopyReply(name) for name in CopyReply.__dict__ if name.startswith("test_"))
