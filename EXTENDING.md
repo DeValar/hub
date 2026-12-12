@@ -945,6 +945,11 @@ another way. It gets no keys and sees no text.
   temporary name and rename), then `hubmod.fact("bus.offered", {"path": …, "sha256": "<hex>", "size": <bytes>})`. The core
   copies and checks it (signature, contact, repeat, limits), decides and removes the file; a file outside that folder is
   refused and never touched. Keep that folder under 200 files and 20 MB.
+- **Files (API 1.46)**: the same file also names `serve` — `[{id, to, padded, exp}]`, our sealed files in
+  `<state>/bus/serve/<id>/data` that the hub `to` may take — and `fetch` — `[{from, id, padded, exp}]`, the files to
+  bring, whose sealed parts go whole into `<state>/bus/pipes/<from>-<id>/<n>` (part `n`, from the first one missing; write
+  to a temporary name and rename). The core opens the parts, checks the file and drops what it no longer needs; the keys
+  never leave it. A transport that takes neither list carries no files; letters go as before.
 - A module without the right gets `core.rejected` for both facts; no other fact of the bus is open to a module.
 
 ### Pausing the executor queue: the `queue.pause` right (Module API 2.10)
