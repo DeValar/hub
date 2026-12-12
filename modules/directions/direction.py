@@ -136,20 +136,27 @@ def save_meta(path, meta):
     os.replace(meta_path(path) + ".tmp", meta_path(path))
 
 
+def _folder_ok(path):
+    """The folder is git with a commit; a refusal of git itself (not "not a repository") is no, as before it."""
+    from hosts import worktree
+    try:
+        return worktree.folder(path)[0] == "ok"
+    except subprocess.CalledProcessError:
+        return False
+
+
 def has_commit(repo):
     """A git folder with a commit — the daemon's own rule for a mini-hub's folder (hosts/worktree.folder)."""
-    from hosts import worktree
-    return worktree.folder(repo)[0] == "ok"
+    return _folder_ok(repo)
 
 
 def repo_of(sess):
     """The git repo (with a commit) a session works in — the repo of its working copy, else its folder — for a direction
     it will lead; None: the direction gets a git folder of its own (own_repo). A session in a core copy gives the repo
     of its copy, not the copy the core removes later."""
-    from hosts import worktree
     copy = (sess or {}).get("worktree")
     path = copy.get("repo") if isinstance(copy, dict) and copy.get("repo") else (sess or {}).get("cwd")
-    return path if isinstance(path, str) and path and worktree.folder(path)[0] == "ok" else None
+    return path if isinstance(path, str) and path and _folder_ok(path) else None
 
 
 REPOS = "direction-repos"   # in the hub state folder: no session works there (workspaces/<name> is a session's own)

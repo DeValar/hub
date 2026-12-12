@@ -2173,6 +2173,11 @@ def main(argv):
             if why == "empty":                                                 # what it is either way
                 print(i18n.t("cli.session.parallel_solo_empty", name=rest[1],
                              cwd=sess.get("cwd") or "<folder>"))
+            elif why == "none" and sess.get("hub_folder"):   # the hub's own folder: the card is never asked there
+                print(i18n.t("cli.session.parallel_solo", name=rest[1], why=i18n.t("core.minihub.auto_hub")))
+            elif why == "none" and ev[1].get("n") != "default" and not sess.get("folder_error") and minihub.lead(sess):
+                # the owner gets a card "make the folder a git repository" (core/repocard.py): its «Yes» does the rest
+                print(i18n.t("cli.session.parallel_repo", name=rest[1]))
             else:
                 print(i18n.t("cli.session.parallel_solo", name=rest[1], why=i18n.t("cli.session.solo_auto_none")
                              if why == "none" else i18n.t("cli.session.solo_auto_gone")))

@@ -2217,6 +2217,28 @@ class TelegramTest(unittest.TestCase):
         self.assertEqual((got["type"], got["data"]["answers"]), ("permission.answered", {"What do we take?": more}))
         self.assertTrue(owner.asks_more(got["data"]["answers"]))
 
+    def test_a_card_with_buttons_only_shows_no_more_context_no_hint_of_own_words_and_words_do_not_close_it(self):
+        self.j.append("permission.requested", "hub", {"request_id": "r1", "tool": "AskUserQuestion", "input": {
+            "questions": [{"question": "Make it?", "options_only": True,
+                           "options": [{"label": "Yes", "description": "Does it."}, {"label": "No", "description": "Not now."}]}]}})
+        self.j.append("permission.requested", "hub", {"request_id": "r2", "tool": "AskUserQuestion", "input": {
+            "questions": [{"question": "Which?", "options": [{"label": "A", "description": "First."}, {"label": "B"}]}]}})
+        self.bot.tick()
+        cards = [m for m in self.fake.sent() if m.get("reply_markup")]
+        self.assertEqual([[b[0]["text"] for b in c["reply_markup"]["inline_keyboard"]] for c in cards],
+                         [["Yes", "No"], ["A", "B", i18n.t("core.owner.more_context")]])   # the ordinary card is as it was
+        own = i18n.t("telegram.ask_own")
+        edits = [b["text"] for m, b in self.fake.calls if m == "editMessageText"]
+        self.assertEqual(len([t for t in edits if own in t]), 1, "the hint of an own answer is on the card of buttons only")
+        self.assertTrue(any("Does it." in t and own not in t for t in edits))
+        card = next(k for k, r in self.bot.st["routes"].items() if r.get("ask") and
+                    self.bot.st["asks"][r["ask"]]["request_id"] == "r1")
+        self.fake.updates = [self.msg("yes please, and also a word", 9, reply_to=int(card))]
+        self.bot.poll(timeout=0)
+        got = self.spooled()
+        self.assertEqual([e["type"] for e in got], ["message.received"])          # a message to the session, not the answer
+        self.assertFalse(self.bot.st["asks"][self.bot.st["routes"][card]["ask"]].get("done"))
+
     def test_a_mermaid_diagram_in_a_reply_comes_as_a_picture(self):
         # 06.10: in Telegram mermaid diagrams go as pictures; if one fails to render — the source, as before
         import tempfile

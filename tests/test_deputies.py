@@ -1028,6 +1028,14 @@ class DecidesAll(Route):
         self.card(qid)["hubbus"] = {"item": "b1"}
         self.assertIn("a card of the hub bus", self.route(qid) or "")   # the liaison's own forms: DeputyLiaison
 
+    def test_the_card_that_makes_a_folder_a_repository_is_refused_to_a_deputy_as_what_it_is(self):
+        self.mark()
+        qid = self.ask()
+        self.card(qid)["hubbus"] = {"kind": "repo", "session": "maps"}
+        why = self.route(qid) or ""
+        self.assertIn("a new git repository", why)                      # the owner's folder, not "a card of the hub bus"
+        self.assertNotIn("hub bus", why)
+
     def test_the_mark_is_the_owners_word_like_the_record(self):
         self.assertIn("a deputy is set by the owner", self.mark(who=HUB) or "")
         self.assertIn("a deputy is set by the owner", self.mark(who={"channel": "session", "owner": False,

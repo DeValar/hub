@@ -10453,6 +10453,30 @@ class PageInChrome(test_web.WebTest):
         sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
         self.assertEqual([d["answers"] for d in sent], [{"Which option?": "first\nsecond"}])
 
+    def test_a_card_only_its_buttons_answer_shows_no_field_of_an_own_answer_and_no_more_context(self):
+        # the card "make this folder a repository" (core/repocard.py): words never answer it, so the page offers none; an
+        # ordinary question still has the field
+        for name, only in (("a", True), ("b", False)):
+            self.ev("session.requested", name, session_id=f"s-{name}", cwd="/w", channel="cli", owner=True)
+            self.ev("session.started", name, session_id=f"s-{name}")
+            self.ev("turn.started", name, marker=None, prompt_head="x")
+            self.ev("permission.requested", name, request_id="r1", tool="AskUserQuestion", interactive=True, input={
+                "questions": [{"question": "Which option?", **({"options_only": True} if only else {}),
+                               "options": [{"label": "A"}, {"label": "B"}]}]})
+        shown = ("(() => { const c = document.querySelector('.ask-card'); const on = (x) => !!x && x.offsetParent !== null"
+                 " && getComputedStyle(x).display !== 'none';"
+                 " return [[...c.querySelectorAll('textarea.other')].filter(on).length, on(c.querySelector('.other-row')),"
+                 " on(c.querySelector('.btns .more')), c.querySelectorAll('label.opt').length]; })()")
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/b"}, {"wait": "Which option?"}, self.OPT_STEADY, {"eval": shown})
+        self.assertEqual(got[-1]["eval"], [1, True, True, 2], got)             # an ordinary question: the field and "more context"
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"wait": "Which option?"},
+                        self.OPT_STEADY, {"eval": shown})
+        self.assertEqual(got[-1]["eval"], [0, False, False, 2], got)           # the buttons only
+        self.page({"eval": "document.querySelector('.ask-card label.opt').click(), 1"},
+                  {"until": "!document.querySelector('.feed .ask-card:not(.sent)')", "ms": 5000})
+        sent = [e["data"] for e in self.spooled() if e["type"] == "permission.answered"]
+        self.assertEqual([d["answers"] for d in sent], [{"Which option?": "A"}])   # and a tap on an option still answers
+
     def test_answered_card_folds_at_once_and_is_not_sent_twice(self):
         # owner complaint: pressing the button on an ask question does nothing, it takes several clicks: the answer
         # got through on the first click, but the card hung until the next snapshot (seconds under load), and the button

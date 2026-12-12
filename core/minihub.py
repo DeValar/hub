@@ -43,13 +43,17 @@ DEFAULT = 3   # default parallelism (owner decision 2026-10-15)
 # (the state keeps the text: solo_auto; the page shows it). Earlier cores wrote the Russian (AUTO_OLD): read as the same
 AUTO = {"none": T("core.minihub.auto_none", "the folder is not git"),
         "empty": T("core.minihub.auto_empty", "the repo has no commits"),
-        "gone": T("core.minihub.auto_gone", "the session folder is missing")}
+        "gone": T("core.minihub.auto_gone", "the session folder is missing"),
+        # the session moved to another folder: the core has not looked at it yet (session.folder is on its way)
+        "unchecked": T("core.minihub.auto_unchecked", "the folder is not checked yet")}
 AUTO_OLD = langdata.legacy("solo_auto")
+# the same "none" in the hub's own folder (state, sandbox, workspaces, home: session.folder hub_folder) — the words a reader gets
+AUTO_HUB = T("core.minihub.auto_hub", "the folder belongs to the hub itself")
 
 
 def auto_code(why):
     """The code (none, empty, gone) of a solo_auto text, English or the earlier one; another text — None."""
-    return next((k for k, v in AUTO.items() if why in (v, AUTO_OLD.get(k))), None)
+    return next((k for k, v in AUTO.items() if why in (v, AUTO_OLD.get(k, v))), None)
 
 # a line of the system note (like EXECUTOR_NOTE for an executor) — for the mini-hub
 NOTE = ("You are a mini-hub: you do not carry out tasks yourself — you break them down, hand them to your executors "
@@ -169,10 +173,12 @@ def limit(st, sess):
 
 
 def why_not(sess):
-    """Why a session cannot be a mini-hub, or None: a hub is a hub already; a direction (with a backlog) can, whatever
-    its role; a specialist can; the rest cannot."""
+    """Why a session cannot be a mini-hub, or None: a hub is a hub already; the liaison has no executors (core/liaison
+    COMMANDS); a direction (with a backlog) can, whatever its role; a specialist can; the rest cannot."""
     if sess.get("kind") == "hub":
         return T("core.minihub.hub_already", "the hub is a hub already")
+    if sess.get("liaison"):
+        return T("core.minihub.liaison_own", "the liaison talks to other hubs itself")
     if sess.get("backlog") or sess.get("role") == "agent":
         return None
     return T("core.minihub.only_leads", "a mini-hub is a specialist or a direction")
@@ -203,6 +209,8 @@ def auto(sess):
     """The folder's reason for "solo" by itself (solo_auto) as the core's phrase — a human reads it through
     coretext.human — or None. The phrase itself, not the stored text: an earlier core's text reads as the English one."""
     why = (sess or {}).get("solo_auto")
+    if auto_code(why) == "none" and (sess or {}).get("hub_folder"):   # no card is ever asked there: not "not git, make it one"
+        return AUTO_HUB
     return AUTO.get(auto_code(why)) or why
 
 

@@ -436,7 +436,9 @@ export function askCard(s, req) {
       row.append(go);
     }
     chips.hidden = true;
-    fs.append(chips, row, mic.hubNote);   // a failed dictation: the reason and the kept recording, under the field
+    // a card of the core that only its buttons answer (core/repocard.py: words never do): no field of an own answer
+    if (q.options_only === true) { other.hidden = true; fs.append(other); }
+    else fs.append(chips, row, mic.hubNote);   // a failed dictation: the reason and the kept recording, under the field
     f.append(fs);
   });
   const err = errorLine(), btns = el("div", "btns"), ok = button("primary", "allow", t(looked ? "web.cards.choose" : "web.cards.answer"), "submit");
@@ -444,6 +446,7 @@ export function askCard(s, req) {
   // a standard reply to any card: the session will answer in detail — screenshots, spec, diagrams
   const more = el("button", "btn more", t("web.cards.more_context"));
   more.type = "button";
+  more.hidden = qs.length > 0 && qs.every((q) => q.options_only === true);   // "more context" is words too
   btns.append(ok, more);
   f.append(err, btns);
   // the line with the answer shows the button label in the page language, not the words meant for the session (MORE_CONTEXT)

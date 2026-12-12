@@ -6,8 +6,10 @@ import subprocess
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 import platforms
+from core import minihub
 from core.daemon import Hub
 from hosts import worktree
 
@@ -298,6 +300,121 @@ class Folders(unittest.TestCase):
         ru = coretext.shown(m, "ru")
         self.assertIn(i18n.tr("ru", "core.worktree.kept_dirty", path=path), ru)
         self.assertNotIn("has uncommitted changes", ru)
+
+
+class RefusedRepo(unittest.TestCase):
+    """A repo git refuses to read ("dubious ownership": another user's repo, a network drive): git cannot say whether the
+    folder is a repo, so a task is refused with git's own line, not raised right in the folder as if it were not git."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="exrefused-"))
+
+    def test_a_repo_git_refuses_to_read_gets_no_executor_in_the_live_tree(self):
+        repo_dir = repo(self.tmp)
+        with mock.patch.dict(os.environ, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}):
+            h = Hub(os.path.join(self.tmp, "state"), types.SimpleNamespace())
+            h.execute = lambda a: None
+            rec = h.record
+            rec("session.requested", "hub", {"cwd": "/h", "session_id": "s-h", "kind": "hub", **OWNER})
+            rec("owner.settings", None, {"parallel": 2, "channel": "core"})
+            rec("session.requested", "design", {"cwd": repo_dir, "session_id": "s-d", "role": "agent", **OWNER})
+            rec("session.started", "design", {})
+            h.check_folders()
+            self.assertIn("dubious ownership", h.state["sessions"]["design"]["folder_error"])
+            self.assertNotIn("solo_auto", h.state["sessions"]["design"])          # not "the folder is not git"
+            rec("session.parallel_set", "design", {"n": 2, **OWNER})
+            self.assertEqual([a for s in h.state["sessions"].values() for a in s.get("asks") or []], [])   # no card either
+            rec("task.run_requested", "design-a", {"task": "do it", "channel": "session", "owner": False,
+                                                   "sender": "design"})
+            if "design-a" in (h.state.get("runs") or {}):
+                import time
+                until = time.monotonic() + 60
+                while "design-a" in (h.state.get("runs") or {}) and time.monotonic() < until:
+                    h.run_tasks()
+                    job = h.preparing.get("design-a")
+                    if job:
+                        job["done"].wait(1)
+            self.assertNotIn("design-a", h.state["sessions"])
+            (fail,) = [m["text"] for m in h.state["messages"].values() if m["session"] == "design"
+                       and "Could not raise executor design-a" in m["text"]]
+            self.assertIn("dubious ownership", fail)
+        self.assertEqual(git(repo_dir, "branch", "--list", "task/*"), "")
+
+
+class FolderAnswer(unittest.TestCase):
+    """`worktree.folder` calls a folder "none" only when git itself says it is not a repository; any other refusal (a
+    repo of another user: "dubious ownership") is an error — the folder stays unchecked and gets no executors."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="exanswer-"))
+
+    def refuse(self, text="fatal: detected dubious ownership in repository at '/x'", code=128):
+        calls = []
+
+        def fake(cwd, *args, **kw):
+            calls.append((args, kw))
+            return code, "", text
+        return mock.patch.object(worktree, "_git", fake), calls
+
+    def test_git_saying_it_is_not_a_repository_is_none(self):
+        self.assertEqual(worktree.folder(self.tmp), ("none", None))
+
+    def test_the_wording_is_asked_in_english(self):
+        patch, calls = self.refuse("fatal: not a git repository (or any of the parent directories): .git")
+        with patch:
+            self.assertEqual(worktree.folder(self.tmp), ("none", None))
+        self.assertTrue(calls[0][1].get("english"))                    # LC_ALL=C for this call: the text is parsed
+
+    def test_any_other_refusal_is_not_none(self):
+        for text in ("fatal: detected dubious ownership in repository at '/x'", "fatal: unsafe repository", ""):
+            patch, _ = self.refuse(text)
+            with patch, self.assertRaises(subprocess.CalledProcessError, msg=text):
+                worktree.folder(self.tmp)
+
+    def test_a_repo_that_answers_the_second_time_is_a_repo(self):
+        # the first ask (the owner's language) fails, the English one answers: that answer counts, the copy is made
+        folder = repo(self.tmp)
+        real, asked = worktree._git, []
+
+        def fake(cwd, *args, **kw):
+            if args[:2] == ("rev-parse", "--show-toplevel") and not asked and not kw.get("english"):
+                asked.append(args)
+                return 128, "", "fatal: no wording the core knows"
+            return real(cwd, *args, **kw)
+        with mock.patch.object(worktree, "_git", fake):
+            cwd, info, err = worktree.prepare(folder, "x-a")
+        self.assertIsNone(err)
+        self.assertEqual(info["repo"], folder)
+        self.assertTrue(os.path.isdir(cwd))
+
+    def test_the_reason_is_gits_fatal_line_not_a_warning_before_it(self):
+        from core import daemon
+        e = subprocess.CalledProcessError(128, ["git", "-C", "/x", "rev-parse"],
+                                          stderr="warning: unable to access '/srv/u/.config/git/attributes'\n"
+                                                 "fatal: detected dubious ownership in repository at '/x'\nhint: …")
+        self.assertEqual(daemon.git_failure(e), "git rev-parse: fatal: detected dubious ownership in repository at '/x'")
+        bare = subprocess.CalledProcessError(1, ["git", "-C", "/x", "status"], stderr="")
+        self.assertEqual(daemon.git_failure(bare), "git status: CalledProcessError")
+
+    def test_the_daemon_reports_git_error_and_changes_nothing(self):
+        h = Hub(os.path.join(self.tmp, "state"), types.SimpleNamespace())
+        h.execute = lambda a: None
+        folder = os.path.join(self.tmp, "theirs")
+        os.makedirs(folder)
+        rec = h.record
+        rec("session.requested", "hub", {"cwd": "/h", "session_id": "s-h", "kind": "hub", **OWNER})
+        rec("owner.settings", None, {"parallel": 2, "channel": "core"})
+        rec("session.requested", "design", {"cwd": folder, "session_id": "s-d", "role": "agent", **OWNER})
+        rec("session.started", "design", {})
+        patch, _ = self.refuse()
+        with patch:
+            h.check_folders()
+        sess = h.state["sessions"]["design"]
+        self.assertIn("git", sess["folder_error"])
+        self.assertIn("dubious ownership", sess["folder_error"])        # git's own first line, to tell what to fix
+        self.assertNotIn("CalledProcessError", sess["folder_error"])
+        self.assertNotIn("solo_auto", sess)                             # not "the folder is not git"
+        self.assertIsNone(minihub.auto(sess))
 
 
 if __name__ == "__main__":

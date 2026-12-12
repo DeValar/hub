@@ -20,7 +20,7 @@ import uuid
 
 import platforms
 from core import admit, appwatch, askexpired, board, budget, busd, busstate, catalog, codexslot, configwatch, coretext, corewrite, cutout, delegations, engines, executors, forms, i18n, journal, limitresume, lock, mcplogin, \
-    mcpwatch, minihub, modrun, modstate, modules, news, oldlayout, owner, parking, profcap, profiles, providers, redact, reducer, restart, specmode, spool, \
+    mcpwatch, minihub, modrun, modstate, modules, news, oldlayout, owner, parking, profcap, profiles, providers, redact, reducer, repocard, restart, specmode, spool, \
     statemark, system, taskrec, workspace, zones
 from core import machines, ownclaude, questions, runjobs
 from core.machines import LIVE
@@ -117,14 +117,18 @@ def git_failure(e):
     """Why git did not answer — short, for the page and for comparison: the git command and the kind of error, without arguments and paths."""
     cmd = getattr(e, "cmd", None)
     cmd = [str(a) for a in cmd] if isinstance(cmd, (list, tuple)) else []
-    if cmd[1:2] == ["-C"]:
-        del cmd[1:3]   # git -C <folder> — the path is not shown
-    op = "git " + cmd[1] if len(cmd) > 1 else "git"
+    i = 1
+    while cmd[i:i + 1] in (["-C"], ["-c"]):
+        i += 2   # git -C <folder> and -c <setting> are not the command: the path and the settings are not shown
+    op = "git " + cmd[i] if len(cmd) > i else "git"
     if isinstance(e, subprocess.TimeoutExpired):
         return i18n.t("core.daemon.git_timeout", op=op)
     if isinstance(e, FileNotFoundError):
         return i18n.t("core.daemon.git_missing", op=op)
-    return f"{op}: {type(e).__name__}"
+    lines = (getattr(e, "stderr", None) or "").strip().split("\n") if isinstance(e, subprocess.CalledProcessError) else []
+    # git's own line tells what to fix ("fatal: detected dubious ownership …"); a "warning:" before it is not the cause
+    first = next((x for x in lines if x.startswith(("fatal:", "error:"))), lines[0] if lines else "")[:160].strip()
+    return f"{op}: {first or type(e).__name__}"
 
 
 def req_key(fact):
@@ -230,6 +234,9 @@ class Hub:
         self.fwd_scan, self.fwd_found, self.fwd_lock, self.fwd_job = None, [], threading.Lock(), None
         self.folders_fwd_at, self.fwd_said = {}, {}
         self.fwd_foreign_said = {}   # lead -> the other hub whose session holds its folder, said to the log
+        self.repo_jobs = []   # the owner's «Yes» to "make this folder a repository" (core/repocard): git init + a first commit, in the background
+        self.repo_lock = threading.Lock()   # one such job at a time: two in one folder (or one inside the other) would build into each other
+        self.repo_swept = False   # the folders a stopped hub left half made (worktree.repo_unfinished) are looked at once, at the first check
         # several hubs on one machine (core/instance.machine, slice M2): the registry folder and the main hub's state
         # folder (None — the machine's; tests give their own), what machine_hubs read last and when, the folders of the
         # live sessions this hub last published (<state>/folders.json) and when
@@ -519,6 +526,8 @@ class Hub:
             return criticroute.route(self.state, self.config, reducer.hub_engines(self.state)[1],
                                      codexcli.models(self.state_dir)[0], self.critic_unready, self.record, action["id"],
                                      spare=bool(action.get("spare")), why=action.get("why"))
+        if do == "repo_make":   # the owner's «Yes» to the card of core/repocard.py: the folder becomes a git repository
+            return self.repo_make(action)
         if do == "owner_resolved":   # the core's notice whose cause is gone (reducer._engine_off: the session came up)
             self.record("owner.notify_resolved", None, {"id": action["id"], "channel": "core", "owner": False})
             return
@@ -1625,14 +1634,19 @@ class Hub:
         its state changed (it became free) or its folder did — first the cheap time check, then git and tasks; the fact
         session.folder — only when something changed or a free session waits for a transition.
         git did not answer (timeout, no git) — a fact with the reason: the folder is unchecked, the tick lives on."""
+        self.repo_sweep()
+        self.repo_done()
         if minihub.parallel(self.state) is None:
             return
         now, seen = self.clock(), self.__dict__.setdefault("folders_at", {})
+        hub = (self.state_dir, (self.state["sessions"].get(reducer._hub(self.state) or "") or {}).get("cwd"))
         for name, sess in list(self.state["sessions"].items()):
             if self.stopping:
                 return   # git — up to 30 s per call: the rest wait for the next tick
             if not minihub.lead(sess) or sess["state"] in minihub.GONE:
                 continue
+            if self.repo_busy(sess.get("cwd")):   # git is making a repository there: what it shows now is half of the work
+                continue                           # (the job's end asks for the check at once: repo_done)
             key, last = (sess["state"], sess.get("cwd")), seen.get(name)
             if last and last[1] == key and now - last[0] < FOLDER_EVERY:
                 continue
@@ -1651,11 +1665,99 @@ class Hub:
                 continue
             had = sess.get("folder_dirty")
             moved = dirty is not None and (isinstance(had, bool) or (had or 0) != dirty)
+            # the hub's own folder (its state, its home) is never offered the card; the fact says so, and says it again
+            # when it changes (a session that was there before this field gets it at its next check)
+            own = git == "none" and worktree.hub_folder(sess.get("cwd"), *hub)
             if minihub.AUTO.get(git) != sess.get("solo_auto") or sess.get("folder_error") or moved \
-                    or (git == "ok" and waits):
+                    or (git == "ok" and waits) or own != bool(sess.get("hub_folder")):
                 # dirty is a field of the new core (a number or null — not counted); the old clean is not written
                 self.record("session.folder", name, {"channel": "core", "git": git,
-                                                     **({"dirty": dirty} if git == "ok" else {})})
+                                                     **({"dirty": dirty} if git == "ok" else {}),
+                                                     **({"hub_folder": True} if own else {})})
+
+    def repo_make(self, action):
+        """The owner's «Yes» (core/repocard.py): `git init` and a first commit of the folder's files (hosts/worktree.make_repo)
+        in a thread — a big folder is seconds of git, and the tick must not wait for it. One job per session at a time (a
+        second «Yes» while it runs, from a second card, finds the repo made or the first job's result)."""
+        name = action["name"]
+        if any(j["name"] == name for j in self.repo_jobs):
+            return
+        job = {"name": name, "cwd": action["cwd"], "of": action["of"], "result": None}
+
+        hub = (self.state_dir, (self.state["sessions"].get(reducer._hub(self.state) or "") or {}).get("cwd"))
+
+        def work():
+            try:
+                with self.repo_lock:   # a second job (another session, the same folder) finds the repository made
+                    job["result"] = worktree.make_repo(action["cwd"], hub=hub)
+            except (OSError, subprocess.SubprocessError, ValueError) as e:   # a timeout, no git: the reason in the owner's words
+                job["result"] = ("error", git_failure(e))
+            except Exception as e:   # noqa: BLE001 — anything else: the notice says what, the folder was put back
+                job["result"] = ("error", f"git: {type(e).__name__}")
+        job["thread"] = threading.Thread(target=work, name=f"repo-make-{name}", daemon=True)
+        self.repo_jobs.append(job)
+        job["thread"].start()
+
+    def repo_busy(self, cwd):
+        """A job of repo_make works in this folder, or in a folder that holds it or lies inside it (git finds the new .git
+        from any of them)."""
+        return bool(cwd) and any(executors._inside_text(cwd, j["cwd"]) or executors._inside_text(j["cwd"], cwd)
+                                 for j in self.repo_jobs)
+
+    def repo_done(self):
+        """The finished jobs of repo_make: the fact session.repo_made (ok — the repository stands or git saw one already; not ok —
+        why, in the owner's language), and the folder is checked on this tick, not in FOLDER_EVERY seconds: the session
+        turns into a mini-hub as soon as git says "ok"."""
+        for job in [j for j in self.repo_jobs if not j["thread"].is_alive()]:
+            self.repo_jobs.remove(job)
+            how, detail = job["result"] or ("error", "git: stopped before the end")   # (a thread stopped from outside)
+            ok = how in ("made", "exists")
+            lang = i18n.human(self.config, self.state)
+            why = {"error": lambda: detail,
+                   "big": lambda: i18n.tr(lang, "core.minihub.repo_big", files=worktree.REPO_FILES,
+                                          mb=worktree.REPO_BYTES >> 20),
+                   "nested": lambda: i18n.tr(lang, "core.minihub.repo_nested", path=detail),
+                   "taken": lambda: i18n.tr(lang, "core.minihub.repo_taken", path=detail),
+                   "broken": lambda: i18n.tr(lang, "core.minihub.repo_broken"),
+                   "hub": lambda: i18n.tr(lang, "core.minihub.repo_hub")}.get(how, lambda: None)()
+            self.record("session.repo_made", job["name"], {"channel": "core", "ok": ok, "how": how, "of": job["of"],
+                                                           **({"why": why} if why else {})})
+            self.__dict__.setdefault("folders_at", {}).pop(job["name"], None)
+
+    def repo_sweep(self):
+        """At the first folder checks after a start: a folder whose first commit the core was making when the hub
+        stopped (worktree.repo_unfinished) has a .git with no commit — "the repo has no commits", with no word to the
+        owner. The half-made .git goes (the folder is as it was), the sessions there are told (session.repo_made, stopped:
+        the owner's notice), and the folder is checked at once. Only a .git git plainly calls "no commit" goes; one it cannot
+        read is left as it is and the owner is told so, once (worktree.repo_unfinished takes its mark). It takes the job
+        lock like a job, so it never takes a repository a job is making: when a job runs, it waits for the next tick. A
+        folder a job works in is not looked at and is not forgotten: the sweep is done only when every folder was."""
+        if self.repo_swept or not self.repo_lock.acquire(blocking=False):
+            return
+        try:
+            lang = i18n.human(self.config, self.state)
+            done, skipped = {}, False
+            for name, sess in list(self.state["sessions"].items()):
+                cwd = sess.get("cwd")
+                if not cwd or sess["state"] in minihub.GONE or not minihub.lead(sess):
+                    continue
+                if self.repo_busy(cwd):
+                    skipped = True
+                    continue
+                try:
+                    if cwd not in done:
+                        done[cwd] = worktree.repo_unfinished(cwd)
+                except (OSError, subprocess.SubprocessError, ValueError):
+                    continue
+                if done[cwd] is None:
+                    continue
+                self.record("session.repo_made", name, {
+                    "channel": "core", "ok": False, "how": "stopped" if done[cwd] == "removed" else "error", "of": None,
+                    "why": i18n.tr(lang, "core.minihub.repo_stopped" if done[cwd] == "removed" else "core.minihub.repo_broken")})
+                self.__dict__.setdefault("folders_at", {}).pop(name, None)
+            self.repo_swept = not skipped
+        finally:
+            self.repo_lock.release()
 
     def forward_on(self):
         """Fast-forwarding leads' folders works here: not on Windows (platforms FORWARDS_FOLDERS: a file held open by

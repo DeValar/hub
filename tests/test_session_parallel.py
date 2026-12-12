@@ -236,10 +236,18 @@ class Cli(Own):
         self.folder("notes", git="none")
         r, got = self.hub("session", "parallel", "notes", "4")
         self.assertEqual((r.returncode, got), (0, [("session.parallel_set", "notes", {"n": 4})]), r.stderr)
+        self.assertIn("The owner has a card: make it a git repository", r.stdout)   # not git: the owner's card (repocard)
+        self.assertNotIn("hub session cwd", r.stdout)                              # a move is not the way any more
+        r, _ = self.hub("session", "parallel", "notes", "default")             # not a number: the earlier hint
         self.assertIn("hub session cwd notes", r.stdout)
-        self.assertIn("git", r.stdout)
         r, _ = self.hub("session", "parallel", "notes", "0")                   # "solo" by choice: nothing to add
         self.assertNotIn("hub session cwd", r.stdout)
+        self.assertNotIn("card", r.stdout)
+        self.folder("notes", git="gone")                                        # a missing folder: the earlier hint
+        r, _ = self.hub("session", "parallel", "notes", "4")
+        self.assertIn("hub session cwd notes", r.stdout)
+        self.assertNotIn("card", r.stdout)
+        self.folder("notes", git="none")
         self.folder("notes", git="empty")                                       # a repo with no commits: a commit
         r, _ = self.hub("session", "parallel", "notes", "4")                   # in place, no move
         self.assertIn("commit --allow-empty", r.stdout)

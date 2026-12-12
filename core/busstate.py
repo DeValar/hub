@@ -2880,9 +2880,13 @@ def card_answered(st, ev, data, sess, actions, behavior=None):
     labels = ask["hubbus"].get("labels") or {}
     # files he attached on the page come under the label as a list of paths (owner.answer_words): still that press
     pick = next((k for k, v in labels.items() if isinstance(said, str) and v == owner.answer_words(said)), None)
+    what = ask["hubbus"].get("kind")
+    if what == "repo":   # not the bus's: the core's card "make this folder a repository" (core/repocard.py)
+        from core import repocard
+        repocard.answered(st, ev, ask, pick, actions)
+        return True
     bus = _bus(st)
     tag = ask["request_id"][len(CARD_TAG):]
-    what = ask["hubbus"].get("kind")
     if what == "out":
         o = bus["out"].get(tag)
         if o is None or o.get("status") != "held":

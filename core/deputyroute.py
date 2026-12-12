@@ -18,7 +18,7 @@ card) and their own request (--own, marked to them and in his summary); never a 
 answer is the bus's gate, his alone). What stays his whatever the mark — his personal data, his correspondence, a text
 in his name, what needs his hands — the core cannot read in a card: the session that routes it judges, told so (ASK_ALL,
 HUB_ALL), and the deputy and the session acting on the answer hear it again (OUT_ALL, REPLY_ALL)."""
-from core import busstate, chain, deputies, forms, liaison, owner, tools
+from core import busstate, chain, deputies, forms, liaison, owner, repocard, tools
 from core.coretext import T
 
 ASKED, ANSWERED, RETURNED, DECIDED = "asked", "answered", "returned", "decided"
@@ -304,8 +304,8 @@ def route(st, ev, data, actions):
     # a deputy who decides everything takes his own cards too, but never the liaison's or the bus's (bus_gate: a
     # deputy's "decided" would only close it)
     if own and (not rec.get("all") or bus_gate(st, sess, ask)):
-        raise tools.Rejected(ROUTE_THEIRS.format(qid=ask["id"], why=r.OWNERS_OWN["bus"] if busstate.is_card(ask)
-                                                 else own))
+        raise tools.Rejected(ROUTE_THEIRS.format(qid=ask["id"], why=r.OWNERS_OWN[
+            "repo" if repocard.is_card(ask) else "bus"] if busstate.is_card(ask) else own))
     # the card is about the deputy's own request: the session says so (--own), or it was asked in a turn on the words
     # of their hub alone (bus_from)
     theirs = data.get("own") is True or (rec["channel"]["kind"] == "bus"

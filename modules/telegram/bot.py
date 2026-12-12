@@ -2257,6 +2257,8 @@ class Bot:
         buttons gave the answer: the fact names them as picked (their descriptions are his word, owner.chosen_notes),
         unless the card could not show this question's descriptions; words and an older button press nothing."""
         ask = self.st["asks"].get(ask_id)
+        if ask and words and ask.get("buttons_only"):   # words never answer this card: they go to the session as a message
+            return False
         if not ask or ask.get("done") or not self.open_in_core(ask):
             # the core has already closed the card (answered through the hub, removed), and the bot has not removed the buttons yet: the core would reject the answer and
             # the words would be lost — let them go to the session as a message (sweep_asks will remove the buttons)
@@ -2697,6 +2699,11 @@ class Bot:
             if card is None:
                 return
             kind, name, data = "permission.requested", card[0], card[1]
+        elif kind in ("session.parallel_set", "session.folder"):   # the number meeting a folder that is not git (whichever
+            # came last): the core's card "make it a repository"
+            card = self.repo_card(st, ev)
+            if card is not None:
+                kind, name, data = "permission.requested", card[0], card[1]
         if kind == "permission.requested" and name in st["sessions"]:
             if data.get("auto") == "allow" and ev.get("src") == "host":   # the core allowed it itself (permissions.auto_allow)
                 return
@@ -3028,6 +3035,18 @@ class Bot:
                                    "interactive": True}
         return None
 
+    @staticmethod
+    def repo_card(st, ev):
+        """(session, form data) of the card "make this folder a repository" that this session.parallel_set opened
+        (core/repocard.py: the card's number is the fact's), or None."""
+        qid = f"q{ev.get('seq')}"
+        for sname, sess in st["sessions"].items():
+            for a in sess.get("asks") or []:
+                if a.get("id") == qid and (a.get("hubbus") or {}).get("kind") == "repo":
+                    return sname, {"request_id": a["request_id"], "tool": "AskUserQuestion", "input": a.get("input") or {},
+                                   "interactive": True}
+        return None
+
     def on_ask(self, name, data):
         rid, tool, inp = data.get("request_id"), data.get("tool"), data.get("input") or {}
         ask_id = self.token()
@@ -3037,7 +3056,10 @@ class Bot:
         if tool == "AskUserQuestion":
             qs = inp.get("questions") or []
             ask = self.st["asks"][ask_id] = {"session": name, "request_id": rid, "questions": [q.get("question", "") for q in qs],
-                                             "answers": {}, "msgs": [], "labels": {}, "multi": {}, "picked": {}}
+                                             "answers": {}, "msgs": [], "labels": {}, "multi": {}, "picked": {},
+                                             # a card of buttons only (options_only: the core's card that changes a folder): no "more
+                                             # context", no hint of an own answer, and words never answer it
+                                             "buttons_only": bool(qs) and all(q.get("options_only") is True for q in qs)}
             # paths to plans and specs in the question and options — links into "Files"; the same linker as send()
             # uses, so the edit with the descriptions keeps the links the first message had (a path in `code` too)
             cwd = (self.reader.state["sessions"].get(name) or {}).get("cwd")
@@ -3064,7 +3086,7 @@ class Bot:
                                          for o in described)
                         return (i18n.t("telegram.asks", name=f"<b>{html.escape(name)}</b>") + f"\n{link(fmt._inline(said))}\n\n{opts}\n\n"
                                 + ("<i>" + i18n.t("telegram.ask_multi_hint") + " </i>" if q.get("multiSelect") else "")
-                                + "<i>" + i18n.t("telegram.ask_own") + "</i>")
+                                + ("" if ask.get("buttons_only") else "<i>" + i18n.t("telegram.ask_own") + "</i>"))
                     text = card(self.linker(cwd, name))
                     if not self.fits(text):   # the titles of cards and tasks made it too long: the paths only, as before they were added
                         text = card(lambda h: fmt.link_text(fmt.link_paths(h, files, cwd, session=name), files, cwd, session=name) if cwd else h)
@@ -3125,7 +3147,7 @@ class Bot:
         """Question buttons: an option is the answer; with multiSelect — the mark ☐/☑ and "Done"."""
         labels = ask["labels"][str(qi)]
         # "Need more context" — at every question, answers at once
-        more = [] if owner.more_forms() & set(labels) else [[{"text": i18n.t("core.owner.more_context"), "callback_data": self.key(
+        more = [] if owner.more_forms() & set(labels) or ask.get("buttons_only") else [[{"text": i18n.t("core.owner.more_context"), "callback_data": self.key(
             {"do": "answer", "ask": ask_id, "q": qi, "label": i18n.t("core.owner.more_context")})}]]
         if str(qi) not in ask["multi"]:
             return [[{"text": lb[:BUTTON_LABEL], "callback_data": self.key({"do": "answer", "ask": ask_id, "q": qi, "label": lb, "i": i})}]
