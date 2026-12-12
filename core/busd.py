@@ -389,8 +389,8 @@ def files_tick(hub, now, budget=64 * 2 ** 20):
         if budget <= 0 or not os.path.isdir(folder):
             continue
         done = busfiles.done_of(folder)
-        if not os.path.exists(os.path.join(folder, str(done))):
-            continue
+        if done < r["parts"] and not os.path.exists(os.path.join(folder, str(done))):
+            continue   # all opened (a stop before its fact): finished from what is opened, no part comes any more
         where = os.path.join(_attach_root(hub.state_dir), f"bus-{r['inbox']}-{r['n']}")
         spent = []
         got, what = busfiles.open_parts(hub.state_dir, r["fp"], r, os.path.join(where, ".incoming"), budget, spent)
@@ -406,8 +406,8 @@ def files_tick(hub, now, budget=64 * 2 ** 20):
             continue
         kind = what or ("text/plain" if r.get("type") == "text/plain" else None)
         path = os.path.join(where, busfiles.landed_name(r["name"], what))
-        os.replace(os.path.join(where, ".incoming"), path)
-        busfiles.mark_downloaded(path)
+        busfiles.mark_downloaded(os.path.join(where, ".incoming"))   # the mark goes with it: the rename is the last
+        os.replace(os.path.join(where, ".incoming"), path)            # step before the fact
         # the fact first, then what it no longer needs: a stop in between leaves the key for the file asked anew
         hub.record("core.bus_file_ready", None, {"key": k, "path": path, "kind": kind or "application/octet-stream",
                                                  "size": os.path.getsize(path)})

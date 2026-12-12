@@ -472,6 +472,8 @@ def _open_parts(state_dir, fp, rec, target, budget, spent_out):
     partial = target + ".part"
     spent = 0
     n = done_of(folder)
+    if n >= n_parts and not os.path.exists(partial) and os.path.exists(target):
+        os.replace(target, partial)   # opened and checked before a stop: checked once more and given again
     if n and os.path.exists(partial) and os.path.getsize(partial) < min(n * PART, rec["size"]):
         os.unlink(partial)   # shorter than the parts opened into it (a power loss before its data reached the disk)
     if n == 0 or not os.path.exists(partial):

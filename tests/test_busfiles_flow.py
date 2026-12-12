@@ -341,6 +341,33 @@ class Files(unittest.TestCase):
         self.assertFalse(os.path.exists(half))
         self.assertEqual(busfiles._book(b.h.state_dir), {})
 
+    def test_a_file_whose_last_part_opened_before_a_stop_is_finished_after_it(self):
+        """The core stopped after the last part was opened and before its fact: no part lies in the pipe's folder any
+        more, the transport asks for none — the file is finished from what is opened, not left to expire."""
+        a, b = self.a, self.b
+        for stop in ("checked", "opened"):   # a stop after the hash and its rename, or before them
+            with self.subTest(stop=stop):
+                path = os.path.join(self.folder, f"{stop}.bin")
+                data = os.urandom(3 * busfiles.PART + 77)
+                with open(path, "wb") as f:
+                    f.write(data)
+                self.assertEqual(attach(a, [path])[0], 0)
+                self.wire.settle()
+                carry(a, b)
+                (r,) = [x for x in b.bus["files_in"].values() if x["name"] == f"{stop}.bin"]
+                incoming = os.path.join(b.h.state_dir, "attachments", f"bus-{r['inbox']}-1", ".incoming")
+                folder = busfiles.pipe_dir(b.h.state_dir, r["fp"], r["id"])
+                self.assertEqual(busfiles.open_parts(b.h.state_dir, r["fp"], r, incoming)[0], "ready")
+                if stop == "opened":
+                    os.replace(incoming, incoming + ".part")
+                busfiles._RUNNING.clear()                                       # a new process
+                self.assertEqual(busfiles.next_part(folder, r["parts"]), r["parts"])   # nothing more is asked
+                tick(b)
+                got = b.bus["files_in"][busfilesfold.key_of(r["fp"], r["id"])]
+                self.assertEqual(got["state"], "ready")
+                with open(got["path"], "rb") as f:
+                    self.assertEqual(f.read(), data)
+
     def test_the_owner_confirms_his_own_file_with_a_key_as_his_key_like_words(self):
         a = self.a
         path = os.path.join(self.folder, "creds.txt")
