@@ -870,9 +870,11 @@ class ReviewFixes(unittest.TestCase):
         host._line("a", {"method": "item/started", "params": {"threadId": "t", "turnId": "u1",
                                                                "item": {"type": "contextCompaction"}}})
         # Codex's own: its end ends the page's mark, though the core's compaction is still pending (review)
-        self.assertIn(("session.compacting", "a", {"on": False}),
-                      host._line("a", {"method": "item/completed", "params": {"threadId": "t", "turnId": "u1",
-                                                                              "item": {"type": "contextCompaction"}}}))
+        own_end = host._line("a", {"method": "item/completed", "params": {"threadId": "t", "turnId": "u1",
+                                                                          "item": {"type": "contextCompaction"}}})
+        self.assertIn(("session.compacting", "a", {"on": False}), own_end)
+        # nor does it end the core's compaction for the fold (its mark holds typing until that one's own end)
+        self.assertNotIn("session.compacted", [f[0] for f in own_end])
         facts = host._line("a", {"method": "turn/completed", "params": {"threadId": "t",
                                                                          "turn": {"id": "u1", "status": "completed"}}})
         self.assertIn("turn.result", [f[0] for f in facts])

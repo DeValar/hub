@@ -198,6 +198,8 @@ def compacted_inside(proc, name):
     _life(proc)["inside"] = proc.turn
     proc.usage = None   # the last model call measured the conversation before it: the turn's result must not bring it back
     _ask_context(proc, name, hold=False)   # the turn goes on: the context goes into it, nothing waits
+    if proc.compacts:   # the core's /compact is still ahead: its own end clears the core's mark, not this one
+        return []
     return [("session.compacted", name, {})]   # the length before it is no longer the conversation's (module doc)
 
 

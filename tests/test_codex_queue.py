@@ -85,6 +85,30 @@ class WholeQueue(unittest.TestCase):
         mid = self.msg("news", by="other")
         self.assertEqual(self.state(mid), ("queued", False))
 
+    def test_what_codex_did_not_take_comes_back_when_its_process_goes(self):
+        # Codex reports each input it takes (a turn with its mark); the process crashed before taking the second one
+        taken, lost = self.msg("one", by="other"), self.msg("two", by="lead")
+        self.ev("turn.started", "a", marker=taken, prompt_head="one")
+        self.ev("session.exited", "a", code=1)
+        self.assertEqual(self.state(taken), ("delivered", True))
+        self.assertEqual(self.state(lost), ("queued", False))
+
+    def test_a_claude_insertion_is_not_put_back(self):
+        # Claude Code gives no sign of reading an insertion: it stays as it was (the watchdog's insertion)
+        self.st["sessions"]["a"]["engine"] = "claude"
+        mid = self.msg("one", by="other")
+        self.assertIsNone(self.ev("message.inject", mid, channel="cli", owner=True))
+        self.ev("session.exited", "a", code=1)
+        self.assertEqual(self.state(mid), ("delivered", True))
+
+    def test_a_task_handed_to_an_executor_is_not_inserted(self):
+        self.st["sessions"]["a"]["state"] = "dialog"
+        mid = self.msg("urgent work", by="lead")
+        self.st["messages"][mid].update(urgent=True, handover="run")   # routed to an executor while it asked
+        self.st["sessions"]["a"]["state"] = "busy"
+        self.ev("session.gist", "other", text="busy", **letter("other"))
+        self.assertEqual(self.state(mid), ("queued", False))
+
     def test_the_hub_on_codex_keeps_its_queue(self):
         self.st["sessions"]["hub"]["engine"] = "codex"
         self.ev("turn.started", "hub", marker=None, prompt_head="routing")
