@@ -758,7 +758,11 @@ def make_repo(cwd, skip=None, hub=None):
         return "nested", nested
     if over:
         return "big", (files, total)
-    who = () if _git(cwd, "config", "user.email")[1] else REPO_IDENTITY
+    who = ()   # the half git does not know (a name without an address or the reverse): for this commit only, the config stays
+    if not _git(cwd, "config", "user.name")[1]:
+        who += REPO_IDENTITY[:2]
+    if not _git(cwd, "config", "user.email")[1]:
+        who += REPO_IDENTITY[2:]
     quiet = tempfile.mkdtemp(prefix="hub-nohooks-")
     safe = ("-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + quiet, "-c", "core.fsmonitor=false")
     try:

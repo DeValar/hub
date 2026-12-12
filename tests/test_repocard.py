@@ -240,6 +240,40 @@ class Make(Tmp):
         self.assertEqual(sorted(git(folder, "ls-files").split("\n")), sorted(keep))
         self.assertEqual(git(folder, "status", "--short"), "")                  # and the rest is ignored, not left to look like news
 
+    def test_the_usual_credential_files_stay_out_of_the_first_commit_and_their_public_halves_do_not(self):
+        keep = ["id_rsa.pub", "keys/id_ed25519.pub", "docs/credentials.md", "docs/npmrc.md", "src/netrc_parser.py",
+                "README.md"]
+        out = [".npmrc", "web/.npmrc", ".netrc", "home/.pypirc", "credentials.json", "cloud/Credentials.JSON",
+               "id_rsa", "keys/id_rsa.bak", "id_dsa", "id_ecdsa", "keys/id_ecdsa_old", "id_ed25519", "id_ed25519_sk",
+               "server_rsa", "backup/ID_RSA"]
+        folder = plain(self.tmp, files=keep + out)
+        self.assertEqual(worktree.make_repo(folder), ("made", None))
+        self.assertEqual(sorted(git(folder, "ls-files").split("\n")), sorted(keep))
+        self.assertEqual(git(folder, "status", "--short"), "")
+
+    def test_a_gitignore_that_takes_back_a_credential_file_refuses_the_repository_too(self):
+        for i, (ignore, secret) in enumerate((("!.npmrc\n", ".npmrc"), ("!.netrc\n", "home/.netrc"),
+                                              ("!.pypirc\n", ".pypirc"), ("!credentials.json\n", "credentials.json"),
+                                              ("!id_rsa*\n", "keys/id_rsa.bak"))):
+            with self.subTest(ignore=ignore):
+                folder = plain(self.tmp, f"cred{i}", files=[".gitignore", "a.txt", secret], texts={".gitignore": ignore})
+                self.assertEqual(worktree.make_repo(folder), ("taken", secret))
+                self.assertFalse(os.path.exists(os.path.join(folder, ".git")))
+
+    def test_a_git_that_knows_only_the_name_or_only_the_address_gets_the_missing_half_for_this_commit(self):
+        for i, (config, want) in enumerate((("\tname = Some Owner\n", "Some Owner <hub@localhost>"),
+                                            ("\temail = owner@example.test\n", "Agents Hub <owner@example.test>"))):
+            with self.subTest(config=config):
+                cfg = os.path.join(self.tmp, f"gitconfig{i}")
+                with open(cfg, "w") as f:
+                    f.write("[user]\n" + config)
+                with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": cfg, "GIT_CONFIG_NOSYSTEM": "1"}):
+                    folder = plain(self.tmp, f"half{i}")
+                    self.assertEqual(worktree.make_repo(folder), ("made", None))
+                self.assertEqual(git(folder, "log", "-1", "--format=%an <%ae>"), want)
+                with open(os.path.join(folder, ".git", "config"), encoding="utf-8") as f:
+                    self.assertNotIn("[user]", f.read())                        # nothing is written to the owner's config
+
     def test_a_folder_with_another_repository_inside_is_refused_and_nothing_is_made(self):
         folder = plain(self.tmp, files=["a.txt"])
         inner = os.path.join(folder, "vendor", "lib")

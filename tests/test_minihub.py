@@ -2963,7 +2963,9 @@ class RepoCard(Delegating):
         card = self.one()
         self.ev("session.solo_set", "notes", on=True, **OWNER)                  # the checkbox "solo": no executors, whatever the number
         self.actions.clear()
-        self.press(card, "yes")
+        q = card["input"]["questions"][0]["question"]                           # a press that was already on its way
+        self.ev("permission.answered", "hub", request_id=card["request_id"], behavior="allow",
+                answers={q: card["hubbus"]["labels"]["yes"]}, channel="web", owner=True)
         self.assertEqual(self.makes(), [])
 
     def test_the_card_goes_with_its_session(self):
@@ -2973,6 +2975,34 @@ class RepoCard(Delegating):
         self.assertEqual(self.cards(), [])
         self.assertNotIn(f"q:hub:{card['request_id']}", self.st["owner"]["reminders"])
         self.assertEqual(self.st["sessions"]["hub"].get("asks") or [], [])      # nothing waits for the owner any more
+
+    def test_solo_set_on_takes_the_open_card_back_like_a_number_of_zero(self):
+        self.number(2)
+        self.one()
+        self.assertIsNone(self.ev("session.solo_set", "notes", on=True, **OWNER))
+        self.assertEqual(self.cards(), [])                                      # a «Yes» now would do nothing: no card to press
+        self.assertNotIn("repo_ask", self.st["sessions"]["notes"])
+        self.assertEqual(self.st["sessions"]["hub"].get("asks") or [], [])
+        self.number(2)                                                          # a number again is a new question
+        self.assertEqual(len(self.cards()), 1)
+
+    def test_a_card_that_went_without_an_answer_does_not_stop_the_next_one(self):
+        self.number(2)
+        first = self.one()
+        self.st["sessions"]["hub"]["asks"].remove(first)                        # off the hub's list, no answer (whatever took it)
+        self.number(3)
+        self.assertEqual(len(self.cards()), 1, "the mark of the gone card kept the session from ever being asked again")
+        self.assertNotEqual(self.one()["request_id"], first["request_id"])
+
+    def test_a_card_left_on_a_hub_that_was_stopped_is_asked_again_on_the_next_number(self):
+        self.number(2)
+        first = self.one()
+        self.st["sessions"]["hub"]["state"] = "closed"                          # the hub is gone: its list is nobody's to read
+        self.number(3)
+        fresh = [c for c in self.cards() if c["request_id"] != first["request_id"]]
+        self.assertEqual(len(fresh), 1, "the card on the stopped hub kept the session from ever being asked again")
+        self.assertEqual(card_holder(self.st, fresh[0]), "notes")               # it sits on the session itself, the old one is gone
+        self.assertNotIn(first, self.st["sessions"]["hub"].get("asks") or [])   # (a hub brought back shows no second card)
 
     def test_the_card_has_buttons_only(self):
         self.number(2)
