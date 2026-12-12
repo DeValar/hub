@@ -24,7 +24,7 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
-from core import busd, busrelay, spool  # noqa: E402
+from core import busd, busfiles, busrelay, spool  # noqa: E402
 
 SRC = "bus-relay"
 IDLE = 5                                  # seconds between looks while the bus is off or no relay is joined
@@ -39,6 +39,8 @@ SENDS_PER_PASS = 20                       # a pass hands at most this many, then
 PEER_EVERY = 600                          # a contact's version on the relay is asked again after this long
 WATCH_EVERY = 600                         # the permits of our links are looked at on the relay this often
 JOB_RETRY = (30, 120, 600, 1800)          # a job the relay could not take now (the network, a limit) — again after
+PIPES_AT_ONCE = 4                         # files' pipes at once, sending and taking (the relay allows two a hub)
+WANT_EVERY = 300                          # a file's want is said again this often (the relay's word on its sender)
 
 
 class Transport:
@@ -56,6 +58,9 @@ class Transport:
         self.peers = {}            # fp -> (version heard, when asked)
         self.watched = (None, 0)   # (what /v1/invites said about our links' permits, when)
         self.hello_due, self.hello_at = False, 0
+        self.wants = {}            # (from, id) -> {at, try, sent}: the relay holds our want of that file
+        self.piping = set()        # the pipes under way
+        self.served = set()        # (to, id) of the files we give: one that leaves the view — the relay forgets it
 
     # what the core says
     def view(self):
@@ -189,6 +194,12 @@ class Transport:
         if self.allowed[0] != allow or now - self.allowed[1] >= ALLOW_EVERY:
             c.allow(allow)
             self.allowed = (allow, now)
+        if v.get("fetch") or self.wants:   # files to take: the relay holds a want for each
+            self.wanted(v, now)
+        served = {(s["to"], s["id"]) for s in v.get("serve") or [] if isinstance(s.get("to"), str)}
+        for to, fid in sorted(self.served - served):   # held no more (taken, withdrawn, expired): its wants go too
+            c.pipe_gone(to, fid)
+        self.served = served
         live = {o["out"] for o in v.get("out") or []}
         for k in [k for k in self.tries if k not in live]:
             del self.tries[k]   # delivered, expired or refused: the core no longer names it
@@ -250,7 +261,12 @@ class Transport:
         if files <= 0 or size <= 0 or not v.get("relay"):
             self.stop.wait(IDLE)   # the core has not read what it has (the relay keeps the rest), or no relay yet
             return 0
-        items = self.client(v).inbox(wait)
+        got = self.client(v).poll(wait)
+        items = got.get("items") or []
+        for p in got.get("pulls") or []:   # files a contact's hub wants of us, both online now: the pipe, at once
+            self.pipe(self.serve_pull, v, p)
+        for r in got.get("ready") or []:   # files we want, their sender online now
+            self.pipe(self.fetch_ready, v, r)
         folder = busd.in_dir(self.state_dir)
         os.makedirs(folder, exist_ok=True)
         done = []
@@ -281,6 +297,124 @@ class Transport:
             self.stop.wait(IDLE)   # the first waiting one does not fit yet: the relay keeps it, no asking again at once
         self.ok()
         return len(done)
+
+    # files (spec bus-files §5.1, §6): the sealed bytes only — the keys are the core's
+    def pipe(self, fn, v, item):
+        """A pipe in a thread of its own, at most PIPES_AT_ONCE (the relay holds a hub to two anyway); one per file."""
+        key = (fn.__name__, item.get("to") or item.get("from"), item.get("id"))
+        with self.lock:
+            if key in self.piping or len(self.piping) >= PIPES_AT_ONCE:
+                return
+            self.piping.add(key)
+
+        def run():
+            try:
+                fn(v, item)
+            except busrelay.Error as e:
+                self.log(f"pipe {item.get('id')}: {e.code}")
+            except Exception as e:  # noqa: BLE001 — a pipe does not bring the part down
+                self.log(f"pipe {item.get('id')}: {type(e).__name__}: {e}")
+            finally:
+                with self.lock:
+                    self.piping.discard(key)
+        threading.Thread(target=run, name="bus-relay-pipe", daemon=True).start()
+
+    def serve_pull(self, v, p):
+        """The receiver wants our file from part `at`: its sealed bytes from serve/<id>/data, only to the hub the core
+        named for it."""
+        job = next((s for s in v.get("serve") or [] if s.get("id") == p.get("id") and s.get("to") == p.get("to")), None)
+        if job is None or type(p.get("at")) is not int or type(p.get("try")) is not int:
+            return
+        at = p["at"]
+        length = busfiles.sealed_from(job["padded"], at)
+        if at < 0 or length <= 0:
+            return
+        with open(busfiles.serve_path(self.state_dir, job["id"]), "rb") as f:
+            f.seek(at * busfiles.SEALED)
+            self.client(v).pipe_put(job["to"], job["id"], at, p["try"], f, length)
+
+    def wanted(self, v, now):
+        """Every file the core wants: the relay holds a want for it from its first missing part; asked anew when that
+        part moves on (a new attempt) and every WANT_EVERY (what the relay says — online, the day's limit — the core
+        reads for its word on the letter)."""
+        jobs = {(j["from"], j["id"]): j for j in v.get("fetch") or [] if isinstance(j.get("from"), str)}
+        with self.lock:
+            for k in [k for k in self.wants if k not in jobs]:
+                del self.wants[k]
+            fetching = {(k[1], k[2]) for k in self.piping if k[0] == "fetch_ready"}
+        c = self.client(v)
+        for key, j in jobs.items():
+            if key in fetching:   # its pipe is under way: a want now would be a new attempt, and cut it
+                continue
+            folder = busfiles.pipe_dir(self.state_dir, *key)
+            at = busfiles.next_part(folder, busfiles.parts_of(j["padded"]))
+            if at >= busfiles.parts_of(j["padded"]):
+                continue   # all parts are here: the core opens them
+            with self.lock:
+                w = self.wants.get(key)
+            if w and w["at"] == at and now - w["sent"] < WANT_EVERY:
+                continue
+            attempt = w["try"] if w and w["at"] == at else max(int(now), (w["try"] + 1) if w else 0) % 2 ** 31
+            said = c.pipe_want(key[0], key[1], at, attempt, j.get("exp") or int(now) + busfiles.TERM)
+            with self.lock:
+                self.wants[key] = {"at": at, "try": attempt, "sent": now}
+            os.makedirs(folder, exist_ok=True)
+            self.pipe_status(folder, {"online": bool(said.get("online")), "day_limit": bool(said.get("day_limit")),
+                                      "ts": int(now), "at": at})
+
+    def pipe_status(self, folder, status):
+        """What the relay said of this file's pipe, for the core's word on its letter (two threads write it: a temporary
+        file of each one's own)."""
+        path = os.path.join(folder, "status.json")
+        tmp = f"{path}.{threading.get_ident()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(status, f)
+        os.replace(tmp, path)
+
+    def fetch_ready(self, v, r):
+        """The sender is online and the relay met us: the parts from `at` on, each written whole (a part cut short
+        is not kept — the next pipe starts there)."""
+        key = (r.get("from"), r.get("id"))
+        job = next((j for j in v.get("fetch") or [] if (j.get("from"), j.get("id")) == key), None)
+        with self.lock:
+            w = self.wants.get(key)
+        if job is None or not w or (w["at"], w["try"]) != (r.get("at"), r.get("try")):
+            return
+        n_parts, at = busfiles.parts_of(job["padded"]), w["at"]
+        folder = busfiles.pipe_dir(self.state_dir, *key)
+        os.makedirs(folder, exist_ok=True)
+        try:
+            length, stream = self.client(v).pipe_get(key[0], key[1], at, w["try"])
+        except busrelay.Error as e:
+            if e.code == "day_limit":
+                self.pipe_status(folder, {"online": True, "day_limit": True, "ts": int(self.clock()), "at": at})
+            raise
+        try:
+            if length != busfiles.sealed_from(job["padded"], at):
+                return   # another length than the letter's: not this file — the next attempt
+            n = at
+            while n < n_parts:
+                size = busfiles.last_size(job["padded"], n, n_parts)
+                blob = b""
+                while len(blob) < size:
+                    chunk = stream.read(min(65536, size - len(blob)))
+                    if not chunk:
+                        return
+                    blob += chunk
+                path = os.path.join(folder, str(n))
+                with open(path + ".tmp", "wb") as f:
+                    f.write(blob)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(path + ".tmp", path)
+                n += 1
+                self.pipe_status(folder, {"online": True, "day_limit": False, "ts": int(self.clock()), "at": at,
+                                          "got": n - at, "of": n_parts - at})
+        finally:   # a part is held in memory until it is whole: nothing half written stays behind
+            stream.close()
+            with self.lock:   # asked anew from the next missing part at the next pass — this attempt's want only
+                if self.wants.get(key) is w:
+                    del self.wants[key]
 
     # what it says about itself (hub bus relay status)
     def waiting(self, out, code, tries=0):

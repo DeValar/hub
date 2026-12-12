@@ -56,9 +56,15 @@ const readable = (f) => new Promise((done) => {
 
 // The file goes to the hub as a raw stream: the request body is the file itself, the browser sends it from disk, up to
 // the hub's limit (the snapshot's upload field). An older hub does not announce this — base64 in JSON, as before (up to 20 MB).
-async function upload(f, name, mime) {
+// A file for another hub (the paperclip of a hub's chat, the field's key `hub:<name>`) goes up to the bus's own ceiling
+// (`bus_max_bytes`, 1 GiB unless the owner set less): the hub seals it once and keeps it until the other hub takes it.
+async function upload(f, name, mime, bus = false) {
   if (!(await readable(f))) return { error: t("web.attachments.unreadable") };
   const up = S.snap?.upload;
+  if (bus && up?.raw && up.bus_max_bytes) {
+    if (f.size > up.bus_max_bytes) return { error: t("web.attachments.too_big", { mb: Math.floor(up.bus_max_bytes / 1048576) }) };
+    return post(`${up.raw}?name=${encodeURIComponent(name)}&mime=${encodeURIComponent(mime)}&for=bus`, f, mime);
+  }
   if (!up?.raw) {
     const data = await new Promise((done) => {
       const reader = new FileReader();
@@ -85,7 +91,7 @@ export function addFiles(name, files) {
     list.push(p);
     boxes.get(name)?.flash?.(p.name);   // briefly highlight the field
     if (p.label) insertMark(name, p.label);
-    upload(f, p.name, f.type || "application/octet-stream").then((res) => {
+    upload(f, p.name, f.type || "application/octet-stream", String(name).startsWith("hub:")).then((res) => {
       if (res.error) {
         p.failed = `${p.name}: ${res.error}`;   // a voice message waiting for this file keeps its words in the field (next to this) instead of going out without it
         S.pending[name] = (S.pending[name] || []).filter((q) => q !== p);

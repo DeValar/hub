@@ -194,7 +194,7 @@ hub attach <name>
 hub send <to> [--now|--fyi] "<text>"
 hub send <session> [--now] --about dN|mN "<text>"
 hub send <session> [--now] --for mN [--card qN] "<the owner's words>"
-hub send liaison --to <contact> [--thread T] "<what to pass on>"
+hub send liaison --to <contact> [--thread T] [--attach PATH]… "<what to pass on>"
 : message to a session (address: name, sessionId, pid, socket); hub — to the hub
   A busy one gets it in its queue, after the turn. The text goes in quotes as one word; with $ or backticks in it — see --file.
 --now  urgent: a busy one gets it mid-turn now, skipping the queue (hub, owner)
@@ -204,6 +204,7 @@ hub send liaison --to <contact> [--thread T] "<what to pass on>"
 --card qN  (with --for) his words are the answer to its card qN
 --to <contact>  to the liaison: pass on to a contact of another hub; to the owner's own hub (checked, bound to a person, no rule) the core sends it itself
 --thread T  (with --to) the thread your words answer in, when you have several matters with that hub
+--attach PATH  (with --to) a file that goes with the words, up to 10 and 1 GB together; a text file with a key in it is refused (name and line); the other hub gets it when both hubs are online
 --file PATH  the text from a file; the text `-` alone (or `--file -`) — from stdin (<<'EOF'). The shell runs backticks and eats $… in quotes, these do not
 @ session, hub, owner — --now: hub, owner; --for: hub
 $ hub send maps "tiles on stage are ready, check them"

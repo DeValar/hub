@@ -108,7 +108,7 @@ class ThroughTheRelay(unittest.TestCase):
         self.assertTrue(a.bus["jobs"])                          # the permit waits for the transport
         self.settle()
         self.assertTrue(a.bus["links"][lid]["posted"])
-        self.assertEqual(a.bus["relay"]["bus_v"], 2)
+        self.assertEqual(a.bus["relay"]["bus_v"], 3)   # a relay with pipes
         self.assertIsNone(b.bus["relay"])
         paste(b, text)
         self.settle()
@@ -120,9 +120,9 @@ class ThroughTheRelay(unittest.TestCase):
         self.assertEqual(code, bus.contact_code(b.bus["contacts"][nb]))
         self.assertTrue(any(code in n["text"] for n in notices(a)))
         self.assertTrue(any(code in n["text"] for n in notices(b)))
-        # the relay heard both speak version 2
+        # the relay heard both speak the hubs' version
         self.settle()
-        self.assertEqual((a.bus["contacts"][na].get("peer") or {}).get("v"), 2)
+        self.assertEqual((a.bus["contacts"][na].get("peer") or {}).get("v"), bus.BUS_V)
         # the old form of the owners' chat both ways, before any check: for the other hub it is a message to its liaison,
         # so it waits for the check there (the receipt says «held»)
         a.ask("bus.chat_requested", {"contact": na, "text": "Hello from owner A over the relay"})
@@ -194,7 +194,7 @@ class ThroughTheRelay(unittest.TestCase):
             busrelay.Client._http = orig
         signed = [r for r in rows if "X-Hub-Sig" in r]
         self.assertTrue(signed)
-        self.assertTrue(all(r.get("X-Hub-Bus-V") == "2" for r in signed), signed[:1])
+        self.assertTrue(all(r.get("X-Hub-Bus-V") == str(bus.BUS_V) for r in signed), signed[:1])
 
 
 if __name__ == "__main__":

@@ -50,7 +50,8 @@ import sys
 import time
 
 import platforms
-from core import bus, busd, busflow, busrelay, busstate, catalog, coretext, i18n, journal, langdata, liaison
+from core import bus, busd, busfilesfold, busflow, busrelay, busstate, catalog, coretext, i18n, journal, langdata, \
+    liaison
 
 WAIT = 20   # seconds for the core's decision (keys are made, the card is checked)
 
@@ -225,6 +226,21 @@ class Cli:
         if code != "ok":
             return self.refused(code, reason)
         print(i18n.t("cli.bus.mode_remote" if args[0] == "remote" else "cli.bus.mode_secretary"))
+        return 0
+
+    def files(self, args):
+        """`hub bus files [on|off]`: files over the bus — shown, or turned on or off by the owner (both ways; off
+        withdraws the files offered and refuses the ones on their way here)."""
+        if len(args) > 1 or (args and args[0] not in ("on", "off")):
+            raise SystemExit(i18n.t("cli.bus.files_usage"))
+        if not args:
+            print(i18n.t("cli.bus.files_off" if self.bus().get("files_off") else "cli.bus.files_on"))
+            return 0
+        self.owner("hub bus files")
+        code, reason = self.ask("bus.files_requested", {"on": args[0] == "on"})
+        if code != "ok":
+            return self.refused(code, reason)
+        print(i18n.t("cli.bus.files_on" if args[0] == "on" else "cli.bus.files_off"))
         return 0
 
     def off(self):
@@ -409,10 +425,18 @@ class Cli:
         thread, args = _opt(args, "--thread")
         basis, args = _opt(args, "--text-from")
         text, args = _opt(args, "--text")
+        files_from, args = _opt(args, "--files-from")   # the owner changed the words: the request's files, its own text
+        skip = []
+        while "--skip" in args:   # «leave this file out»: its number in the request, as the form listed them
+            n, args = _opt(args, "--skip")
+            if not n.isdigit():
+                raise SystemExit(i18n.t("cli.bus.usage"))
+            skip.append(int(n))
         if len(args) != 1 or (basis is None) == (text is None):
             raise SystemExit(i18n.t("cli.bus.usage"))
         data = {"contact": args[0], **({"agent": agent} if agent else {}), **({"thread": thread} if thread else {}),
-                **({"text_from": basis} if basis else {}), **({"text": text} if text is not None else {})}
+                **({"text_from": basis} if basis else {}), **({"text": text} if text is not None else {}),
+                **({"files_from": files_from} if files_from else {}), **({"skip": skip} if skip else {})}
         return self.decided("bus.send_requested", data, ("core.bus_send_held", "core.bus_out", "core.bus_send_refused"))
 
     def pass_on(self, args):
@@ -482,6 +506,10 @@ class Cli:
         from modules.contacts import contacts as book
         to, args = _opt(args, "--to")
         thread, args = _opt(args, "--thread")
+        paths = []
+        while "--attach" in args:
+            path, args = _opt(args, "--attach")
+            paths.append(path)
         args = [a for a in args if a not in ("--now", "--fyi")]
         if not args or args[0] != liaison.NAME or not to or len(args) < 2:
             raise SystemExit(i18n.t("cli.bus.request_usage"))
@@ -498,10 +526,14 @@ class Cli:
                   else i18n.t("cli.bus.ambiguous_path", who=to, names=", ".join(names) or "-"))
             return 1
         text = " ".join(args[1:])
+        attach = self.attach(name, paths) if paths else None
+        if attach is False:
+            return 1
+        files = {"attach": attach} if attach else {}
         if ((busd.read_view(self.state_dir).get("contacts") or {}).get(name) or {}).get("direct"):
             # the owner's own hub: the core sends the words itself, the liaison is not woken (spec d2505378, part A, outgoing)
             seq = self.put("bus.direct_requested", None, {"contact": name, "text": text, "via": via,
-                                                          **({"thread": thread} if thread else {})}, say=False)
+                                                          **({"thread": thread} if thread else {}), **files}, say=False)
             why = self.rejected.get(seq) if seq is not None else None
             if why is None:
                 if seq is not None:
@@ -509,12 +541,15 @@ class Cli:
                     self.say_thread(f"o{seq}")
                 return 0   # not decided in time: put said it is not lost, a later refusal comes to the session
             if not str(why).startswith("not_direct"):
+                self.unattach(attach)
                 print(i18n.t("cli.bus.rejected", reason=coretext.human(why)))
                 return 1
             # the view was older than the state: the liaison sends it, as for any other hub
         seq = self.put("message.received", None, {"to": liaison.NAME, "text": text, "bus_to": name, "bus_to_via": via,
-                                                  **({"bus_thread": thread} if thread else {})})
+                                                  **({"bus_thread": thread} if thread else {}), **files})
         if seq is None or seq in self.rejected:
+            if seq is not None:   # refused: its files go; not decided in time — it may still be taken, they stay
+                self.unattach(attach)   # (a request that never comes: the core drops its files after a day)
             return 1
         b = self.bus() if thread else {}
         req = (b.get("requests") or {}).get(f"m{seq}") or {}
@@ -523,6 +558,53 @@ class Cli:
                 thread=req["dropped"], line=busstate.THREAD_IN.format(thread=busstate.thread_named(b, req["thread"]))
                 if req.get("thread") else busstate.THREAD_NEW)))
         return 0
+
+    def attach(self, name, paths, ask=None):
+        """The files of a request (spec bus-files §4.1): refused at once when they cannot go to this contact (off, the
+        relay, its core), then each read once — sealed by the core here, a text checked for keys. → their records, or
+        False (said why; nothing is left behind). `ask` — the owner's own files (§4.2): a text with something like a
+        key is his to confirm, as a key-like text of his words is; a session's is refused."""
+        from core import busfiles
+        why = (((busd.read_view(self.state_dir) or {}).get("contacts") or {}).get(name) or {}).get("files_no")
+        if why:
+            print(i18n.t("cli.bus.rejected", reason=coretext.human(busfilesfold.CODES[why].format(name=name))))
+            return False
+        if len(paths) > busfiles.FILES_MAX:
+            print(i18n.t("cli.bus.files_many", most=busfiles.FILES_MAX))
+            return False
+        done = []
+        for path in paths:
+            try:
+                try:
+                    done.append(busfiles.prepare(self.state_dir, path, name=os.path.basename(path), thumbs=True))
+                except busfiles.Refused as e:
+                    if not (e.code == "secret" and ask is not None):
+                        raise
+                    print(i18n.t("cli.bus.file_secret", name=e.name, line=e.line), file=sys.stderr)
+                    if not ask():
+                        raise
+                    done.append(busfiles.prepare(self.state_dir, path, name=os.path.basename(path), check=False,
+                                                 thumbs=True))
+            except busfiles.Refused as e:
+                self.unattach(done)
+                print(i18n.t("cli.bus.file_secret", name=e.name, line=e.line) if e.code == "secret"
+                      else i18n.t("cli.bus.file_refused", name=e.name, code=e.code))
+                return False
+            except BaseException:
+                self.unattach(done)
+                raise
+        if sum(r["size"] for r in done) > busfiles.FILE_MAX:
+            self.unattach(done)
+            print(i18n.t("cli.bus.files_total"))
+            return False
+        return done
+
+    def unattach(self, attach):
+        """The request did not go in: its sealed files go too."""
+        from core import busfiles
+        for r in attach or []:
+            busfiles.drop_out(self.state_dir, r["id"])
+            busfiles.gone(busfiles.thumb_dir(self.state_dir, r["id"]))
 
     def link(self, args):
         """hub contacts link "<person>" <hub> / unlink <hub>: the owner links a bus contact to a record of the book —
@@ -883,19 +965,29 @@ class Cli:
         if not args:
             raise SystemExit(i18n.t("cli.bus.usage"))
         name, words = args[0], args[1:]
+        paths = []
+        while words[:1] == ["--attach"] and len(words) > 1:   # his files, before the words: hub bus chat X --attach F "…"
+            paths.append(os.path.abspath(words[1]))
+            words = words[2:]
         yes = "--yes" in (words[:1] + words[-1:])   # first or last: inside, it is a word of the text
         words = words[1:] if words[:1] == ["--yes"] else words[:-1] if yes else words
         if not words:
             return self.chat_show(name)
         text = self.stdin.read(65536) if words == ["-"] else " ".join(words)
+        attach = self.attach(name, paths, ask=lambda: self.yes(["--yes"] if yes else [],
+                                                                 i18n.t("cli.bus.chat_secret_q"))) if paths else None
+        if attach is False:
+            return 1
         flow = self.flow(quiet=True)
-        done = flow.chat(name, text)
+        done = flow.chat(name, text, attach=attach)
         if done.code == "secret":   # a key-like text: the owner sees it and says yes (the page asks the same in its box)
             print(busflow.why("secret"), file=sys.stderr)
             if not self.yes(["--yes"] if yes else [], i18n.t("cli.bus.chat_secret_q")):
-                return 1
-            done = flow.chat(name, text, confirm=True)
+                return 1   # the files stay a day for a yes said later; then the core drops them
+            done = flow.chat(name, text, confirm=True, attach=attach)
         if not done.ok:
+            if done.code not in busflow.UNDECIDED:   # refused: its files go; not decided in time — they may still go
+                self.unattach(attach)
             return self.fail(done)
         print(i18n.t("cli.bus.chat_sent", name=name))
         return 0
@@ -1004,8 +1096,43 @@ class Cli:
             os.unlink(os.path.join(mine, name))
             self.put("bus.offered", None, {"path": path, "sha256": digest, "size": len(raw)}, say=False)
             got += 1
-        print(i18n.t("cli.bus.wired", sent=sent, got=got))
+        sent_f, got_f = self.wire_files(folder, me, b)
+        print(i18n.t("cli.bus.wired", sent=sent + sent_f, got=got + got_f))
         return 0
+
+    def wire_files(self, folder, me, b):
+        """Files on the folder stand (spec bus-files §8.2): our sealed files the receiver may take go as their parts to
+        `<folder>/<receiver>/files/<our fp>-<id>/`; the parts of files we take go from ours into the pipe folder the core
+        opens them from — as the relay's pipe would bring them. → (sent, taken)."""
+        from core import busfiles
+        view = busstate.transport_view({"bus": b})
+        sent = got = 0
+        for s in view.get("serve") or []:
+            src = busfiles.serve_path(self.state_dir, s["id"])
+            box = os.path.join(folder, s["to"], "files", f"{me}-{s['id']}")
+            if os.path.isdir(box) or not os.path.isfile(src):
+                continue
+            tmp = box + ".tmp"
+            os.makedirs(tmp, exist_ok=True)
+            n_parts = busfiles.parts_of(s["padded"])
+            with open(src, "rb") as f:
+                for i in range(n_parts):
+                    with open(os.path.join(tmp, str(i)), "wb") as out:
+                        out.write(f.read(busfiles.last_size(s["padded"], i, n_parts)))
+            os.replace(tmp, box)
+            sent += 1
+        wanted = {f"{j['from']}-{j['id']}" for j in view.get("fetch") or []}
+        mine = os.path.join(folder, me, "files")
+        for name in sorted(os.listdir(mine)) if os.path.isdir(mine) else []:
+            if name not in wanted:
+                continue
+            dst = os.path.join(self.state_dir, "bus", "pipes", name)
+            os.makedirs(dst, exist_ok=True)
+            for part in os.listdir(os.path.join(mine, name)):
+                os.replace(os.path.join(mine, name, part), os.path.join(dst, part))
+            os.rmdir(os.path.join(mine, name))
+            got += 1
+        return sent, got
 
 
 _when = busflow._when
@@ -1067,6 +1194,8 @@ def main(argv, put, current, state_dir, me=None, outsider=None, rejected=None, n
             return cli.reset_cmd(rest)
         if cmd == "chat":
             return cli.chat_cmd(rest)
+        if cmd == "files":
+            return cli.files(rest)
     except bus.Error as e:
         print(i18n.t("cli.bus.refused", reason=_why(e.code, str(e))))
         return 1

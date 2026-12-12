@@ -320,16 +320,24 @@ class Web:
         length = mp.content_length(h, True)
         if length is None:
             return
-        limit = self.upload_max()
+        q = parse_qs(urlparse(h.path).query)
+        # a file for another hub (the paperclip of a hub's chat): up to the bus's ceiling, unless the owner set less
+        limit = attach.bus_max_bytes(self.config()) if (q.get("for") or [""])[0] == "bus" else self.upload_max()
         if length > limit:
             mp.drain(h, length)
             return mp.refuse(h, 413, self.t("web.srv.file_too_big", size=mp.size_text(limit, self.lang_now())),
                              close=True)
         if not length:
             return mp.refuse(h, 400, self.t("web.srv.file_empty"))
-        q = parse_qs(urlparse(h.path).query)
         mime = (q.get("mime") or [""])[0] or h.headers.get("Content-Type") or "application/octet-stream"
         path, got, failed = None, 0, None
+        promised = None
+        if (q.get("for") or [""])[0] == "bus":   # a file for another hub takes its place in the bus's book of the disk
+            from core import busfiles             # first: sending and taking files do not share one free gigabyte
+            promised = f"page-{uuid.uuid4().hex}"
+            if busfiles.promise(self.state_dir, promised, length, "page"):
+                mp.drain(h, length)
+                return mp.refuse(h, 507, self.t("web.srv.file_not_written", error="disk"), close=True)
         try:
             h.connection.settimeout(mp.IDLE)
             path = attach.new_path(self.state_dir, (q.get("name") or [""])[0])
@@ -346,6 +354,9 @@ class Web:
                 h.connection.settimeout(getattr(h.server, "conn_timeout", None))
             except OSError:
                 pass
+            if promised:   # written (the disk shows it now) or not: the promise is kept
+                from core import busfiles
+                busfiles.keep(self.state_dir, promised)
         if got == length and not failed:
             return h.send(200, json.dumps({"path": path, "name": os.path.basename(path), "mime": mime[:100],
                                            "size": got}, ensure_ascii=False))
@@ -1991,7 +2002,8 @@ class Web:
                 # the app (app spec §4a): the steps run by themselves, the band is the only view of them
                 + (["setup.app"] if getattr(self.setup(), "app", False) else []),
                 # raw-stream attachment (the body is the file itself) and its limit; max_inline is the /api/upload (base64) limit
-                "upload": {"raw": "/api/upload/raw", "max_bytes": self.upload_max(cfg), "max_inline": MAX_FILE},
+                "upload": {"raw": "/api/upload/raw", "max_bytes": self.upload_max(cfg), "max_inline": MAX_FILE,
+                           "bus_max_bytes": attach.bus_max_bytes(cfg)},   # a file for another hub (spec bus-files)
                 # the threshold after which an idle conversation is compacted (core/parking): the page shows progress toward it
                 "context_limit": parking.compact_min(parking.compact_section(cfg).get("min_tokens")) or parking.COMPACT_MIN_TOKENS,
                 # an agent's own threshold (compact_idle.min_tokens_for): its bar counts toward it

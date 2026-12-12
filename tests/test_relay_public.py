@@ -204,10 +204,10 @@ class Waking(unittest.TestCase):
         looks, waiting = {}, relay._waiting
         lock = threading.Lock()
 
-        def counted(fp):
+        def counted(fp, *version):
             with lock:
                 looks[fp] = looks.get(fp, 0) + 1
-            return waiting(fp)
+            return waiting(fp, *version)
         relay._waiting = counted
         got = {}
 
@@ -247,8 +247,8 @@ class Waking(unittest.TestCase):
             db.execute("INSERT INTO allow (hub, sender) VALUES (?, ?)", (hub, sender))
         waiting, sent = relay._waiting, []
 
-        def look_then_letter(fp):   # the letter lands right after the poll's look, before it waits
-            got = waiting(fp)
+        def look_then_letter(fp, *version):   # the letter lands right after the poll's look, before it waits
+            got = waiting(fp, *version)
             if not sent:
                 sent.append(relay.send(server.Req(sender, os.urandom(16).hex(), now, 1), letter(sender, hub)))
             return got
