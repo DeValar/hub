@@ -279,7 +279,10 @@ class Context(Bare):
         self.assertEqual((self.proc.held, self.proc.life["inject"]), (set(), {}))
 
     def test_inside_a_running_turn_it_is_injected_without_a_hold(self):
-        self.assertEqual(self.own_compaction(), [("session.compacting", "maps", {"on": False})])   # the page's mark goes off
+        # the page's mark goes off; the length the page showed (the previous turn's end) is gone, as after Claude Code's
+        # own compaction: journal 12.12 — "125 thousand, 63%" two hours and six compactions later
+        self.assertEqual(self.own_compaction(), [("session.compacting", "maps", {"on": False}),
+                                                 ("session.compacted", "maps", {})])
         self.host.type("maps", "insert", message="m8")   # an insertion mid-turn is not held
         self.assertEqual(len(self.sent("turn/steer")), 1)
         self.lines()
@@ -296,8 +299,9 @@ class Context(Bare):
         self.proc.turn = None   # the core's compaction turn is over: a late thread/compacted is not Codex's own
         self.host._line("maps", {"method": "thread/compacted", "params": {"threadId": "t"}})
         self.assertEqual([t for t in threading.enumerate() if t.name == "codex-context-maps"], [])
-        self.proc.turn = "t6"   # another turn, only thread/compacted: asked
-        self.host._line("maps", {"method": "thread/compacted", "params": {"threadId": "t"}})
+        self.proc.turn = "t6"   # another turn, only thread/compacted: asked, and the length is unknown again
+        self.assertEqual(self.host._line("maps", {"method": "thread/compacted", "params": {"threadId": "t"}}),
+                         [("session.compacted", "maps", {})])
         self.lines()
         self.assertEqual(len(self.sent("thread/inject_items")), 2)
 

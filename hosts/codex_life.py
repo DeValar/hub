@@ -21,6 +21,10 @@ whether a session's conversation can be continued.
   thread/inject_items — a developer message in the thread's history, which the next model call sees, idle or inside a
   running turn alike. After the core's compaction the session's input is held (proc.held) until the context is in (the
   answer to thread/inject_items, at most INJECT_WAIT) or known to be empty; inside a running turn nothing is held.
+  Codex's own compaction inside a turn is also told to the core as session.compacted without numbers, as Claude Code's
+  own is by its SessionStart(compact) hook: the conversation's length is unknown until the turn's result (a Codex turn
+  that takes in what comes during it runs for hours and compacts several times — the page showed the length of the
+  previous turn's end all that time).
 Probe of codex-cli 0.162.1 with a fake Responses API (05.11): thread/inject_items needs no capability and reaches the
 model as a developer message, idle and mid-turn, and stays in history; turn/start.additionalContext (proc.turn_extra)
 is refused (-32600) without capabilities.experimentalApi in initialize and is not in Codex before 0.140 — not used here.
@@ -193,7 +197,7 @@ def compacted(proc, name):
 def compacted_inside(proc, name):
     _life(proc)["inside"] = proc.turn
     _ask_context(proc, name, hold=False)   # the turn goes on: the context goes into it, nothing waits
-    return []
+    return [("session.compacted", name, {})]   # the length before it is no longer the conversation's (module doc)
 
 
 def notice(proc, name, method, params):
@@ -201,7 +205,7 @@ def notice(proc, name, method, params):
         # a Codex that signals its own compaction inside a running turn by thread/compacted (0.162.1 does not): once a
         # turn, and not after the core's compaction (no running turn then, or it is the compaction turn)
         if proc.turn and not proc.compacting and not proc.compacts and _life(proc)["inside"] != proc.turn:
-            compacted_inside(proc, name)
+            return compacted_inside(proc, name)
         return []
     if method != LIFE:
         return []
