@@ -234,8 +234,12 @@ class AfterAnUpdate(Base):
         self.refused(self.run_with("codex/gpt-10-astar"))
 
     def test_nothing_changed_no_reading(self):
-        """The program older than the list: a missing name is a typo, no program start."""
-        self.listed(age=60)
+        """The program older than the list: a missing name is a typo, no program start — also past the page's 15 min
+        (modellist.FRESH) and after a token refresh."""
+        self.listed(age=1800)
+        os.makedirs(os.path.join(self.state, "codex-home"), exist_ok=True)
+        with open(os.path.join(self.state, "codex-home", "auth.json"), "w", encoding="utf-8") as f:
+            f.write("{}")
         os.utime(self.bin, (time.time() - 3600, time.time() - 3600))
         self.refused(self.run_with("codex/gpt-10-astra"))
         with open(os.path.join(self.state, "codex-models.json"), encoding="utf-8") as f:

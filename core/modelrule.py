@@ -201,15 +201,23 @@ def unnamed(text, model=None, effort=None):
 
 
 def _reread(state_dir, ids):
-    """A model missing from a list young by age (codex_name): the list may still predate it — the program changed after
-    it was read (a codex update), or the sign-in did (modellist.stale) — so it is read anew now, as the page does ->
-    (ids, fresh). The list as it was while nothing changed; a reading that failed or came back empty — the list counts
-    as old (the host refuses what Codex lacks)."""
-    from core import codexcli, modellist
+    """A model missing from a list young by age (codex_name): when the program changed after the list was read (a
+    codex update; the standalone install moves its `current` link, so the real file behind it), the list may predate
+    the model — it is read anew now, as the page does -> (ids, fresh). Only the program: the list's age and the
+    sign-in's token refreshes (modellist.stale's other reasons) would start Codex for every typo. The program older —
+    the list as it was; a reading that failed or came back empty — the list counts as old (the host refuses what Codex
+    lacks)."""
+    from core import codexcli
+    from hosts.codex import codex_bin
     if state_dir is None:
         from core.daemon import default_state_dir
         state_dir = default_state_dir()
-    if not modellist.stale(state_dir, engines.CODEX, codexcli.models(state_dir)[1]):
+    exe = codex_bin(state_dir)
+    try:
+        moved = os.path.getmtime(os.path.realpath(exe) if os.path.isabs(exe) else exe) > codexcli.models(state_dir)[1]
+    except (OSError, TypeError):   # no program where it is looked for, no list
+        moved = False
+    if not moved:
         return ids, True
     try:
         got = codexcli.fetch_models(state_dir)
@@ -224,8 +232,9 @@ def codex_name(model, cfg, state_dir=None, host=None):
     models, and a session that typed the bare id was refused). On a hub entirely on Codex a Claude name is refused too,
     the list read or not: the host would silently run the hub's model. codex/<id> not in a list older than
     codexcli.MODELS_MAX_AGE goes as typed (a codex update may have brought the model), and a bare one gets the prefix;
-    a younger list the program or the sign-in changed after is read anew first (_reread); a malformed one never. Until
-    model/list is read — a bare id as typed, the core checks the form. A Claude hub — as typed. host: whether the hub has the Codex host (the core's mark codex.host; None — by hub.json and HUB_CODEX)."""
+    a younger list the program changed after is read anew first (_reread); a malformed one never. Until model/list is
+    read — a bare id as typed, the core checks the form. A Claude hub — as typed. host: whether the hub has the Codex
+    host (the core's mark codex.host; None — by hub.json and HUB_CODEX)."""
     cfg = cfg or {}
     if not (catalog.codex_host(cfg) if host is None else host) or model in ("", "default"):
         return model, None
@@ -233,7 +242,7 @@ def codex_name(model, cfg, state_dir=None, host=None):
     bare = model[len("codex/"):] if model.startswith("codex/") else model
     ids, fresh = codex_listed(state_dir, fresh=True)
     if fresh and bare not in ids and bare != own and MODEL_ID.match(bare) and \
-            (model.startswith("codex/") or not catalog.known_model(model)):   # a Claude name is not on Codex's list
+            not catalog.known_model(bare):   # a Claude name (codex/opus too) is never on Codex's list
         ids, fresh = _reread(state_dir, ids)
     ids += [own] if isinstance(own, str) and MODEL_ID.match(own) and own not in ids else []
     if bare in ids:
