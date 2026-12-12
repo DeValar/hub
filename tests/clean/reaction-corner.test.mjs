@@ -60,9 +60,9 @@ test("the corner buttons are placed in the message block, the avatar keeps its c
 
 test("the name row keeps the buttons' room as an empty last column, so the time stays right after the name", () => {
   // 20 + the 8 column gap = 28 for Reply, twice that with Reaction; a padding on the name would push the time away from it
-  assert.match(rule("html.th-clean .row.out > .b:has(> .byline):has(> .reply-btn)"), /grid-template-columns: minmax\(0, auto\) minmax\(min-content, 1fr\) 20px;/);
+  assert.match(rule("html.th-clean .row.out > .b:has(> .byline):has(> .reply-btn)"), /grid-template-columns: minmax\(0, auto\) minmax\(auto, 1fr\) 20px;/);
   assert.match(rule("html.th-clean .row.out > .b:has(> .byline):has(> .reply-btn ~ .react-add)"),
-    /grid-template-columns: minmax\(0, auto\) minmax\(min-content, 1fr\) 20px 20px;/);   // the name's column may shrink, the time's never goes under the time
+    /grid-template-columns: minmax\(0, auto\) minmax\(auto, 1fr\) 20px 20px;/);   // the name's column may shrink, the time's never goes under the time
   assert.doesNotMatch(css, /> \.byline \{ padding-inline-end/);
 });
 

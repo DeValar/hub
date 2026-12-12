@@ -1019,8 +1019,8 @@ html.th-clean .row > .b:has(> .reply-btn) { position: relative; }
 html.th-clean .row > .b:has(> .reply-btn) > .byline .av { inset-inline-start: calc(-32px - 12px); }   /* the avatar keeps its place in the row's 32 column, 12 before the message */
 /* a long name line wraps before the corner buttons, not under them: the name row keeps their room as an empty last column
    (with the 8 column gap: 28 for "Reply", 56 with "Reaction"), so the time still stands right after the name */
-html.th-clean .row.out > .b:has(> .byline):has(> .reply-btn) { grid-template-columns: minmax(0, auto) minmax(min-content, 1fr) 20px; }
-html.th-clean .row.out > .b:has(> .byline):has(> .reply-btn ~ .react-add) { grid-template-columns: minmax(0, auto) minmax(min-content, 1fr) 20px 20px; }
+html.th-clean .row.out > .b:has(> .byline):has(> .reply-btn) { grid-template-columns: minmax(0, auto) minmax(auto, 1fr) 20px; }
+html.th-clean .row.out > .b:has(> .byline):has(> .reply-btn ~ .react-add) { grid-template-columns: minmax(0, auto) minmax(auto, 1fr) 20px 20px; }
 html.th-clean .row > .b > .reply-box > .meta:has(> .reply-btn) { position: relative; max-width: calc(var(--measure) * 14 / 12); padding-inline-end: 28px; box-sizing: border-box; }   /* a reply to you: the box is as wide as the feed, its name line as wide as the text (68 characters of 14) */
 html.th-clean .row > .b > .reply-btn ~ .react-add { position: absolute; z-index: 2; top: -2px; inset-inline-end: 28px; width: 24px; height: 24px; margin: 0; padding: 0;
   display: flex; align-items: center; justify-content: center; box-sizing: border-box; border: 0; border-radius: 8px; font-size: 0; color: var(--c-t2);
@@ -1059,8 +1059,8 @@ html.th-clean .row.mine > .b > :is(.copy-btn, .reply-btn) { display: flex; float
 html.th-clean .row > .b:has(> .react-add) > .copy-btn { inset-inline-end: 56px; }
 html.th-clean .row.out > .b:has(> .copy-btn) { padding-inline-end: 56px; }
 html.th-clean .row.out > .b:has(> .copy-btn):has(> .react-add) { padding-inline-end: 84px; }
-html.th-clean .row.out > .b:has(> .byline):has(> .copy-btn) { grid-template-columns: minmax(0, auto) minmax(min-content, 1fr) 20px 20px; }
-html.th-clean .row.out > .b:has(> .byline):has(> .copy-btn):has(> .react-add) { grid-template-columns: minmax(0, auto) minmax(min-content, 1fr) 20px 20px 20px; }
+html.th-clean .row.out > .b:has(> .byline):has(> .copy-btn) { grid-template-columns: minmax(0, auto) minmax(auto, 1fr) 20px 20px; }
+html.th-clean .row.out > .b:has(> .byline):has(> .copy-btn):has(> .react-add) { grid-template-columns: minmax(0, auto) minmax(auto, 1fr) 20px 20px 20px; }
 /* a reply to you has them on the line of its name (in the box's head): the text of that line stops short of both too */
 html.th-clean .row > .b > .reply-box > .meta:has(> .copy-btn) { box-sizing: border-box; padding-inline-end: 56px; }
 @media (max-width: 760px) {
