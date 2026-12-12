@@ -139,11 +139,13 @@ class Stand(unittest.TestCase):
     def current(self):
         return appcode.current(os.path.join(self.state, "code"), self.codes())
 
-    def updater(self, claude="9.9.9", **update):
+    def updater(self, claude="9.9.9", runs_from=None, **update):
+        """runs_from: the layer the update process runs from, if not the pointer's."""
         from modules.update import layer
         cfg = {"update": {"enabled": True, "channel": "stable", "app": {"runtime": 1, "layer": True}, **update},
                "dev": {"name": "hub-dev"}}
-        return layer.LayerUpdater(os.path.join(self.codes(), self.current()), self.state, cfg, claude=lambda: claude,
+        return layer.LayerUpdater(os.path.join(self.codes(), runs_from or self.current()), self.state, cfg,
+                                  claude=lambda: claude,
                                   spawn=lambda *a: self.spawned.append(a), now=lambda: self.clock[0])
 
     def events(self, kind=None):
@@ -694,15 +696,11 @@ class Watchdog(Stand):
         t = self.read("update", "trial.json")
         self.assertEqual(self.trial.roll_layer(self.state, t, "timeout"), "rolled-back")
         self.assertEqual(self.current(), "1.2.3-team")
-        from modules.update import layer
-        cfg = {"update": {"enabled": True, "channel": "stable", "app": {"runtime": 1, "layer": True}},
-               "dev": {"name": "hub-dev"}}
-        theirs = layer.LayerUpdater(os.path.join(self.codes(), "1.3.0-team"), self.state, cfg, claude=lambda: "9.9.9",
-                                    spawn=lambda *a: None, now=lambda: self.clock[0])
         self.clock[0] += 48 * HOUR
-        theirs.check(apply=False)                # its pass before the restart: a pass prunes
+        # its pass before the restart: a pass that got this far has pruned
+        self.assertEqual(self.updater(runs_from="1.3.0-team").check(apply=False), "current")
         self.assertTrue(os.path.isfile(os.path.join(self.codes(), "1.3.0-team", appcode.MANIFEST)))
-        self.updater().check(apply=False)        # the previous code after the restart: the failed layer goes
+        self.assertEqual(self.updater().check(apply=False), "current")   # the previous code after the restart
         self.assertFalse(os.path.isdir(os.path.join(self.codes(), "1.3.0-team")))
 
     def run_watchdog(self, about, at=None):
