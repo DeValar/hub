@@ -90,6 +90,8 @@ attaches to each session's next message only what it has not seen yet; the page 
   past and its search stay open meanwhile. Nothing to enable: update the hub — thanks: @kalimullin (PR #149)
 - Clean: a switch that is on in Settings has one knob again, inside its track. The rows' switches drew two knobs, a large one
   on the track's bottom and end edges.
+- In the phone app the mark on a hub's tile in the list is drawn as in the app icon: the same rays, with the same gaps
+  between them and the same thin stroke, where it was a heavier and larger copy. Nothing to enable: update the app.
 - A session with a long name no longer squeezes the time in the name line of its reply. In the Clean theme (and in a narrow Classic
   window) the long name took the whole line and "3 min ago" was torn into a column of one letter each, pushing the text far down; now
   the name is cut with an ellipsis and the time stays whole on one line. Nothing to enable: update the page (reload it)
