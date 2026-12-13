@@ -9240,7 +9240,7 @@ def _run_into_turn(st, msg, run, ts, actions):
     turn's chain from its marker): the same turn (turn_seq) and task as at the run's start, the chain the outcome
     resolves to (chain.of_turn: `re` before `root`) is the turn's, the turn is no schedule firing's or hand-in note's
     (turn_sched, turn_service: the outcome would clear them), and no other insertion is still unread (its report may
-    move the chain before the outcome's). Not the hub or the liaison, not a hand-in, not while /compact runs or in a
+    move the chain before the outcome's; an FYI that rode with one is never reported and routes nothing). Not the hub or the liaison, not a hand-in, not while /compact runs or in a
     dark wake, and nothing rides with it (an FYI waits for a carrier of its own). Otherwise the queue, as before. Until
     Codex reports reading it (and no longer than to the next turn's start) it is in the session's run_unread: reading
     it then keeps the turn's marker (turn.started), and if the process or its thread goes first it comes back to the
@@ -9251,7 +9251,8 @@ def _run_into_turn(st, msg, run, ts, actions):
             or not run.get("turn") or sess.get("turn_seq") != run["turn"] or run.get("task") != sess.get("delegation") \
             or inject_refused(st, msg) or chain.of_turn(st, msg["id"]) != sess.get("turn_root") \
             or sess.get("turn_sched") or sess.get("turn_service") \
-            or not set(sess.get("inserted_unread") or ()) <= set(sess.get("run_unread") or ()) \
+            or any(m not in (sess.get("run_unread") or ()) and not (st["messages"].get(m) or {}).get("fyi")
+                   for m in sess.get("inserted_unread") or ()) \
             or sess.get("closing", "none") != "none" or parking.compacting(sess, ts) or "dark" in st:
         return
     _msg_move(msg, "_inject", ts)

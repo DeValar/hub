@@ -134,6 +134,19 @@ class RunOutcomeIntoTurn(unittest.TestCase):
         self.assertEqual(self.st["sessions"]["maps"]["turn_root"], now)
         self.assertNotEqual(now, head)
 
+    def test_an_fyi_that_rode_with_a_read_insertion_does_not_hold_the_outcomes(self):
+        # the week's replay: a hub's FYI rode with a letter inserted mid-turn; Codex reports the carrier, never the rider,
+        # so the rider stayed "unread" for the rest of a turn of hours and kept every outcome of it in the queue (38)
+        self.owner_turn()
+        reducer.new_message(self.st, "m900", "maps", "the pace is fine, no more disk reports", T0 + self.seq, fyi=True)
+        self.ok("message.received", None, {"to": "maps", "text": "accepted 43/250", **session("lead")})
+        letter = f"m{self.seq}"
+        self.ok("message.inject", letter, {"channel": "cli", "owner": True})   # the watchdog: needed now
+        self.assertIn("m900", self.st["sessions"]["maps"]["inserted_unread"])
+        self.ok("turn.started", "maps", {"marker": letter})
+        self.assertEqual(self.st["sessions"]["maps"]["inserted_unread"], ["m900"])
+        self.assertTrue(self.inserted(self.end(self.start())))
+
     def test_behind_an_unread_outcome_of_its_own_turn(self):
         self.owner_turn()
         first, second = self.start(), self.start()
