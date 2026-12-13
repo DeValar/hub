@@ -3098,7 +3098,12 @@ def _session_event(st, ev, data, actions):
             if left:
                 sess["run_unread"] = left
             else:
-                del sess["run_unread"]
+                gone = set(sess.pop("run_unread"))
+                rest = [m for m in sess.get("inserted_unread") or () if m not in gone]
+                if rest:   # one list with the other: a later outcome of this turn may go in (_run_into_turn)
+                    sess["inserted_unread"] = rest
+                else:
+                    sess.pop("inserted_unread", None)
         # what the turn began with: a continuation after a limit or a restart is of it, and so is the fold (_head,
         # _merged_into); the state of an older core has no turn_head, its turn_marker before this prompt is what the
         # turn began with
@@ -3351,10 +3356,10 @@ def _session_event(st, ev, data, actions):
         unread = sess.pop("inserted_unread", None)
         if kind == "session.exited" or kind == "session.started" and data.get("source") not in ("clear", "compact"):
             sess.pop("stdin_unread", None)   # a new process or none: no line of the old stdin is read any more
-        if kind == "session.exited" or kind == "session.started" and data.get("source") != "compact":
-            _run_outcomes_back(st, sess, ts)   # and /clear: a new Codex thread, the old one's input is gone
         elif unread:
             sess["stdin_unread"] = True   # the same process may start the next turn on it: _batch waits for that turn
+        if kind == "session.exited" or kind == "session.started" and data.get("source") != "compact":
+            _run_outcomes_back(st, sess, ts)   # and /clear: a new Codex thread, the old one's input is gone
     if to in LIVE:
         sess.pop("stopped", None)   # woken: the "stopped by you" mark is history now
     if sess["state"] != to:

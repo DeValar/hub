@@ -170,6 +170,27 @@ class RunOutcomeIntoTurn(unittest.TestCase):
         got = self.st["messages"][msg["id"]]
         self.assertEqual((got["state"], got.get("injected")), ("typing", None))   # free: typed into the new thread
 
+    def test_clear_keeps_the_mark_of_an_unread_stdin_line(self):
+        # review round 2: the outcomes' return on /clear must not take away "a line may still be unread" (_batch)
+        self.st["sessions"]["maps"]["engine"] = "claude"
+        self.turn()
+        self.ok("message.received", None, {"to": "maps", "text": "and the eyes too", "now": True, **OWNER})
+        mid = f"m{self.seq}"
+        self.assertIn(mid, self.st["sessions"]["maps"]["inserted_unread"])
+        self.ok("session.started", "maps", {"session_id": "s-maps-2", "source": "clear"})
+        self.assertTrue(self.st["sessions"]["maps"].get("stdin_unread"))
+
+    def test_a_new_turn_without_a_stop_lets_the_next_outcome_in(self):
+        # review round 2: the two unread lists stay in step when a new turn ends the wait mid-busy
+        self.owner_turn()
+        self.end(self.start())
+        self.ok("message.received", None, {"to": "lead", "text": "x", **OWNER})
+        reducer.new_message(self.st, "m801", "maps", "a letter that starts a turn", T0 + self.seq, frm=None)
+        self.st["messages"]["m801"]["state"] = "typing"
+        self.ok("turn.started", "maps", {"marker": "m801"})   # fresh: not inserted, no Stop between
+        self.assertNotIn("run_unread", self.st["sessions"]["maps"])
+        self.assertTrue(self.inserted(self.end(self.start())))
+
     def test_the_wait_for_reading_ends_with_the_next_turn(self):
         # review round 2: a mark Codex never reported would bring a stale notice back days later. Codex reads a steer
         # within its turn, and one refused at the turn's end starts the next turn itself: a new turn on something else
