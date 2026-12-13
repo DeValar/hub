@@ -119,6 +119,88 @@ class Carry(unittest.TestCase):
         self.assertNotIn(OI, seen["windows"])
 
 
+class Refusal(unittest.TestCase):
+    """A refusal on the overage window stands until its reset: a later reading of the same token without that window (a
+    probe asks a small model, the answer carries the week alone) says nothing about it."""
+
+    def setUp(self):
+        self.st, self.seq = reducer.empty(), 0
+        self.st["account"] = {"active": "b", "seen": {}, "blocked": {}}
+
+    def read(self, ts, windows, status="allowed", type="seven_day", account="a", **more):
+        self.seq += 1
+        self.st, _, why = reducer.reduce(self.st, {"seq": self.seq, "ts": ts, "type": "account.limits", "entity": None,
+                                                   "data": {"status": status, "type": type, "overage": False,
+                                                            "account": account, "windows": windows, **more}})
+        self.assertIsNone(why)
+        return self.st["account"]["seen"][account]
+
+    def refused(self, ts=1000):
+        return self.read(ts, {"seven_day": {"used": 0.52, "resets": 9000}, OI: {"used": 1, "resets": 9000}},
+                         status="rejected", type=OI)
+
+    def test_a_reading_without_the_window_keeps_the_refusal(self):
+        self.refused()
+        seen = self.read(1010, {"seven_day": {"used": 0.53, "resets": 9000}})
+        self.assertEqual((seen["status"], seen["type"]), ("rejected", OI))
+        self.assertEqual(seen["windows"], {"seven_day": {"used": 0.53, "resets": 9000}, OI: {"used": 1, "resets": 9000}})
+        self.assertEqual(budget.fill(seen, 1010), (1, OI))
+        again = self.read(1020, {"seven_day": {"used": 0.53, "resets": 9000}})   # and through the next one too
+        self.assertEqual((again["status"], again["type"]), ("rejected", OI))
+
+    def test_a_reading_with_the_window_replaces_it(self):
+        self.refused()
+        seen = self.read(1010, {"seven_day": {"used": 0.53, "resets": 9000}, OI: {"used": 0.7, "resets": 9000}})
+        self.assertEqual((seen["status"], seen["windows"][OI]["used"]), ("allowed", 0.7))
+
+    def test_the_reset_of_the_window_ends_it(self):
+        self.refused()
+        seen = self.read(9001, {"seven_day": {"used": 0.01, "resets": 19000}})
+        self.assertEqual(seen["status"], "allowed")
+        self.assertNotIn(OI, seen["windows"])
+
+    def test_a_fresh_token_is_not_held_by_the_previous_ones_refusal(self):
+        self.refused()
+        self.st["account"]["refreshed"] = {"a": 1005}
+        seen = self.read(1010, {"seven_day": {"used": 0.1, "resets": 9000}}, gen=1005)
+        self.assertEqual(seen["status"], "allowed")
+
+    def test_a_refusal_on_the_week_or_the_5_hours_is_as_before(self):
+        self.read(1000, {"five_hour": {"used": 1, "resets": 5000}}, status="rejected", type="five_hour")
+        seen = self.read(1010, {"seven_day": {"used": 0.5, "resets": 9000}})
+        self.assertEqual(seen["status"], "allowed")
+
+    def test_the_active_account_is_read_as_it_answers(self):
+        self.st["account"]["active"] = "a"   # all busy, the sessions stay on it: the pool frees it by its fresh answer
+        self.refused()
+        seen = self.read(1010, {"seven_day": {"used": 0.53, "resets": 9000}})
+        self.assertEqual(seen["status"], "allowed")
+
+    def test_the_cores_own_marks_end_with_a_reading(self):
+        # a one-off login refusal and a missing token are the core's marks, not a window: a token that answers ends them
+        for mark in ({"status": "rejected", "type": "auth", "revoked": False, "windows": {"auth": {"resets": 4600}}},
+                     {"status": "rejected", "type": "no_token", "at": 990, "windows": {"no_token": {"resets": 4600}}}):
+            with self.subTest(mark["type"]):
+                self.st["account"]["seen"]["a"] = {**mark, "ts": 1000}
+                seen = self.read(1010, {"seven_day": {"used": 0.5, "resets": 9000}})
+                self.assertEqual(seen["status"], "allowed")
+
+    def test_a_model_window_does_not_hold_the_account(self):
+        self.read(1000, {"seven_day": {"used": 0.5, "resets": 9000}, "seven_day_opus": {"used": 1, "resets": 9000}},
+                  status="rejected", type="seven_day_opus")
+        seen = self.read(1010, {"seven_day": {"used": 0.5, "resets": 9000}})
+        self.assertEqual(seen["status"], "allowed")
+
+    def test_a_5_hour_refusal_over_it_does_not_end_it(self):
+        self.refused()
+        five = self.read(1010, {"five_hour": {"used": 1, "resets": 5000}, "seven_day": {"used": 0.53, "resets": 9000}},
+                         status="rejected", type="five_hour")
+        self.assertEqual((five["type"], five["windows"][OI]["used"]), ("five_hour", 1))
+        seen = self.read(5010, {"five_hour": {"used": 0.01, "resets": 23000}, "seven_day": {"used": 0.53, "resets": 9000}})
+        self.assertEqual((seen["status"], seen["type"]), ("rejected", OI))
+        self.assertEqual(budget.fill(seen, 5010), (1, OI))
+
+
 class Notice(unittest.TestCase):
     def setUp(self):
         self.st, self.seq, self.now = reducer.empty(), 0, 100

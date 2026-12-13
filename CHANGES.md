@@ -51,6 +51,11 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Clean on a phone: «+» and the microphone of the message field (and the dictation microphone) take a tap 4 px around
   their circle, as "send" already did, so a finger on their edge no longer misses. They look the same. Reload the page
   — thanks: @visualpharm (PR #167)
+- Claude accounts: a refusal on the week-with-overage window now stays on a non-active account until that window resets.
+  A later reading of the same token that does not carry the window (the probe asks a small model) used to replace the
+  refusal, so the pool lifted the "busy" mark and moved every session back to an account that refused them again. A
+  reading that carries the window, a fresh token or the reset ends it; a 5-hour refusal on top of it does not. Takes
+  effect after `hub restart` — thanks: @visualpharm (PR #163)
 - Clean in the phone app: a tap a few pixels beside the round "back" of a chat's header (its corners, the strip to the
   screen's edge) now goes back instead of opening the line that had scrolled under the header. The button looks the
   same. Reload the page — thanks: @visualpharm (PR #165)
