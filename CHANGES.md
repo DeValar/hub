@@ -15,6 +15,19 @@ attaches to each session's next message only what it has not seen yet; the page 
 - A Codex session's conversation size in the status line ("125k · 63%") is no longer stale. Codex compacts a long turn
   by itself, and the line kept the size from the end of the previous turn, hours ago; now, as with Claude, after such a
   compaction the size is not shown until the turn ends. Nothing to enable: restart the hub (`hub restart`)
+- The card "make this folder a git repository" got four edges closed. The first commit also leaves out an `.npmrc` with a
+  token or a password, `.netrc`, `.pypirc`, `credentials.json` and private keys named like `id_rsa` or `id_rsa.bak` in
+  any case (their `.pub` halves stay), and a folder's own .gitignore that takes one back is refused with the path named. The "solo" checkbox takes an open card back, as a number
+  of 0 does, so a «Yes» is never pressed on a card that can do nothing. A git that knows only your name or only your address
+  gets the missing half for that one commit, and your config is untouched. A card that left without an answer (taken off
+  the list, or on a hub that is gone) no longer stops the session from being asked again. Nothing to enable: update the
+  hub — thanks: @kalimullin (PR #158)
+- The first commit that the card "make this folder a git repository" makes now looks inside a file named `id_*` and leaves
+  it out when it holds a private key, so `id_rsa_old`, `id_rsa-backup` and `id_rsa2` no longer go into the history (a
+  file that only starts like the name, such as a parser or a public key, stays). The address in your `EMAIL` variable is
+  the author's when your git config has none, a byte order mark no longer hides a token on the first line of an `.npmrc`,
+  and every credential name (`.env*`, `*.p12`, `*_rsa`, and the rest) is matched in any case, on Linux too, so
+  `deploy_RSA` no longer refuses the whole folder. Nothing to enable: update the hub — thanks: @kalimullin (PR #159)
 - A Codex session no longer gathers "hub run … ended" notices in its queue. A Codex turn can go on for hours and the
   session reads its run's log itself, so the notices waited under the input with "Now" and the bin, dozens at a time,
   and after the turn took a turn each only to say "already taken into account". Now the outcome of a run goes into the

@@ -2547,6 +2547,7 @@ def _session_event(st, ev, data, actions):
         if want:
             sess["solo"] = True
             sess.pop("parallel", None)   # "solo" instead of its own number: a session has one of the three (core/minihub.own)
+            repocard.withdraw(st, name)   # no own number any more: a «Yes» would do nothing
         else:
             sess.pop("solo", None)
         _modes_follow(st, ev, before)
