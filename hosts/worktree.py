@@ -758,7 +758,15 @@ def make_repo(cwd, skip=None, hub=None):
         return "nested", nested
     if over:
         return "big", (files, total)
-    who = () if _git(cwd, "config", "user.email")[1] else REPO_IDENTITY
+    # git itself decides first: where it names an author and a committer (the config, the environment, the machine's own
+    # user name and address) nothing is given. Only where it cannot, the half the config lacks (a name without an address
+    # or the reverse) is given for this commit alone; the owner's config stays as it is
+    who = ()
+    if any(_git(cwd, "var", ident)[0] != 0 for ident in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
+        if not _git(cwd, "config", "user.name")[1]:
+            who += REPO_IDENTITY[:2]
+        if not _git(cwd, "config", "user.email")[1]:
+            who += REPO_IDENTITY[2:]
     quiet = tempfile.mkdtemp(prefix="hub-nohooks-")
     safe = ("-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + quiet, "-c", "core.fsmonitor=false")
     try:

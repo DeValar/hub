@@ -41,8 +41,9 @@ YES, NO = "yes", "no"
 # What a name cannot tell is found by the scan (hosts/worktree.repo_scan): an environment is a folder with a pyvenv.cfg, a
 # conda-meta or a bin/activate, and a *.pem or *.key is left out unless it is a Keynote file or holds certificates only.
 SKIP = (".env*", "!.env.example", "!.env.sample", "!.env.template", "*.p12", "*.pfx", "*_rsa", "*_dsa",
-        "*_ecdsa", "*_ed25519", ".claude/settings.local.json", "node_modules/", "__pycache__/", ".claude/worktrees/",
-        ".DS_Store")
+        "*_ecdsa", "*_ed25519", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "!id_*.pub", ".npmrc", ".netrc",
+        ".pypirc", "credentials.json", ".claude/settings.local.json", "node_modules/", "__pycache__/",
+        ".claude/worktrees/", ".DS_Store")
 
 
 def number(sess):
@@ -51,13 +52,21 @@ def number(sess):
     return isinstance(n, int) and not isinstance(n, bool) and n >= 1 and not (sess or {}).get("solo")
 
 
+def _open(st, sess):
+    """The session's card still stands: on a holder that is alive (a card on a hub that is gone, or taken off its list by
+    anything but an answer, is nobody's: the mark repo_ask must not keep the session from being asked again)."""
+    rid = sess.get("repo_ask")
+    return bool(rid) and any(a.get("request_id") == rid for h in st["sessions"].values()
+                             if h.get("state") not in minihub.GONE for a in h.get("asks") or [])
+
+
 def wanted(st, sess):
     """The owner gave this session a number of executors (number) and its folder the core found not to be git
     (solo_auto), not the hub's own (hub_folder: the daemon's fact), git answers for it, and no card is open for it."""
     sess = sess or {}
     return bool(sess.get("cwd")) and sess.get("state") not in minihub.GONE and minihub.lead(sess) and number(sess) \
         and minihub.auto_code(sess.get("solo_auto")) == "none" and not sess.get("folder_error") \
-        and not sess.get("hub_folder") and not sess.get("repo_ask")
+        and not sess.get("hub_folder") and not _open(st, sess)
 
 
 def is_card(ask):
@@ -93,6 +102,7 @@ def form(lang, name, cwd, also):
 def ask(st, ev, sess):
     """Open the card for sess (wanted checked by the caller)."""
     from core import reducer
+    withdraw(st, sess["name"])   # a gone card of the session (its hub went, a list was cleared) leaves no ask or mark behind
     carrier = st["sessions"].get(reducer._hub(st) or "") or sess
     card = form(i18n.state_lang(st) or i18n.SOURCE, sess["name"], sess["cwd"], others(st, sess))
     request_id = f"repo:{sess['name']}:{ev['seq']}"
