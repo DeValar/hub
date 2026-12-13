@@ -12,6 +12,7 @@ import time
 import unittest
 from unittest import mock
 
+import platforms
 from core import catalog
 from hosts.streamjson import StreamHost
 
@@ -131,7 +132,7 @@ class CodexWithoutClaudeNetwork(unittest.TestCase):
 
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="claude-config-")
-        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.addCleanup(platforms.current.rmtree, self.dir)
         self.hub_json = os.path.join(self.dir, "hub.json")
         self.enterContext(mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.dir, "HUB_CONFIG": self.hub_json}))
         for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"):   # the run's own proxy is not the settings' one
@@ -141,7 +142,7 @@ class CodexWithoutClaudeNetwork(unittest.TestCase):
                                "CLAUDE_CODE_OAUTH_TOKEN": "fake-token"}}, f)
         from hosts.codex import CodexHost
         self.state = tempfile.mkdtemp(prefix="hubs-")
-        self.addCleanup(shutil.rmtree, self.state, True)
+        self.addCleanup(platforms.current.rmtree, self.state)
         here = os.path.dirname(os.path.abspath(__file__))
         self.codex = CodexHost(self.state, codex=(sys.executable, os.path.join(here, "fakes", "fake_codex.py")), env={})
         self.claude = StreamHost(self.state, claude=(sys.executable, "-c", ""), env={})
