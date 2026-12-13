@@ -770,7 +770,7 @@ def _identity(cwd):
     user.useConfigOnly, and where it cannot answer the half the config lacks (a name without an address or the reverse)
     is the hub's. Asked in the repository, after `git init`: an includeIf "gitdir:" holds only for it. The EMAIL
     variable is the owner's address too, but git does not take it with useConfigOnly (and a config address beats it), so
-    it is what the missing address becomes, before the hub's."""
+    it is what the missing address becomes (the part in <…> when it holds a name too), before the hub's."""
     if all(_git(cwd, "-c", "user.useConfigOnly=true", "var", ident)[0] == 0
            for ident in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
         return ()
@@ -779,7 +779,10 @@ def _identity(cwd):
         who += REPO_IDENTITY[:2]
     if not _git(cwd, "config", "user.email")[1]:
         mail = os.environ.get("EMAIL", "").strip()
-        who += ("-c", "user.email=" + mail) if mail else REPO_IDENTITY[2:]
+        inside = re.search(r"<([^<>]*)>", mail)   # EMAIL may hold a whole mailbox ("Some Owner <me@example.org>"): its address
+        if inside:
+            mail = inside.group(1).strip()
+        who +=("-c", "user.email=" + mail) if mail else REPO_IDENTITY[2:]
     return who
 
 

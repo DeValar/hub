@@ -40,12 +40,15 @@ YES, NO = "yes", "no"
 # "/" at the end — a directory, "!" — taken back (the git form, the last match wins: hosts/worktree.repo_skipped).
 # What a name cannot tell is found by the scan (hosts/worktree.repo_scan): an environment is a folder with a pyvenv.cfg, a
 # conda-meta or a bin/activate, a *.pem or *.key is left out unless it is a Keynote file or holds certificates only, and
-# an .npmrc only when it holds a token or a password (an _authToken, _auth or _password line: _secret_npmrc), and an
-# id_* file (id_rsa, id_rsa_old, id_rsa-backup, id_rsa2) only when it holds a private key (_secret_id), so a name that
-# only starts like a key's (id_rsa_parser.py) stays.
+# an .npmrc only when it holds a token or a password (an _authToken, _auth or _password line: _secret_npmrc). What
+# ssh-keygen names a key (KEYS) is left out by the name, with its copies after a dot (id_rsa.bak), whatever the file holds:
+# a key may be saved in an encoding the content check cannot read (UTF-16 from a Windows shell). Any other id_* file
+# (id_rsa_old, id_rsa-backup, id_rsa2) only when it holds a private key (_secret_id), so a name that only starts like a
+# key's (id_rsa_parser.py) stays.
 # The names of the credential files below are written in any case (_any_case): the exclude file of a git on a
 # case-sensitive disk (Linux) tells case apart, and ID_RSA, .ENV or deploy_RSA left to the index there would be a key in
 # the history or a refused folder.
+KEYS = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk")   # what ssh-keygen names a private key
 
 
 def _any_case(pattern):
@@ -55,7 +58,10 @@ def _any_case(pattern):
 
 
 SKIP = (*map(_any_case, (".env*", "!.env.example", "!.env.sample", "!.env.template", "*.p12", "*.pfx", "*_rsa", "*_dsa",
-                         "*_ecdsa", "*_ed25519", ".netrc", ".pypirc", "credentials.json")),
+                         "*_ecdsa", "*_ed25519",
+                         # a key and its copies with a suffix after a dot (id_rsa.bak), not a file that only starts like one
+                         # (id_rsa_parser.py); the public half is taken back
+                         *KEYS, *(k + ".*" for k in KEYS), "!id_*.pub", ".netrc", ".pypirc", "credentials.json")),
         ".claude/settings.local.json", "node_modules/", "__pycache__/", ".claude/worktrees/", ".DS_Store")
 
 

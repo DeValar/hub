@@ -288,6 +288,25 @@ class Make(Tmp):
                 self.assertEqual(sorted(git(folder, "ls-files").split("\n")), sorted(keep))
                 self.assertEqual(git(folder, "status", "--short"), "")
 
+    def test_a_key_saved_in_utf16_stays_out_by_the_name_ssh_keygen_gives_it(self):
+        # what `type key > id_rsa.bak` writes in a Windows PowerShell: the content check looks for ASCII and cannot read it
+        keys = ["id_rsa.bak", "id_ed25519_sk", "keys/ID_RSA.BAK", "keys/id_ecdsa_sk.old", "backup/Id_Dsa", "id_ed25519.2024"]
+        keep = ["id_rsa.pub", "keys/ID_RSA.PUB", "src/id_rsa_parser.py", "images/id_card.png", "id_rsa_notes.txt"]
+        for sensitive in (False, True):
+            with self.subTest(case_sensitive=sensitive), contextlib.ExitStack() as stack:
+                if sensitive:
+                    stack.enter_context(case_sensitive_git())
+                folder = plain(self.tmp, f"wide{sensitive}", files=["a.txt"])
+                for rel in keys + keep:
+                    os.makedirs(os.path.join(folder, os.path.dirname(rel)), exist_ok=True)
+                    with open(os.path.join(folder, *rel.split("/")), "wb") as f:
+                        f.write(PRIVATE.encode("utf-16") if rel in keys else b"not a key\n")
+                with open(os.path.join(folder, "id_rsa.bak"), "rb") as f:
+                    self.assertNotIn(b"PRIVATE KEY", f.read())                 # a content check sees nothing here
+                self.assertEqual(worktree.make_repo(folder), ("made", None))
+                self.assertEqual(sorted(git(folder, "ls-files").split("\n")), sorted(["a.txt"] + keep))
+                self.assertEqual(git(folder, "status", "--short"), "")
+
     def test_a_file_too_big_to_read_whole_is_a_secret_for_every_content_check_and_one_at_the_limit_is_not(self):
         limit = 1048576                                                         # 1 MiB, written out: the test does not read the code's constant
         pad = b"x" * 99 + b"\n"
@@ -409,6 +428,16 @@ class Make(Tmp):
                     self.assertEqual(worktree.make_repo(folder), ("made", None))
                 self.assertEqual(git(folder, "log", "-1", "--format=%an <%ae>|%cn <%ce>"),
                                  f"{name} <owner@example.com>|{name} <owner@example.com>")
+
+    def test_the_address_in_a_whole_mailbox_of_the_environment_is_the_commits_address(self):
+        # EMAIL may be "Some Owner <me@example.org>": the address is what stands inside the brackets
+        for i, (mail, want) in enumerate((("Some Owner <me@example.org>", "me@example.org"), ("  <me@example.org>  ", "me@example.org"),
+                                          ("me@example.org", "me@example.org"), ("Some Owner <>", "hub@localhost"))):
+            with self.subTest(mail=mail):
+                with author_env(GIT_CONFIG_GLOBAL=self.config("", f"box{i}"), GIT_CONFIG_NOSYSTEM="1", EMAIL=mail):
+                    folder = plain(self.tmp, f"box{i}")
+                    self.assertEqual(worktree.make_repo(folder), ("made", None))
+                self.assertEqual(git(folder, "log", "-1", "--format=%ae|%ce"), f"{want}|{want}")
 
     def test_an_author_the_config_gives_by_the_folders_git_dir_is_the_commits(self):
         # includeIf "gitdir:" holds only inside a repository: asked before `git init`, git saw no author and the hub's was given
