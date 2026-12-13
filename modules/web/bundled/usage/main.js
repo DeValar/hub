@@ -54,12 +54,27 @@ function dayName(iso, i, n) {
 }
 // the label under a day's bar, in two forms: the name ("Thu 10", "yesterday", "today") and the weekday alone. Seven names
 // do not fit across a phone ("yesterday" ran over "today", at a larger text size the dates ran into each other): there
-// the styles show the weekdays instead, which is enough to tell seven days in a row apart (usage.css)
+// the styles show the weekdays instead, which is enough to tell seven days in a row apart (usage.css). Where even a short
+// weekday is wider than its column (Arabic ones are whole words, at a large text size) the row takes the narrow form
+// ("T", «خ»): fitDays
 function dayLabel(iso, i, n) {
   const box = el("span", "us-col-day");
-  const short = new Date(iso + "T12:00:00").toLocaleDateString(hub.locale, { weekday: "short" });
-  box.append(el("span", "us-col-name", dayName(iso, i, n)), el("span", "us-col-wd", short));
+  const wd = (weekday) => new Date(iso + "T12:00:00").toLocaleDateString(hub.locale, { weekday });
+  box.append(el("span", "us-col-name", dayName(iso, i, n)), el("span", "us-col-wd", wd("short")), el("span", "us-col-nw", wd("narrow")));
   return box;
+}
+// the row of days gets "us-tight" when a short weekday does not fit inside its column. Measured on a canvas in the label's
+// own font, so the forms are not switched back and forth to look; again on any change of the row's or a label's size
+// (the width of the window, the text size, a font that loaded later)
+let pen = null;
+function fitDays(row) {
+  pen ??= document.createElement("canvas").getContext("2d");
+  const tight = [...row.children].some((b) => {
+    const wd = b.querySelector(".us-col-wd"), s = getComputedStyle(b), f = getComputedStyle(b.querySelector(".us-col-day"));
+    pen.font = `${f.fontStyle} ${f.fontWeight} ${f.fontSize} ${f.fontFamily}`;   // the shown label's: wd itself may be hidden
+    return pen.measureText(wd.textContent).width > b.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) + 0.5;
+  });
+  if (row.classList.contains("us-tight") !== tight) row.classList.toggle("us-tight", tight);
 }
 
 async function load() {
@@ -144,6 +159,9 @@ function daysChart(v, key) {
     row.append(b);
   });
   wrap.append(row);
+  const fit = new ResizeObserver(() => fitDays(row));
+  fit.observe(row);
+  row.querySelectorAll(".us-col-day").forEach((d) => fit.observe(d));
   return wrap;
 }
 
