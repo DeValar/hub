@@ -5,6 +5,14 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
+## 2026-12-13
+- The first commit that the card "make this folder a git repository" makes now looks inside a file named `id_*` and leaves
+  it out when it holds a private key, so `id_rsa_old`, `id_rsa-backup` and `id_rsa2` no longer go into the history (a
+  file that only starts like the name, such as a parser or a public key, stays). The address in your `EMAIL` variable is
+  the author's when your git config has none, a byte order mark no longer hides a token on the first line of an `.npmrc`,
+  and every credential name (`.env*`, `*.p12`, `*_rsa`, and the rest) is matched in any case, on Linux too, so
+  `deploy_RSA` no longer refuses the whole folder. Nothing to enable: update the hub — thanks: @kalimullin (PR #NNN)
+
 ## 2026-12-12
 - The card "make this folder a git repository" got four edges closed. The first commit also leaves out `.npmrc`, `.netrc`,
   `.pypirc`, `credentials.json` and private keys named like `id_rsa.bak` (their `.pub` halves stay), and a folder's own
