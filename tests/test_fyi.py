@@ -370,7 +370,22 @@ class SendNow(unittest.TestCase):
         self.carrier()
         self.deliver(c["id"])
         self.assertEqual([self.msg(m)["state"] for m in (a, b)], ["delivered", "delivered"])
+        self.assertNotIn("turn_service", self.st["sessions"]["devops"])   # its result is the owner's: he asked for it
         self.assertEqual(self.ev("message.fyi_now", "devops", **OWNER), reducer.FYI_NOW_NONE)   # nothing left aside
+
+    def test_rows_of_a_carrier_back_in_the_queue_go_now(self):
+        # a carrier whose typing gave up went back to the queue with its riders still given to it: they are not on
+        # their way, and a busy session must read them now, not after its long turn
+        _, task = self.send("look into the deploy", who=OWNER)
+        self.deliver(task["id"])
+        a, b = self.two_aside()
+        _, held = self.send("a task for later", who=MAPS, delegation="dX")   # queued behind the turn, not injectable
+        self.st["messages"][a]["with"] = held["id"]
+        self.assertIsNone(self.ev("message.fyi_now", "devops", **OWNER))
+        c = self.carrier()
+        self.assertEqual((c["state"], [self.msg(m)["state"] for m in (a, b)]), ("delivered", ["delivered", "delivered"]))
+        (typed,) = self.typed(c["id"])
+        self.assertIn("task 12 went to review", typed["text"])
 
     def test_a_busy_session_gets_it_inserted_into_the_running_turn(self):
         _, task = self.send("look into the deploy", who=OWNER)

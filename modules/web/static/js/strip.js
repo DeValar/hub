@@ -156,13 +156,17 @@ function queueRow(s, it, first, total, all = []) {
 // one a turn, inserts it into a busy one's turn (POST /api/fyi/send). Not for one that sleeps on purpose (handed in,
 // stopped): the core does not wake it for this. Pressed — it stays off until the snapshot takes those rows away
 const ASLEEP_ON_PURPOSE = ["retired", "closed", "failed", "removed"];
+const FYI_SENT_FOR = 20000;   // a pressed "Send now" stays off at most this long if the rows do not leave
 function fyiSend(s, aside) {
   if (ASLEEP_ON_PURPOSE.includes(s.state)) return [];
   const b = btn(t("web.strip.send_now"), async () => {
-    fyiSent.set(s.name, aside.map((x) => x.id));
+    const ids = aside.map((x) => x.id);
+    fyiSent.set(s.name, ids);
     render();
     const r = await post("/api/fyi/send", { session: s.name });
-    if (r.error) { fyiSent.delete(s.name); banner(r.error); render(); }
+    if (r.error) { fyiSent.delete(s.name); banner(r.error); render(); return; }
+    // the core may decide later than the answer (202 "queued") and refuse then, silently: the button comes back
+    setTimeout(() => { if (fyiSent.get(s.name) === ids) { fyiSent.delete(s.name); render(); } }, FYI_SENT_FOR);
   });
   b.classList.add("strip-fyi-send");
   b.title = t("web.strip.fyi_send_hint");

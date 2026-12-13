@@ -3170,8 +3170,9 @@ def _session_event(st, ev, data, actions):
         # a turn only on the core's notes about another session's hand-in (lessons): its result is not one for the
         # owner (turn.result); anything else taken in, an insertion mid-turn too, makes it an ordinary turn. A new turn
         # without a marker (Claude Code woke it: a background job of some earlier turn ended) is ordinary: its result may
-        # be the owner's
-        if took and all(m and delegations._service(m) for m in took) and (fresh or sess.get("turn_service")):
+        # be the owner's. The owner's "Send now" of the "FYI" (_fyi_now) is about no task, but its result is his: he asked
+        if took and all(m and delegations._service(m) and not m.get("fyi_now") for m in took) \
+                and (fresh or sess.get("turn_service")):
             sess["turn_service"] = True
         elif took or fresh:
             sess.pop("turn_service", None)   # no key on ordinary turns: the state (and a snapshot of it) stays as it was
@@ -3390,8 +3391,8 @@ def _session_event(st, ev, data, actions):
             sess["closing"] = decide(CLOSING, sess["closing"], "_cancel")[0]  # it left by itself: the handover is cancelled
     if to == "removed" and current not in ("removed", "retired") and minihub.runner(sess):
         # the executor left: tell whoever raised it, lessons from its result go to CLAUDE.md (spec section 4). Removed
-        # from asleep or parked (the term, or by hand), it already fell asleep after its work: the note rides with the
-        # raiser's next message instead of waking it (a cleanup of many old executors woke it once per executor)
+        # from asleep or parked (the term, or by hand), it already fell asleep after its work: a late note — one message
+        # for a cleanup of many (a wake per executor cost a turn each), aside for a raiser asleep on purpose (_lessons_note)
         _lessons_note(st, ev, sess, late=current in ("asleep", "parked"), gone=True)
     if to in ("closed", "failed", "removed") and current not in ("closed", "failed", "removed") and minihub.runner(sess):
         # and a crashed or closed one: its checks would otherwise fire at the hub as "the session is gone, decide who gets it"
@@ -3902,18 +3903,21 @@ def _late_note(st, ev, up, name, text):
     holds LATE_NOTES of them, the rest of the removed are named in one more line of it. Counted are all its late notes
     still aside, also those already given to a carrier message (its redelivery gathers every aside one again, _ride),
     and grouped as _ride groups them (by session); only a line not yet given is extended (a formed block is not
-    changed). A block delivered — the next starts anew."""
-    aside = [m for m in st["messages"].values() if m.get("late_note") and m["state"] == "aside" and m["session"] == up]
+    changed). A block delivered — the next starts anew. Counted by the raiser they are for (late_for): one asleep on
+    purpose does not get them itself — new_message passes them on to whoever raised it, or to the hub."""
+    aside = [m for m in st["messages"].values() if m.get("late_note") and m["state"] == "aside"
+             and m.get("late_for", m["session"]) == up]
     more = next((m for m in aside if "late_count" in m and not m.get("with")), None)
     if more is None and sum("late_count" not in m for m in aside) < LATE_NOTES:
-        new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True, late_note=True)
+        new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True, late_note=True,
+                    late_for=up)
         return
     names, n = ((more["late_more"], more["late_count"]) if more else ([], 0))
     names, n = (names + [name])[:LATE_NAMES], n + 1   # the names it spells out, the rest only counted
     text = _late_line(n, names)
     if more is None:
         new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True, late_note=True,
-                    late_more=names, late_count=n)
+                    late_for=up, late_more=names, late_count=n)
     else:   # the line is rewritten whole: its marks with it
         more.update(text=str(text), l10n=coretext.marks(text), late_more=names, late_count=n)
 
@@ -9322,6 +9326,9 @@ def _fyi_now(st, ev, data, actions):
     aside = [m for m in st["messages"].values() if m["state"] == "aside" and m["session"] == sess["name"]]
     if not aside:
         raise Rejected(FYI_NOW_NONE)
+    for m in aside:   # given to a carrier that went back to the queue (its typing gave up): not on their way, go now
+        if m.get("with") and (st["messages"].get(m["with"]) or {}).get("state") != "typing":
+            m.pop("with")
     if all(m.get("with") for m in aside) or any(m.get("fyi_now") and m["state"] == "queued" and m["session"] == sess["name"]
                                                 for m in st["messages"].values()):
         return   # pressed again while they are on their way (typed with a carrier, or its note waits for the session)

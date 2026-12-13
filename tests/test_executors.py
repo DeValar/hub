@@ -632,6 +632,34 @@ class Core(unittest.TestCase):
         self.assertNotEqual(last["id"], note["id"])
         self.assertTrue(last["text"].endswith("frontend-ci-last"))
 
+    def test_late_notes_of_a_raiser_asleep_on_purpose_stay_capped_also_when_redelivered(self):
+        # a raiser that sleeps on purpose (retired) is not woken: its late notes go aside, passed on to the hub
+        # (new_message), in one capped block per raiser. A carrier of a block can go back to the queue: its redelivery
+        # gathers every aside note again (_ride), so the notes of removals made meanwhile count against the same cap
+        names = [f"frontend-ci-{i}" for i in range(2 * reducer.LATE_NOTES + 2)]
+        for name in names:
+            self.put_to_sleep_by_raiser(name, text=self.LESSON + " " + name)
+        for m in [m for m in self.st["messages"].values() if m["session"] == "frontend"
+                  and m["state"] in ("queued", "typing")]:
+            self.ev("turn.started", "frontend", marker=m["id"], ts=2100)
+            self.ev("turn.stopped", "frontend", ts=2101)
+        self.st["sessions"]["frontend"]["state"] = "retired"
+        first, second = names[:reducer.LATE_NOTES + 1], names[reducer.LATE_NOTES + 1:]
+        for i, name in enumerate(first):
+            self.ev("session.remove_requested", name, retired=True, ts=9000 + i)
+        aside = [m for m in self.st["messages"].values() if m.get("late_for") == "frontend"]
+        self.assertEqual(({m["session"] for m in aside}, {m["state"] for m in aside}, len(aside)),
+                         ({"hub"}, {"aside"}, reducer.LATE_NOTES + 1))
+        carrier = reducer.new_message(self.st, "mtest", "hub", "a new task", 9100)
+        reducer._ride(self.st, carrier)
+        self.assertEqual(carrier["fyi_note"].count("CI secrets"), reducer.LATE_NOTES)
+        for i, name in enumerate(second):   # removed while that carrier is still on its way
+            self.ev("session.remove_requested", name, retired=True, ts=9200 + i)
+        reducer._ride(self.st, carrier)      # delivered again: one block of every aside note
+        self.assertEqual(carrier["fyi_note"].count("CI secrets"), reducer.LATE_NOTES)
+        for name in names[reducer.LATE_NOTES:]:
+            self.assertIn(name, carrier["fyi_note"])
+
     def test_a_late_note_once_typed_is_not_extended(self):
         # typed (it may go back to the queue if the raiser's process leaves mid-input): what it read stays what it was
         names = [f"frontend-ci-{i}" for i in range(3)]
