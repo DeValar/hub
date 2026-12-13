@@ -52,6 +52,45 @@ function dayName(iso, i, n) {
   const d = new Date(iso + "T12:00:00");
   return d.toLocaleDateString(hub.locale, { weekday: "short", day: "numeric" });
 }
+// the label under a day's bar, in two forms: the name ("Thu 10", "yesterday", "today") and the weekday alone. Seven names
+// do not fit across a phone ("yesterday" ran over "today", at a larger text size the dates ran into each other): there
+// the styles show the weekdays instead, which is enough to tell seven days in a row apart (usage.css). Where even a short
+// weekday is wider than its column (Arabic ones are whole words, at a large text size) the row takes the narrow form
+// ("T", «خ»): fitDays
+function dayLabel(iso, i, n) {
+  const box = el("span", "us-col-day");
+  const wd = (weekday) => new Date(iso + "T12:00:00").toLocaleDateString(hub.locale, { weekday });
+  box.append(el("span", "us-col-name", dayName(iso, i, n)), el("span", "us-col-wd", wd("short")), el("span", "us-col-nw", wd("narrow")));
+  return box;
+}
+// the row of days gets "us-tight" when a short weekday does not fit inside its column. Measured on a canvas in the label's
+// own font, so the forms are not switched back and forth to look; again on any change of the row's or a label's size
+// (the width of the window, the text size) and when a font loads (a later one may be wider or narrower). A redrawn row
+// takes over its block's observer. The narrow forms may repeat a letter ("T" for Tue and Thu) — read in order under their
+// bars, like a calendar's header, and only where the short ones would run into each other
+let pen = null, fontsWatched = false;
+const fits = {};   // the observer of each block's row (main, other): a redrawn row replaces it
+function fitDays(row) {
+  if (!row.isConnected || !row.offsetWidth) return;   // a hidden view has no widths to fit to
+  pen ??= document.createElement("canvas").getContext("2d");
+  const tight = [...row.children].some((b) => {
+    const wd = b.querySelector(".us-col-wd"), s = getComputedStyle(b), f = getComputedStyle(wd);   // longhands hold while hidden
+    pen.font = `${f.fontStyle} ${f.fontWeight} ${f.fontSize} ${f.fontFamily}`;
+    pen.letterSpacing = f.letterSpacing === "normal" ? "0px" : f.letterSpacing;
+    const room = b.getBoundingClientRect().width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
+    return pen.measureText(wd.textContent).width > room;
+  });
+  if (row.classList.contains("us-tight") !== tight) row.classList.toggle("us-tight", tight);
+}
+function watchDays(row, key) {
+  fits[key]?.disconnect();
+  const fit = fits[key] = new ResizeObserver(() => fitDays(row));
+  fit.observe(row);
+  row.querySelectorAll(".us-col-day").forEach((d) => fit.observe(d));
+  if (fontsWatched || !document.fonts) return;
+  fontsWatched = true;
+  document.fonts.addEventListener("loadingdone", () => document.querySelectorAll(".us-days .us-cols").forEach(fitDays));
+}
 
 async function load() {
   if (busy) return;
@@ -130,11 +169,12 @@ function daysChart(v, key) {
     const f = el("span", "us-col-fill");
     f.style.height = `${Math.max(d.total ? 3 : 0, (d.total / max) * 100)}%`;
     track.append(f);
-    b.append(val, track, el("span", "us-col-day", dayName(d.day, i, days.length)));
+    b.append(val, track, dayLabel(d.day, i, days.length));
     b.addEventListener("click", () => { period[key] = i === days.length - 1 ? "today" : `day:${d.day}`; paint(); });
     row.append(b);
   });
   wrap.append(row);
+  watchDays(row, key);
   return wrap;
 }
 
