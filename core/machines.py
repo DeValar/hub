@@ -287,9 +287,6 @@ MESSAGE = {
         # the executor was stopped (session.stop_requested) before it read a line inserted mid-turn (no turn of its
         # own yet, the turn still running): the killed process will not read it, and the next turn does not get it
         "_stopped": {"delivered": ("failed", [])},
-        # a Codex session's insertion that no turn took (Codex reports each one it takes) when its process goes:
-        # back to the queue, for the next process or whoever raised a stopped executor (reducer._codex_unread_back)
-        "_unread_back": {"delivered": ("queued", [])},
         # the owner removes it from the queue himself, before the turn (page, "Delete" button), not waiting for the
         # session to see it
         "_cancel": {"queued": ("failed", []), "aside": ("failed", [])},
