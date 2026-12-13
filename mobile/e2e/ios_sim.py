@@ -400,6 +400,10 @@ class Run:
         finally:
             self.env_extra = {}
             self.sh(["xcrun", "simctl", "ui", self.udid, "appearance", "light"])
+        # back from a plugin's view (Usage) at once and after the background loads no document anew; a page iOS ended in
+        # the background comes back under the loading screen, on the view it was on (a tester, 13.12)
+        self.ui("test49BackFromUsage")
+        self.ui("test49bBackFromUsageAfterThePageCameBack")
 
         mark("probe")
         self.ui("test2WindowProbe")
