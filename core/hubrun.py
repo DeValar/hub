@@ -126,7 +126,8 @@ def _valid(data, ts):
 
 def apply(st, ev, data, ctx):
     """run.requested / run.stop_requested / core.run_started / core.run_ended. ctx: new_message, chain(sess) — the
-    turn's chain fields (root, re or for_delegation) the outcome message continues."""
+    turn's chain fields (root, re or for_delegation) the outcome message continues, insert(msg, run) — the outcome into
+    the running turn when the core lets it in (reducer._run_into_turn)."""
     kind = ev["type"]
     if kind == "run.requested":
         name = ev.get("entity")
@@ -144,6 +145,9 @@ def apply(st, ev, data, ctx):
         command, cwd, until = _valid(data, ev["ts"])
         sess = st["sessions"][run["session"]]
         run.update(command=command, cwd=cwd, until_at=until, ts=ev["ts"], **ctx["chain"](sess))
+        if sess.get("state") == "busy" and sess.get("turn_seq"):
+            # the turn that started it and that turn's task: its outcome may go into it while both hold (_ended)
+            run.update(turn=sess["turn_seq"], **({"task": sess["delegation"]} if sess.get("delegation") else {}))
         st.setdefault("hub_runs", {})[run["id"]] = run
     run["state"], run["since"] = to, ev["ts"]
     if "started" in todo:
@@ -170,8 +174,10 @@ def _ended(st, ev, run, data, ctx):
     run["ended_at"] = ev["ts"]
     sess = st["sessions"].get(run["session"])
     if sess is not None and sess["state"] not in GONE and not run.get("quiet"):
-        ctx["new_message"](st, f"m{ev['seq']}", run["session"], outcome(run, data, ev["ts"]), ev["ts"],
-                           origin=forms.ORIGIN_CORE, **_chain_now(st, run))
+        msg = ctx["new_message"](st, f"m{ev['seq']}", run["session"], outcome(run, data, ev["ts"]), ev["ts"],
+                                 origin=forms.ORIGIN_CORE, **_chain_now(st, run))
+        if msg and ctx.get("insert"):
+            ctx["insert"](msg, run)
     _prune(st, run["session"])
 
 

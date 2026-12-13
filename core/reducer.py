@@ -2050,7 +2050,8 @@ def _apply(st, ev, actions):
     if kind.startswith("net."):  # the Hubnet network was removed from the hub (02.10); its events in old journals are skipped
         raise Rejected(NO_HUBNET)
     if kind in ("run.requested", "run.stop_requested", "core.run_started", "core.run_ended"):   # `hub run` (core/hubrun.py)
-        return hubrun.apply(st, ev, data, {"new_message": new_message, "chain": lambda sess: _run_chain(st, sess)})
+        return hubrun.apply(st, ev, data, {"new_message": new_message, "chain": lambda sess: _run_chain(st, sess),
+                                           "insert": lambda msg, run: _run_into_turn(st, msg, run, ev["ts"], actions)})
     if kind.startswith("schedule."):
         return schedule.apply(st, ev, data, {"new_message": new_message, "hub": _hub, "executor": _job_wakes})
     if kind.startswith("hub.restart_") or kind == "page.held":   # page.held: the page holds a restart (core/restart.py)
@@ -3337,6 +3338,7 @@ def _session_event(st, ev, data, actions):
         unread = sess.pop("inserted_unread", None)
         if kind == "session.exited" or kind == "session.started" and data.get("source") not in ("clear", "compact"):
             sess.pop("stdin_unread", None)   # a new process or none: no line of the old stdin is read any more
+            _run_outcomes_back(st, unread, ts)
         elif unread:
             sess["stdin_unread"] = True   # the same process may start the next turn on it: _batch waits for that turn
     if to in LIVE:
@@ -9204,7 +9206,51 @@ def _inject(st, ev, data, actions):
     msg["injected"], msg["delivered_at"] = True, ev["ts"]
     _ride(st, msg)
     _unread(st, msg)
-    _typed(msg, ev["ts"], actions, note="(came in the middle of your turn — take it into account now) ")
+    _typed(msg, ev["ts"], actions, note=MID_TURN)
+
+
+MID_TURN = "(came in the middle of your turn — take it into account now) "
+
+
+def _run_into_turn(st, msg, run, ts, actions):
+    """The outcome of a `hub run` goes into the Codex turn that started the run while that turn still goes, as the
+    watchdog's insertion does. Queued, it waited for the end of the turn: a Codex turn runs for hours and the session
+    reads its run's log itself, so the outcomes then took a turn each to say "already taken into account" (journal
+    06-13.12: one session 137 such turns, median wait 66 min; another 26 outcomes in the queue on the owner's screen).
+    Only when it changes nothing of how the turn routes once Codex reports reading it (turn.started recomputes the
+    turn's chain from its marker): the same turn (turn_seq) and task as at the run's start, the chain the outcome
+    resolves to (chain.of_turn: `re` before `root`) is the turn's, the turn is no schedule firing's or hand-in note's
+    (turn_sched, turn_service: the outcome would clear them), and no other insertion is still unread (its report may
+    move the chain before the outcome's). Not the hub or the liaison, not a hand-in, not while /compact runs or in a
+    dark wake, and nothing rides with it (an FYI waits for a carrier of its own). Otherwise the queue, as before. If the
+    process goes before reading it, it comes back to the queue (_run_outcomes_back). Claude Code keeps the queue: its
+    turns are short."""
+    sess = st["sessions"].get(msg["session"]) or {}
+    ran = (sess.get("engine_switch") or {}).get("from") or _engine(st, sess)   # the process now, not a pending switch's
+    if ran != engines.CODEX or sess.get("kind") == "hub" or liaison.is_liaison(st, sess.get("name")) \
+            or not run.get("turn") or sess.get("turn_seq") != run["turn"] or run.get("task") != sess.get("delegation") \
+            or inject_refused(st, msg) or chain.of_turn(st, msg["id"]) != sess.get("turn_root") \
+            or sess.get("turn_sched") or sess.get("turn_service") \
+            or not all((st["messages"].get(m) or {}).get("run_in_turn") for m in sess.get("inserted_unread") or ()) \
+            or sess.get("closing", "none") != "none" or parking.compacting(sess, ts) or "dark" in st:
+        return
+    _msg_move(msg, "_inject", ts)
+    msg["injected"], msg["delivered_at"], msg["run_in_turn"] = True, ts, True
+    _unread(st, msg)
+    _typed(msg, ts, actions, note=MID_TURN)
+
+
+def _run_outcomes_back(st, unread, ts):
+    """The process of a Codex session went (it crashed, it was relaunched) before it read run outcomes inserted into
+    its turn (Codex reports each input it takes: a turn.started with its mark clears it from inserted_unread): they go
+    back to the queue, as they would have waited without the insertion. An executor's stop withdraws them before this
+    (session.stop_requested): nobody will read them."""
+    for mid in unread or ():
+        m = st["messages"].get(mid)
+        if m and m.get("run_in_turn") and m["state"] == "delivered":
+            _msg_move(m, "_unread_back", ts)
+            for k in ("injected", "delivered_at", "run_in_turn"):
+                m.pop(k, None)
 
 
 def by_watch_or_owner(data):
