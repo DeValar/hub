@@ -11,7 +11,7 @@ attaches to each session's next message only what it has not seen yet; the page 
   file that only starts like the name, such as a parser or a public key, stays). The address in your `EMAIL` variable is
   the author's when your git config has none, a byte order mark no longer hides a token on the first line of an `.npmrc`,
   and every credential name (`.env*`, `*.p12`, `*_rsa`, and the rest) is matched in any case, on Linux too, so
-  `deploy_RSA` no longer refuses the whole folder. Nothing to enable: update the hub — thanks: @kalimullin (PR #NNN)
+  `deploy_RSA` no longer refuses the whole folder. Nothing to enable: update the hub — thanks: @kalimullin (PR #159)
 
 ## 2026-12-12
 - The card "make this folder a git repository" got four edges closed. The first commit also leaves out `.npmrc`, `.netrc`,
