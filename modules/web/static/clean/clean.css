@@ -3815,7 +3815,11 @@ html.th-clean.in-app {
   html.th-clean.in-app main > .head:has(> .head-name)::before { content: ""; position: absolute; z-index: -1; inset: 0 0 auto 0; height: max(84px, calc(var(--lg-head, 64px) + 20px)); pointer-events: none;
     background: linear-gradient(to bottom, var(--c-glass-fade), color-mix(in srgb, var(--c-glass-fade) 85%, transparent) 55%, transparent); }
   html.th-clean.in-app main > .head:has(> .head-name) ~ .feed { padding-top: calc(var(--lg-head, 64px) + 4px); scroll-padding-top: calc(var(--lg-head, 64px) + 4px); }
-  html.th-clean.in-app main > .head:has(> .head-name) > .btn.back { border-radius: 22px; color: var(--c-t1); }
+  html.th-clean.in-app main > .head:has(> .head-name) > .btn.back { position: relative; border-radius: 22px; color: var(--c-t1); }
+  /* a finger's target wider than the circle that shows: the header lets a touch beside its capsules through to the feed under
+     it, so a tap a few px off the round "back" opened whatever line had scrolled there. The area reaches the screen's edge,
+     12 above the circle (the top of a one-line header), halfway to the name and 8 below; the circle keeps its size */
+  html.th-clean.in-app main > .head:has(> .head-name) > .btn.back::after { content: ""; position: absolute; inset-block: -12px -8px; inset-inline: -12px -4px; }
   /* the name box fills the room between "back" and the actions (218 × 48 on a 390 screen), r16, padding 0/16/0/8 with the avatar 32 and a gap
      of 10 (the text starts 50 in; with no avatar 16); a long name still wraps whole (base.css): the capsule grows downward instead of cutting it */
   html.th-clean.in-app main > .head > .head-name { position: relative; flex: 1 1 0; box-sizing: border-box; min-width: 0; min-height: 48px; padding: 5px 16px; gap: 0; justify-content: center;
