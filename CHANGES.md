@@ -48,6 +48,9 @@ attaches to each session's next message only what it has not seen yet; the page 
 - An empty message field no longer scrolls by a fraction of a pixel with a larger text size or a browser zoom: no scroll
   bar in it, and in Clean no fade over "Message…". A long draft keeps its scroll position while you type. Nothing to
   enable: update the hub and reload the page — thanks: @eniwito (PR #160)
+- Clean on a phone: «+» and the microphone of the message field (and the dictation microphone) take a tap 4 px around
+  their circle, as "send" already did, so a finger on their edge no longer misses. They look the same. Reload the page
+  — thanks: @visualpharm (PR #167)
 - Claude accounts: a refusal on the week-with-overage window now stays on a non-active account until that window resets.
   A later reading of the same token that does not carry the window (the probe asks a small model) used to replace the
   refusal, so the pool lifted the "busy" mark and moved every session back to an account that refused them again. A
