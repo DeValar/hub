@@ -6,11 +6,6 @@ The "### For sessions" subsection under a date is what changed for the sessions 
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
 ## 2026-12-13
-- Claude accounts: a refusal on the week-with-overage window now stays on a non-active account until that window resets.
-  A later reading of the same token that does not carry the window (the probe asks a small model) used to replace the
-  refusal, so the pool lifted the "busy" mark and moved every session back to an account that refused them again. A
-  reading that carries the window, a fresh token or the reset ends it; a 5-hour refusal on top of it does not. Takes
-  effect after `hub restart`.
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's
   update check no longer removes its own code before the hub restarts. It used to fail with an import error, and its
   processes could fail too until the restart. Nothing to enable: update the hub
@@ -53,6 +48,11 @@ attaches to each session's next message only what it has not seen yet; the page 
 - An empty message field no longer scrolls by a fraction of a pixel with a larger text size or a browser zoom: no scroll
   bar in it, and in Clean no fade over "Message…". A long draft keeps its scroll position while you type. Nothing to
   enable: update the hub and reload the page — thanks: @eniwito (PR #160)
+- Claude accounts: a refusal on the week-with-overage window now stays on a non-active account until that window resets.
+  A later reading of the same token that does not carry the window (the probe asks a small model) used to replace the
+  refusal, so the pool lifted the "busy" mark and moved every session back to an account that refused them again. A
+  reading that carries the window, a fresh token or the reset ends it; a 5-hour refusal on top of it does not. Takes
+  effect after `hub restart` — thanks: @visualpharm (PR #163)
 
 ### For sessions
 - On Codex a short command (a test, `hub critic`) runs right in the shell; `hub run` is for work over ~5 minutes (and,
