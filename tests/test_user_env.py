@@ -151,19 +151,19 @@ class CodexWithoutClaudeNetwork(unittest.TestCase):
 
     def test_codex_gets_the_settings_proxy_only_when_hub_json_names_it(self):
         codex, claude = self.envs()
-        self.assertEqual([k for k in ("HTTPS_PROXY", "NO_PROXY", "CLAUDE_CODE_OAUTH_TOKEN") if k in codex], [])
+        self.assertEqual([k for k in ("HTTPS_PROXY", "CLAUDE_CODE_OAUTH_TOKEN") if k in codex], [])
         self.assertEqual((claude["HTTPS_PROXY"], claude["NO_PROXY"]), (self.PROXY, "203.0.113.7"))
         with open(self.hub_json, "w") as f:
             json.dump({"user_env": ["HTTPS_PROXY"]}, f)
         codex, claude = self.envs()
         self.assertEqual(codex.get("HTTPS_PROXY"), self.PROXY)
-        self.assertIsNone(codex.get("NO_PROXY"))
         self.assertEqual((claude["HTTPS_PROXY"], claude["NO_PROXY"]), (self.PROXY, "203.0.113.7"))
 
-    def test_the_machines_proxy_reaches_codex(self):
+    def test_the_machines_proxy_reaches_codex_with_the_settings_exemptions(self):
+        # NO_PROXY only routes fewer hosts through a proxy: a host the owner exempted stays direct for Codex too
         os.environ["HTTPS_PROXY"] = "http://203.0.113.9:8080"
         codex, _ = self.envs()
-        self.assertEqual(codex.get("HTTPS_PROXY"), "http://203.0.113.9:8080")
+        self.assertEqual((codex.get("HTTPS_PROXY"), codex.get("NO_PROXY")), ("http://203.0.113.9:8080", "203.0.113.7"))
 
 
 if __name__ == "__main__":

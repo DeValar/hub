@@ -405,10 +405,10 @@ class CodexHost(StreamHost):
         return (text.rstrip() + "\n\n" + NOTE).strip()
 
     def user_env(self):
-        """Without the network of Claude Code's settings (a proxy set for Claude alone sent Codex behind it): only the
-        names the owner listed in hub.json `user_env`; the machine's own proxy (the process environment) stays."""
+        """Without the proxy of Claude Code's settings (one set for Claude alone sent Codex behind it), unless the owner
+        listed its name in hub.json `user_env`; the machine's own proxy (the process environment) stays."""
         from core import catalog
-        return catalog.user_env(network=False)
+        return catalog.user_env(proxy=False)
 
     def _env(self, name, agent_file, info, home=None):
         """The process environment: as claude's (owner's environment, the hub's variables, the modules' launch.env —
