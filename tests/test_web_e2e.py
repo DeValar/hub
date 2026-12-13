@@ -30077,6 +30077,32 @@ class CleanTheme(PageInChrome):
                 got = self.back_page("#/s/a", {"tap": "main > .head .btn.back", "left": 3}, self.BACK_DONE, {"eval": self.SB}, look=look)
                 self.assertEqual((got[0]["hash"], got[0]["view"]), ("#/sessions", "list"), got)
 
+    def test_in_the_phone_app_a_tap_beside_the_round_back_of_a_chat_still_goes_back(self):
+        # the round "back" of the app's chat header is a 44 px circle at the screen's edge, and the header lets a touch beside
+        # its capsules through to the feed: a finger a few px off the circle opened the line that had scrolled under it. The
+        # target now covers the circle's corners and reaches the screen's edge, the header's top and 8 px below; it stops
+        # short of the name next to it, and the circle that shows keeps its size
+        probe = ("JSON.stringify((() => { const b = document.querySelector('main > .head .btn.back'), r = b.getBoundingClientRect(),"
+                 " hit = (x, y) => document.elementFromPoint(x, y)?.closest('.btn') === b,"
+                 " name = document.querySelector('main > .head > .head-name').getBoundingClientRect(),"
+                 " rtl = document.documentElement.dir === 'rtl', cy = r.top + r.height / 2;"
+                 " return { size: [Math.round(r.width), Math.round(r.height)],"
+                 " corners: [[r.left + 2, r.top + 2], [r.right - 2, r.top + 2], [r.left + 2, r.bottom - 2], [r.right - 2, r.bottom - 2]].map((p) => hit(...p)),"
+                 " edge: hit(rtl ? innerWidth - 3 : 2, cy), above: hit(r.left + r.width / 2, r.top - 10), below: hit(r.left + r.width / 2, r.bottom + 6),"
+                 " far: hit(r.left + r.width / 2, r.bottom + 12),"   # the gap to the name is 8: the near half is the button's, the far half is not
+                 " beside: hit(rtl ? r.left - 2 : r.right + 2, cy), gap: hit(rtl ? r.left - 6 : r.right + 6, cy),"
+                 " apart: rtl ? name.right < r.left : name.left > r.right }; })())")
+        for rtl in (False, True):
+            with self.subTest(rtl=rtl):
+                got = self.back_page("#/s/h", {"eval": probe}, rtl=rtl)
+                self.assertEqual(got[0], {"size": [44, 44], "corners": [True] * 4, "edge": True, "above": True, "below": True,
+                                          "far": False, "beside": True, "gap": False, "apart": True}, got)
+        # a real tap in the corner of the circle's box, where the circle itself is not
+        got = self.back_page("#/s/h", {"eval": "JSON.stringify(document.querySelector('main > .head .btn.back').getBoundingClientRect())"})
+        box = got[0]
+        got = self.back_page("#/s/h", self.down(round(box["right"]) - 3, round(box["bottom"]) - 3), {"lift": 1}, self.BACK_DONE, {"eval": self.SB})
+        self.assertEqual((got[-1]["hash"], got[-1]["view"]), ("#/sessions", "list"), got)
+
     def test_a_finger_that_goes_up_or_down_from_the_edge_scrolls_the_feed(self):
         # review of #123: the strip stopped the browser's pan and the feed beside it did not move. The strip hands a vertical
         # move to the feed (and a sideways one is still the back's)
