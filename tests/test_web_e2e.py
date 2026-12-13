@@ -22727,7 +22727,7 @@ class PageInChrome(test_web.WebTest):
         Where a short weekday is wider than its column the row shows the narrow ones. The Arabic font is set after the page
         is drawn — a font that comes later fits the row again too. Whether the short ones fit depends on the machine's
         Arabic font, so either form will do, as long as the row has one form and every label is inside its column; a label
-        made wider on purpose shows the narrow form."""
+        made wider on purpose shows the narrow form, and made small again — the short one."""
         from unittest import mock
         cfg = os.path.join(self.state, "hub-lang.json")
         with open(cfg, "w") as f:
@@ -22738,6 +22738,7 @@ class PageInChrome(test_web.WebTest):
         style = lambda css: f"document.head.append(Object.assign(document.createElement('style'), {{textContent: {json.dumps(css)}}})), 1"
         font = style('body, body * { font-family: "Noto Sans Arabic", "Geeza Pro", sans-serif !important }')
         wider = style(".us-col-day { font-size: 24px !important }")
+        smaller = style(".us-col-day { font-size: 7px !important }")
         labels = ("JSON.stringify([...document.querySelectorAll('.us-col')].map((b) => { const d = b.querySelector('.us-col-day'),"
                   " r = d.getBoundingClientRect(), c = b.getBoundingClientRect();"
                   " return [d.innerText, r.left >= c.left - 0.5 && r.right <= c.right + 0.5]; }))")
@@ -22748,8 +22749,9 @@ class PageInChrome(test_web.WebTest):
         js_days = lambda form: ("JSON.stringify(" + json.dumps([d.isoformat() for d in week]) + ".map((d) => new Date(d + 'T12:00:00')"
                                 f".toLocaleDateString('ar', {{weekday: '{form}'}})))")
         for width, scale, extra, forms in ((390, "1.0667", [], ("short", "narrow")), (390, "1.3333", [], ("short", "narrow")),
-                                           (320, "1.3333", [], ("short", "narrow")), (390, "1.3333", [{"eval": wider}], ("narrow",))):
-            with self.subTest(width=width, scale=scale, wider=bool(extra)):
+                                           (320, "1.3333", [], ("short", "narrow")), (390, "1.3333", [{"eval": wider}], ("narrow",)),
+                                           (390, "1.3333", [{"eval": wider}, {"sleep": 300}, {"eval": smaller}], ("short",))):
+            with self.subTest(width=width, scale=scale, forced=len(extra)):
                 got = self.page({"size": [width, 741]}, {"go": "about:blank"}, {"local": {"hub.textScale": scale}}, {"go": url}, ready,
                                 {"eval": font}, *extra, {"sleep": 300}, {"eval": labels}, *({"eval": js_days(f)} for f in forms))
                 days = json.loads(got[-1 - len(forms)]["eval"])

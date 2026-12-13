@@ -65,23 +65,26 @@ function dayLabel(iso, i, n) {
 }
 // the row of days gets "us-tight" when a short weekday does not fit inside its column. Measured on a canvas in the label's
 // own font, so the forms are not switched back and forth to look; again on any change of the row's or a label's size
-// (the width of the window, the text size) and when a font loads (a later one may be wider or narrower). A row that left
-// the page drops its observer. The narrow forms may repeat a letter ("T" for Tue and Thu) — read in order under their
+// (the width of the window, the text size) and when a font loads (a later one may be wider or narrower). A redrawn row
+// takes over its block's observer. The narrow forms may repeat a letter ("T" for Tue and Thu) — read in order under their
 // bars, like a calendar's header, and only where the short ones would run into each other
 let pen = null, fontsWatched = false;
+const fits = {};   // the observer of each block's row (main, other): a redrawn row replaces it
 function fitDays(row) {
-  if (!row.isConnected) return;
+  if (!row.isConnected || !row.offsetWidth) return;   // a hidden view has no widths to fit to
   pen ??= document.createElement("canvas").getContext("2d");
   const tight = [...row.children].some((b) => {
-    const wd = b.querySelector(".us-col-wd"), s = getComputedStyle(b), f = getComputedStyle(b.querySelector(".us-col-day"));
-    pen.font = `${f.fontStyle} ${f.fontWeight} ${f.fontSize} ${f.fontFamily}`;   // the shown label's: wd itself may be hidden
+    const wd = b.querySelector(".us-col-wd"), s = getComputedStyle(b), f = getComputedStyle(wd);   // longhands hold while hidden
+    pen.font = `${f.fontStyle} ${f.fontWeight} ${f.fontSize} ${f.fontFamily}`;
     pen.letterSpacing = f.letterSpacing === "normal" ? "0px" : f.letterSpacing;
-    return pen.measureText(wd.textContent).width > b.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
+    const room = b.getBoundingClientRect().width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
+    return pen.measureText(wd.textContent).width > room;
   });
   if (row.classList.contains("us-tight") !== tight) row.classList.toggle("us-tight", tight);
 }
-function watchDays(row) {
-  const fit = new ResizeObserver(() => (row.isConnected ? fitDays(row) : fit.disconnect()));
+function watchDays(row, key) {
+  fits[key]?.disconnect();
+  const fit = fits[key] = new ResizeObserver(() => fitDays(row));
   fit.observe(row);
   row.querySelectorAll(".us-col-day").forEach((d) => fit.observe(d));
   if (fontsWatched || !document.fonts) return;
@@ -171,7 +174,7 @@ function daysChart(v, key) {
     row.append(b);
   });
   wrap.append(row);
-  watchDays(row);
+  watchDays(row, key);
   return wrap;
 }
 
