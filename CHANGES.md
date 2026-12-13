@@ -22,6 +22,12 @@ attaches to each session's next message only what it has not seen yet; the page 
   gets the missing half for that one commit, and your config is untouched. A card that left without an answer (taken off
   the list, or on a hub that is gone) no longer stops the session from being asked again. Nothing to enable: update the
   hub — thanks: @kalimullin (PR #158)
+- The first commit that the card "make this folder a git repository" makes now looks inside a file named `id_*` and leaves
+  it out when it holds a private key, so `id_rsa_old`, `id_rsa-backup` and `id_rsa2` no longer go into the history (a
+  file that only starts like the name, such as a parser or a public key, stays). The address in your `EMAIL` variable is
+  the author's when your git config has none, a byte order mark no longer hides a token on the first line of an `.npmrc`,
+  and every credential name (`.env*`, `*.p12`, `*_rsa`, and the rest) is matched in any case, on Linux too, so
+  `deploy_RSA` no longer refuses the whole folder. Nothing to enable: update the hub — thanks: @kalimullin (PR #159)
 
 ### For sessions
 - On Codex a short command (a test, `hub critic`) runs right in the shell; `hub run` is for work over ~5 minutes (and,

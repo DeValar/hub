@@ -40,22 +40,22 @@ YES, NO = "yes", "no"
 # "/" at the end — a directory, "!" — taken back (the git form, the last match wins: hosts/worktree.repo_skipped).
 # What a name cannot tell is found by the scan (hosts/worktree.repo_scan): an environment is a folder with a pyvenv.cfg, a
 # conda-meta or a bin/activate, a *.pem or *.key is left out unless it is a Keynote file or holds certificates only, and
-# an .npmrc only when it holds a token or a password (an _authToken, _auth or _password line: _secret_npmrc).
-# The names below are written in any case (_any_case): the exclude file of a git on a case-sensitive disk (Linux) tells
-# case apart, and ID_RSA left in the commit there would be a key in the history.
-KEYS = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk")   # what ssh-keygen names a private key
+# an .npmrc only when it holds a token or a password (an _authToken, _auth or _password line: _secret_npmrc), and an
+# id_* file (id_rsa, id_rsa_old, id_rsa-backup, id_rsa2) only when it holds a private key (_secret_id), so a name that
+# only starts like a key's (id_rsa_parser.py) stays.
+# The names of the credential files below are written in any case (_any_case): the exclude file of a git on a
+# case-sensitive disk (Linux) tells case apart, and ID_RSA, .ENV or deploy_RSA left to the index there would be a key in
+# the history or a refused folder.
 
 
 def _any_case(pattern):
-    """The exclude pattern that matches in any case: each letter as a class, "id_rsa" -> "[Ii][Dd]_[Rr][Ss][Aa]" ("!",
-    "/", "*" and the rest stay as they are; the patterns here hold no classes of their own)."""
+    """The exclude pattern that matches in any case: each letter as a class, "*_rsa" -> "*_[Rr][Ss][Aa]" ("!", "/", "*"
+    and the rest stay as they are; the patterns here hold no classes of their own)."""
     return "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else c for c in pattern)
 
 
-SKIP = (".env*", "!.env.example", "!.env.sample", "!.env.template", "*.p12", "*.pfx", "*_rsa", "*_dsa",
-        "*_ecdsa", "*_ed25519",
-        # a key and its copies with a suffix after a dot (id_rsa.bak), not a file that only starts like one (id_rsa_parser.py)
-        *map(_any_case, (*KEYS, *(k + ".*" for k in KEYS), "!id_*.pub", ".netrc", ".pypirc", "credentials.json")),
+SKIP = (*map(_any_case, (".env*", "!.env.example", "!.env.sample", "!.env.template", "*.p12", "*.pfx", "*_rsa", "*_dsa",
+                         "*_ecdsa", "*_ed25519", ".netrc", ".pypirc", "credentials.json")),
         ".claude/settings.local.json", "node_modules/", "__pycache__/", ".claude/worktrees/", ".DS_Store")
 
 

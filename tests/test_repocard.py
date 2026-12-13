@@ -22,6 +22,7 @@ from tests.test_executor_folders import OWNER, git, repo
 
 
 PRIVATE = "-----BEGIN " + "PRIVATE KEY-----\nMIIB\n-----END " + "PRIVATE KEY-----\n"   # (the scanners of keys in repos read a literal)
+OPENSSH = "-----BEGIN OPENSSH " + "PRIVATE KEY-----\nb3Bl\n-----END OPENSSH " + "PRIVATE KEY-----\n"
 PUBLIC = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
 
 
@@ -179,7 +180,7 @@ class Make(Tmp):
         git(folder, "add", "-A")                                                # and the owner's own `git add` keeps them out too
         self.assertEqual(len(git(folder, "ls-files").split("\n")), 3)
         with open(os.path.join(folder, ".git", "info", "exclude"), encoding="utf-8") as f:
-            self.assertIn(".env", f.read())
+            self.assertIn(".[eE][nN][vV]*", f.read())
         self.assertFalse(os.path.exists(os.path.join(folder, ".git", worktree.REPO_MARK)))   # finished: no mark left
 
     def test_a_gitignore_of_the_folder_that_takes_a_secret_back_refuses_the_repository_and_names_the_path(self):
@@ -194,11 +195,12 @@ class Make(Tmp):
                 self.assertEqual(sorted(os.listdir(folder)), sorted({".gitignore", "a.txt", secret.split("/")[0]}))
 
     def test_a_name_git_and_the_rules_read_by_different_case_is_refused_not_left_untracked(self):
-        folder = plain(self.tmp, files=["a.txt", ".ENV"])
-        # the git of a case-sensitive disk (Linux): .env in the exclude file does not match .ENV, so git adds it
+        folder = plain(self.tmp, files=["a.txt", ".DS_STORE"])
+        # the git of a case-sensitive disk (Linux): .DS_Store in the exclude file does not match .DS_STORE, so git adds it
+        # (the credential names are written in any case and never come to this)
         with case_sensitive_git():
-            self.assertEqual(worktree.make_repo(folder), ("taken", ".ENV"))
-        self.assertFalse(os.path.exists(os.path.join(folder, ".git")))          # not a repository with "?? .ENV" for a stash
+            self.assertEqual(worktree.make_repo(folder), ("taken", ".DS_STORE"))
+        self.assertFalse(os.path.exists(os.path.join(folder, ".git")))          # not a repository with "?? .DS_STORE" for a stash
 
     def test_a_path_that_is_not_utf8_is_checked_like_any_other(self):
         folder = plain(self.tmp, files=[".gitignore", "a.txt"], texts={".gitignore": "!.env\n"})
@@ -264,18 +266,48 @@ class Make(Tmp):
 
     def test_the_usual_credential_files_stay_out_of_the_first_commit_and_their_public_halves_do_not(self):
         keep = ["id_rsa.pub", "keys/id_ed25519.pub", "keys/ID_RSA.PUB", "docs/credentials.md", "docs/npmrc.md",
-                "src/netrc_parser.py", "src/id_rsa_parser.py", "id_rsa_dir/notes.txt", "README.md"]
-        out = [".netrc", "home/.pypirc", "credentials.json", "cloud/Credentials.JSON", "id_rsa", "keys/id_rsa.bak",
-               "keys/id_rsa.old", "id_dsa", "id_ecdsa", "keys/id_ecdsa.2024", "id_ed25519", "id_ed25519_sk", "id_ecdsa_sk",
-               "server_rsa", "backup/ID_RSA", "backup/Id_Ed25519.BAK"]
+                "src/netrc_parser.py", "src/id_rsa_parser.py", "id_rsa_dir/notes.txt", "README.md", ".env.example",
+                ".Env.Sample", "images/id_card.png", "docs/id_rsa_howto.md"]
+        # named like a credential file: out by the name alone
+        named = [".netrc", "home/.pypirc", "credentials.json", "cloud/Credentials.JSON", "id_rsa", "id_dsa", "id_ecdsa",
+                 "id_ed25519", "server_rsa", "backup/ID_RSA", "deploy_RSA", "ops/Deploy_ED25519", ".ENV", "app/.Env.local",
+                 "ci/Cert.P12", "ci/KEY.PFX"]
+        # named like a key's name with something after it: out when it holds a private key (what a person made of the name)
+        copies = ["keys/id_rsa.bak", "keys/id_rsa.old", "keys/id_ecdsa.2024", "id_ed25519_sk", "id_ecdsa_sk", "id_rsa_old",
+                  "id_rsa-backup", "id_rsa2", "id_rsa~", "keys/ID_RSA_OLD", "backup/Id_Ed25519.BAK"]
+        out = named + copies
+        texts = {rel: OPENSSH if rel.endswith("2") else PRIVATE for rel in copies}
+        texts.update({"docs/id_rsa_howto.md": "Make a key with ssh-keygen -t rsa; never commit the file it writes.\n",
+                      "keys/id_ed25519.pub": "ssh-ed25519 AAAAC3Nza owner@example.com\n"})
         for sensitive in (False, True):   # and on a disk that tells case apart, as on Linux: ID_RSA is as secret as id_rsa
             with self.subTest(case_sensitive=sensitive), contextlib.ExitStack() as stack:
                 if sensitive:
                     stack.enter_context(case_sensitive_git())
-                folder = plain(self.tmp, f"cred{sensitive}", files=keep + out)
+                folder = plain(self.tmp, f"cred{sensitive}", files=keep + out, texts=texts)
                 self.assertEqual(worktree.make_repo(folder), ("made", None))
                 self.assertEqual(sorted(git(folder, "ls-files").split("\n")), sorted(keep))
                 self.assertEqual(git(folder, "status", "--short"), "")
+
+    def test_a_file_too_big_to_read_whole_is_a_secret_for_every_content_check_and_one_at_the_limit_is_not(self):
+        limit = 1048576                                                         # 1 MiB, written out: the test does not read the code's constant
+        pad = b"x" * 99 + b"\n"
+        cases = {"keys/id_rsa.bak": (pad * (limit // 100 + 1) + PRIVATE.encode(), True),   # the key comes after the first MiB
+                 "keys/id_rsa_big": (b"y" * (limit + 1), True),                 # too big to read, no key seen
+                 "keys/id_rsa_edge": (b"y" * limit, False),                     # exactly the limit and no key: a work file
+                 "keys/id_rsa_small": (b"y" * 100, False),
+                 "certs/big.pem": (PUBLIC.encode() * (limit // 50), True),      # a pile of certificates, more than the limit
+                 "web/.npmrc": (b"save-exact=true\n" * (limit // 15 + 1) + b"_auth=abc\n", True)}
+        folder = plain(self.tmp, files=["a.txt"])
+        for rel, (body, _) in cases.items():
+            os.makedirs(os.path.join(folder, os.path.dirname(rel)), exist_ok=True)
+            with open(os.path.join(folder, *rel.split("/")), "wb") as f:
+                f.write(body)
+        self.assertGreater(len(cases["keys/id_rsa.bak"][0]), limit + 1)
+        self.assertGreater(len(cases["certs/big.pem"][0]), limit)
+        self.assertGreater(len(cases["web/.npmrc"][0]), limit)
+        self.assertEqual(worktree.make_repo(folder), ("made", None))
+        self.assertEqual(sorted(git(folder, "ls-files").split("\n")),
+                         sorted(["a.txt"] + [rel for rel, (_, out) in cases.items() if not out]))
 
     def test_an_npmrc_is_left_out_when_it_holds_a_token_or_a_password_and_only_then(self):
         texts = {".npmrc": "//registry.example.com/:_authToken=${NPM_TOKEN}\n", "web/.npmrc": "_auth=abc\nregistry=x\n",
@@ -290,8 +322,9 @@ class Make(Tmp):
     def test_a_gitignore_that_takes_back_a_credential_file_refuses_the_repository_too(self):
         secret_npmrc = "//registry.example.com/:_authToken=abc\n"
         cases = (("!.npmrc\n", ".npmrc", secret_npmrc), ("!.netrc\n", "home/.netrc", None), ("!.pypirc\n", ".pypirc", None),
-                 ("!credentials.json\n", "credentials.json", None), ("!id_rsa*\n", "keys/id_rsa.bak", None),
-                 ("!ID_RSA\n", "backup/ID_RSA", None), ("!Credentials.JSON\n", "cloud/Credentials.JSON", None))
+                 ("!credentials.json\n", "credentials.json", None), ("!id_rsa*\n", "keys/id_rsa.bak", PRIVATE),
+                 ("!id_rsa*\n", "keys/id_rsa_old", OPENSSH), ("!ID_RSA\n", "backup/ID_RSA", None),
+                 ("!Credentials.JSON\n", "cloud/Credentials.JSON", None), ("!*_RSA\n", "ops/deploy_RSA", None))
         for sensitive in (False, True):
             for i, (ignore, secret, text) in enumerate(cases):
                 with self.subTest(ignore=ignore, case_sensitive=sensitive), contextlib.ExitStack() as stack:
@@ -306,6 +339,17 @@ class Make(Tmp):
         folder = plain(self.tmp, files=[".gitignore", ".npmrc"], texts={".gitignore": "!.npmrc\n", ".npmrc": "registry=https://r.example.com/\n"})
         self.assertEqual(worktree.make_repo(folder), ("made", None))
         self.assertEqual(sorted(git(folder, "ls-files").split("\n")), [".gitignore", ".npmrc"])
+
+    def test_a_byte_order_mark_does_not_hide_a_token_on_the_first_line_of_an_npmrc(self):
+        folder = plain(self.tmp, files=["a.txt"])
+        mark = b"\xef\xbb\xbf"                                                   # what an editor on Windows writes first
+        for rel, body in (("web/.npmrc", b"//registry.example.com/:_authToken=abc\n"), ("api/.npmrc", b"_auth=abc\n"),
+                          ("lib/.npmrc", b"registry=https://registry.example.com/\n")):
+            os.makedirs(os.path.join(folder, os.path.dirname(rel)), exist_ok=True)
+            with open(os.path.join(folder, *rel.split("/")), "wb") as f:
+                f.write(mark + body)
+        self.assertEqual(worktree.make_repo(folder), ("made", None))
+        self.assertEqual(sorted(git(folder, "ls-files").split("\n")), ["a.txt", "lib/.npmrc"])
 
     def config(self, text, name):
         path = os.path.join(self.tmp, "gitconfig-" + name)
@@ -354,6 +398,17 @@ class Make(Tmp):
             self.assertEqual(worktree.make_repo(folder), ("made", None))
         self.assertEqual(git(folder, "log", "-1", "--format=%an <%ae>"), "Agents Hub <hub@localhost>",
                          f"git guessed: {guess.stdout.strip() or guess.stderr.strip()}")
+
+    def test_an_address_only_the_environment_gives_is_the_commits_not_the_hubs(self):
+        # EMAIL is the owner's address, but git does not take it with useConfigOnly, and a config address beats it: the
+        # hub's address, given for what git cannot name, must not shadow it
+        for i, (config, name) in enumerate((("", "Agents Hub"), ("[user]\n\tname = Some Owner\n", "Some Owner"))):
+            with self.subTest(config=config):
+                with author_env(GIT_CONFIG_GLOBAL=self.config(config, f"mail{i}"), GIT_CONFIG_NOSYSTEM="1", EMAIL="owner@example.com"):
+                    folder = plain(self.tmp, f"mail{i}")
+                    self.assertEqual(worktree.make_repo(folder), ("made", None))
+                self.assertEqual(git(folder, "log", "-1", "--format=%an <%ae>|%cn <%ce>"),
+                                 f"{name} <owner@example.com>|{name} <owner@example.com>")
 
     def test_an_author_the_config_gives_by_the_folders_git_dir_is_the_commits(self):
         # includeIf "gitdir:" holds only inside a repository: asked before `git init`, git saw no author and the hub's was given

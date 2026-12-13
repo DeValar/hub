@@ -596,13 +596,33 @@ _NPMRC_SECRET = re.compile(rb"(?im)^[ \t]*(?://\S*?:)?_(?:auth|authToken|passwor
 
 def _secret_npmrc(path):
     """An .npmrc the first commit keeps out: one that sets an _authToken, _auth or _password (read whole up to KEY_MAX).
-    One without them is a work file (a registry, a scope). One too big to read or that cannot be read is a secret."""
+    One without them is a work file (a registry, a scope). One too big to read or that cannot be read is a secret. A
+    byte order mark that an editor on Windows puts first does not hide a token on the first line."""
     try:
         with open(path, "rb") as f:
             data = f.read(KEY_MAX + 1)
     except OSError:
         return True
-    return len(data) > KEY_MAX or bool(_NPMRC_SECRET.search(data))
+    return len(data) > KEY_MAX or bool(_NPMRC_SECRET.search(data.removeprefix(b"\xef\xbb\xbf")))
+
+
+# a private key in a file: a PEM or OpenSSH block ("-----BEGIN OPENSSH PRIVATE KEY", "RSA PRIVATE KEY", "ENCRYPTED PRIVATE
+# KEY", a PGP block) or a PuTTY key file
+_PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY|PuTTY-User-Key-File")
+
+
+def _secret_id(path):
+    """A file named id_* (what ssh-keygen calls a key, and what a person made of that name: id_rsa_old, id_rsa-backup,
+    id_rsa2, id_rsa~) the first commit keeps out when it holds a private key (read whole up to KEY_MAX: a key is small).
+    One too big to read (a key can follow a pile of text) or that cannot be read is a secret, as for the other two. A
+    file that only starts like the name (a parser, a photo for an id card, a public key) holds none and stays: the name
+    tells what to look at, the content decides."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(KEY_MAX + 1)
+    except OSError:
+        return True
+    return len(data) > KEY_MAX or bool(_PRIVATE_KEY.search(data))
 
 
 def _environment(path):
@@ -647,8 +667,8 @@ def repo_scan(cwd, files, size, skip, found=None):
     first other git repository found inside, a directory or a file named .git, else None: git would take it as a
     gitlink with nothing behind it. Links are not followed; a folder that cannot be read counts as empty. found (a dict
     with "venvs" and "keys" lists/sets) gets what a name cannot tell: an environment (_environment: not walked, not
-    counted), a *.pem or *.key regular file that may hold a secret (_secret_key) and an .npmrc that sets a token or a
-    password (_secret_npmrc)."""
+    counted), a *.pem or *.key regular file that may hold a secret (_secret_key), an .npmrc that sets a token or a
+    password (_secret_npmrc) and an id_* file that holds a private key (_secret_id)."""
     names = {p.rstrip("/") for p in skip if p.endswith("/") and "/" not in p.rstrip("/")}
     paths = {p.rstrip("/") for p in skip if p.endswith("/") and "/" in p.rstrip("/")}
     n = total = 0
@@ -669,10 +689,12 @@ def repo_scan(cwd, files, size, skip, found=None):
                         elif e.name not in names and rel not in paths:
                             stack.append(e.path)
                         continue
-                    if found is not None and e.name.lower().endswith((".pem", ".key", ".npmrc")) \
+                    low = e.name.lower()
+                    if found is not None and (low == ".npmrc" or low.endswith((".pem", ".key")) or low.startswith("id_")) \
                             and e.is_file(follow_symlinks=False):   # a pipe or a link is never opened
-                        if e.name.lower() == ".npmrc" and _secret_npmrc(e.path) \
-                                or e.name.lower().endswith((".pem", ".key")) and _secret_key(e.path):
+                        if low == ".npmrc" and _secret_npmrc(e.path) \
+                                or low.endswith((".pem", ".key")) and _secret_key(e.path) \
+                                or low.startswith("id_") and _secret_id(e.path):
                             found["keys"].add(rel)
                     n += 1
                     try:
@@ -746,7 +768,9 @@ def _identity(cwd):
     environment, the name of the machine's user). The address git would only guess from the machine's user and host
     names is not one: it would go to the world with the first push, so git is asked with
     user.useConfigOnly, and where it cannot answer the half the config lacks (a name without an address or the reverse)
-    is the hub's. Asked in the repository, after `git init`: an includeIf "gitdir:" holds only for it."""
+    is the hub's. Asked in the repository, after `git init`: an includeIf "gitdir:" holds only for it. The EMAIL
+    variable is the owner's address too, but git does not take it with useConfigOnly (and a config address beats it), so
+    it is what the missing address becomes, before the hub's."""
     if all(_git(cwd, "-c", "user.useConfigOnly=true", "var", ident)[0] == 0
            for ident in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
         return ()
@@ -754,7 +778,8 @@ def _identity(cwd):
     if not _git(cwd, "config", "user.name")[1]:
         who += REPO_IDENTITY[:2]
     if not _git(cwd, "config", "user.email")[1]:
-        who += REPO_IDENTITY[2:]
+        mail = os.environ.get("EMAIL", "").strip()
+        who += ("-c", "user.email=" + mail) if mail else REPO_IDENTITY[2:]
     return who
 
 
