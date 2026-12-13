@@ -2994,15 +2994,26 @@ class RepoCard(Delegating):
         self.assertEqual(len(self.cards()), 1, "the mark of the gone card kept the session from ever being asked again")
         self.assertNotEqual(self.one()["request_id"], first["request_id"])
 
-    def test_a_card_left_on_a_hub_that_was_stopped_is_asked_again_on_the_next_number(self):
+    def test_a_card_left_on_a_hub_that_was_removed_is_asked_again_on_the_next_number(self):
         self.number(2)
         first = self.one()
-        self.st["sessions"]["hub"]["state"] = "closed"                          # the hub is gone: its list is nobody's to read
+        self.st["sessions"]["hub"]["state"] = "removed"                         # the hub is gone: its list is nobody's to read
         self.number(3)
         fresh = [c for c in self.cards() if c["request_id"] != first["request_id"]]
-        self.assertEqual(len(fresh), 1, "the card on the stopped hub kept the session from ever being asked again")
+        self.assertEqual(len(fresh), 1, "the card on the removed hub kept the session from ever being asked again")
         self.assertEqual(card_holder(self.st, fresh[0]), "notes")               # it sits on the session itself, the old one is gone
         self.assertNotIn(first, self.st["sessions"]["hub"].get("asks") or [])   # (a hub brought back shows no second card)
+
+    def test_a_hub_that_is_closed_between_two_starts_keeps_its_card_and_gets_no_second_one(self):
+        self.number(2)
+        first = self.one()
+        self.st["sessions"]["hub"]["state"] = "closed"                          # the window of a restart: the hub is not gone
+        self.number(3)                                                          # a number set meanwhile
+        self.assertEqual([c["request_id"] for c in self.cards()], [first["request_id"]], "a second card appeared")
+        self.assertEqual(card_holder(self.st, self.one()), "hub")               # still on the hub, not carried to the session
+        self.st["sessions"]["hub"]["state"] = "idle"                            # the hub is back: its card is where it was
+        self.assertEqual([c["request_id"] for c in self.cards()], [first["request_id"]])
+        self.assertEqual(card_holder(self.st, self.one()), "hub")
 
     def test_the_card_has_buttons_only(self):
         self.number(2)
