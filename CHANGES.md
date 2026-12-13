@@ -59,6 +59,10 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Clean in the phone app: a tap a few pixels beside the round "back" of a chat's header (its corners, the strip to the
   screen's edge) now goes back instead of opening the line that had scrolled under the header. The button looks the
   same. Reload the page — thanks: @visualpharm (PR #165)
+- "Usage", spend by day: on a phone the labels under the bars no longer run into each other ("yesterday" over "today",
+  the dates at a large text size). A narrow chart shows the weekdays (Mon … Sun, today's in bold), and where even those
+  do not fit their columns (Arabic at a large text size), one letter each. A wide chart keeps the dates. Reload the page
+  — thanks: @visualpharm (PR #166)
 
 ### For sessions
 - On Codex a short command (a test, `hub critic`) runs right in the shell; `hub run` is for work over ~5 minutes (and,
