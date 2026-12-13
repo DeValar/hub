@@ -39,11 +39,24 @@ YES, NO = "yes", "no"
 # `git status` for good, so a work file never belongs here (.env.example, a notes folder named venv). A direnv .envrc is left out: it often exports tokens.
 # "/" at the end — a directory, "!" — taken back (the git form, the last match wins: hosts/worktree.repo_skipped).
 # What a name cannot tell is found by the scan (hosts/worktree.repo_scan): an environment is a folder with a pyvenv.cfg, a
-# conda-meta or a bin/activate, and a *.pem or *.key is left out unless it is a Keynote file or holds certificates only.
+# conda-meta or a bin/activate, a *.pem or *.key is left out unless it is a Keynote file or holds certificates only, and
+# an .npmrc only when it holds a token or a password (an _authToken, _auth or _password line: _secret_npmrc).
+# The names below are written in any case (_any_case): the exclude file of a git on a case-sensitive disk (Linux) tells
+# case apart, and ID_RSA left in the commit there would be a key in the history.
+KEYS = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk")   # what ssh-keygen names a private key
+
+
+def _any_case(pattern):
+    """The exclude pattern that matches in any case: each letter as a class, "id_rsa" -> "[Ii][Dd]_[Rr][Ss][Aa]" ("!",
+    "/", "*" and the rest stay as they are; the patterns here hold no classes of their own)."""
+    return "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else c for c in pattern)
+
+
 SKIP = (".env*", "!.env.example", "!.env.sample", "!.env.template", "*.p12", "*.pfx", "*_rsa", "*_dsa",
-        "*_ecdsa", "*_ed25519", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "!id_*.pub", ".npmrc", ".netrc",
-        ".pypirc", "credentials.json", ".claude/settings.local.json", "node_modules/", "__pycache__/",
-        ".claude/worktrees/", ".DS_Store")
+        "*_ecdsa", "*_ed25519",
+        # a key and its copies with a suffix after a dot (id_rsa.bak), not a file that only starts like one (id_rsa_parser.py)
+        *map(_any_case, (*KEYS, *(k + ".*" for k in KEYS), "!id_*.pub", ".netrc", ".pypirc", "credentials.json")),
+        ".claude/settings.local.json", "node_modules/", "__pycache__/", ".claude/worktrees/", ".DS_Store")
 
 
 def number(sess):
@@ -53,11 +66,13 @@ def number(sess):
 
 
 def _open(st, sess):
-    """The session's card still stands: on a holder that is alive (a card on a hub that is gone, or taken off its list by
-    anything but an answer, is nobody's: the mark repo_ask must not keep the session from being asked again)."""
+    """The session's card still stands: on a holder that is not gone (a card on a hub that was removed, or taken off its
+    list by anything but an answer, is nobody's: the mark repo_ask must not keep the session from being asked again). A
+    hub that is closed is between two starts, not gone: its card waits there for him, and a number set meanwhile must
+    not carry a second card to the session itself."""
     rid = sess.get("repo_ask")
     return bool(rid) and any(a.get("request_id") == rid for h in st["sessions"].values()
-                             if h.get("state") not in minihub.GONE for a in h.get("asks") or [])
+                             if h.get("state") not in ("removed", "failed") for a in h.get("asks") or [])
 
 
 def wanted(st, sess):
@@ -103,7 +118,8 @@ def ask(st, ev, sess):
     """Open the card for sess (wanted checked by the caller)."""
     from core import reducer
     withdraw(st, sess["name"])   # a gone card of the session (its hub went, a list was cleared) leaves no ask or mark behind
-    carrier = st["sessions"].get(reducer._hub(st) or "") or sess
+    hub = st["sessions"].get(reducer._hub(st) or "")
+    carrier = hub if hub and hub["state"] != "removed" else sess
     card = form(i18n.state_lang(st) or i18n.SOURCE, sess["name"], sess["cwd"], others(st, sess))
     request_id = f"repo:{sess['name']}:{ev['seq']}"
     carrier.setdefault("asks", []).append({
