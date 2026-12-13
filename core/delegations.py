@@ -788,11 +788,12 @@ def _letter_from(msg):
 
 
 def _service(msg):
-    """A core note about another session's hand-in (an executor's lessons, reducer._lessons_note and _late_note): about
-    no task of this one. Named by a field, not guessed from what the message lacks: a core message about the task does
-    not always carry it (a second "Connected" while the task is already in work, roll-up of a week: the executor's
-    report would not have reached whoever set the task)."""
-    return forms.is_core(msg) and bool(msg.get("lessons_of") or msg.get("late_note"))
+    """A core note about another session's hand-in (an executor's lessons, reducer._lessons_note and _late_note), or the
+    one that carries the "FYI" the owner sent now (reducer._fyi_now): about no task of this one. Named by a field, not
+    guessed from what the message lacks: a core message about the task does not always carry it (a second "Connected"
+    while the task is already in work, roll-up of a week: the executor's report would not have reached whoever set the
+    task)."""
+    return forms.is_core(msg) and bool(msg.get("lessons_of") or msg.get("late_note") or msg.get("fyi_now"))
 
 
 def born(d):

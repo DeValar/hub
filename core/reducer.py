@@ -2283,6 +2283,8 @@ def _apply(st, ev, actions):
         return
     if kind == "message.inject":
         return _inject(st, ev, data, actions)
+    if kind == "message.fyi_now":
+        return _fyi_now(st, ev, data, actions)
     if kind == "message.routed":
         return _route(st, ev, data, ctx, actions)
     if kind == "message.cancel":
@@ -3768,10 +3770,11 @@ def _lessons_note(st, ev, sess, late=False, gone=False):
     do not wake it (owner decision 2026-10-16: the requester's turn on "record the lessons" was wasted in 74 of 132
     cases), and put a line in the task record. If there was no result with text (or the executor was raised before this
     version) or lessons were mentioned without a block, do it the old way: look yourself. A late note (the executor is
-    removed long after it fell asleep) does not wake either: it rides with the next message, and only with lessons in
-    hand: "look yourself" hours later is noise (one per executor on the first cleanup of a backlog), and for one woken
-    after it handed in, its lessons already went out with the hand-in. gone: it is being removed — there is no wake to wait
-    for, so its lessons go now, under a head that does not say "handed in" if its task is not done."""
+    removed long after it fell asleep) goes only with lessons in hand: "look yourself" hours later is noise (one per
+    executor on the first cleanup of a backlog), and for one woken after it handed in, its lessons already went out with
+    the hand-in. It wakes the raiser as a hand-in note does, the late ones of a cleanup glued into one message
+    (_late_lessons); a raiser that sleeps on purpose gets it aside (_late_note). gone: it is being removed — there is no
+    wake to wait for, so its lessons go now, under a head that does not say "handed in" if its task is not done."""
     up = st["sessions"].get(sess.get("raised_by") or "") or {}
     # lessons go to a specialist and a direction (the hub has no profession): owner decision 2026-10-04
     told = (up.get("role") == "agent" or up.get("backlog")) and up["state"] not in ("removed", "closed", "failed")
@@ -3797,12 +3800,14 @@ def _lessons_note(st, ev, sess, late=False, gone=False):
     # board cards it worked on (spec dir-sync K4): the daemon put the statuses from disk (retire_executors)
     cards = board.handed_lines(st, sess["name"], (ev.get("data") or {}).get("cards"), ev["ts"]) if up.get("backlog") else []
     tail = coretext.join(*("\n\n" + line for line in cards))
-    # a late note rides in the "FYI, no reply needed" block, and there the raisers put the lessons off to a turn that
-    # never comes (dev agent eval: 0 of 4 wrote them, 5 of 6 with "not just FYI — in this turn")
+    # a late note with lessons wakes a raiser that may be woken, like a hand-in note (_late_wakes); one that sleeps on
+    # purpose gets it aside, in the "FYI, no reply needed" block, and there the raisers put the lessons off to a turn
+    # that never comes (dev agent eval: 0 of 4 wrote them, 5 of 6 with "not just FYI — in this turn")
+    aside = late and not _late_wakes(up)
     head = (board.REMOVED_OPEN_HEAD.format(name=sess["name"], id=open_task[0], state=open_task[1]) if open_task else
             board.HANDED_HEAD.format(name=sess["name"]))
     if kept and kept["text"]:
-        text = coretext.join(head, " ", (LESSONS_LATE if late else LESSONS_TAKE).format(
+        text = coretext.join(head, " ", (LESSONS_LATE if aside else LESSONS_TAKE).format(
             where=where, form=LESSON_FORM, name=sess["name"], agent=_lessons_agent(up)), f"\n\n{kept['text']}")
     elif not late and (kept is None or kept["unclear"]):
         text = coretext.join(head, " ", LESSONS_UNCLEAR.format(where=where, form=LESSON_FORM, name=sess["name"]))
@@ -3818,8 +3823,11 @@ def _lessons_note(st, ev, sess, late=False, gone=False):
             new_message(st, f"m{ev['seq']}x5", up["name"], head + tail,
                         ev["ts"], origin=forms.ORIGIN_CORE, fyi=True, lessons_of=sess["name"])
         return
-    if late:
+    if aside:
         _late_note(st, ev, up["name"], sess["name"], text + tail)
+        return
+    if late:
+        _late_lessons(st, ev, up["name"], sess["name"], text + tail)
         return
     # lessons_of: a note about another session's hand-in, not about a task of the raiser (delegations._service)
     new_message(st, f"m{ev['seq']}x5", up["name"], text + tail, ev["ts"], origin=forms.ORIGIN_CORE, lessons_of=sess["name"])
@@ -3838,12 +3846,58 @@ def _lessons_agent(up):
                          LESSONS_SIZE_FREE.format(kb=kb))
 
 
-LATE_NOTES = 5    # late lessons notes in one "FYI" block of a raiser; past them the names go in one line (_late_note)
+LATE_NOTES = 5    # late lessons notes in one message or "FYI" block of a raiser; past them the names go in one line
 LATE_NAMES = 20   # names that line spells out; the rest is a count
 
 
+def _late_wakes(up):
+    """May a late lessons note wake its raiser (owner decision 2026-12-13, "both: it wakes, and a button"): aside, in
+    the "FYI" block, it waited for a turn that did not come while the note said "this turn". Not one that sleeps on
+    purpose: handed in and asleep, or stopped by a person (retired: a message does not wake it, executors.dormant)."""
+    return up["state"] != "retired" and not up.get("stopped")
+
+
+def _late_line(n, names):
+    """The one line naming the removed past LATE_NOTES (n of them; names — the first LATE_NAMES)."""
+    listed = ", ".join(names)
+    return (T("core.msg.late_more_count", "Also removed ({n}): {names} and {rest} more — their lessons did not get here; "
+                                          "if needed — hub show <name>.").format(n=n, names=listed, rest=n - len(names))
+            if n > len(names) else
+            T("core.msg.late_more", "Also removed ({n}): {names} — their lessons did not get here; if needed — hub show "
+                                    "<name>.").format(n=n, names=listed))
+
+
+def _late_lessons(st, ev, up, name, text):
+    """A late lessons note that wakes the raiser up. A cleanup removes many old executors in a row (hundreds on the
+    first pass of the term): their notes are glued into the one message still waiting in the raiser's queue — one wake,
+    one turn — up to LATE_NOTES of them in full, the rest of the removed named in one line at its end (as _late_note
+    caps a block). Taken (typed, even if it went back to the queue) — the next note starts a new message."""
+    msg = next((m for m in st["messages"].values() if m["session"] == up and m.get("late_note") and m["state"] == "queued"
+                and not m.get("attempt") and "late_names" in m), None)
+    if msg is None:
+        new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, lessons_of=name, late_note=True,
+                    late_names=[name])
+        return
+    if len(msg["late_names"]) < LATE_NOTES:
+        coretext.append(msg, coretext.join("\n\n", text))
+        msg["late_names"].append(name)
+        return
+    names, n = msg.get("late_more", []), msg.get("late_count", 0)
+    names, n = (names + [name])[:LATE_NAMES], n + 1
+    cut = msg.setdefault("late_cut", len(msg["text"]))   # the full notes end here; the line after them is rewritten whole
+    msg["text"] = msg["text"][:cut]
+    spans = [s for s in msg.get("l10n") or () if s[0] < cut]
+    if spans:
+        msg["l10n"] = spans
+    else:
+        msg.pop("l10n", None)
+    coretext.append(msg, coretext.join("\n\n", _late_line(n, names)))
+    msg.update(late_more=names, late_count=n)
+
+
 def _late_note(st, ev, up, name, text):
-    """A late lessons note, aside at the raiser up. The first cleanup of a backlog removes hundreds of old executors at
+    """A late lessons note, aside at the raiser up that sleeps on purpose (_late_wakes; the others are woken by
+    _late_lessons). The first cleanup of a backlog removes hundreds of old executors at
     once, and every note rode in one block with no cap (~80 KB for one raiser on a hub with ~300 of them): one block
     holds LATE_NOTES of them, the rest of the removed are named in one more line of it. Counted are all its late notes
     still aside, also those already given to a carrier message (its redelivery gathers every aside one again, _ride),
@@ -3856,12 +3910,7 @@ def _late_note(st, ev, up, name, text):
         return
     names, n = ((more["late_more"], more["late_count"]) if more else ([], 0))
     names, n = (names + [name])[:LATE_NAMES], n + 1   # the names it spells out, the rest only counted
-    listed = ", ".join(names)
-    text = (T("core.msg.late_more_count", "Also removed ({n}): {names} and {rest} more — their lessons did not get here; "
-                                          "if needed — hub show <name>.").format(n=n, names=listed, rest=n - len(names))
-            if n > len(names) else
-            T("core.msg.late_more", "Also removed ({n}): {names} — their lessons did not get here; if needed — hub show "
-                                    "<name>.").format(n=n, names=listed))
+    text = _late_line(n, names)
     if more is None:
         new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True, late_note=True,
                     late_more=names, late_count=n)
@@ -9247,6 +9296,42 @@ def _inject(st, ev, data, actions):
 
 
 MID_TURN = "(came in the middle of your turn — take it into account now) "
+
+FYI_NOW = T("core.msg.fyi_now", "The owner sent you now what waited for you \"for your information\".")
+FYI_NOW_NONE = T("core.reducer.fyi_now_none", "nothing waits \"for information\" at this session")
+FYI_NOW_ASLEEP = T("core.reducer.fyi_now_asleep",
+                   "{name} sleeps on purpose (handed in or stopped): what waits for it comes when it is woken")
+
+
+def _fyi_now(st, ev, data, actions):
+    """The owner gives a session everything that waits at it "for your information" at once (the page's "Send now" on
+    the "FYI" rows; owner decision 2026-12-13, "both: it wakes, and a button"): they ride (_ride) with one core note
+    that goes as any message does — wakes a sleeping session, starts a turn of a free one, and is inserted into the
+    turn of a busy one, as the page's "Send now" of the queue (_inject). Only the owner himself: the page, his terminal,
+    his Telegram — not a session, a module or a plugin (guards.from_owner_strict). The note is about no task of the
+    session (delegations._service): a turn on it does not answer one. One that sleeps on purpose (handed in, stopped:
+    retired) is not woken by it — the owner wakes it himself."""
+    why = guards.from_owner_strict(st, data)
+    if why:
+        raise Rejected(why)
+    sess = st["sessions"].get(ev.get("entity") or "")
+    if not sess or sess["state"] in ("closed", "failed", "removed"):
+        raise Rejected(refusal(SESSION, sess["state"] if sess else "absent", ev["type"], ev.get("entity")))
+    if sess["state"] == "retired":
+        raise Rejected(FYI_NOW_ASLEEP.format(name=sess["name"]))
+    aside = [m for m in st["messages"].values() if m["state"] == "aside" and m["session"] == sess["name"]]
+    if not aside:
+        raise Rejected(FYI_NOW_NONE)
+    if all(m.get("with") for m in aside) or any(m.get("fyi_now") and m["state"] == "queued" and m["session"] == sess["name"]
+                                                for m in st["messages"].values()):
+        return   # pressed again while they are on their way (typed with a carrier, or its note waits for the session)
+    msg = new_message(st, f"m{ev['seq']}", sess["name"], FYI_NOW, ev["ts"], origin=forms.ORIGIN_CORE, fyi_now=True)
+    if inject_refused(st, msg) is None and "dark" not in st:   # in a dark wake the turn hangs on the network: the queue
+        _msg_move(msg, "_inject", ev["ts"])
+        msg["injected"], msg["delivered_at"] = True, ev["ts"]
+        _ride(st, msg)
+        _unread(st, msg)
+        _typed(msg, ev["ts"], actions, note=MID_TURN)
 
 
 def _run_into_turn(st, msg, run, ts, actions):

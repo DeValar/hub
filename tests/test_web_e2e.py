@@ -1742,7 +1742,7 @@ class PageInChrome(test_web.WebTest):
         self.ev("message.received", None, to="a", text="Note for information: " + "update details " * 12 + tail,
                 channel="session", owner=False, sender="maps", fyi=True)
         row = ("(() => { const r = [...document.querySelectorAll('.strip-row')].find((x) => x.textContent.includes('Note')), "
-               "t = r.querySelector('.t'); return [[...r.querySelectorAll('button')].filter((b) => b !== t).length, "
+               "t = r.querySelector('.t'); return [[...r.querySelectorAll('button')].filter((b) => b !== t).map((b) => b.textContent).join(), "
                "t.textContent.endsWith('%s'), t.getAttribute('aria-expanded'), t.scrollWidth > t.clientWidth + 1, "
                "Math.round(t.getBoundingClientRect().height), document.activeElement === t]; })()" % tail)
         # a mouse click (detail 1) is delayed; a double click (1, then 2) selects a word and the row does not change
@@ -1759,14 +1759,66 @@ class PageInChrome(test_web.WebTest):
                         {"eval": focus}, {"key": "Enter"}, {"sleep": 200}, {"eval": row},
                         {"key": " "}, {"sleep": 200}, {"eval": row}, {"eval": "window.__v.voiceMode()"})
         closed, dbl, opened, again, keyed, spaced = (got[k]["eval"] for k in (4, 7, 10, 13, 17, 20))
-        self.assertEqual(closed[:4], [0, True, "false", True])        # no buttons; the full text, in view: a single line with "…"
+        # no "Remove", only the one "Send now" of all of it; the full text, in view: a single line with "…"
+        self.assertEqual(closed[:4], ["Send now", True, "false", True])
         self.assertEqual(dbl[2], "false")                             # a double click on a word does not expand it
-        self.assertEqual(opened[:4], [0, True, "true", False])        # a click expands it fully, with line breaks
+        self.assertEqual(opened[:4], ["Send now", True, "true", False])   # a click expands it fully, with line breaks
         self.assertGreater(opened[4], closed[4] * 2)
         self.assertEqual(again[2], "true")                            # a redraw from a snapshot does not collapse it
         self.assertEqual((keyed[2], keyed[5]), ("false", True))      # Enter does the same as a click; focus stays on the row
         self.assertEqual((spaced[2], spaced[5]), ("true", True))     # Space too
         self.assertEqual(got[21]["eval"], "")                         # and voice input did not take the Space key
+
+    def test_fyi_send_now_gives_the_session_all_of_it_at_once(self):
+        # the "FYI" rows waited for a turn that might not come (owner decision 2026-12-13, "both: it wakes, and a button"):
+        # one "Send now" on the heading row (on a phone on the folded "FYI · N" row) gives the session all of it — the
+        # core wakes a free one or inserts it into a busy one's turn. Pressed, it is off until the rows leave
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("session.requested", "b", session_id="s-b", cwd="/w")
+        self.ev("session.started", "b", session_id="s-b")
+        self.ev("turn.started", "b", marker=None)   # busy: it gets it inserted into this turn
+        for to in ("a", "b"):
+            for text in ("first note for information", "second note for information"):
+                self.ev("message.received", None, to=to, text=text, channel="session", owner=False, sender="maps", fyi=True)
+        self.settle()
+        state = ("JSON.stringify([...document.querySelectorAll('.strip-row')].map((r) => [r.className, "
+                 "[...r.querySelectorAll('button.btn')].map((b) => [b.textContent, b.disabled, !!b.title])]))")
+        press = "(() => { document.querySelector('.strip-row .strip-fyi-send').click(); return 1; })()"
+        for look in ("classic", "clean"):
+            for width, name in ((1300, "a"), (390, "b")):
+                with self.subTest(look=look, width=width, session=name):
+                    self.spooled()
+                    go = {"go": f"http://127.0.0.1:{self.port}/#/s/{name}", **({"look": None} if look == "clean" else {})}
+                    got = self.page({"go": "about:blank"}, {"size": [width, 844]}, go, {"wait": "For your information"},
+                                    {"eval": self.PREP}, {"sleep": 400}, {"eval": state}, {"eval": press},
+                                    {"until": "document.querySelector('.strip-fyi-send')?.disabled === true", "ms": 4000},
+                                    {"eval": "JSON.stringify(window.__calls)"})
+                    rows = json.loads(got[6]["eval"])
+                    sends = [b for _, bs in rows for b in bs if b[0] == "Send now"]
+                    self.assertEqual(sends, [["Send now", False, True]], rows)   # one for all of them, with its hint
+                    if width == 390:   # on a phone: on the folded row, the only one shown
+                        self.assertIn("strip-sum", [c for c, bs in rows if bs][0])
+                    self.assertTrue(got[8]["until"], got)
+                    self.assertEqual(json.loads(got[9]["eval"]), [["/api/fyi/send", {"session": name}]])
+                    asked = [e for e in self.spooled() if e["type"] == "message.fyi_now"]
+                    self.assertEqual([(e["entity"], e["data"]["channel"], e["data"]["owner"]) for e in asked],
+                                     [(name, "web", True)])
+        # the core takes it: the rows leave, and the button with them
+        for name in ("a", "b"):
+            self.ev("message.fyi_now", name, channel="web", owner=True)
+        self.settle()
+        (typed,) = [m["id"] for m in self.web.tail.reader.state["messages"].values()   # a's, typed: its turn takes them
+                    if m.get("fyi_now") and m["session"] == "a"]
+        self.ev("turn.started", "a", marker=typed)
+        self.settle()
+        for name in ("a", "b"):
+            got = self.page({"go": "about:blank"}, {"size": [1300, 844]}, {"go": f"http://127.0.0.1:{self.port}/#/s/{name}"},
+                            {"until": "!!document.querySelector('.feed')", "ms": 8000}, {"sleep": 600},
+                            {"eval": "[document.querySelectorAll('.strip-fyi-send').length, "
+                                     "document.querySelector('.strip')?.textContent.includes('first note for information') || false]"})
+            self.assertTrue(got[3]["until"], got)
+            self.assertEqual(got[5]["eval"], [0, False], name)
 
     def test_long_queued_message_does_not_widen_the_session_column(self):
         # a long message in the queue (a line without breaks) stretched the single main column wider than the window:

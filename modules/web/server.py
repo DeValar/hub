@@ -1158,6 +1158,8 @@ class Web:
                 return 400, self.t("web.srv.message_id")
             spool.put(self.spool, "message.inject", mid, {"channel": "web", "owner": True}, src="web")
             return 202, "ok"
+        if path == "/api/fyi/send":  # the owner gives the session all its "FYI" now: the core wakes it or inserts it into the turn
+            return self.put_decided("message.fyi_now", name, {})
         if path == "/api/queue/cancel":  # the owner removes a message from the queue without waiting for the turn
             mid = str(body.get("id") or "")
             if not re.fullmatch(r"m[\w]+", mid):

@@ -16,7 +16,7 @@ import zlib
 from unittest import mock
 
 import platforms
-from core import i18n, journal, spool
+from core import i18n, journal, modclaims, spool
 from modules.web.server import Web
 from tests.fakes import exe, lang, tz
 from tests.fakes import cut
@@ -535,6 +535,18 @@ class WebTest(unittest.TestCase):
         (ev,) = self.spooled()
         self.assertEqual((ev["type"], ev["entity"], ev["data"]), ("message.cancel", "m7", {"channel": "web", "owner": True}))
         self.assertEqual(self.req("POST", "/api/queue/cancel", {"session": "a", "id": "not-an-id"})[0], 400)
+
+    def test_fyi_send_now_goes_to_spool_as_the_owners_word(self):
+        # the "Send now" of the "FYI" rows: the core decides (it refuses anyone but the owner himself: guards.from_owner_strict)
+        self.seed()
+        self.assertEqual(self.req("POST", "/api/fyi/send", {"session": "a"})[0], 202)
+        (ev,) = self.spooled()
+        self.assertEqual((ev["type"], ev["entity"], ev["data"]["channel"], ev["data"]["owner"]),
+                         ("message.fyi_now", "a", "web", True))
+        self.assertEqual(self.req("POST", "/api/fyi/send", {"session": "nobody"})[0], 404)
+        self.assertEqual(self.req("POST", "/api/fyi/send", {"session": "a"}, headers={"X-Hub": ""})[0], 403)   # not the page
+        self.assertEqual(self.spooled(), [])
+        self.assertIn("/api/fyi/send", modclaims.CORE_PATHS)
 
     def test_reply_carries_quote(self):
         self.seed()
