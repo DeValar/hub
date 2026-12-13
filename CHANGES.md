@@ -59,6 +59,13 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Clean in the phone app: a tap a few pixels beside the round "back" of a chat's header (its corners, the strip to the
   screen's edge) now goes back instead of opening the line that had scrolled under the header. The button looks the
   same. Reload the page — thanks: @visualpharm (PR #165)
+- The "For your information" rows above the message field have a "Send now" button (on a phone, on the folded row): one
+  press gives the session everything waiting there at once. A free or sleeping session takes it in a new turn, a busy
+  one reads it in its current turn. Takes effect after `hub restart`
+- The lessons note about an executor removed long after it fell asleep now wakes the agent that raised it, like a
+  hand-in note. It used to wait in "For your information" while saying "record this in this turn", so it was often
+  never read. A cleanup that removes many executors gives the agent one message, with the first five notes in full and
+  the rest listed by name. An agent that was stopped or removed is not woken. Takes effect after `hub restart`
 
 ### For sessions
 - On Codex a short command (a test, `hub critic`) runs right in the shell; `hub run` is for work over ~5 minutes (and,
