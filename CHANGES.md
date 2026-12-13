@@ -5,7 +5,7 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
-## 2026-12-12
+## 2026-12-13
 - The card "make this folder a git repository" got four edges closed. The first commit also leaves out `.npmrc`, `.netrc`,
   `.pypirc`, `credentials.json` and private keys named like `id_rsa.bak` (their `.pub` halves stay), and a folder's own
   .gitignore that takes one back is refused with the path named. The "solo" checkbox takes an open card back, as a number
@@ -13,6 +13,8 @@ attaches to each session's next message only what it has not seen yet; the page 
   gets the missing half for that one commit, and your config is untouched. A card that left without an answer (taken off
   the list, or on a hub that is gone) no longer stops the session from being asked again. Nothing to enable: update the
   hub — thanks: @kalimullin (PR #158)
+
+## 2026-12-12
 - Files between hubs. A session attaches files to its words for another hub, and the files of other hubs come here: any
   file up to 1 GB, up to 10 in one letter. Files go the way the words go: to your own hub with no rule about it the core
   sends them at once, to anyone else the liaison decides by your rules (to be asked about files, say it once: "files to
