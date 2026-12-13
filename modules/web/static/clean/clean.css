@@ -2033,6 +2033,10 @@ html.th-clean .pal-reset:disabled { display: none; }
   html.th-clean .row.mine > .b { width: auto; max-width: 88%; }
   html.th-clean .btn.round.send, html.th-clean .btn.round.quiet:is(.attach, .mic), html.th-clean .composer .bar > .btn.round.mic, html.th-clean .composer .bar > .btn.round.dictate { width: 36px; height: 36px; }
   html.th-clean .btn.round.send::after { content: ""; position: absolute; inset: -4px; border-radius: 9999px; }   /* tap target 44 */
+  /* 44 as well for the field's «+», mic and dictation mic, drawn 36 (::before: «+» keeps ::after for its red dot; the «+» of a
+     question card is 44 by itself) */
+  html.th-clean .composer .bar > .btn.round:is(.mic, .dictate) { position: relative; }
+  html.th-clean form.composer > .btn.round.attach::before, html.th-clean .composer .bar > .btn.round:is(.mic, .dictate)::before { content: ""; position: absolute; inset: -4px; }
   html.th-clean .vf-slot > .btn.round { width: 36px; height: 36px; }
   /* the folder name stays in the tab on the right, as the path does on a computer (the tab of a session without a conversation
      size yet was an empty gray strip); a long name is cut with "…", the size keeps its width. The model words are hidden

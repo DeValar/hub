@@ -31313,6 +31313,37 @@ class CleanTheme(PageInChrome):
             " feed: getComputedStyle(document.querySelector('main > .feed')).paddingBottom,"
             " dot: getComputedStyle(f.querySelector(':scope > .attach'), '::after').content !== 'none' }); })()")
 
+    def test_on_a_phone_the_plus_and_the_mic_of_the_composer_are_44_targets_as_send_is(self):
+        """«+» and the mic of the field are drawn 36: a finger that lands on their edge missed them, while "send" beside them
+        had a hidden zone of 4 around it. All three are 44 targets now and look the same, at rest and while writing."""
+        from unittest import mock
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w/proj", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("turn.result", "a", text="ok")
+        probe = ("JSON.stringify(['form.composer > .attach', 'form.composer .bar > .btn.round.mic:not(.dictate)', 'form.composer .bar > .btn.round.send', 'form.composer .bar > .btn.round.dictate'].map((q) => {"
+                 " const b = document.querySelector(q); if (!b || !b.getClientRects().length) return null; const r = b.getBoundingClientRect();"
+                 " const hit = (x, y) => document.elementFromPoint(x, y)?.closest('button') === b;"
+                 " return { size: [r.width, r.height],"
+                 " inside: [hit(r.left - 3, r.top + 18), hit(r.right + 3, r.top + 18), hit(r.left + 18, r.top - 3), hit(r.left + 18, r.bottom + 3)],"   # the sides: the zone of "send" is round
+                 " outside: [hit(r.left - 6, r.top + 18), hit(r.right + 6, r.top + 18), hit(r.left + 18, r.top - 6), hit(r.left + 18, r.bottom + 6)] }; }))")
+        local = {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}}
+        ta = "form.composer textarea"
+        with mock.patch.dict(os.environ, {"VOICE_CMD": "true"}):
+            got = self.page({"size": [390, 741]}, {"touch": True}, {"safe": {"bottom": 34}}, {"go": "about:blank"}, local,
+                            {"go": f"http://127.0.0.1:{self.port}/#/s/a", "look": None, "init": self.AS_APP},
+                            {"until": "!!document.querySelector('.dock-inner.clean-rest .btn.round.mic')", "ms": 8000}, {"sleep": 300},
+                            {"eval": probe},                                                                     # rest: «+» and the mic
+                            {"tap": ta}, {"until": "!document.querySelector('.dock-inner.clean-rest')", "ms": 3000}, {"sleep": 400},
+                            {"eval": probe},                                                                     # writing, an empty field
+                            {"typed": "hello"}, {"sleep": 300}, {"eval": probe},                                 # text: «+» and "send"
+                            {"touch": False})
+        fine = {"size": [36, 36], "inside": [True] * 4, "outside": [False] * 4}
+        rest, focus, text = (json.loads(g["eval"]) for g in got if str(g.get("eval", "")).startswith("["))
+        self.assertEqual(rest[:2], [fine, fine], got)
+        self.assertEqual(focus[:2], [fine, fine], got)
+        self.assertEqual([text[0], text[2]], [fine, fine], got)
+        self.assertEqual([x for x in rest + focus + text if x and x != fine], [], got)   # and whatever else of the four is on the screen
+
     def test_the_phone_apps_composer_rests_in_one_row_and_grows_when_writing(self):
         # the owner's design for the app (rest without the tab, the full card with the tab while writing): with nobody
         # writing the card is one row 60 high — «+», the placeholder, the mic — and a conversation in the red zone puts a

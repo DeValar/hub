@@ -48,6 +48,9 @@ attaches to each session's next message only what it has not seen yet; the page 
 - An empty message field no longer scrolls by a fraction of a pixel with a larger text size or a browser zoom: no scroll
   bar in it, and in Clean no fade over "Message…". A long draft keeps its scroll position while you type. Nothing to
   enable: update the hub and reload the page — thanks: @eniwito (PR #160)
+- Clean on a phone: «+» and the microphone of the message field (and the dictation microphone) take a tap 4 px around
+  their circle, as "send" already did, so a finger on their edge no longer misses. They look the same. Reload the page
+  — thanks: @visualpharm (PR #167)
 - Clean in the phone app: a tap a few pixels beside the round "back" of a chat's header (its corners, the strip to the
   screen's edge) now goes back instead of opening the line that had scrolled under the header. The button looks the
   same. Reload the page — thanks: @visualpharm (PR #165)
