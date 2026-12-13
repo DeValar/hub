@@ -746,6 +746,169 @@ final class HubE2E: XCTestCase {
         XCTAssertTrue(text("Hubs", 10), "one back: the list")
     }
 
+    // ---- back from an inner screen (a tester, 13.12: back from "Usage" brought a long white screen — the page loaded
+    // anew instead of the screen before it). The stand's log tells a document load from the page's own requests.
+
+    /// The page's document requests the stand answered so far (its requests.log: "200 GET /?… HTTP/1.1").
+    func documents() -> Int {
+        guard let dir = env["HUB_E2E_DIR"],
+              let log = try? String(contentsOfFile: "\(dir)/requests.log", encoding: .utf8) else { return -1 }
+        let doc = try! NSRegularExpression(pattern: #"^[23]\d\d GET /(\?\S*)? HTTP"#, options: .anchorsMatchLines)
+        return doc.numberOfMatches(in: log, range: NSRange(log.startIndex..., in: log))
+    }
+
+    /// The window's address now (the debug build's probe), empty when there is no window.
+    func address() -> String {
+        let probe = app.descendants(matching: .any)["hub-url"]
+        return probe.exists ? probe.label : ""
+    }
+
+    /// The list of sessions, then ☰ "Sections" and its "Usage": the window's address on the view.
+    func openUsage() {
+        let all = app.buttons["All sessions"]
+        if all.waitForExistence(timeout: 5) { all.tap() }
+        let menu = app.buttons["Sections"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 30), "☰ over the list")
+        menu.tap()
+        let items = app.buttons.matching(NSPredicate(format: "label == %@", "Usage"))
+        XCTAssertTrue(items.firstMatch.waitForExistence(timeout: 10), "Usage in the menu")
+        (items.allElementsBoundByIndex.first { $0.isHittable } ?? items.firstMatch).tap()
+        let t0 = Date()
+        while !address().hasSuffix("#/x/usage"), Date().timeIntervalSince(t0) < 10 { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertTrue(address().hasSuffix("#/x/usage"), "Usage open: \(address())")
+        Thread.sleep(forTimeInterval: 1.5)
+    }
+
+    /// One back by the edge swipe from an inner screen: the list comes, the window stays, nothing is loaded anew.
+    func backFromUsage(_ what: String) {
+        let before = documents()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)))
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("back-\(what)")
+        let t0 = Date()
+        while !address().hasSuffix("#/sessions"), Date().timeIntervalSince(t0) < 8 { Thread.sleep(forTimeInterval: 0.2) }
+        Thread.sleep(forTimeInterval: 2)
+        let now = address(), loads = documents() - before
+        print("HUBE2E back \(what): \(now) documents loaded: \(loads)")
+        XCTAssertTrue(now.hasSuffix("#/sessions"), "\(what): back from Usage lands on the list: \(now)")
+        XCTAssertEqual(loads, 0, "\(what): back from Usage loads no document anew")
+    }
+
+    func test49BackFromUsage() throws {
+        continueAfterFailure = true
+        launch()
+        openHub()
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 90), "the hub's page")
+        openUsage()
+        backFromUsage("at-once")
+        // after a while in the background (the page and its process kept)
+        openUsage()
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 4)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "the app in front again")
+        Thread.sleep(forTimeInterval: 4)
+        backFromUsage("after-background")
+    }
+
+    /// iOS took the page's process in the background (HUB_E2E_KILL_PAGE): the window brought the page back on Usage.
+    func test49bBackFromUsageAfterThePageCameBack() throws {
+        continueAfterFailure = true
+        let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
+        app.launchEnvironment["HUB_E2E_KILL_PAGE"] = dir
+        defer { app.launchEnvironment["HUB_E2E_KILL_PAGE"] = nil }
+        try? FileManager.default.removeItem(atPath: "\(dir)/web-killed")
+        launch()
+        openHub()
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 90), "the hub's page")
+        openUsage()
+        XCUIDevice.shared.press(.home)
+        let t0 = Date()
+        while !FileManager.default.fileExists(atPath: "\(dir)/web-killed"), Date().timeIntervalSince(t0) < 30 {
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: "\(dir)/web-killed"), "the page's process ended")
+        Thread.sleep(forTimeInterval: 2)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "the app in front again")
+        let usage = NSPredicate(format: "label == %@", "Usage")
+        XCTAssertTrue(app.descendants(matching: .any).matching(usage).firstMatch.waitForExistence(timeout: 60), "Usage drawn again")
+        print("HUBE2E after the page came back: \(address())")
+        Thread.sleep(forTimeInterval: 4)
+        backFromUsage("after-the-page-came-back")
+    }
+
+    /// A hub by its address with the page's password (a tester's hub over Tailscale): its sign-in form, then the page.
+    /// Back from Usage to the list, then back until the list of hubs: no back loads a document anew (the stand's relay
+    /// logs the address hub's requests into requests-address.log), none brings the form back.
+    func test49cAddressHubBack() throws {
+        continueAfterFailure = true
+        let dir = try XCTUnwrap(env["HUB_E2E_DIR"]), at = try XCTUnwrap(env["HUB_E2E_ADDRESS"])
+        let docs = { () -> Int in
+            let log = (try? String(contentsOfFile: "\(dir)/requests-address.log", encoding: .utf8)) ?? ""
+            let doc = try! NSRegularExpression(pattern: #"^GET /(\?\S*)? HTTP"#, options: .anchorsMatchLines)
+            return doc.numberOfMatches(in: log, range: NSRange(log.startIndex..., in: log))
+        }
+        launch()
+        if !app.staticTexts["Hubs"].exists { back() }
+        let by = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Connect by address")).firstMatch
+        XCTAssertTrue(by.waitForExistence(timeout: 10), "Connect by address")
+        // the last hub's window opens by itself at launch and is kept hidden: its composer is a text field too, so the
+        // address field is the one on screen, and the tap repeats until the form is there
+        let add = app.buttons["Add"]
+        for _ in 0..<4 where !add.exists {
+            Thread.sleep(forTimeInterval: 1.5)
+            by.tap()
+            _ = add.waitForExistence(timeout: 5)
+        }
+        XCTAssertTrue(add.exists, "the address form")
+        let field = try XCTUnwrap(app.textFields.allElementsBoundByIndex.first { $0.isHittable }, "the address field")
+        field.tap()
+        field.typeText(at)
+        add.firstMatch.tap()
+        func send(_ password: String) {
+            let f = app.secureTextFields.firstMatch
+            XCTAssertTrue(f.waitForExistence(timeout: 60), "the hub's sign-in form in the window")
+            f.tap()
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
+            f.typeText(password)
+            app.buttons["Sign in"].firstMatch.tap()
+        }
+        send("not it")
+        XCTAssertTrue(text("Wrong password"), "the wrong try said")
+        send("correct horse 1")
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 60), "the hub's page after the sign-in")
+        for b in ["Not Now", "Never for This Website"] where app.buttons[b].waitForExistence(timeout: 5) {
+            app.buttons[b].tap()
+            break
+        }
+        Thread.sleep(forTimeInterval: 3)
+        openUsage()
+        var before = docs()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)))
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("address-back-usage")
+        Thread.sleep(forTimeInterval: 3)
+        print("HUBE2E address back from Usage: \(address()) documents loaded: \(docs() - before)")
+        XCTAssertEqual(docs() - before, 0, "address hub: back from Usage loads no document anew")
+        // back until the list of hubs: at most three, none loads a document or shows the form again
+        for i in 0..<3 where !app.staticTexts["Hubs"].exists {
+            before = docs()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)))
+            Thread.sleep(forTimeInterval: 0.6)
+            shot("address-back-\(i + 1)")
+            Thread.sleep(forTimeInterval: 3)
+            let form = app.secureTextFields.firstMatch.exists
+            print("HUBE2E address back \(i + 1): \(address()) documents loaded: \(docs() - before) form: \(form)")
+            XCTAssertEqual(docs() - before, 0, "address hub: back \(i + 1) loads no document anew")
+            XCTAssertFalse(form, "address hub: back \(i + 1) does not bring the sign-in form back")
+        }
+        XCTAssertTrue(app.staticTexts["Hubs"].exists, "the list of hubs in at most three backs")
+    }
+
     func test6KeyChanged() {
         launch()
         openHub()

@@ -59,6 +59,9 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Clean in the phone app: a tap a few pixels beside the round "back" of a chat's header (its corners, the strip to the
   screen's edge) now goes back instead of opening the line that had scrolled under the header. The button looks the
   same. Reload the page — thanks: @visualpharm (PR #165)
+- iPhone app: when iOS has ended a hub's page in the background, coming back to the app shows the hub's loading screen
+  instead of a white window for seconds, and the page opens where it was (a section such as Usage, a chat) instead of
+  the hub's start. Comes with the next app build
 
 ### For sessions
 - On Codex a short command (a test, `hub critic`) runs right in the shell; `hub run` is for work over ~5 minutes (and,

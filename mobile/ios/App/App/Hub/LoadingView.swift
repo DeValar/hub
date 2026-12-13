@@ -131,6 +131,21 @@ final class LoadingView: UIView {
         actions.isHidden = true
     }
 
+    /// The page anew in a window already shown (iOS took its process): the screen over it again, after a moment, as at
+    /// the open — a page back fast never shows it.
+    func again(expected: Int) {
+        loading(expected: expected)
+        body.layer.removeAllAnimations()
+        layer.removeAllAnimations()
+        body.alpha = 0
+        alpha = 1
+        isHidden = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.delay) { [weak self] in
+            guard let self, self.stage != .ready else { return }
+            UIView.animate(withDuration: Self.fade) { self.body.alpha = 1 }
+        }
+    }
+
     /// n files of the page have come: the bar by them, never full before the page is there.
     func progress(_ n: Int) {
         guard stage == .loading else { return }

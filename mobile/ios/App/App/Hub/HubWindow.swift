@@ -170,7 +170,15 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         edge.delegate = self
         edgeGesture = edge
         root.addGestureRecognizer(edge)
-        urlWatch = web.observe(\.url, options: [.new]) { [weak self] _, _ in DispatchQueue.main.async { self?.refreshEdge() } }
+        urlWatch = web.observe(\.url, options: [.new]) { [weak self] w, _ in
+            let u = w.url
+            DispatchQueue.main.async {
+                guard let self else { return }
+                // the hub's page as last seen, its #route too: a page brought back after its process ended opens there
+                if let u, LinkPolicy.origin(u.absoluteString) == LinkPolicy.origin(self.hub.web) { self.lastPage = u }
+                self.refreshEdge()
+            }
+        }
         // the window's own screen until the page is there (connecting, loading, why it stopped): over all of it
         loading = LoadingView(name: hub.name.isEmpty ? hub.id : hub.name, background: background)
         loading.onRetry = { [weak self] in self.map { $0.onRetry?($0.hub.id) } }
@@ -912,9 +920,17 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         }
     }
 
+    /// The hub's page as last seen in this window, with its #route (a plugin's view, a chat).
+    private var lastPage: URL?
+
     private func bringBack(_ w: WKWebView) {
         NSLog("HubWindow bringing the page back")
-        if w.url != nil {
+        // the hub's own page, shown when iOS took its process: the window's loading screen over it, as at the open (not
+        // a white window for seconds), and the page where it was — a reload alone opened the hub's start, its view lost
+        if w === web, let page = lastPage {
+            if loading.stage == .ready { loading.again(expected: UserDefaults.standard.integer(forKey: "hub.pages.\(hub.id)")) }
+            w.load(URLRequest(url: page))
+        } else if w.url != nil {
             w.reload()
         } else if w === web {   // a web view that lost its process before its first page has nothing to reload
             start(expected: UserDefaults.standard.integer(forKey: "hub.pages.\(hub.id)"))   // as at the open: its cookie, its loading state
