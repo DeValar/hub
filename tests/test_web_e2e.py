@@ -3,6 +3,7 @@ journal, steps driven over CDP (tests/e2e/cdp.mjs). The feed of an open session 
 in place without duplicates, another session has its own feed, and reopening or a new reader produces no duplicates."""
 import tests  # noqa: F401 — so the machine's own settings are not picked up
 import base64
+import datetime
 import json
 import re
 import os
@@ -22696,6 +22697,30 @@ class PageInChrome(test_web.WebTest):
         gap, below = got[-2]["eval"]
         self.assertTrue(below and gap < 10, got)                                # the lead sits right under the title: no overlap, no drift
         self.assertEqual(got[-1]["errors"], [])
+
+    def test_the_days_of_usage_keep_inside_their_columns_on_a_phone(self):
+        """"Usage", spend by day: on a phone "yesterday" ran over "today" next to it, and at the largest text size the dates
+        ran into each other. Across a narrow chart the seven labels are the weekdays, each inside its own column at every
+        text size; a wide chart keeps the dates, "yesterday" and "today"."""
+        labels = ("JSON.stringify([...document.querySelectorAll('.us-col')].map((b) => { const d = b.querySelector('.us-col-day'),"
+                  " r = d.getBoundingClientRect(), c = b.getBoundingClientRect();"
+                  " return [d.innerText, r.left >= c.left - 0.5 && r.right <= c.right + 0.5, d.scrollWidth <= d.clientWidth, r.height < 40]; }))")
+        url = f"http://127.0.0.1:{self.port}/#/x/usage"
+        ready = {"until": "document.querySelectorAll('.us-col-day').length === 7"}
+        today = datetime.datetime.now(datetime.timezone.utc).date()   # the test hub counts its days in UTC
+        for scale in ("1.0667", "1.3333"):
+            with self.subTest(scale=scale):
+                got = self.page({"size": [390, 741]}, {"go": "about:blank"}, {"local": {"hub.textScale": scale}}, {"go": url}, ready, {"eval": labels})
+                days = json.loads(got[-1]["eval"])
+                self.assertEqual([d[0] for d in days], [(today - datetime.timedelta(days=6 - i)).strftime("%a") for i in range(7)], got)
+                self.assertEqual([d[1:] for d in days], [[True, True, True]] * 7, got)   # inside the column, not cut, one line
+                got = self.page({"size": [1300, 900]}, {"go": "about:blank"}, {"local": {"hub.textScale": scale}}, {"go": url}, ready, {"eval": labels})
+                days = json.loads(got[-1]["eval"])
+                self.assertEqual([d[0] for d in days][-2:], ["yesterday", "today"], got)
+                self.assertRegex(days[0][0], r"\d", got)                                  # a date, not a weekday alone
+                self.assertEqual([d[1:] for d in days], [[True, True, True]] * 7, got)
+                got = self.page({"size": [640, 800]}, {"go": "about:blank"}, {"local": {"hub.textScale": scale}}, {"go": url}, ready, {"eval": labels})
+                self.assertEqual([d[1:] for d in json.loads(got[-1]["eval"])], [[True, True, True]] * 7, got)   # around the switch too
 
     @cut.needs("profile")
     def test_account_long_email_is_cut_not_pushing_the_layout(self):

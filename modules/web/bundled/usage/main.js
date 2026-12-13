@@ -52,6 +52,15 @@ function dayName(iso, i, n) {
   const d = new Date(iso + "T12:00:00");
   return d.toLocaleDateString(hub.locale, { weekday: "short", day: "numeric" });
 }
+// the label under a day's bar, in two forms: the name ("Thu 10", "yesterday", "today") and the weekday alone. Seven names
+// do not fit across a phone ("yesterday" ran over "today", at a larger text size the dates ran into each other): there
+// the styles show the weekdays instead, which is enough to tell seven days in a row apart (usage.css)
+function dayLabel(iso, i, n) {
+  const box = el("span", "us-col-day");
+  const short = new Date(iso + "T12:00:00").toLocaleDateString(hub.locale, { weekday: "short" });
+  box.append(el("span", "us-col-name", dayName(iso, i, n)), el("span", "us-col-wd", short));
+  return box;
+}
 
 async function load() {
   if (busy) return;
@@ -130,7 +139,7 @@ function daysChart(v, key) {
     const f = el("span", "us-col-fill");
     f.style.height = `${Math.max(d.total ? 3 : 0, (d.total / max) * 100)}%`;
     track.append(f);
-    b.append(val, track, el("span", "us-col-day", dayName(d.day, i, days.length)));
+    b.append(val, track, dayLabel(d.day, i, days.length));
     b.addEventListener("click", () => { period[key] = i === days.length - 1 ? "today" : `day:${d.day}`; paint(); });
     row.append(b);
   });

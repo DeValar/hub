@@ -40,6 +40,13 @@
 .us-col.on .us-col-fill { background: var(--primary); }
 .us-col.on .us-col-v, .us-col.on .us-col-day { color: var(--foreground); font-weight: 500; }
 .us-col-day { font-size: var(--text-xs); color: var(--muted-foreground); white-space: nowrap; }
+/* seven day names do not fit across a narrow chart (a phone, at every text size: the width is in em): the weekday alone there */
+.us-days { container-type: inline-size; }
+.us-col-wd { display: none; }
+@container (max-width: 36em) {
+  .us-col-name { display: none; }
+  .us-col-wd { display: inline; }
+}
 
 /* sessions */
 .us-sess-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2);
