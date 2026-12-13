@@ -15,6 +15,12 @@ attaches to each session's next message only what it has not seen yet; the page 
 - A Codex session's conversation size in the status line ("125k · 63%") is no longer stale. Codex compacts a long turn
   by itself, and the line kept the size from the end of the previous turn, hours ago; now, as with Claude, after such a
   compaction the size is not shown until the turn ends. Nothing to enable: restart the hub (`hub restart`)
+- A Codex session no longer gathers "hub run … ended" notices in its queue. A Codex turn can go on for hours and the
+  session reads its run's log itself, so the notices waited under the input with "Now" and the bin, dozens at a time,
+  and after the turn took a turn each only to say "already taken into account". Now the outcome of a run goes into the
+  very turn that started it, as a message "came in the middle of your turn". An outcome of an earlier turn's run, or
+  one that came while the turn moved to another matter, waits in the queue as before; Claude sessions are unchanged.
+  Nothing to enable: restart the hub (`hub restart`)
 
 ### For sessions
 - On Codex a short command (a test, `hub critic`) runs right in the shell; `hub run` is for work over ~5 minutes (and,

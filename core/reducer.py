@@ -2711,7 +2711,8 @@ def _session_event(st, ev, data, actions):
         # typed into stdin of a free one goes back to its queue, as before (it comes when the executor is woken)
         unread = set(sess.pop("inserted_unread", None) or [])
         for m in st["messages"].values():
-            if m["session"] == name and m["state"] == "delivered" and m["id"] in unread:
+            # and a run outcome put into its Codex turn that no turn took yet, also when that turn already ended
+            if m["session"] == name and m["state"] == "delivered" and (m["id"] in unread or m.pop("run_in_turn", None)):
                 _msg_move(m, "_stopped", ts)
                 m["reason"] = "stopped by owner" if owner_stop else "session stopped"
         # its tasks become "cut off" (to whoever set them, and to the hub, as a cut), its queue and questions go to
@@ -3079,13 +3080,16 @@ def _session_event(st, ev, data, actions):
         sess.pop("idle_compacted", None)   # the conversation grows again: it can be compacted again
         refusals.turn(sess, data)   # a turn on a later message: a cut would take its work too (core/refusals.py)
         old_marker = sess.get("turn_marker")
-        sess["turn_marker"] = data.get("marker")   # which message the turn is on: the continuation after a limit (_continues)
         # a new turn: the session was free, or a letter starts it with no Stop between. A message inserted mid-turn
         # (`--now`, a watchdog) or a notice without a marker (a background helper ended) is the same turn, and it changes
         # nothing of what the turn began with: otherwise a continuation after a limit answers the notice, not the words
         marker_msg = st["messages"].get(data.get("marker") or "") or {}
         free = current not in chain.BUSY
         fresh = free or bool(data.get("marker") and not marker_msg.get("injected"))
+        if fresh or not marker_msg.get("run_in_turn"):
+            # which message the turn is on: the continuation after a limit (_continues), the owner's live word, a
+            # schedule firing's turn. A run outcome the core put into this very turn (_run_into_turn) is none of that
+            sess["turn_marker"] = data.get("marker")
         # what the turn began with: a continuation after a limit or a restart is of it, and so is the fold (_head,
         # _merged_into); the state of an older core has no turn_head, its turn_marker before this prompt is what the
         # turn began with
@@ -3206,6 +3210,10 @@ def _session_event(st, ev, data, actions):
                 msg.pop("reason", None)   # "not confirmed" no longer applies to it
     if kind == "turn.started" and data.get("marker"):
         sess.pop("stdin_unread", None)   # Claude Code took what its stdin held (_batch)
+    if kind == "turn.started":
+        for mid in (data.get("marker"), *(data.get("also") or [])):
+            # Codex took a run outcome the core put into its turn: read, it no longer comes back (_run_outcomes_back)
+            (st["messages"].get(mid or "") or {}).pop("run_in_turn", None)
     if kind == "turn.started" and sess.get("inserted_unread"):
         read = {data.get("marker"), *(data.get("also") or [])}
         sess["inserted_unread"] = [m for m in sess["inserted_unread"] if m not in read]
@@ -3338,7 +3346,7 @@ def _session_event(st, ev, data, actions):
         unread = sess.pop("inserted_unread", None)
         if kind == "session.exited" or kind == "session.started" and data.get("source") not in ("clear", "compact"):
             sess.pop("stdin_unread", None)   # a new process or none: no line of the old stdin is read any more
-            _run_outcomes_back(st, unread, ts)
+            _run_outcomes_back(st, name, ts)
         elif unread:
             sess["stdin_unread"] = True   # the same process may start the next turn on it: _batch waits for that turn
     if to in LIVE:
@@ -9240,14 +9248,13 @@ def _run_into_turn(st, msg, run, ts, actions):
     _typed(msg, ts, actions, note=MID_TURN)
 
 
-def _run_outcomes_back(st, unread, ts):
-    """The process of a Codex session went (it crashed, it was relaunched) before it read run outcomes inserted into
-    its turn (Codex reports each input it takes: a turn.started with its mark clears it from inserted_unread): they go
-    back to the queue, as they would have waited without the insertion. An executor's stop withdraws them before this
-    (session.stop_requested): nobody will read them."""
-    for mid in unread or ():
-        m = st["messages"].get(mid)
-        if m and m.get("run_in_turn") and m["state"] == "delivered":
+def _run_outcomes_back(st, name, ts):
+    """The process of a Codex session went (it crashed, it was relaunched, the turn ended and a relaunch followed)
+    before it read run outcomes inserted into its turn (Codex reports each input it takes: a turn.started with its mark
+    clears run_in_turn): they go back to the queue, as they would have waited without the insertion. An executor's stop
+    withdraws them before this (session.stop_requested): nobody will read them."""
+    for m in st["messages"].values():
+        if m["session"] == name and m.get("run_in_turn") and m["state"] == "delivered":
             _msg_move(m, "_unread_back", ts)
             for k in ("injected", "delivered_at", "run_in_turn"):
                 m.pop(k, None)

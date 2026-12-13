@@ -151,6 +151,49 @@ class RunOutcomeIntoTurn(unittest.TestCase):
         self.assertEqual(got[taken["id"]]["state"], "delivered")
         self.assertEqual((got[lost["id"]]["state"], got[lost["id"]].get("injected")), ("queued", None))
 
+    def test_an_outcome_the_ended_turn_did_not_read_comes_back_when_the_process_goes(self):
+        # review: the turn ended before Codex took it (inserted_unread is cleared then), the process went after
+        self.owner_turn()
+        msg = self.end(self.start())
+        self.ok("turn.stopped", "maps", {})
+        self.ok("session.exited", "maps", {"code": 0})
+        got = self.st["messages"][msg["id"]]
+        self.assertEqual((got["state"], got.get("injected"), got.get("run_in_turn")), ("queued", None, None))
+
+    def test_a_stopped_executor_withdraws_an_outcome_its_ended_turn_did_not_read(self):
+        self.st["sessions"]["maps"].update(role="executor", raised_by="lead")
+        self.turn()
+        msg = self.end(self.start())
+        self.ok("turn.stopped", "maps", {})
+        self.ok("session.stop_requested", "maps", session("lead"))
+        self.ok("session.exited", "maps", {"code": 0})
+        self.assertEqual(self.st["messages"][msg["id"]]["state"], "failed")
+        self.assertEqual([m["id"] for m in self.st["messages"].values()
+                          if m["session"] == "lead" and "hub run" in str(m["text"])], [])
+
+    def test_a_read_outcome_does_not_come_back(self):
+        self.owner_turn()
+        msg = self.end(self.start())
+        self.ok("turn.started", "maps", {"marker": msg["id"]})
+        self.ok("turn.stopped", "maps", {})
+        self.ok("session.exited", "maps", {"code": 0})
+        self.assertEqual(self.st["messages"][msg["id"]]["state"], "delivered")
+
+    def test_a_schedule_firings_turn_stays_one_after_reading_the_outcome(self):
+        # review: reading the outcome moved turn_marker to it; on a hub without mini-hubs (no turn_sched) a recurring
+        # job's turn became the owner's live word, and its cards stopped waiting for working hours
+        from core import owner
+        self.ok("message.received", None, {"to": "lead", "text": "check the renders every night", **OWNER})
+        word = f"m{self.seq}"
+        reducer.new_message(self.st, "m800", "maps", "the nightly check", T0 + self.seq, root=word, via_schedule=True)
+        self.turn(marker="m800")
+        self.assertFalse(owner.live_word(self.st, "maps", T0 + self.seq))
+        msg = self.end(self.start())
+        self.assertTrue(self.inserted(msg))
+        self.ok("turn.started", "maps", {"marker": msg["id"]})
+        self.assertEqual(self.st["sessions"]["maps"]["turn_marker"], "m800")
+        self.assertFalse(owner.live_word(self.st, "maps", T0 + self.seq))
+
     def test_not_into_a_schedule_firings_turn(self):
         # critic: reading the outcome recomputes turn_sched from it; a job's turn would become the owner's live one
         self.owner_turn()
