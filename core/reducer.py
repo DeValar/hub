@@ -1969,19 +1969,23 @@ def _apply(st, ev, actions):
             seen = {**seen, "status": "rejected", "type": "suspended",
                     "windows": {**(data.get("windows") or {}), "suspended": was["windows"]["suspended"]}}
             data = {**data, "status": "rejected", "type": "suspended"}   # the limits line says the same
-        kept = (was.get("windows") or {}).get(was.get("type"))
-        if was.get("status") == "rejected" and was.get("type") not in ("five_hour", "seven_day", "suspended") \
+        hold = was.get("held") or (was.get("type") if was.get("status") == "rejected" else None)
+        kept = (was.get("windows") or {}).get(hold)
+        if hold in budget.WINDOWS and hold not in ("five_hour", "seven_day") \
                 and isinstance(kept, dict) and _num(kept.get("resets")) and kept["resets"] > ev["ts"] \
-                and name != acc.get("active") and data.get("status") != "rejected" \
-                and was.get("type") not in (data.get("windows") or {}) \
+                and name != acc.get("active") and hold not in (data.get("windows") or {}) \
                 and (was.get("ts") or 0) >= ((acc.get("refreshed") or {}).get(name) or 0):
-            # a refusal on a window some answers lack (the week with overage) holds until that window's reset: a later
-            # reading of the same token without the window (a probe asks a small model, its answer carries the week
-            # alone) says nothing about it, and the pool would move every session back to an account that refuses them.
-            # A reading with the window, a fresh token or the reset ends it; the active one is read as it answers (the
-            # pool frees it by that answer)
-            seen = {**seen, "status": "rejected", "type": was["type"],
-                    "windows": {**(data.get("windows") or {}), was["type"]: dict(kept)}}
+            # a refusal on a limit window some answers lack (the week with overage) holds until that window's reset: a
+            # later reading of the same token without the window (a probe asks a small model, its answer carries the
+            # week alone) says nothing about it, and the pool would move every session back to an account that refuses
+            # them. A reading with the window, a fresh token or the reset ends it; the active one is read as it answers
+            # (the pool frees it by that answer). Only the limit windows: the core's own marks (a login refusal, no
+            # token) end with an answer, and a model's window (the week of one model) does not refuse the account
+            windows = {**(data.get("windows") or {}), hold: dict(kept)}
+            if data.get("status") != "rejected":
+                seen = {**seen, "status": "rejected", "type": hold, "windows": windows}
+            else:   # a refusal on another window (the 5 hours) over it: this one is kept for when that one ends
+                seen = {**seen, "windows": windows, "held": hold}
         st.setdefault("account", {}).setdefault("seen", {})[name or ""] = seen
         gen = (acc.get("refreshed") or {}).get(name) or 0
         if name and ((st["account"].get("first_seen") or {}).get(name) or {}).get("gen") != gen:

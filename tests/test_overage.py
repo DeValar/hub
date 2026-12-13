@@ -176,6 +176,30 @@ class Refusal(unittest.TestCase):
         seen = self.read(1010, {"seven_day": {"used": 0.53, "resets": 9000}})
         self.assertEqual(seen["status"], "allowed")
 
+    def test_the_cores_own_marks_end_with_a_reading(self):
+        # a one-off login refusal and a missing token are the core's marks, not a window: a token that answers ends them
+        for mark in ({"status": "rejected", "type": "auth", "revoked": False, "windows": {"auth": {"resets": 4600}}},
+                     {"status": "rejected", "type": "no_token", "at": 990, "windows": {"no_token": {"resets": 4600}}}):
+            with self.subTest(mark["type"]):
+                self.st["account"]["seen"]["a"] = {**mark, "ts": 1000}
+                seen = self.read(1010, {"seven_day": {"used": 0.5, "resets": 9000}})
+                self.assertEqual(seen["status"], "allowed")
+
+    def test_a_model_window_does_not_hold_the_account(self):
+        self.read(1000, {"seven_day": {"used": 0.5, "resets": 9000}, "seven_day_opus": {"used": 1, "resets": 9000}},
+                  status="rejected", type="seven_day_opus")
+        seen = self.read(1010, {"seven_day": {"used": 0.5, "resets": 9000}})
+        self.assertEqual(seen["status"], "allowed")
+
+    def test_a_5_hour_refusal_over_it_does_not_end_it(self):
+        self.refused()
+        five = self.read(1010, {"five_hour": {"used": 1, "resets": 5000}, "seven_day": {"used": 0.53, "resets": 9000}},
+                         status="rejected", type="five_hour")
+        self.assertEqual((five["type"], five["windows"][OI]["used"]), ("five_hour", 1))
+        seen = self.read(5010, {"five_hour": {"used": 0.01, "resets": 23000}, "seven_day": {"used": 0.53, "resets": 9000}})
+        self.assertEqual((seen["status"], seen["type"]), ("rejected", OI))
+        self.assertEqual(budget.fill(seen, 5010), (1, OI))
+
 
 class Notice(unittest.TestCase):
     def setUp(self):
