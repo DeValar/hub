@@ -5,6 +5,29 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
+## 2026-12-13
+- The app: when an update did not come up in time and the hub went back to the previous release, the new release's
+  update check no longer removes its own code before the hub restarts. It used to fail with an import error, and its
+  processes could fail too until the restart. Nothing to enable: update the hub
+- Right after `codex update` brings a new model, `hub task run --model codex/<id>` and `hub session model` take it:
+  the command reads the model list of the hub's Codex anew when the program changed after the list was read. Before,
+  the new model was refused for up to 6 hours unless the hub page was open. Nothing to enable
+- A Codex session now gets its messages while it works: everything in its queue goes into the running turn at once ("came
+  in the middle of your turn"), oldest first — letters of other sessions, the end of a `hub run`, the core's notes. Codex
+  takes in what comes during a turn and goes on, so one turn lasts hours; what the watchdog did not find urgent waited
+  all that time (a letter came 3 hours late and was answered from stale context), and after the turn went one message
+  per turn (20 turns in a row, most of them "already read in the log"). A task, and what its sender wrote after it,
+  still waits for the end of the turn; Claude sessions keep the watchdog's choice. Nothing to enable: restart the hub
+  (`hub restart`)
+- A Codex session's conversation size in the status line ("125k · 63%") is no longer stale. Codex compacts a long turn
+  by itself, and the line kept the size from the end of the previous turn, hours ago; now, as with Claude, after such a
+  compaction the size is not shown until the turn ends. Nothing to enable: restart the hub (`hub restart`)
+
+### For sessions
+- On Codex a short command (a test, `hub critic`) runs right in the shell; `hub run` is for work over ~5 minutes (and,
+  on any engine, over 2 hours or past a hub restart). The rule used to read "on Codex — `hub run`", and a Codex session
+  ran even a minute of the critic through it. Sessions get it with their next task and the hub skill after a hub restart.
+
 ## 2026-12-12
 - Files between hubs. A session attaches files to its words for another hub, and the files of other hubs come here: any
   file up to 1 GB, up to 10 in one letter. Files go the way the words go: to your own hub with no rule about it the core
@@ -116,22 +139,6 @@ attaches to each session's next message only what it has not seen yet; the page 
   the hub's own folders, the session works alone; a session that moves to another folder works alone until the hub has
   checked it, and its executor requests still in the queue are dropped. To skip it: answer «Keep solo», or make the
   folder a repository yourself — thanks: @kalimullin (PR #62)
-- The app: when an update did not come up in time and the hub went back to the previous release, the new release's
-  update check no longer removes its own code before the hub restarts. It used to fail with an import error, and its
-  processes could fail too until the restart. Nothing to enable: update the hub
-- Right after `codex update` brings a new model, `hub task run --model codex/<id>` and `hub session model` take it:
-  the command reads the model list of the hub's Codex anew when the program changed after the list was read. Before,
-  the new model was refused for up to 6 hours unless the hub page was open. Nothing to enable
-- A Codex session now gets its messages while it works: everything in its queue goes into the running turn at once ("came
-  in the middle of your turn"), oldest first — letters of other sessions, the end of a `hub run`, the core's notes. Codex
-  takes in what comes during a turn and goes on, so one turn lasts hours; what the watchdog did not find urgent waited
-  all that time (a letter came 3 hours late and was answered from stale context), and after the turn went one message
-  per turn (20 turns in a row, most of them "already read in the log"). A task, and what its sender wrote after it,
-  still waits for the end of the turn; Claude sessions keep the watchdog's choice. Nothing to enable: restart the hub
-  (`hub restart`)
-- A Codex session's conversation size in the status line ("125k · 63%") is no longer stale. Codex compacts a long turn
-  by itself, and the line kept the size from the end of the previous turn, hours ago; now, as with Claude, after such a
-  compaction the size is not shown until the turn ends. Nothing to enable: restart the hub (`hub restart`)
 
 ### For sessions
 - `hub send liaison --to <hub> --attach <file> "…"` — a file goes with your words to another hub (up to 10, 1 GB together;
@@ -142,9 +149,6 @@ attaches to each session's next message only what it has not seen yet; the page 
 - `hub tools request --withdraw <id> [--of <executor>] ["<why>"]` takes back your own tool request that waits for the
   owner (or that of an executor you raised): its card goes away. A lead whose executor withdrew is told when its own
   request is left with nobody waiting on it.
-- On Codex a short command (a test, `hub critic`) runs right in the shell; `hub run` is for work over ~5 minutes (and,
-  on any engine, over 2 hours or past a hub restart). The rule used to read "on Codex — `hub run`", and a Codex session
-  ran even a minute of the critic through it. Sessions get it with their next task and the hub skill after a hub restart.
 
 ## 2026-12-11
 - The phone app tells hubs apart by colour. The phone gives each hub its own colour (ten colours, readable on the light and on the
