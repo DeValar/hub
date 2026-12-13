@@ -45,6 +45,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   account instead of running it to a refusal; `hub accounts` names this limit "week incl. overage". A model's own
   weekly limit (Opus, Sonnet) still does not make the account busy. Restart the hub (`hub restart`) — thanks:
   @visualpharm
+- An empty message field no longer scrolls by a fraction of a pixel with a larger text size or a browser zoom: no scroll
+  bar in it, and in Clean no fade over "Message…". A long draft keeps its scroll position while you type. Nothing to
+  enable: update the hub and reload the page — thanks: @eniwito (PR #160)
 - Clean on a phone: «+» and the microphone of the message field (and the dictation microphone) take a tap 4 px around
   their circle, as "send" already did, so a finger on their edge no longer misses. They look the same. Reload the page
   — thanks: @visualpharm (PR #167)

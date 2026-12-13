@@ -14,7 +14,7 @@
 //   value, no error: the test checks it); use instead of sleep when waiting for the page to act by itself
 //   {"shot": "<file.png>", "width": 1300, "height": 900, "full": true, "theme": "dark"} — screenshot; "clip": [x, y, w, h],
 //   "scale": 2 — only that rectangle (page coordinates), enlarged
-//   {"size": [w, h], "fold": {"orientation": "vertical"|"horizontal", "offset": px, "maskLength": px}} — the window size of a
+//   {"size": [w, h], "fold": {"orientation": "vertical"|"horizontal", "offset": px, "maskLength": px}, "dpr": 2} — the window size of a
 //   foldable (and its hinge: Chrome then reports two viewport segments), "scheme": "dark" — the system theme too; a "shot"
 //   without "width" keeps this window
 //   {"wheel": -120, "times": 1, "every": 30} — a real mouse wheel over the feed (negative — up); "over": "held" — where
@@ -150,7 +150,7 @@ for (const [n, s] of JSON.parse(stepsJson).entries()) {
     await emulate();
     out.push({ reduce: !!s.reduce });
   } else if (s.size) {   // {"size": [951, 669], "fold": {"orientation": "vertical", "offset": 456, "maskLength": 40}}
-    window_ = { width: s.size[0], height: s.size[1], deviceScaleFactor: 1, mobile: false, ...(s.fold ? { displayFeature: s.fold } : {}) };
+    window_ = { width: s.size[0], height: s.size[1], deviceScaleFactor: s.dpr || 1, mobile: false, ...(s.fold ? { displayFeature: s.fold } : {}) };
     await send("Emulation.setDeviceMetricsOverride", window_);
     if (s.scheme) { media.scheme = s.scheme; await emulate(); }   // "dark" | "light"
     out.push({ size: s.size });
