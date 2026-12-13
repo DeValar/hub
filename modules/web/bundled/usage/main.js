@@ -65,16 +65,28 @@ function dayLabel(iso, i, n) {
 }
 // the row of days gets "us-tight" when a short weekday does not fit inside its column. Measured on a canvas in the label's
 // own font, so the forms are not switched back and forth to look; again on any change of the row's or a label's size
-// (the width of the window, the text size, a font that loaded later)
-let pen = null;
+// (the width of the window, the text size) and when a font loads (a later one may be wider or narrower). A row that left
+// the page drops its observer. The narrow forms may repeat a letter ("T" for Tue and Thu) — read in order under their
+// bars, like a calendar's header, and only where the short ones would run into each other
+let pen = null, fontsWatched = false;
 function fitDays(row) {
+  if (!row.isConnected) return;
   pen ??= document.createElement("canvas").getContext("2d");
   const tight = [...row.children].some((b) => {
     const wd = b.querySelector(".us-col-wd"), s = getComputedStyle(b), f = getComputedStyle(b.querySelector(".us-col-day"));
     pen.font = `${f.fontStyle} ${f.fontWeight} ${f.fontSize} ${f.fontFamily}`;   // the shown label's: wd itself may be hidden
-    return pen.measureText(wd.textContent).width > b.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) + 0.5;
+    pen.letterSpacing = f.letterSpacing === "normal" ? "0px" : f.letterSpacing;
+    return pen.measureText(wd.textContent).width > b.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
   });
   if (row.classList.contains("us-tight") !== tight) row.classList.toggle("us-tight", tight);
+}
+function watchDays(row) {
+  const fit = new ResizeObserver(() => (row.isConnected ? fitDays(row) : fit.disconnect()));
+  fit.observe(row);
+  row.querySelectorAll(".us-col-day").forEach((d) => fit.observe(d));
+  if (fontsWatched || !document.fonts) return;
+  fontsWatched = true;
+  document.fonts.addEventListener("loadingdone", () => document.querySelectorAll(".us-days .us-cols").forEach(fitDays));
 }
 
 async function load() {
@@ -159,9 +171,7 @@ function daysChart(v, key) {
     row.append(b);
   });
   wrap.append(row);
-  const fit = new ResizeObserver(() => fitDays(row));
-  fit.observe(row);
-  row.querySelectorAll(".us-col-day").forEach((d) => fit.observe(d));
+  watchDays(row);
   return wrap;
 }
 

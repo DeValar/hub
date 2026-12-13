@@ -22724,10 +22724,10 @@ class PageInChrome(test_web.WebTest):
 
     def test_the_days_of_usage_keep_inside_their_columns_on_an_arabic_phone_at_the_largest_text(self):
         """Arabic short weekdays are whole words: at the largest text size on a phone «الخميس» ran into «الجمعة» next to it.
-        Where a short weekday is wider than its column the row shows the narrow ones; at the default size the short ones
-        stay. The Arabic font is set after the page is drawn — a font that comes later fits the row again too. Whether the
-        short ones fit at the largest size depends on the machine's Arabic font, so there either form will do, as long as
-        the row has one form and every label is inside its column; a label made wider on purpose shows the narrow form."""
+        Where a short weekday is wider than its column the row shows the narrow ones. The Arabic font is set after the page
+        is drawn — a font that comes later fits the row again too. Whether the short ones fit depends on the machine's
+        Arabic font, so either form will do, as long as the row has one form and every label is inside its column; a label
+        made wider on purpose shows the narrow form."""
         from unittest import mock
         cfg = os.path.join(self.state, "hub-lang.json")
         with open(cfg, "w") as f:
@@ -22747,7 +22747,7 @@ class PageInChrome(test_web.WebTest):
         week = [today - datetime.timedelta(days=6 - i) for i in range(7)]
         js_days = lambda form: ("JSON.stringify(" + json.dumps([d.isoformat() for d in week]) + ".map((d) => new Date(d + 'T12:00:00')"
                                 f".toLocaleDateString('ar', {{weekday: '{form}'}})))")
-        for width, scale, extra, forms in ((390, "1.0667", [], ("short",)), (390, "1.3333", [], ("short", "narrow")),
+        for width, scale, extra, forms in ((390, "1.0667", [], ("short", "narrow")), (390, "1.3333", [], ("short", "narrow")),
                                            (320, "1.3333", [], ("short", "narrow")), (390, "1.3333", [{"eval": wider}], ("narrow",))):
             with self.subTest(width=width, scale=scale, wider=bool(extra)):
                 got = self.page({"size": [width, 741]}, {"go": "about:blank"}, {"local": {"hub.textScale": scale}}, {"go": url}, ready,
