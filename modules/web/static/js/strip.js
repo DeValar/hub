@@ -155,10 +155,10 @@ function queueRow(s, it, first, total, all = []) {
 // core gives the session everything that waits for it "for information" at once — wakes a sleeping one, gives a free
 // one a turn, inserts it into a busy one's turn (POST /api/fyi/send). Not for one that sleeps on purpose (handed in,
 // stopped): the core does not wake it for this. Pressed — it stays off until the snapshot takes those rows away
-const ASLEEP_ON_PURPOSE = ["retired", "closed", "failed", "removed"];
 const FYI_SENT_FOR = 20000;   // a pressed "Send now" stays off at most this long if the rows do not leave
 function fyiSend(s, aside) {
-  if (ASLEEP_ON_PURPOSE.includes(s.state)) return [];
+  // handed in or stopped: the snapshot says asleep with the retired mark (core/views.shown)
+  if (s.retired || ["closed", "failed", "removed"].includes(s.state)) return [];
   const b = btn(t("web.strip.send_now"), async () => {
     const ids = aside.map((x) => x.id);
     fyiSent.set(s.name, ids);

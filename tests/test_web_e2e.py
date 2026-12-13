@@ -1804,6 +1804,15 @@ class PageInChrome(test_web.WebTest):
                     asked = [e for e in self.spooled() if e["type"] == "message.fyi_now"]
                     self.assertEqual([(e["entity"], e["data"]["channel"], e["data"]["owner"]) for e in asked],
                                      [(name, "web", True)])
+        # handed in or stopped (the snapshot: asleep with the retired mark): the core does not wake it for this — no button
+        retire = ("(() => { const {S, render} = window.__m; const s = S.snap.sessions.find((x) => x.name === 'a'); "
+                  "s.state = 'asleep'; s.retired = true; render(); return 1; })()")
+        got = self.page({"go": "about:blank"}, {"size": [1300, 844]}, {"go": f"http://127.0.0.1:{self.port}/#/s/a"},
+                        {"wait": "For your information"}, {"eval": self.PREP}, {"sleep": 400},
+                        {"eval": "document.querySelectorAll('.strip-fyi-send').length"}, {"eval": retire}, {"sleep": 300},
+                        {"eval": "[document.querySelectorAll('.strip-fyi-send').length, "
+                                 "document.querySelector('.strip').textContent.includes('first note for information')]"})
+        self.assertEqual((got[6]["eval"], got[9]["eval"]), (1, [0, True]))   # the rows stay, the button goes
         # the core takes it: the rows leave, and the button with them
         for name in ("a", "b"):
             self.ev("message.fyi_now", name, channel="web", owner=True)

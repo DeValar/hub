@@ -3903,21 +3903,20 @@ def _late_note(st, ev, up, name, text):
     holds LATE_NOTES of them, the rest of the removed are named in one more line of it. Counted are all its late notes
     still aside, also those already given to a carrier message (its redelivery gathers every aside one again, _ride),
     and grouped as _ride groups them (by session); only a line not yet given is extended (a formed block is not
-    changed). A block delivered — the next starts anew. Counted by the raiser they are for (late_for): one asleep on
-    purpose does not get them itself — new_message passes them on to whoever raised it, or to the hub."""
-    aside = [m for m in st["messages"].values() if m.get("late_note") and m["state"] == "aside"
-             and m.get("late_for", m["session"]) == up]
+    changed). A block delivered — the next starts anew. Counted at the session they land at: one asleep on purpose
+    does not get them itself — new_message passes them on to whoever raised it, or to the hub (_lands_at)."""
+    at = _lands_at(st, up)
+    aside = [m for m in st["messages"].values() if m.get("late_note") and m["state"] == "aside" and m["session"] == at]
     more = next((m for m in aside if "late_count" in m and not m.get("with")), None)
     if more is None and sum("late_count" not in m for m in aside) < LATE_NOTES:
-        new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True, late_note=True,
-                    late_for=up)
+        new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True, late_note=True)
         return
     names, n = ((more["late_more"], more["late_count"]) if more else ([], 0))
     names, n = (names + [name])[:LATE_NAMES], n + 1   # the names it spells out, the rest only counted
     text = _late_line(n, names)
     if more is None:
         new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True, late_note=True,
-                    late_for=up, late_more=names, late_count=n)
+                    late_more=names, late_count=n)
     else:   # the line is rewritten whole: its marks with it
         more.update(text=str(text), l10n=coretext.marks(text), late_more=names, late_count=n)
 
@@ -6725,10 +6724,8 @@ def new_message(st, mid, name, text, ts, origin="", frm=None, **extra):
         # an executor that handed in sleeps: only the owner or the hub wakes it, explicitly (_received clears the mark
         # earlier); everything else (schedule, replies, core notes) goes to whoever raised it (analysis 05.10: it was
         # woken bypassing the rule). A job it or its raiser set wakes it before it gets here (_job_wakes)
-        up = sess.get("raised_by")
-        up = up if up and (st["sessions"].get(up) or {}).get("state") not in (None, "removed", "closed", "failed") \
-            else _hub(st)
-        if up and up != name:
+        up = _lands_at(st, name)
+        if up != name:
             msg["session"] = up
             msg["routing_note"] = _join_note(msg.get("routing_note"), f"For executor {name} — it has handed in its "
                                              f"task and is asleep; to wake it — hub session wake {name}.")
@@ -6753,6 +6750,18 @@ def new_message(st, mid, name, text, ts, origin="", frm=None, **extra):
     elif sess["state"] in SLEEP:
         _wake_up(st, sess, ts)   # the recipient: a message to a sleeping executor wakes whoever raised it
     return msg
+
+
+def _lands_at(st, name):
+    """Where new_message puts a message to session name: an executor that handed in and sleeps (executors.dormant)
+    passes it on to whoever raised it, or to the hub if that one is gone; any other keeps it."""
+    sess = st["sessions"].get(name)
+    if not sess or not executors.dormant(sess):
+        return name
+    up = sess.get("raised_by")
+    up = up if up and (st["sessions"].get(up) or {}).get("state") not in (None, "removed", "closed", "failed") \
+        else _hub(st)
+    return up or name
 
 
 def _wake_up(st, sess, ts):
@@ -9321,7 +9330,7 @@ def _fyi_now(st, ev, data, actions):
     sess = st["sessions"].get(ev.get("entity") or "")
     if not sess or sess["state"] in ("closed", "failed", "removed"):
         raise Rejected(refusal(SESSION, sess["state"] if sess else "absent", ev["type"], ev.get("entity")))
-    if sess["state"] == "retired":
+    if sess["state"] == "retired" or sess.get("stopped"):
         raise Rejected(FYI_NOW_ASLEEP.format(name=sess["name"]))
     aside = [m for m in st["messages"].values() if m["state"] == "aside" and m["session"] == sess["name"]]
     if not aside:
@@ -9329,9 +9338,15 @@ def _fyi_now(st, ev, data, actions):
     for m in aside:   # given to a carrier that went back to the queue (its typing gave up): not on their way, go now
         if m.get("with") and (st["messages"].get(m["with"]) or {}).get("state") != "typing":
             m.pop("with")
-    if all(m.get("with") for m in aside) or any(m.get("fyi_now") and m["state"] == "queued" and m["session"] == sess["name"]
-                                                for m in st["messages"].values()):
+    queued = [m for m in st["messages"].values() if m["state"] == "queued" and m["session"] == sess["name"]
+              and not m.get("held")]
+    if all(m.get("with") for m in aside) or any(m.get("fyi_now") for m in queued):
         return   # pressed again while they are on their way (typed with a carrier, or its note waits for the session)
+    if queued and sess["state"] != "busy":
+        # a message already waits for a session that is not in a turn: the rows ride with it, a note would come empty
+        if sess["state"] in SLEEP:
+            _wake_up(st, sess, ev["ts"])
+        return
     msg = new_message(st, f"m{ev['seq']}", sess["name"], FYI_NOW, ev["ts"], origin=forms.ORIGIN_CORE, fyi_now=True)
     if inject_refused(st, msg) is None and "dark" not in st:   # in a dark wake the turn hangs on the network: the queue
         _msg_move(msg, "_inject", ev["ts"])

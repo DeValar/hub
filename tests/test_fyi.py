@@ -373,6 +373,20 @@ class SendNow(unittest.TestCase):
         self.assertNotIn("turn_service", self.st["sessions"]["devops"])   # its result is the owner's: he asked for it
         self.assertEqual(self.ev("message.fyi_now", "devops", **OWNER), reducer.FYI_NOW_NONE)   # nothing left aside
 
+    def test_a_message_already_waiting_carries_them_and_no_empty_note_is_made(self):
+        # a session coming up with a message in its queue: that message takes the rows (_ride) — a note behind it
+        # would start a turn with nothing in it
+        self.assertIsNone(self.ev("session.parked", "devops", channel="core"))
+        a, b = self.two_aside()
+        self.st["sessions"]["devops"]["state"] = "starting"   # woken by a message, still coming up
+        _, task = self.send("renew the certificate", who=OWNER)
+        self.assertEqual(task["state"], "queued")
+        self.assertIsNone(self.ev("message.fyi_now", "devops", **OWNER))
+        self.assertFalse([m for m in self.st["messages"].values() if m.get("fyi_now")])
+        self.ev("session.started", "devops")
+        (typed,) = self.typed(task["id"])
+        self.assertIn("the key is rotated", typed["text"])
+
     def test_rows_of_a_carrier_back_in_the_queue_go_now(self):
         # a carrier whose typing gave up went back to the queue with its riders still given to it: they are not on
         # their way, and a busy session must read them now, not after its long turn

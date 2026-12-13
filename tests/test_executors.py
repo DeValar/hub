@@ -647,7 +647,7 @@ class Core(unittest.TestCase):
         first, second = names[:reducer.LATE_NOTES + 1], names[reducer.LATE_NOTES + 1:]
         for i, name in enumerate(first):
             self.ev("session.remove_requested", name, retired=True, ts=9000 + i)
-        aside = [m for m in self.st["messages"].values() if m.get("late_for") == "frontend"]
+        aside = [m for m in self.st["messages"].values() if m.get("late_note")]
         self.assertEqual(({m["session"] for m in aside}, {m["state"] for m in aside}, len(aside)),
                          ({"hub"}, {"aside"}, reducer.LATE_NOTES + 1))
         carrier = reducer.new_message(self.st, "mtest", "hub", "a new task", 9100)
