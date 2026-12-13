@@ -204,6 +204,18 @@ export function buildComposer(props) {
   // a text that only continues the measured one (typing at the end) is checked by one read of the field alone: it can
   // stay as high or grow, never shrink. Anything else (a deletion, a paste over the text, a clear, a new window height) is measured whole
   let sized = "", measuredText = null, measuredAt = 0, shown = 0;
+  // scrollHeight is whole pixels, a line may not be (text size 1.2 is 22.4993 px, a page zoom or a screen ratio makes more of
+  // them): the height taken from it can be a fraction short, and the content then scrolls by a fraction of a pixel (a scroll bar
+  // and Clean's fade in an empty field). The field is asked to scroll as far as it can; if it can, it gets a pixel more.
+  // Not when a cap clips it (40% of the window, a theme's own max-height): it scrolls on purpose. Its scroll position stays
+  const fit = () => {
+    if (shown >= Math.min(innerHeight * 0.4, parseFloat(getComputedStyle(ta).maxHeight) || Infinity)) return;
+    const top = ta.scrollTop;
+    ta.scrollTop = 1e6;
+    const short = ta.scrollTop > 0;
+    ta.scrollTop = top;
+    if (short) { shown += 1; ta.style.height = shown + "px"; }
+  };
   const grow = (force) => {
     if (!ta.isConnected) { sized = ""; measuredText = null; return; }
     const measured = textLayout.measure(() => grow(true));
@@ -214,12 +226,13 @@ export function buildComposer(props) {
     if (force !== true && measuredText !== null && measuredAt === innerHeight && ta.value.startsWith(measuredText)) {
       measuredText = ta.value;
       const need = Math.min(ta.scrollHeight, innerHeight * 0.4);
-      if (need > shown) { shown = need; ta.style.height = need + "px"; }
+      if (need > shown) { shown = need; ta.style.height = need + "px"; fit(); }
       return;
     }
     ta.style.height = "auto";
     shown = Math.min(ta.scrollHeight, innerHeight * 0.4);
     ta.style.height = shown + "px";
+    fit();
     measuredText = ta.value; measuredAt = innerHeight;
   };
 

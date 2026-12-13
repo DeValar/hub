@@ -29695,6 +29695,88 @@ class CleanTheme(PageInChrome):
     def test_the_panels_arrows_are_the_cores_chevron_and_keep_the_focus(self):
         self.check_the_panels_arrows_are_the_cores_chevron_and_keep_the_focus(self.go("#/s/a"))
 
+    FIELD = ("JSON.stringify((() => { const t = document.querySelector('.dock .composer textarea'); t.scrollTop = 1000; const max = t.scrollTop; t.scrollTop = 0;"
+             " return { extra: t.scrollHeight - t.clientHeight, range: max, fade: getComputedStyle(t).getPropertyValue('--clean-fade') }; })())")
+    # the owner (13.12): a scroll bar in the empty field and, with it, Clean's fade at its edge (a mask while the text has more to
+    # scroll). A line of a fractional height (text size 1.2 is 22.4993 px; a browser zoom of 151% on a screen ratio of 1.8 was the
+    # owner's): scrollHeight is whole pixels, the field took it, and the content stuck out by a fraction of a pixel.
+    # Each case is a way a person gets there, with no event of the test's own: the text size buttons of Settings → Look and back to
+    # the chat, a real browser zoom (the window's size and its pixel ratio, as Emulation sets them), the Classic theme's link
+    CHAT = "/#/s/maps"
+    NONE = {"extra": 0, "range": 0, "fade": "0px"}
+
+    def open_clean_chat(self, dpr, scale, size=(1440, 1000)):
+        return [{"size": list(size), "dpr": dpr}, {"go": "about:blank"},
+                {"local": {"hub.theme": json.dumps({"id": "core:clean-dark"}), "hub.textScale": scale}},
+                {"go": f"http://127.0.0.1:{self.port}{self.CHAT}", "look": None},
+                {"until": "!!document.querySelector('.dock .composer textarea')", "ms": 8000}, {"sleep": 700}]
+
+    def test_an_empty_message_field_has_nothing_to_scroll_after_the_text_size_or_the_theme_changes(self):
+        self.maps_agent()
+        field = {"until": "!!document.querySelector('.dock .composer textarea')", "ms": 8000}
+        for dpr in (1, 2):
+            for scale in ("1.2", "1.3333"):
+                with self.subTest(change=f"text size {scale}", dpr=dpr):
+                    got = self.page(*self.open_clean_chat(dpr, "1.0667"),
+                                    {"go": f"http://127.0.0.1:{self.port}/#/settings/theme"},
+                                    {"until": "!!document.querySelector('.text-scale')", "ms": 8000},
+                                    {"eval": f"document.querySelector(\".text-scale button[data-v='{scale}']\").click(), 1"}, {"sleep": 400},
+                                    {"go": f"http://127.0.0.1:{self.port}{self.CHAT}"}, field, {"sleep": 700}, {"eval": self.FIELD})
+                    self.assertEqual(json.loads(got[-1]["eval"]), self.NONE, scale)
+            with self.subTest(change="Classic", dpr=dpr):
+                got = self.page(*self.open_clean_chat(dpr, "1.0667"),
+                                {"eval": "(localStorage.setItem('hub.theme', JSON.stringify({ id: 'core:classic' })),"
+                                         " import('/static/js/themes.js').then((m) => { m.applySavedTheme(); window.dispatchEvent(new CustomEvent('hub-theme')); }), 1)"},
+                                {"sleep": 700}, {"eval": self.FIELD})
+                self.assertEqual(json.loads(got[-1]["eval"]), self.NONE)
+
+    def test_an_empty_message_field_has_nothing_to_scroll_under_a_real_browser_zoom(self):
+        # a browser zoom of z: the window is 1/z of its size in CSS pixels, with the pixel ratio z times as big (Emulation.setDeviceMetricsOverride)
+        self.maps_agent()
+        for dpr in (1, 2):
+            for scale in ("1.0667", "1.2"):
+                for z in (1.1, 1.51, 1.75):
+                    with self.subTest(zoom=z, text_size=scale, dpr=dpr):
+                        got = self.page(*self.open_clean_chat(dpr, scale),
+                                        {"size": [round(1440 / z), round(1000 / z)], "dpr": dpr * z}, {"sleep": 700}, {"eval": self.FIELD})
+                        self.assertEqual(json.loads(got[-1]["eval"]), self.NONE, z)
+                        got = self.page(*self.open_clean_chat(dpr * z, scale, (round(1440 / z), round(1000 / z))), {"eval": self.FIELD})
+                        self.assertEqual(json.loads(got[-1]["eval"]), self.NONE, z)
+
+    def test_an_empty_message_field_has_nothing_to_scroll_under_a_page_zoom(self):
+        # the page's own zoom (CSS zoom on the root, what a browser zoom does to the lengths): a line of a fractional height. Set
+        # while the field is on the page and when the page is opened at it (a reload), with no event of the test's own
+        self.maps_agent()
+        for scale in ("1.0667", "1.2"):
+            for z in (1.1, 1.51):
+                with self.subTest(zoom=z, text_size=scale, live=True):
+                    got = self.page(*self.open_clean_chat(1, scale), {"eval": f"(document.documentElement.style.zoom = '{z}', 1)"},
+                                    {"sleep": 700}, {"eval": self.FIELD})
+                    self.assertEqual(json.loads(got[-1]["eval"]), self.NONE, z)
+                with self.subTest(zoom=z, text_size=scale, live=False):
+                    got = self.page(*self.open_clean_chat(1, scale), {"eval": f"(document.documentElement.style.zoom = '{z}', 1)"},
+                                    {"go": f"http://127.0.0.1:{self.port}/#/settings/theme"}, {"sleep": 300},
+                                    {"go": f"http://127.0.0.1:{self.port}{self.CHAT}"},
+                                    {"until": "!!document.querySelector('.dock .composer textarea')", "ms": 8000}, {"sleep": 700}, {"eval": self.FIELD})
+                    self.assertEqual(json.loads(got[-1]["eval"]), self.NONE, z)
+
+    def test_a_clean_draft_over_its_own_max_height_keeps_its_scroll_while_typing(self):
+        # Clean's field stops at 200 px (its own max-height, under the window's 40%: 400 px here) and scrolls: the height fit must not
+        # move the text to the first line when the draft grows by a line (the browser's own scroll to the caret comes after the
+        # page's handler, so the test reads the position right after the handler, as a person's next key would find it)
+        self.maps_agent()
+        field = "document.querySelector('.dock .composer textarea')"
+        grow = (f"(() => {{ const t = {field}; t.focus(); const lines = (n) => Array.from({{length: n}}, (_, i) => 'line ' + i).join('\\n');"
+                " const put = (v) => { t.value = v; t.dispatchEvent(new InputEvent('input', {bubbles: true})); };"
+                " put(lines(14)); t.scrollTop = 1e6; const was = t.scrollTop; put(lines(15)); const one = t.scrollTop;"
+                " put(lines(15) + ' more'); return JSON.stringify({ was, one, same: t.scrollTop, box: t.getBoundingClientRect().height,"
+                " cap: getComputedStyle(t).maxHeight }); })()")
+        got = self.page(*self.open_clean_chat(1, "1.2"), {"eval": grow})
+        end = json.loads(got[-1]["eval"])
+        self.assertEqual((end["cap"], end["box"]), ("200px", 200), end)
+        self.assertGreater(end["was"], 100, end)               # it did scroll
+        self.assertEqual((end["one"], end["same"]), (end["was"],) * 2, end)   # and stays where it was, not at the first line
+
     def test_the_message_field_follows_its_text_in_clean(self):
         self.check_the_message_field_follows_its_text(self.go("#/s/a"))
 
