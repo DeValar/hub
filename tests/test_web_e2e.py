@@ -22726,8 +22726,10 @@ class PageInChrome(test_web.WebTest):
         """Arabic short weekdays are whole words: at the largest text size on a phone «الخميس» ran into «الجمعة» next to it.
         Where a short weekday is wider than its column the row shows the narrow ones. The Arabic font is set after the page
         is drawn — a font that comes later fits the row again too. Whether the short ones fit depends on the machine's
-        Arabic font, so either form will do, as long as the row has one form and every label is inside its column; a label
-        made wider on purpose shows the narrow form, and made small again — the short one."""
+        Arabic font, so the expected form is measured here on the page by a rendered span rather than the code's canvas:
+        each short weekday in its own font against its column's content box (a draw within half a pixel allows either).
+        Every label is inside its column whatever the measure says; a label made wider on purpose shows the narrow form, and
+        made small again (4px) the short one."""
         from unittest import mock
         cfg = os.path.join(self.state, "hub-lang.json")
         with open(cfg, "w") as f:
@@ -22738,25 +22740,39 @@ class PageInChrome(test_web.WebTest):
         style = lambda css: f"document.head.append(Object.assign(document.createElement('style'), {{textContent: {json.dumps(css)}}})), 1"
         font = style('body, body * { font-family: "Noto Sans Arabic", "Geeza Pro", sans-serif !important }')
         wider = style(".us-col-day { font-size: 24px !important }")
-        smaller = style(".us-col-day { font-size: 7px !important }")
-        labels = ("JSON.stringify([...document.querySelectorAll('.us-col')].map((b) => { const d = b.querySelector('.us-col-day'),"
+        smaller = style(".us-col-day { font-size: 4px !important }")
+        # in one look: the labels (text, inside the column) and the least room a short weekday leaves across the row, measured
+        # with a rendered probe in the weekday's own font
+        labels = ("JSON.stringify([[...document.querySelectorAll('.us-col')].map((b) => { const d = b.querySelector('.us-col-day'),"
                   " r = d.getBoundingClientRect(), c = b.getBoundingClientRect();"
-                  " return [d.innerText, r.left >= c.left - 0.5 && r.right <= c.right + 0.5]; }))")
+                  " return [d.innerText, r.left >= c.left - 0.5 && r.right <= c.right + 0.5]; }),"
+                  " Math.min(...[...document.querySelectorAll('.us-col')].map((b) => { const wd = b.querySelector('.us-col-wd'),"
+                " f = getComputedStyle(wd), s = getComputedStyle(b), p = document.createElement('span');"
+                " p.textContent = wd.textContent; Object.assign(p.style, {position: 'absolute', visibility: 'hidden', whiteSpace: 'nowrap',"
+                " fontStyle: f.fontStyle, fontWeight: f.fontWeight, fontSize: f.fontSize, fontFamily: f.fontFamily, letterSpacing: f.letterSpacing});"
+                " document.body.append(p); const w = p.getBoundingClientRect().width; p.remove();"
+                " return b.getBoundingClientRect().width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - w; }))])")
         url = f"http://127.0.0.1:{self.port}/#/x/usage"
         ready = {"until": "document.querySelectorAll('.us-col-day').length === 7"}
         today = datetime.datetime.now(datetime.timezone.utc).date()   # the test hub counts its days in UTC
         week = [today - datetime.timedelta(days=6 - i) for i in range(7)]
         js_days = lambda form: ("JSON.stringify(" + json.dumps([d.isoformat() for d in week]) + ".map((d) => new Date(d + 'T12:00:00')"
                                 f".toLocaleDateString('ar', {{weekday: '{form}'}})))")
-        for width, scale, extra, forms in ((390, "1.0667", [], ("short", "narrow")), (390, "1.3333", [], ("short", "narrow")),
-                                           (320, "1.3333", [], ("short", "narrow")), (390, "1.3333", [{"eval": wider}], ("narrow",)),
-                                           (390, "1.3333", [{"eval": wider}, {"sleep": 300}, {"eval": smaller}], ("short",))):
+        for width, scale, extra in ((390, "1.0667", []), (390, "1.3333", []), (320, "1.3333", []), (390, "1.3333", [{"eval": wider}]),
+                                    (390, "1.3333", [{"eval": wider}, {"sleep": 300}, {"eval": smaller}])):
             with self.subTest(width=width, scale=scale, forced=len(extra)):
                 got = self.page({"size": [width, 741]}, {"go": "about:blank"}, {"local": {"hub.textScale": scale}}, {"go": url}, ready,
-                                {"eval": font}, *extra, {"sleep": 300}, {"eval": labels}, *({"eval": js_days(f)} for f in forms))
-                days = json.loads(got[-1 - len(forms)]["eval"])
-                expect = [json.loads(g["eval"]) for g in got[-len(forms):]]
-                self.assertIn([d[0] for d in days], expect, got)         # the weekdays of the hub's language, one form in the row
+                                {"eval": font}, *extra, {"sleep": 300}, {"eval": labels},
+                                {"eval": js_days("short")}, {"eval": js_days("narrow")})
+                days, left = json.loads(got[-3]["eval"])
+                short, narrow = json.loads(got[-2]["eval"]), json.loads(got[-1]["eval"])
+                self.assertIsInstance(left, (int, float), got)
+                forms = [short] if left > 0.5 else [narrow] if left < -0.5 else [short, narrow]
+                if len(extra) == 1:
+                    self.assertLess(left, -0.5, got)                     # made wider: the short ones surely do not fit
+                if len(extra) == 3:
+                    self.assertGreater(left, 0.5, got)                   # made small again: they surely do, the row is back to short
+                self.assertIn([d[0] for d in days], forms, got)          # the weekdays of the hub's language, the form the room calls for
                 self.assertEqual([d[1] for d in days], [True] * 7, got)   # each inside its own column
 
     @cut.needs("profile")
