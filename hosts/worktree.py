@@ -613,15 +613,16 @@ _PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY|PuTTY-User-Key-Fil
 
 def _secret_id(path):
     """A file named id_* (what ssh-keygen calls a key, and what a person made of that name: id_rsa_old, id_rsa-backup,
-    id_rsa2, id_rsa~) the first commit keeps out when it holds a private key (read up to KEY_MAX: a key is small); one
-    that cannot be read is a secret. A file that only starts like the name (a parser, a photo for an id card, a public
-    key) holds none and stays: the name tells what to look at, the content decides."""
+    id_rsa2, id_rsa~) the first commit keeps out when it holds a private key (read whole up to KEY_MAX: a key is small).
+    One too big to read (a key can follow a pile of text) or that cannot be read is a secret, as for the other two. A
+    file that only starts like the name (a parser, a photo for an id card, a public key) holds none and stays: the name
+    tells what to look at, the content decides."""
     try:
         with open(path, "rb") as f:
-            data = f.read(KEY_MAX)
+            data = f.read(KEY_MAX + 1)
     except OSError:
         return True
-    return bool(_PRIVATE_KEY.search(data))
+    return len(data) > KEY_MAX or bool(_PRIVATE_KEY.search(data))
 
 
 def _environment(path):

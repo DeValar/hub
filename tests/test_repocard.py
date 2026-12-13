@@ -288,6 +288,27 @@ class Make(Tmp):
                 self.assertEqual(sorted(git(folder, "ls-files").split("\n")), sorted(keep))
                 self.assertEqual(git(folder, "status", "--short"), "")
 
+    def test_a_file_too_big_to_read_whole_is_a_secret_for_every_content_check_and_one_at_the_limit_is_not(self):
+        limit = 1048576                                                         # 1 MiB, written out: the test does not read the code's constant
+        pad = b"x" * 99 + b"\n"
+        cases = {"keys/id_rsa.bak": (pad * (limit // 100 + 1) + PRIVATE.encode(), True),   # the key comes after the first MiB
+                 "keys/id_rsa_big": (b"y" * (limit + 1), True),                 # too big to read, no key seen
+                 "keys/id_rsa_edge": (b"y" * limit, False),                     # exactly the limit and no key: a work file
+                 "keys/id_rsa_small": (b"y" * 100, False),
+                 "certs/big.pem": (PUBLIC.encode() * (limit // 50), True),      # a pile of certificates, more than the limit
+                 "web/.npmrc": (b"save-exact=true\n" * (limit // 15 + 1) + b"_auth=abc\n", True)}
+        folder = plain(self.tmp, files=["a.txt"])
+        for rel, (body, _) in cases.items():
+            os.makedirs(os.path.join(folder, os.path.dirname(rel)), exist_ok=True)
+            with open(os.path.join(folder, *rel.split("/")), "wb") as f:
+                f.write(body)
+        self.assertGreater(len(cases["keys/id_rsa.bak"][0]), limit + 1)
+        self.assertGreater(len(cases["certs/big.pem"][0]), limit)
+        self.assertGreater(len(cases["web/.npmrc"][0]), limit)
+        self.assertEqual(worktree.make_repo(folder), ("made", None))
+        self.assertEqual(sorted(git(folder, "ls-files").split("\n")),
+                         sorted(["a.txt"] + [rel for rel, (_, out) in cases.items() if not out]))
+
     def test_an_npmrc_is_left_out_when_it_holds_a_token_or_a_password_and_only_then(self):
         texts = {".npmrc": "//registry.example.com/:_authToken=${NPM_TOKEN}\n", "web/.npmrc": "_auth=abc\nregistry=x\n",
                  "api/.npmrc": "  //r.example.com/:_password=abc\n", "ci/.NPMRC": "registry=https://r.example.com/\n_AUTHTOKEN=1\n",
