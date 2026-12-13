@@ -1785,22 +1785,35 @@ class PageInChrome(test_web.WebTest):
         state = ("JSON.stringify([...document.querySelectorAll('.strip-row')].map((r) => [r.className, "
                  "[...r.querySelectorAll('button.btn')].map((b) => [b.textContent, b.disabled, !!b.title])]))")
         press = "(() => { document.querySelector('.strip-row .strip-fyi-send').click(); return 1; })()"
+        # the button sits on its row's first line (its middle within the heading's or the toggle's height)
+        line = ("(() => { const b = document.querySelector('.strip-fyi-send').getBoundingClientRect(), "
+                "h = document.querySelector('.strip-fyi-send').closest('.strip-row').querySelector('.k, .strip-toggle')"
+                ".getBoundingClientRect(), mid = b.top + b.height / 2; return mid >= h.top - 4 && mid <= h.bottom + 4; })()")
         for look in ("classic", "clean"):
             for width, name in ((1300, "a"), (390, "b")):
                 with self.subTest(look=look, width=width, session=name):
                     self.spooled()
-                    go = {"go": f"http://127.0.0.1:{self.port}/#/s/{name}", **({"look": None} if look == "clean" else {})}
-                    got = self.page({"go": "about:blank"}, {"size": [width, 844]}, go, {"wait": "For your information"},
-                                    {"eval": self.PREP}, {"sleep": 400}, {"eval": state}, {"eval": press},
+                    # the theme: a tab's first page sets Classic unless it carries the look too, and Classic stays in
+                    # the profile's storage from the subtests before — Clean takes it away
+                    clean = {"look": None} if look == "clean" else {}
+                    go = {"go": f"http://127.0.0.1:{self.port}/#/s/{name}", **clean,
+                          **({"init": "localStorage.removeItem('hub.theme')"} if clean else {})}
+                    got = self.page({"go": "about:blank", **clean}, {"size": [width, 844]}, go,
+                                    {"until": "document.documentElement.classList.contains('th-clean') === %s"
+                                              % ("true" if clean else "false"), "ms": 8000},
+                                    {"wait": "For your information"},
+                                    {"eval": self.PREP}, {"sleep": 400}, {"eval": state}, {"eval": line}, {"eval": press},
                                     {"until": "document.querySelector('.strip-fyi-send')?.disabled === true", "ms": 4000},
                                     {"eval": "JSON.stringify(window.__calls)"})
-                    rows = json.loads(got[6]["eval"])
+                    self.assertTrue(got[3]["until"], f"{look}: the theme did not take")
+                    rows = json.loads(got[7]["eval"])
                     sends = [b for _, bs in rows for b in bs if b[0] == "Send now"]
                     self.assertEqual(sends, [["Send now", False, True]], rows)   # one for all of them, with its hint
                     if width == 390:   # on a phone: on the folded row, the only one shown
                         self.assertIn("strip-sum", [c for c, bs in rows if bs][0])
-                    self.assertTrue(got[8]["until"], got)
-                    self.assertEqual(json.loads(got[9]["eval"]), [["/api/fyi/send", {"session": name}]])
+                    self.assertTrue(got[8]["eval"], f"{look} {width}: the button left its row's line")
+                    self.assertTrue(got[10]["until"], got)
+                    self.assertEqual(json.loads(got[11]["eval"]), [["/api/fyi/send", {"session": name}]])
                     asked = [e for e in self.spooled() if e["type"] == "message.fyi_now"]
                     self.assertEqual([(e["entity"], e["data"]["channel"], e["data"]["owner"]) for e in asked],
                                      [(name, "web", True)])

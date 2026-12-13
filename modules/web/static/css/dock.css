@@ -457,6 +457,8 @@ a.card-ref { text-decoration: underline dotted 1px; text-underline-offset: 3px; 
   .strip-toggle { min-height: 40px; display: flex; align-items: center; width: 100%; }
   /* the label and the arrow are two flex items: the space between them would collapse; Clean draws the arrow itself (gap) */
   html:not(.th-clean) .strip-toggle { white-space: pre-wrap; }
+  /* the folded "FYI · N" row carries its "Send now": one line, the button at its end */
+  .strip-row.strip-sum { flex-wrap: nowrap; } .strip-row.strip-sum .strip-toggle { flex: 1 1 auto; width: auto; min-width: 0; }
   /* the panel's one short row stays one line on a phone: the question's start with "…", the button beside it (the panel is there to save the screen) */
   .strip-row.strip-fold { flex-wrap: nowrap; } .strip-row.strip-fold .k { flex: none; }
   .strip-row.strip-fold + .strip-row { flex-wrap: nowrap; } .strip-row.strip-fold + .strip-row .k { display: none; }
