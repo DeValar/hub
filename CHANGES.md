@@ -40,6 +40,11 @@ attaches to each session's next message only what it has not seen yet; the page 
   and so do `NO_PROXY` and `NODE_EXTRA_CA_CERTS` from the settings. If Codex needs the same proxy, add its name to `user_env` in hub.json (for example
   `"user_env": ["HTTPS_PROXY"]`) or set the proxy in the machine's environment. Claude sessions are unchanged; restart
   the hub (`hub restart`) — thanks: @Enwimo
+- Builds with a built-in Claude account pool: an account whose weekly limit including overage is filled to the switch
+  threshold now counts as busy until that limit resets, as it already did in the budget, and the hub moves to a free
+  account instead of running it to a refusal; `hub accounts` names this limit "week incl. overage". A model's own
+  weekly limit (Opus, Sonnet) still does not make the account busy. Restart the hub (`hub restart`) — thanks:
+  @visualpharm
 
 ### For sessions
 - On Codex a short command (a test, `hub critic`) runs right in the shell; `hub run` is for work over ~5 minutes (and,
