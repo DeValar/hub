@@ -45,6 +45,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   account instead of running it to a refusal; `hub accounts` names this limit "week incl. overage". A model's own
   weekly limit (Opus, Sonnet) still does not make the account busy. Restart the hub (`hub restart`) — thanks:
   @visualpharm
+- Clean in the phone app: a tap a few pixels beside the round "back" of a chat's header (its corners, the strip to the
+  screen's edge) now goes back instead of opening the line that had scrolled under the header. The button looks the
+  same. Reload the page — thanks: @visualpharm (PR #165)
 
 ### For sessions
 - On Codex a short command (a test, `hub critic`) runs right in the shell; `hub run` is for work over ~5 minutes (and,
