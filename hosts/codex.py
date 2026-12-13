@@ -404,6 +404,12 @@ class CodexHost(StreamHost):
         text = text.replace(SKILLS, SKILLS_CODEX)   # no Skill tool in Codex: read the SKILL.md
         return (text.rstrip() + "\n\n" + NOTE).strip()
 
+    def user_env(self):
+        """Without the network of Claude Code's settings (a proxy set for Claude alone sent Codex behind it): only the
+        names the owner listed in hub.json `user_env`; the machine's own proxy (the process environment) stays."""
+        from core import catalog
+        return catalog.user_env(network=False)
+
     def _env(self, name, agent_file, info, home=None):
         """The process environment: as claude's (owner's environment, the hub's variables, the modules' launch.env —
         secrets by folder and the like), without Claude's sign-in, gateway and the claude wrapper, with the hub's CODEX_HOME and

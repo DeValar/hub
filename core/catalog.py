@@ -1054,24 +1054,26 @@ MCP_TIMEOUT = "180000"
 
 # what from the owner's settings `env` the hub's claude needs: login and network (owner decision 2026-10-02: only
 # this; the rest of env is modes and experiments of his terminal, e.g. AGENT_TEAMS, hub sessions do not need them)
-USER_ENV = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
-            "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "NODE_EXTRA_CA_CERTS")
+# this hub's claude, not other engines: a Codex session went behind a proxy set for Claude alone (host.user_env)
+USER_NET_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "NODE_EXTRA_CA_CERTS")
+USER_ENV = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", *USER_NET_ENV)
 
 
-def user_env():
+def user_env(network=True):
     """Login and network from the `env` of the owner's Claude Code settings (~/.claude/settings.json or
     $CLAUDE_CONFIG_DIR) go into the hub claude's environment. The hub loads settings without user (setting_sources),
     and claude lost the login from there: under launchd every turn gave "Not logged in · Please run /login" (a
     contributor's PR of 2026-10-02: the login token is in the settings env). Plugins, hooks, permissions and the
     rest of the owner's env still do not reach sessions, except the names he listed himself in hub.json `user_env`
-    (credentials of work MCP and skills; the values come only from settings.json and are not copied into hub.json)."""
+    (credentials of work MCP and skills; the values come only from settings.json and are not copied into hub.json).
+    network=False: without USER_NET_ENV, except the names hub.json `user_env` lists — for an engine other than claude."""
     path = os.path.join(_claude_dir(), "settings.json")
     try:
         with open(path, encoding="utf-8-sig") as f:
             env = json.load(f).get("env")
     except (OSError, ValueError, AttributeError):
         return {}
-    names = set(USER_ENV) | set(_more_user_env())
+    names = set(USER_ENV if network else set(USER_ENV) - set(USER_NET_ENV)) | set(_more_user_env())
     return {k: str(v) for k, v in env.items() if k in names} if isinstance(env, dict) else {}
 
 

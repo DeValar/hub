@@ -34,6 +34,12 @@ attaches to each session's next message only what it has not seen yet; the page 
   very turn that started it, as a message "came in the middle of your turn". An outcome of an earlier turn's run, or
   one that came while the turn moved to another matter, waits in the queue as before; Claude sessions are unchanged.
   Nothing to enable: restart the hub (`hub restart`)
+- A Codex session no longer goes behind the proxy you set for Claude Code. `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and
+  `NODE_EXTRA_CA_CERTS` from the `env` of your Claude Code settings now reach Claude sessions only; Codex used to take
+  them too and could fail to reach its own service through a proxy meant for Claude. A proxy set in the machine's
+  environment still reaches both. If Codex needs the same proxy, add its name to `user_env` in hub.json (for example
+  `"user_env": ["HTTPS_PROXY"]`) or set the proxy in the machine's environment. Claude sessions are unchanged; restart
+  the hub (`hub restart`) — thanks: @Enwimo
 
 ### For sessions
 - On Codex a short command (a test, `hub critic`) runs right in the shell; `hub run` is for work over ~5 minutes (and,

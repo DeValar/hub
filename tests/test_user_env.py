@@ -123,5 +123,48 @@ class UserEnvTest(unittest.TestCase):
             self.assertEqual([k for k in env if k.startswith("HUB_")], [])  # the checking model is not a hub session
 
 
+class CodexWithoutClaudeNetwork(unittest.TestCase):
+    """A proxy in the env of Claude Code's settings is set for Claude: a Codex session went behind it and could not reach
+    its own service (2026-12-13). Codex gets it only when hub.json `user_env` names it; claude — always, as before; the
+    machine's proxy (the process environment) both get."""
+    PROXY = "http://203.0.113.5:3128"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="claude-config-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.hub_json = os.path.join(self.dir, "hub.json")
+        self.enterContext(mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.dir, "HUB_CONFIG": self.hub_json}))
+        for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"):   # the run's own proxy is not the settings' one
+            os.environ.pop(name, None)
+        with open(os.path.join(self.dir, "settings.json"), "w") as f:
+            json.dump({"env": {"HTTPS_PROXY": self.PROXY, "NO_PROXY": "203.0.113.7",
+                               "CLAUDE_CODE_OAUTH_TOKEN": "fake-token"}}, f)
+        from hosts.codex import CodexHost
+        self.state = tempfile.mkdtemp(prefix="hubs-")
+        self.addCleanup(shutil.rmtree, self.state, True)
+        here = os.path.dirname(os.path.abspath(__file__))
+        self.codex = CodexHost(self.state, codex=(sys.executable, os.path.join(here, "fakes", "fake_codex.py")), env={})
+        self.claude = StreamHost(self.state, claude=(sys.executable, "-c", ""), env={})
+
+    def envs(self):
+        return self.codex._env("maps", None, {}), self.claude._launch_env("maps", None, None, [])
+
+    def test_codex_gets_the_settings_proxy_only_when_hub_json_names_it(self):
+        codex, claude = self.envs()
+        self.assertEqual([k for k in ("HTTPS_PROXY", "NO_PROXY", "CLAUDE_CODE_OAUTH_TOKEN") if k in codex], [])
+        self.assertEqual((claude["HTTPS_PROXY"], claude["NO_PROXY"]), (self.PROXY, "203.0.113.7"))
+        with open(self.hub_json, "w") as f:
+            json.dump({"user_env": ["HTTPS_PROXY"]}, f)
+        codex, claude = self.envs()
+        self.assertEqual(codex.get("HTTPS_PROXY"), self.PROXY)
+        self.assertIsNone(codex.get("NO_PROXY"))
+        self.assertEqual((claude["HTTPS_PROXY"], claude["NO_PROXY"]), (self.PROXY, "203.0.113.7"))
+
+    def test_the_machines_proxy_reaches_codex(self):
+        os.environ["HTTPS_PROXY"] = "http://203.0.113.9:8080"
+        codex, _ = self.envs()
+        self.assertEqual(codex.get("HTTPS_PROXY"), "http://203.0.113.9:8080")
+
+
 if __name__ == "__main__":
     unittest.main()

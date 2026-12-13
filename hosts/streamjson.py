@@ -1395,9 +1395,13 @@ class StreamHost(Trees):
         profiles.through(env, place["port"], place["secret"], stub=_stub(env, token),
                          first_party=place.get("first_party") is True)
 
+    def user_env(self):
+        """What of the owner's Claude Code settings env this host's sessions get (catalog.user_env): claude — all of it."""
+        return user_env()
+
     def _launch_env(self, name, account, agent_file, added, token=None):
         from core import modlaunch
-        env = {"MCP_TIMEOUT": MCP_TIMEOUT, **platforms.current.owner_env(os.environ), **user_env(), "HUB_SESSION": name,
+        env = {"MCP_TIMEOUT": MCP_TIMEOUT, **platforms.current.owner_env(os.environ), **self.user_env(), "HUB_SESSION": name,
                "HUB_STATE_DIR": self.state_dir, **self.session_env(), **self.env,
                **({"HUB_AGENT_FILE": agent_file} if agent_file else {}),
                platforms.TREE_ENV: self.tree_tag(name),
