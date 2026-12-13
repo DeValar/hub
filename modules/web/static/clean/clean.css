@@ -1938,6 +1938,10 @@ html.th-clean .clean-queue .strip-sum .strip-toggle { flex: 1; }
 }
 html.th-clean .clean-queue :is(.strip-toggle, .strip-row > button.t):focus-visible { outline: 2px solid var(--c-ring); outline-offset: 2px; border-radius: 6px; }
 html.th-clean .clean-queue .strip-row .btn:focus-visible { outline: 2px solid var(--c-ring); outline-offset: 2px; }
+@media (max-width: 760px) {   /* "Send now" of the FYI rows: the look stays 24 high, the touch area is 44 */
+  html.th-clean .clean-queue .strip-row .btn.strip-fyi-send { position: relative; }
+  html.th-clean .clean-queue .strip-row .btn.strip-fyi-send::after { content: ""; position: absolute; inset: -10px -6px; }
+}
 @media (max-width: 760px) {
   html.th-clean .clean-queue .btn.clean-now { width: 24px; padding: 0; justify-content: center; }
   html.th-clean .clean-queue .btn.clean-now::after { content: none; }

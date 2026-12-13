@@ -3,6 +3,7 @@ journal, steps driven over CDP (tests/e2e/cdp.mjs). The feed of an open session 
 in place without duplicates, another session has its own feed, and reopening or a new reader produces no duplicates."""
 import tests  # noqa: F401 — so the machine's own settings are not picked up
 import base64
+import datetime
 import json
 import re
 import os
@@ -1742,7 +1743,7 @@ class PageInChrome(test_web.WebTest):
         self.ev("message.received", None, to="a", text="Note for information: " + "update details " * 12 + tail,
                 channel="session", owner=False, sender="maps", fyi=True)
         row = ("(() => { const r = [...document.querySelectorAll('.strip-row')].find((x) => x.textContent.includes('Note')), "
-               "t = r.querySelector('.t'); return [[...r.querySelectorAll('button')].filter((b) => b !== t).length, "
+               "t = r.querySelector('.t'); return [[...r.querySelectorAll('button')].filter((b) => b !== t).map((b) => b.textContent).join(), "
                "t.textContent.endsWith('%s'), t.getAttribute('aria-expanded'), t.scrollWidth > t.clientWidth + 1, "
                "Math.round(t.getBoundingClientRect().height), document.activeElement === t]; })()" % tail)
         # a mouse click (detail 1) is delayed; a double click (1, then 2) selects a word and the row does not change
@@ -1759,14 +1760,88 @@ class PageInChrome(test_web.WebTest):
                         {"eval": focus}, {"key": "Enter"}, {"sleep": 200}, {"eval": row},
                         {"key": " "}, {"sleep": 200}, {"eval": row}, {"eval": "window.__v.voiceMode()"})
         closed, dbl, opened, again, keyed, spaced = (got[k]["eval"] for k in (4, 7, 10, 13, 17, 20))
-        self.assertEqual(closed[:4], [0, True, "false", True])        # no buttons; the full text, in view: a single line with "…"
+        # no "Remove", only the one "Send now" of all of it; the full text, in view: a single line with "…"
+        self.assertEqual(closed[:4], ["Send now", True, "false", True])
         self.assertEqual(dbl[2], "false")                             # a double click on a word does not expand it
-        self.assertEqual(opened[:4], [0, True, "true", False])        # a click expands it fully, with line breaks
+        self.assertEqual(opened[:4], ["Send now", True, "true", False])   # a click expands it fully, with line breaks
         self.assertGreater(opened[4], closed[4] * 2)
         self.assertEqual(again[2], "true")                            # a redraw from a snapshot does not collapse it
         self.assertEqual((keyed[2], keyed[5]), ("false", True))      # Enter does the same as a click; focus stays on the row
         self.assertEqual((spaced[2], spaced[5]), ("true", True))     # Space too
         self.assertEqual(got[21]["eval"], "")                         # and voice input did not take the Space key
+
+    def test_fyi_send_now_gives_the_session_all_of_it_at_once(self):
+        # the "FYI" rows waited for a turn that might not come (owner decision 2026-12-13, "both: it wakes, and a button"):
+        # one "Send now" on the heading row (on a phone on the folded "FYI · N" row) gives the session all of it — the
+        # core wakes a free one or inserts it into a busy one's turn. Pressed, it is off until the rows leave
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w")
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("session.requested", "b", session_id="s-b", cwd="/w")
+        self.ev("session.started", "b", session_id="s-b")
+        self.ev("turn.started", "b", marker=None)   # busy: it gets it inserted into this turn
+        for to in ("a", "b"):
+            for text in ("first note for information", "second note for information"):
+                self.ev("message.received", None, to=to, text=text, channel="session", owner=False, sender="maps", fyi=True)
+        self.settle()
+        state = ("JSON.stringify([...document.querySelectorAll('.strip-row')].map((r) => [r.className, "
+                 "[...r.querySelectorAll('button.btn')].map((b) => [b.textContent, b.disabled, !!b.title])]))")
+        press = "(() => { document.querySelector('.strip-row .strip-fyi-send').click(); return 1; })()"
+        # the button sits on its row's first line (its middle within the heading's or the toggle's height)
+        line = ("(() => { const b = document.querySelector('.strip-fyi-send').getBoundingClientRect(), "
+                "h = document.querySelector('.strip-fyi-send').closest('.strip-row').querySelector('.k, .strip-toggle')"
+                ".getBoundingClientRect(), mid = b.top + b.height / 2; return mid >= h.top - 4 && mid <= h.bottom + 4; })()")
+        for look in ("classic", "clean"):
+            for width, name in ((1300, "a"), (390, "b")):
+                with self.subTest(look=look, width=width, session=name):
+                    self.spooled()
+                    # the theme: a tab's first page sets Classic unless it carries the look too, and Classic stays in
+                    # the profile's storage from the subtests before — Clean takes it away
+                    clean = {"look": None} if look == "clean" else {}
+                    go = {"go": f"http://127.0.0.1:{self.port}/#/s/{name}", **clean,
+                          **({"init": "localStorage.removeItem('hub.theme')"} if clean else {})}
+                    got = self.page({"go": "about:blank", **clean}, {"size": [width, 844]}, go,
+                                    {"until": "document.documentElement.classList.contains('th-clean') === %s"
+                                              % ("true" if clean else "false"), "ms": 8000},
+                                    {"wait": "For your information"},
+                                    {"eval": self.PREP}, {"sleep": 400}, {"eval": state}, {"eval": line}, {"eval": press},
+                                    {"until": "document.querySelector('.strip-fyi-send')?.disabled === true", "ms": 4000},
+                                    {"eval": "JSON.stringify(window.__calls)"})
+                    self.assertTrue(got[3]["until"], f"{look}: the theme did not take")
+                    rows = json.loads(got[7]["eval"])
+                    sends = [b for _, bs in rows for b in bs if b[0] == "Send now"]
+                    self.assertEqual(sends, [["Send now", False, True]], rows)   # one for all of them, with its hint
+                    if width == 390:   # on a phone: on the folded row, the only one shown
+                        self.assertIn("strip-sum", [c for c, bs in rows if bs][0])
+                    self.assertTrue(got[8]["eval"], f"{look} {width}: the button left its row's line")
+                    self.assertTrue(got[10]["until"], got)
+                    self.assertEqual(json.loads(got[11]["eval"]), [["/api/fyi/send", {"session": name}]])
+                    asked = [e for e in self.spooled() if e["type"] == "message.fyi_now"]
+                    self.assertEqual([(e["entity"], e["data"]["channel"], e["data"]["owner"]) for e in asked],
+                                     [(name, "web", True)])
+        # handed in or stopped (the snapshot: asleep with the retired mark): the core does not wake it for this — no button
+        retire = ("(() => { const {S, render} = window.__m; const s = S.snap.sessions.find((x) => x.name === 'a'); "
+                  "s.state = 'asleep'; s.retired = true; render(); return 1; })()")
+        got = self.page({"go": "about:blank"}, {"size": [1300, 844]}, {"go": f"http://127.0.0.1:{self.port}/#/s/a"},
+                        {"wait": "For your information"}, {"eval": self.PREP}, {"sleep": 400},
+                        {"eval": "document.querySelectorAll('.strip-fyi-send').length"}, {"eval": retire}, {"sleep": 300},
+                        {"eval": "[document.querySelectorAll('.strip-fyi-send').length, "
+                                 "document.querySelector('.strip').textContent.includes('first note for information')]"})
+        self.assertEqual((got[6]["eval"], got[9]["eval"]), (1, [0, True]))   # the rows stay, the button goes
+        # the core takes it: the rows leave, and the button with them
+        for name in ("a", "b"):
+            self.ev("message.fyi_now", name, channel="web", owner=True)
+        self.settle()
+        (typed,) = [m["id"] for m in self.web.tail.reader.state["messages"].values()   # a's, typed: its turn takes them
+                    if m.get("fyi_now") and m["session"] == "a"]
+        self.ev("turn.started", "a", marker=typed)
+        self.settle()
+        for name in ("a", "b"):
+            got = self.page({"go": "about:blank"}, {"size": [1300, 844]}, {"go": f"http://127.0.0.1:{self.port}/#/s/{name}"},
+                            {"until": "!!document.querySelector('.feed')", "ms": 8000}, {"sleep": 600},
+                            {"eval": "[document.querySelectorAll('.strip-fyi-send').length, "
+                                     "document.querySelector('.strip')?.textContent.includes('first note for information') || false]"})
+            self.assertTrue(got[3]["until"], got)
+            self.assertEqual(got[5]["eval"], [0, False], name)
 
     def test_long_queued_message_does_not_widen_the_session_column(self):
         # a long message in the queue (a line without breaks) stretched the single main column wider than the window:
@@ -22696,6 +22771,83 @@ class PageInChrome(test_web.WebTest):
         gap, below = got[-2]["eval"]
         self.assertTrue(below and gap < 10, got)                                # the lead sits right under the title: no overlap, no drift
         self.assertEqual(got[-1]["errors"], [])
+
+    def test_the_days_of_usage_keep_inside_their_columns_on_a_phone(self):
+        """"Usage", spend by day: on a phone "yesterday" ran over "today" next to it, and at the largest text size the dates
+        ran into each other. Across a narrow chart the seven labels are the weekdays, each inside its own column at every
+        text size; a wide chart keeps the dates, "yesterday" and "today"."""
+        labels = ("JSON.stringify([...document.querySelectorAll('.us-col')].map((b) => { const d = b.querySelector('.us-col-day'),"
+                  " r = d.getBoundingClientRect(), c = b.getBoundingClientRect();"
+                  " return [d.innerText, r.left >= c.left - 0.5 && r.right <= c.right + 0.5, d.scrollWidth <= d.clientWidth, r.height < 40]; }))")
+        url = f"http://127.0.0.1:{self.port}/#/x/usage"
+        ready = {"until": "document.querySelectorAll('.us-col-day').length === 7"}
+        today = datetime.datetime.now(datetime.timezone.utc).date()   # the test hub counts its days in UTC
+        for scale in ("1.0667", "1.3333"):
+            with self.subTest(scale=scale):
+                got = self.page({"size": [390, 741]}, {"go": "about:blank"}, {"local": {"hub.textScale": scale}}, {"go": url}, ready, {"eval": labels})
+                days = json.loads(got[-1]["eval"])
+                self.assertEqual([d[0] for d in days], [(today - datetime.timedelta(days=6 - i)).strftime("%a") for i in range(7)], got)
+                self.assertEqual([d[1:] for d in days], [[True, True, True]] * 7, got)   # inside the column, not cut, one line
+                got = self.page({"size": [1300, 900]}, {"go": "about:blank"}, {"local": {"hub.textScale": scale}}, {"go": url}, ready, {"eval": labels})
+                days = json.loads(got[-1]["eval"])
+                self.assertEqual([d[0] for d in days][-2:], ["yesterday", "today"], got)
+                self.assertRegex(days[0][0], r"\d", got)                                  # a date, not a weekday alone
+                self.assertEqual([d[1:] for d in days], [[True, True, True]] * 7, got)
+                got = self.page({"size": [640, 800]}, {"go": "about:blank"}, {"local": {"hub.textScale": scale}}, {"go": url}, ready, {"eval": labels})
+                self.assertEqual([d[1:] for d in json.loads(got[-1]["eval"])], [[True, True, True]] * 7, got)   # around the switch too
+
+    def test_the_days_of_usage_keep_inside_their_columns_on_an_arabic_phone_at_the_largest_text(self):
+        """Arabic short weekdays are whole words: at the largest text size on a phone «الخميس» ran into «الجمعة» next to it.
+        Where a short weekday is wider than its column the row shows the narrow ones. The Arabic font is set after the page
+        is drawn — a font that comes later fits the row again too. Whether the short ones fit depends on the machine's
+        Arabic font, so the expected form is measured here on the page by a rendered span rather than the code's canvas:
+        each short weekday in its own font against its column's content box (a draw within half a pixel allows either).
+        Every label is inside its column whatever the measure says; a label made wider on purpose shows the narrow form, and
+        made small again (4px) the short one."""
+        from unittest import mock
+        cfg = os.path.join(self.state, "hub-lang.json")
+        with open(cfg, "w") as f:
+            json.dump({"update": {"enabled": False}, "language": "ar"}, f)
+        env = mock.patch.dict(os.environ, {"HUB_CONFIG": cfg})
+        env.start()
+        self.addCleanup(env.stop)
+        style = lambda css: f"document.head.append(Object.assign(document.createElement('style'), {{textContent: {json.dumps(css)}}})), 1"
+        font = style('body, body * { font-family: "Noto Sans Arabic", "Geeza Pro", sans-serif !important }')
+        wider = style(".us-col-day { font-size: 24px !important }")
+        smaller = style(".us-col-day { font-size: 4px !important }")
+        # in one look: the labels (text, inside the column) and the least room a short weekday leaves across the row, measured
+        # with a rendered probe in the weekday's own font
+        labels = ("JSON.stringify([[...document.querySelectorAll('.us-col')].map((b) => { const d = b.querySelector('.us-col-day'),"
+                  " r = d.getBoundingClientRect(), c = b.getBoundingClientRect();"
+                  " return [d.innerText, r.left >= c.left - 0.5 && r.right <= c.right + 0.5]; }),"
+                  " Math.min(...[...document.querySelectorAll('.us-col')].map((b) => { const wd = b.querySelector('.us-col-wd'),"
+                " f = getComputedStyle(wd), s = getComputedStyle(b), p = document.createElement('span');"
+                " p.textContent = wd.textContent; Object.assign(p.style, {position: 'absolute', visibility: 'hidden', whiteSpace: 'nowrap',"
+                " fontStyle: f.fontStyle, fontWeight: f.fontWeight, fontSize: f.fontSize, fontFamily: f.fontFamily, letterSpacing: f.letterSpacing});"
+                " document.body.append(p); const w = p.getBoundingClientRect().width; p.remove();"
+                " return b.getBoundingClientRect().width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - w; }))])")
+        url = f"http://127.0.0.1:{self.port}/#/x/usage"
+        ready = {"until": "document.querySelectorAll('.us-col-day').length === 7"}
+        today = datetime.datetime.now(datetime.timezone.utc).date()   # the test hub counts its days in UTC
+        week = [today - datetime.timedelta(days=6 - i) for i in range(7)]
+        js_days = lambda form: ("JSON.stringify(" + json.dumps([d.isoformat() for d in week]) + ".map((d) => new Date(d + 'T12:00:00')"
+                                f".toLocaleDateString('ar', {{weekday: '{form}'}})))")
+        for width, scale, extra in ((390, "1.0667", []), (390, "1.3333", []), (320, "1.3333", []), (390, "1.3333", [{"eval": wider}]),
+                                    (390, "1.3333", [{"eval": wider}, {"sleep": 300}, {"eval": smaller}])):
+            with self.subTest(width=width, scale=scale, forced=len(extra)):
+                got = self.page({"size": [width, 741]}, {"go": "about:blank"}, {"local": {"hub.textScale": scale}}, {"go": url}, ready,
+                                {"eval": font}, *extra, {"sleep": 300}, {"eval": labels},
+                                {"eval": js_days("short")}, {"eval": js_days("narrow")})
+                days, left = json.loads(got[-3]["eval"])
+                short, narrow = json.loads(got[-2]["eval"]), json.loads(got[-1]["eval"])
+                self.assertIsInstance(left, (int, float), got)
+                forms = [short] if left > 0.5 else [narrow] if left < -0.5 else [short, narrow]
+                if len(extra) == 1:
+                    self.assertLess(left, -0.5, got)                     # made wider: the short ones surely do not fit
+                if len(extra) == 3:
+                    self.assertGreater(left, 0.5, got)                   # made small again: they surely do, the row is back to short
+                self.assertIn([d[0] for d in days], forms, got)          # the weekdays of the hub's language, the form the room calls for
+                self.assertEqual([d[1] for d in days], [True] * 7, got)   # each inside its own column
 
     @cut.needs("profile")
     def test_account_long_email_is_cut_not_pushing_the_layout(self):

@@ -5,7 +5,7 @@
 import { el, btn, icon, stepNode, chevron } from "./dom.js";
 import { S, render, isRunner, runningStep } from "./state.js";
 import { interrupt, stopping, stopExecutor, stoppingUntil } from "./dialogs.js";
-import { post } from "./api.js";
+import { post, banner } from "./api.js";
 import { inBubble } from "./outgoing.js";
 import { t } from "./i18n.js";
 import { stopTaskLabel } from "./roles.js";
@@ -33,6 +33,7 @@ const openQueue = new Set();   // sessions where the queue is expanded ("N more 
 const sending = new Set();     // ids of undelivered messages already being resent: a second click makes no duplicate
 const resendFailed = new Set();
 const opened = new Set();      // ids of "FYI" messages expanded in full: rows are rebuilt on every snapshot, the choice is not
+const fyiSent = new Map();     // session → the "FYI" ids its "Send now" gave away: no second press until the snapshot moves them
 let hidden = null;             // ids of undelivered messages already resent: "Not delivered" no longer shows them
 
 function hiddenIds() {
@@ -125,7 +126,7 @@ function undoCancel(id) {
   render();
 }
 
-function queueRow(s, it, first, total) {
+function queueRow(s, it, first, total, all = []) {
   const m = stateOf(it), e = cancels.get(it.id), fyi = m.state === "aside";
   const label = first ? (fyi ? HEAD_FYI : HEAD_QUEUE) + (total > 1 ? ` ${total}` : "") : "";   // one row: the heading alone, no "· 1"
   if (e) {
@@ -133,7 +134,7 @@ function queueRow(s, it, first, total) {
       ? line("fail", label, t("web.strip.not_removed", { text: clip(textOf(it), 60) }), "", btn(t("web.strip.retry"), () => sendCancel(it.id), "quiet"))
       : line("queue", t("web.strip.removed"), clip(textOf(it), 70), "", btn(t("web.strip.undo"), () => undoCancel(it.id), "quiet"));
   }
-  if (fyi) return fyiRow(it, label);
+  if (fyi) return fyiRow(it, label, ...(first ? fyiSend(s, all) : []));
   const acts = [];
   if (s.state === "busy" && m.state === "queued" && m.injectable) {
     acts.push(btn(t("web.strip.send_now"), () => post("/api/inject", { session: s.name, id: it.id })));
@@ -150,11 +151,34 @@ function queueRow(s, it, first, total) {
   return r;
 }
 
-// "FYI" (hub send --fyi): goes out by itself with the session's next message, the session is not woken for it — nothing
-// is expected from the owner, so no buttons ("Remove" read as "remove it by hand"). The full text is shown: before
-// delivery there is nowhere else to read it; one line with "…" is visible, a click or Enter expands it
-function fyiRow(it, label) {
-  const r = line("queue", label, "", "");
+// "Send now" of the "FYI" rows (one button for all of them, on the heading row; on a phone on the "FYI · N" row): the
+// core gives the session everything that waits for it "for information" at once — wakes a sleeping one, gives a free
+// one a turn, inserts it into a busy one's turn (POST /api/fyi/send). Not for one that sleeps on purpose (handed in,
+// stopped): the core does not wake it for this. Pressed — it stays off until the snapshot takes those rows away
+const FYI_SENT_FOR = 20000;   // a pressed "Send now" stays off at most this long if the rows do not leave
+function fyiSend(s, aside) {
+  // handed in or stopped: the snapshot says asleep with the retired mark (core/views.shown)
+  if (s.retired || ["closed", "failed", "removed"].includes(s.state)) return [];
+  const b = btn(t("web.strip.send_now"), async () => {
+    const ids = aside.map((x) => x.id);
+    fyiSent.set(s.name, ids);
+    render();
+    const r = await post("/api/fyi/send", { session: s.name });
+    if (r.error) { fyiSent.delete(s.name); banner(r.error); render(); return; }
+    // the core may decide later than the answer (202 "queued") and refuse then, silently: the button comes back
+    setTimeout(() => { if (fyiSent.get(s.name) === ids) { fyiSent.delete(s.name); render(); } }, FYI_SENT_FOR);
+  });
+  b.classList.add("strip-fyi-send");
+  b.title = t("web.strip.fyi_send_hint");
+  if (fyiSent.has(s.name)) b.disabled = true;
+  return [b];
+}
+
+// "FYI" (hub send --fyi): goes out by itself with the session's next message, the session is not woken for it; one
+// "Send now" gives all of it at once (fyiSend), no per-row buttons ("Remove" read as "remove it by hand"). The full
+// text is shown: before delivery there is nowhere else to read it; one line with "…" is visible, a click or Enter expands it
+function fyiRow(it, label, ...acts) {
+  const r = line("queue", label, "", "", ...acts);
   // a real button: Enter and Space belong to it, not to voice input (which catches Space on the document and skips buttons)
   const t = el("button", "t", textOf(it).trim());
   const from = fromTag(it);
@@ -202,14 +226,21 @@ function queueRows(s, queued, head = HEAD_QUEUE) {
   const key = head === HEAD_QUEUE ? s.name : `${s.name}\n${head}`;
   const open = openQueue.has(key), n = queued.length, sig = queued.map((x) => x.id + stateOf(x).state + (cancels.get(x.id) ? "c" + !!cancels.get(x.id).failed : "")
     + (s.state === "busy" ? (stateOf(x).urgency ?? "") + stateOf(x).injectable : "")).join();
-  const base = `q${head}${sig}|${s.state}|${open}`;
+  const fyi = head === HEAD_FYI;
+  const base = `q${head}${sig}|${s.state}|${open}` + (fyi ? `|${fyiSent.has(s.name)}` : "");
   if (phone()) {
-    // on a phone the queue must not cover the feed: one row "In queue · N ▸" that expands in place when tapped
-    const sum = { sig: base + "p", make: () => { const r = el("div", "strip-row strip-sum"); r.dataset.k = "queue"; r.append(toggle(key, head, open, n > 1 ? n : 0)); return r; } };
+    // on a phone the queue must not cover the feed: one row "In queue · N ▸" that expands in place when tapped; the
+    // "FYI" one carries its "Send now"
+    const sum = { sig: base + "p", make: () => {
+      const r = el("div", "strip-row strip-sum");
+      r.dataset.k = "queue";
+      r.append(toggle(key, head, open, n > 1 ? n : 0), ...(fyi ? fyiSend(s, queued) : []));
+      return r;
+    } };
     return open ? [sum, ...queued.map((it, i) => ({ sig: base + "p" + i, make: () => queueRow(s, it, false, n) }))] : [sum];
   }
   const shown = open ? queued : queued.slice(0, SHOWN_QUEUE);
-  const out = shown.map((it, i) => ({ sig: base + i, make: () => queueRow(s, it, i === 0, n) }));
+  const out = shown.map((it, i) => ({ sig: base + i, make: () => queueRow(s, it, i === 0, n, queued) }));
   if (n > SHOWN_QUEUE) {
     out.push({ sig: base + "more", make: () => { const r = el("div", "strip-row strip-more"); r.dataset.k = "queue"; r.append(toggle(key, open ? t("web.strip.collapse") : t("web.strip.more", { count: n - SHOWN_QUEUE }), open)); return r; } });
   }
@@ -352,6 +383,9 @@ function rows(s) {
   const waits = (state) => live.filter((it) => it.kind === "in" && stateOf(it).state === state && !cancels.get(it.id)?.done);
   const queued = waits("queued"), aside = waits("aside");
   for (const id of opened) if (stateOf({ id }).state !== "aside") opened.delete(id);   // delivered or withdrawn — forget it
+  // "Send now" pressed: the button is back once none of what it gave away still waits aside (a new "FYI" came meanwhile)
+  const given = fyiSent.get(s.name);
+  if (given && !given.some((id) => stateOf({ id }).state === "aside")) fyiSent.delete(s.name);
   if (queued.length) out.push(...queueRows(s, queued));
   if (aside.length) out.push(...queueRows(s, aside, HEAD_FYI));
   return out;

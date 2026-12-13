@@ -25,7 +25,7 @@ FEATURE = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
 # complete by a test (tests/test_modapi_claims.CoreList): every /api/… path in the page code must be here.
 CORE_PATHS = frozenset("/api/" + p for p in (
     "about", "accounts/probe", "app/hello", "app/restore", "app/undo", "accounts/use", "connect", "connect/direct", "connect/install",
-    "connect/off", "connect/pair", "connect/revoke", "answer", "codex/add", "engines", "codex/login", "codex/logout", "away", "backlog", "bus/act", "bus/job", "bus/start", "dismiss", "feed", "feed/post", "file", "history", "history/files", "history/search", "hold", "inject", "instances",
+    "connect/off", "connect/pair", "connect/revoke", "answer", "codex/add", "engines", "codex/login", "codex/logout", "away", "backlog", "bus/act", "bus/job", "bus/start", "dismiss", "feed", "feed/post", "file", "fyi/send", "history", "history/files", "history/search", "hold", "inject", "instances",
     "interrupt", "keyboards", "layout", "marketplaces", "marketplaces/icon", "mcp/callback", "mcp/dismiss", "mcp/link", "mcp/login", "mod", "module-model", "modules", "modules/toggle", "modules/enable", "modules/model", "modules/reset", "modules/forget", "owner/back", "page-key", "signin", "signout", "paths", "permission", "plugins/fix",
     "plugins/icon", "plugins/install", "plugins/remove", "plugins/review", "plugins/toggle", "plugins/update",
     "profile", "push/register", "question/dismiss", "queue/cancel", "react", "restart", "schedule", "secrets", "secrets/fill", "seen", "send",

@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from core import executors, forms, reducer
+from core import coretext, executors, forms, reducer
 from tests.fakes import lang
 
 OWNER = {"channel": "cli", "owner": True}
@@ -520,10 +520,11 @@ class Core(unittest.TestCase):
         (note,) = [m for m in self.st["messages"].values() if m["session"] == "frontend" and "handed in its task" in m["text"]]
         return note
 
-    def test_an_executor_removed_long_after_it_fell_asleep_leaves_its_lessons_aside(self):
-        # the term removes asleep and parked executors too: the lessons note then comes hours after the work, and
-        # waking the raiser for it cost a turn per executor; it rides with the raiser's next message instead
-        for how in ("term", "by hand", "parked"):
+    def test_an_executor_removed_long_after_it_fell_asleep_wakes_its_raiser_with_the_lessons(self):
+        # the term removes asleep and parked executors too: the lessons note then comes hours after the work. Aside,
+        # "FYI", it waited for a turn that did not come while it said "record in this turn" (owner decision 2026-12-13,
+        # "both: it wakes, and a button"): it goes as a hand-in note does, and wakes a sleeping raiser
+        for how in ("term", "by hand", "parked", "raiser asleep"):
             with self.subTest(how):
                 self.setUp()
                 self.put_to_sleep_by_raiser(text=self.LESSON)
@@ -535,68 +536,121 @@ class Core(unittest.TestCase):
                     self.ev("session.started", "frontend-ci", ts=2111)
                     self.ev("session.parked", "frontend-ci", channel="core", why="restart", ts=2116)
                     self.assertEqual(self.st["sessions"]["frontend-ci"]["state"], "parked")
+                if how == "raiser asleep":
+                    self.st["sessions"]["frontend"]["state"] = "asleep"
                 extra = OWNER if how == "by hand" else {"retired": True}
                 since = len(self.actions)
                 self.assertIsNone(self.ev("session.remove_requested", "frontend-ci", ts=9000, **extra))
                 self.assertEqual(self.st["sessions"]["frontend-ci"]["state"], "removed")
                 note = self.lessons_note()
                 self.assertIn("CI secrets — only through vault", note["text"])          # the same text
-                self.assertIn("This is not just FYI — record in this turn", note["text"])   # aside, yet a job
-                self.assertEqual((note.get("fyi"), note["state"]), (True, "aside"))
-                self.assertFalse([a for a in self.actions[since:] if a.get("session") == "frontend"])   # no turn
-                self.ev("message.received", None, to="frontend", text="a new task", ts=9100, **OWNER)
-                self.assertIn("CI secrets — only through vault", self.st["messages"][f"m{self.seq}"]["fyi_note"])
+                self.assertNotIn("not just FYI", note["text"])                           # it says it as a hand-in does
+                self.assertIn("only what will change the next decision", note["text"])
+                self.assertEqual((note.get("fyi"), note["lessons_of"]), (None, "frontend-ci"))
+                to_raiser = [a.get("do") for a in self.actions[since:] if a.get("session") == "frontend"]
+                if how == "raiser asleep":
+                    self.assertEqual(self.st["sessions"]["frontend"]["state"], "starting")   # woken for it
+                    self.assertEqual((note["state"], to_raiser), ("queued", ["spawn"]))
+                else:
+                    self.assertEqual((note["state"], to_raiser), ("typing", ["type"]))      # a turn of its own
+                # a hand-in note reopens no task of the raiser
+                self.ev("turn.started", "frontend", marker=note["id"], ts=9100)
+                self.ev("turn.result", "frontend", text="recorded", ts=9101)
+                self.ev("turn.stopped", "frontend", ts=9101)
+                self.assertFalse([d for d in self.st["delegations"].values() if d["session"] == "frontend"
+                                  and d["state"] in ("working", "waiting-owner")])
 
-    def test_a_cleanup_of_many_sleepers_caps_the_late_notes_of_one_raiser(self):
-        # the first pass of the term on a hub with hundreds of old executors: every late note rode in one FYI block
-        # with no cap (~80 KB for one raiser). A block holds LATE_NOTES notes, the rest are named in one more line
+    def test_a_late_note_does_not_wake_a_removed_or_stopped_raiser(self):
+        # removed: nobody to tell; stopped by a person (retired): it sleeps on purpose — the note waits aside, as before
+        for how in ("removed", "stopped"):
+            with self.subTest(how):
+                self.setUp()
+                self.put_to_sleep_by_raiser(text=self.LESSON)
+                (result,) = [m for m in self.st["messages"].values() if m["session"] == "frontend"]
+                self.ev("turn.started", "frontend", marker=result["id"], ts=2100)
+                self.ev("turn.stopped", "frontend", ts=2101)
+                up = self.st["sessions"]["frontend"]
+                if how == "removed":
+                    up["state"] = "removed"
+                else:
+                    up.update(state="retired", stopped={"ts": 2200, "by": "owner"})
+                before, since = set(self.st["messages"]), len(self.actions)
+                self.assertIsNone(self.ev("session.remove_requested", "frontend-ci", retired=True, ts=9000))
+                new = [self.st["messages"][m] for m in set(self.st["messages"]) - before]
+                self.assertEqual(up["state"], how if how == "removed" else "retired")          # not woken
+                self.assertFalse([m for m in new if m["state"] in ("queued", "typing")])
+                self.assertFalse([a for a in self.actions[since:] if a.get("do") in ("spawn", "type")])
+                if how == "removed":
+                    self.assertFalse(new)
+
+    def test_a_cleanup_of_many_sleepers_wakes_their_raiser_once_with_one_capped_note(self):
+        # the first pass of the term on a hub with hundreds of old executors: one wake and one message per raiser, not
+        # one per executor. It holds LATE_NOTES notes in full, the rest are named in one line at its end
         n = reducer.LATE_NOTES + reducer.LATE_NAMES + 3
         names = [f"frontend-ci-{i}" for i in range(n)]
         for name in names:
             self.put_to_sleep_by_raiser(name, text=self.LESSON + " " + name)
-        for m in [m for m in self.st["messages"].values() if m["session"] == "frontend" and m["state"] != "aside"]:
+        for m in [m for m in self.st["messages"].values() if m["session"] == "frontend"
+                  and m["state"] in ("queued", "typing")]:
             self.ev("turn.started", "frontend", marker=m["id"], ts=2100)   # the raiser took the results
             self.ev("turn.stopped", "frontend", ts=2101)
-        since = len(self.actions)
+        self.st["sessions"]["frontend"]["state"] = "asleep"
+        before, since = set(self.st["messages"]), len(self.actions)
         for i, name in enumerate(names):
             self.assertIsNone(self.ev("session.remove_requested", name, retired=True, ts=9000 + i))
-        self.assertFalse([a for a in self.actions[since:] if a.get("session") == "frontend"])   # still no turn
-        aside = [m for m in self.st["messages"].values() if m["session"] == "frontend" and m["state"] == "aside"]
-        full = [m for m in aside if "CI secrets" in m["text"]]
-        (more,) = [m for m in aside if m.get("late_more")]
-        self.assertEqual(len(aside), reducer.LATE_NOTES + 1)
-        self.assertEqual([m["text"].rsplit(" ", 1)[1] for m in full], names[:reducer.LATE_NOTES])
-        self.assertIn(f"({n - reducer.LATE_NOTES})", more["text"])
-        self.assertIn(", ".join(names[reducer.LATE_NOTES:reducer.LATE_NOTES + reducer.LATE_NAMES]) + " and 3 more", more["text"])
-        self.assertNotIn(names[-1], more["text"])
-        self.ev("message.received", None, to="frontend", text="a new task", ts=9500, **OWNER)
-        carrier = f"m{self.seq}"
-        note = self.st["messages"][carrier]["fyi_note"]
-        self.assertEqual(note.count("CI secrets"), reducer.LATE_NOTES)
-        self.assertIn("and 3 more", note)
-        self.assertLess(len(note), (reducer.LATE_NOTES + 1) * 1000)
-        self.ev("turn.started", "frontend", marker=carrier, prompt_head="a new task", ts=9510)
-        self.assertFalse([m for m in self.st["messages"].values() if m["session"] == "frontend" and m["state"] == "aside"])
-        # the block arrived with that message: the next removal starts a new block with its own full note
+        self.assertEqual([a["do"] for a in self.actions[since:] if a.get("session") == "frontend"], ["spawn"])   # woken once
+        (note,) = [self.st["messages"][m] for m in set(self.st["messages"]) - before
+                   if self.st["messages"][m]["session"] == "frontend"]
+        self.assertEqual((note["state"], note["lessons_of"]), ("queued", names[0]))
+        self.assertEqual(note["text"].count("CI secrets"), reducer.LATE_NOTES)
+        for name in names[:reducer.LATE_NOTES]:
+            self.assertIn(f"CI secrets — only through vault {name}\n", note["text"] + "\n")
+        self.assertIn(f"({n - reducer.LATE_NOTES})", note["text"])
+        self.assertIn(", ".join(names[reducer.LATE_NOTES:reducer.LATE_NOTES + reducer.LATE_NAMES]) + " and 3 more",
+                      note["text"])
+        self.assertNotIn(names[-1], note["text"])
+        self.assertEqual(note["text"].count("Also removed"), 1)                                # the line rewritten, not added
+        self.assertLess(len(note["text"]), (reducer.LATE_NOTES + 1) * 1000)
+        # the owner reads the glued text in his language: the marks still land on their phrases
+        shown = coretext.shown(note, "ru")
+        self.assertTrue(shown)
+        self.assertEqual(shown.count(names[0] + " "), note["text"].count(names[0] + " "))   # no phrase lost or doubled
+        self.assertEqual(shown.count(names[-4]), 1)                                     # the last one the line names
+        self.assertNotIn("Also removed", shown)
+        # taken: the next removal starts a new message (and a new wake if it sleeps again)
+        self.ev("session.started", "frontend", ts=9500)
+        self.ev("turn.started", "frontend", marker=note["id"], ts=9510)
+        self.ev("turn.stopped", "frontend", ts=9511)
         self.put_to_sleep_by_raiser("frontend-ci-last", text=self.LESSON + " frontend-ci-last")
+        waiting = lambda: [m for m in self.st["messages"].values() if m["session"] == "frontend"   # noqa: E731
+                           and m["state"] in ("queued", "typing")]
+        for m in waiting():
+            self.ev("turn.started", "frontend", marker=m["id"], ts=9520)
+            self.ev("turn.stopped", "frontend", ts=9521)
         self.assertIsNone(self.ev("session.remove_requested", "frontend-ci-last", retired=True, ts=9600))
-        (last,) = [m for m in self.st["messages"].values() if m["session"] == "frontend" and m["state"] == "aside"
-                   and not m.get("with")]
+        (last,) = waiting()
+        self.assertNotEqual(last["id"], note["id"])
         self.assertTrue(last["text"].endswith("frontend-ci-last"))
 
-    def test_a_redelivered_block_of_late_notes_still_holds_no_more_than_the_cap(self):
-        # the carrier of a block can go back to the queue (the raiser's process left mid-input): its redelivery gathers
-        # every aside note again (_ride), so the notes of removals made meanwhile count against the same cap
+    def test_late_notes_of_a_raiser_asleep_on_purpose_stay_capped_also_when_redelivered(self):
+        # a raiser that sleeps on purpose (retired) is not woken: its late notes go aside, passed on to the hub
+        # (new_message), in one capped block per raiser. A carrier of a block can go back to the queue: its redelivery
+        # gathers every aside note again (_ride), so the notes of removals made meanwhile count against the same cap
         names = [f"frontend-ci-{i}" for i in range(2 * reducer.LATE_NOTES + 2)]
         for name in names:
             self.put_to_sleep_by_raiser(name, text=self.LESSON + " " + name)
-        for m in [m for m in self.st["messages"].values() if m["session"] == "frontend" and m["state"] != "aside"]:
+        for m in [m for m in self.st["messages"].values() if m["session"] == "frontend"
+                  and m["state"] in ("queued", "typing")]:
             self.ev("turn.started", "frontend", marker=m["id"], ts=2100)
             self.ev("turn.stopped", "frontend", ts=2101)
+        self.st["sessions"]["frontend"]["state"] = "retired"
         first, second = names[:reducer.LATE_NOTES + 1], names[reducer.LATE_NOTES + 1:]
         for i, name in enumerate(first):
             self.ev("session.remove_requested", name, retired=True, ts=9000 + i)
-        carrier = reducer.new_message(self.st, "mtest", "frontend", "a new task", 9100)
+        aside = [m for m in self.st["messages"].values() if m.get("late_note")]
+        self.assertEqual(({m["session"] for m in aside}, {m["state"] for m in aside}, len(aside)),
+                         ({"hub"}, {"aside"}, reducer.LATE_NOTES + 1))
+        carrier = reducer.new_message(self.st, "mtest", "hub", "a new task", 9100)
         reducer._ride(self.st, carrier)
         self.assertEqual(carrier["fyi_note"].count("CI secrets"), reducer.LATE_NOTES)
         for i, name in enumerate(second):   # removed while that carrier is still on its way
@@ -605,6 +659,25 @@ class Core(unittest.TestCase):
         self.assertEqual(carrier["fyi_note"].count("CI secrets"), reducer.LATE_NOTES)
         for name in names[reducer.LATE_NOTES:]:
             self.assertIn(name, carrier["fyi_note"])
+
+    def test_a_late_note_once_typed_is_not_extended(self):
+        # typed (it may go back to the queue if the raiser's process leaves mid-input): what it read stays what it was
+        names = [f"frontend-ci-{i}" for i in range(3)]
+        for name in names:
+            self.put_to_sleep_by_raiser(name, text=self.LESSON + " " + name)
+        for m in [m for m in self.st["messages"].values() if m["session"] == "frontend"
+                  and m["state"] in ("queued", "typing")]:
+            self.ev("turn.started", "frontend", marker=m["id"], ts=2100)
+            self.ev("turn.stopped", "frontend", ts=2101)
+        self.st["sessions"]["frontend"]["state"] = "asleep"   # woken: its note waits in the queue while it comes up
+        self.ev("session.remove_requested", names[0], retired=True, ts=9000)
+        (first,) = [m for m in self.st["messages"].values() if m.get("lessons_of") == names[0]]
+        first["attempt"] = 1   # as _pump leaves it after a typing that went back to the queue
+        text = first["text"]
+        self.ev("session.remove_requested", names[1], retired=True, ts=9001)
+        self.assertEqual(first["text"], text)
+        (second,) = [m for m in self.st["messages"].values() if m.get("lessons_of") == names[1]]
+        self.assertEqual(second["state"], "queued")
 
     def test_a_late_removal_with_lessons_mentioned_without_a_block_does_not_say_there_were_none(self):
         self.put_to_sleep_by_raiser(text="Done, MR !12. Lessons — in the task record.")

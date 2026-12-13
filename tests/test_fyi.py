@@ -337,6 +337,141 @@ class Core(unittest.TestCase):
         self.assertEqual(views.MESSAGE_LABELS["aside"], "FYI")
 
 
+class SendNow(unittest.TestCase):
+    """The page's "Send now" on the "FYI" rows (owner decision 2026-12-13, "both: it wakes, and a button"): everything
+    that waits at a session "for your information" goes to it at once — a free one gets a turn, a sleeping one is woken,
+    a busy one gets it inserted into the running turn, as "Send now" of the queue does."""
+    setUp, ev, typed, send, deliver = Core.setUp, Core.ev, Core.typed, Core.send, Core.deliver
+
+    def two_aside(self, to="devops"):
+        _, a = self.send("task 12 went to review", fyi=True, to=to)
+        _, b = self.send("the colleague answered: the key is rotated", fyi=True, who=HUB, to=to)
+        self.assertEqual((a["state"], b["state"]), ("aside", "aside"))
+        return a["id"], b["id"]
+
+    def msg(self, mid):
+        return self.st["messages"][mid]   # the fold returns a new state on every event: read it afresh
+
+    def carrier(self):
+        (m,) = [m for m in self.st["messages"].values() if m.get("fyi_now")]
+        return m
+
+    def test_a_free_session_gets_a_turn_with_all_of_it(self):
+        a, b = self.two_aside()
+        self.acts.clear()
+        self.assertIsNone(self.ev("message.fyi_now", "devops", **OWNER))
+        c = self.carrier()
+        (typed,) = self.typed(c["id"])
+        self.assertIn("The owner sent you now", typed["text"])
+        self.assertIn("task 12 went to review", typed["text"])
+        self.assertIn("the key is rotated", typed["text"])
+        self.assertEqual((self.msg(a)["with"], self.msg(b)["with"]), (c["id"], c["id"]))
+        self.assertIsNone(self.ev("message.fyi_now", "devops", **OWNER))   # pressed again while typed: nothing new
+        self.carrier()
+        self.deliver(c["id"])
+        self.assertEqual([self.msg(m)["state"] for m in (a, b)], ["delivered", "delivered"])
+        self.assertNotIn("turn_service", self.st["sessions"]["devops"])   # its result is the owner's: he asked for it
+        self.assertEqual(self.ev("message.fyi_now", "devops", **OWNER), reducer.FYI_NOW_NONE)   # nothing left aside
+
+    def test_a_message_already_waiting_carries_them_and_no_empty_note_is_made(self):
+        # a session coming up with a message in its queue: that message takes the rows (_ride) — a note behind it
+        # would start a turn with nothing in it
+        self.assertIsNone(self.ev("session.parked", "devops", channel="core"))
+        a, b = self.two_aside()
+        self.st["sessions"]["devops"]["state"] = "starting"   # woken by a message, still coming up
+        _, task = self.send("renew the certificate", who=OWNER)
+        self.assertEqual(task["state"], "queued")
+        self.assertIsNone(self.ev("message.fyi_now", "devops", **OWNER))
+        self.assertFalse([m for m in self.st["messages"].values() if m.get("fyi_now")])
+        self.ev("session.started", "devops")
+        (typed,) = self.typed(task["id"])
+        self.assertIn("the key is rotated", typed["text"])
+
+    def test_rows_of_a_carrier_back_in_the_queue_go_now(self):
+        # a carrier whose typing gave up went back to the queue with its riders still given to it: they are not on
+        # their way, and a busy session must read them now, not after its long turn
+        _, task = self.send("look into the deploy", who=OWNER)
+        self.deliver(task["id"])
+        a, b = self.two_aside()
+        _, held = self.send("a task for later", who=MAPS, delegation="dX")   # queued behind the turn, not injectable
+        self.st["messages"][a]["with"] = held["id"]
+        self.assertIsNone(self.ev("message.fyi_now", "devops", **OWNER))
+        c = self.carrier()
+        self.assertEqual((c["state"], [self.msg(m)["state"] for m in (a, b)]), ("delivered", ["delivered", "delivered"]))
+        (typed,) = self.typed(c["id"])
+        self.assertIn("task 12 went to review", typed["text"])
+
+    def test_a_busy_session_gets_it_inserted_into_the_running_turn(self):
+        _, task = self.send("look into the deploy", who=OWNER)
+        self.deliver(task["id"])
+        self.assertEqual(self.st["sessions"]["devops"]["state"], "busy")
+        a, b = self.two_aside()
+        self.acts.clear()
+        self.assertIsNone(self.ev("message.fyi_now", "devops", **OWNER))
+        c = self.carrier()
+        (typed,) = self.typed(c["id"])
+        self.assertEqual((c["state"], c.get("injected")), ("delivered", True))
+        self.assertIn(reducer.MID_TURN + "The owner sent you now", typed["text"])
+        self.assertIn("the key is rotated", typed["text"])
+        self.assertEqual([self.msg(m)["state"] for m in (a, b)], ["delivered", "delivered"])   # with it, as typed
+        self.assertIn(c["id"], self.st["sessions"]["devops"]["inserted_unread"])
+
+    def test_a_sleeping_session_is_woken_for_it(self):
+        self.assertIsNone(self.ev("session.parked", "devops", channel="core"))
+        a, b = self.two_aside()
+        self.acts.clear()
+        self.assertIsNone(self.ev("message.fyi_now", "devops", **OWNER))
+        self.assertEqual(self.st["sessions"]["devops"]["state"], "starting")
+        self.assertEqual([x["do"] for x in self.acts if x.get("session") == "devops"], ["spawn"])
+        self.assertIsNone(self.ev("message.fyi_now", "devops", **OWNER))   # pressed again while it comes up: one note
+        self.carrier()
+        self.ev("session.started", "devops")
+        (typed,) = self.typed(self.carrier()["id"])
+        self.assertIn("task 12 went to review", typed["text"])
+
+    def test_a_turn_on_it_does_not_answer_the_sessions_task(self):
+        # its task carried over from a turn that ended with no text: the turn on the note is about the note
+        self.ev("delegation.created", None, session="devops", for_session="maps", context="renew the cert",
+                **{"channel": "session", "owner": False, "sender": "maps"})
+        did = f"d{self.seq}"
+        self.deliver(f"m{self.seq}")
+        self.ev("turn.result", "devops", text="")
+        self.ev("turn.stopped", "devops")
+        self.two_aside()
+        self.assertIsNone(self.ev("message.fyi_now", "devops", **OWNER))
+        c = self.carrier()
+        self.deliver(c["id"])
+        self.ev("turn.result", "devops", text="noted")
+        self.assertNotEqual(self.st["delegations"][did]["state"], "replied")
+
+    def test_only_the_owner_himself_sends_it(self):
+        # a session (also the hub), a module handle (mod:<name>, which from_owner lets through) or a plugin: refused
+        self.two_aside()
+        for who in (MAPS, HUB, {"channel": "plugin", "owner": True, "sender": "mod:x"},
+                    {"channel": "mod:x", "owner": True}, {"channel": "session", "owner": True, "sender": "maps"},
+                    {"channel": "web", "owner": False}, {}):
+            with self.subTest(who=who):
+                self.assertEqual(self.ev("message.fyi_now", "devops", **who), guards.OWNER_WORD)
+        self.assertFalse([m for m in self.st["messages"].values() if m.get("fyi_now")])
+        for who in ({"channel": "cli", "owner": True}, {"channel": "telegram", "owner": True}):
+            with self.subTest(who=who):
+                self.setUp()
+                self.two_aside()
+                self.assertIsNone(self.ev("message.fyi_now", "devops", **who))
+
+    def test_refused_with_nothing_aside_or_for_one_asleep_on_purpose_or_gone(self):
+        self.assertEqual(self.ev("message.fyi_now", "devops", **OWNER), reducer.FYI_NOW_NONE)
+        self.assertIsNotNone(self.ev("message.fyi_now", "nobody", **OWNER))
+        self.two_aside()
+        self.st["sessions"]["devops"].update(state="retired", stopped={"ts": 1, "by": "owner"})
+        why = self.ev("message.fyi_now", "devops", **OWNER)
+        self.assertIn("sleeps on purpose", why)
+        self.assertEqual(self.st["sessions"]["devops"]["state"], "retired")
+        self.st["sessions"]["devops"]["state"] = "removed"
+        self.assertIsNotNone(self.ev("message.fyi_now", "devops", **OWNER))
+        self.assertFalse([m for m in self.st["messages"].values() if m.get("fyi_now")])
+
+
 class Cli(unittest.TestCase):
     def setUp(self):
         self.state = tempfile.mkdtemp(prefix="fyi-")
