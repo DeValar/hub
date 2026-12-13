@@ -7606,7 +7606,7 @@
  "web.strip.failed_more": " {count} más sin entregar",
  "web.strip.failed_text": "{text}. El mensaje está guardado, puede enviarlo de nuevo.{more}",
  "web.strip.fyi_hint": "Llega a la sesión con su próximo mensaje; Enviar ahora se lo da todo de una vez",
- "web.strip.fyi_send_hint": "Dar ahora a la sesión todo lo pendiente para su información: si está libre, se despierta; si está ocupada, lo lee en este turno",
+ "web.strip.fyi_send_hint": "Pasar todo esto a la sesión ahora: si está libre o dormida, lo recibe en un nuevo turno; si está ocupada, lo lee en este turno",
  "web.strip.head_fyi": "Para tu información",
  "web.strip.head_queue": "En cola",
  "web.strip.interrupt": "Interrumpir turno",

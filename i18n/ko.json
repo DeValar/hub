@@ -7432,7 +7432,7 @@
  "web.strip.failed_more": " {count}개가 더 전달되지 않았어요",
  "web.strip.failed_text": "{text}. 메시지는 저장되었으니 다시 보낼 수 있어요.{more}",
  "web.strip.fyi_hint": "세션의 다음 메시지와 함께 전달됩니다. 지금 보내기를 누르면 모두 한 번에 전달됩니다",
- "web.strip.fyi_send_hint": "참고할 내용을 지금 모두 세션에 전달합니다. 쉬는 세션은 깨우고, 작업 중인 세션은 이번 턴에 읽습니다",
+ "web.strip.fyi_send_hint": "이 내용을 지금 세션에 모두 전달합니다. 한가하거나 잠든 세션은 새 턴에서 받고, 작업 중인 세션은 이번 턴에서 읽습니다",
  "web.strip.head_fyi": "참고",
  "web.strip.head_queue": "대기 중",
  "web.strip.interrupt": "턴 중단",

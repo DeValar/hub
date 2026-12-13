@@ -7546,7 +7546,7 @@
  "web.strip.failed_more": " {count} weitere nicht zugestellt",
  "web.strip.failed_text": "{text}. Die Nachricht ist gespeichert, Sie können sie erneut senden.{more}",
  "web.strip.fyi_hint": "Geht mit der nächsten Nachricht an die Sitzung; „Jetzt senden“ übergibt alles auf einmal",
- "web.strip.fyi_send_hint": "Der Sitzung jetzt alles zur Kenntnis geben: Eine freie wird geweckt, eine beschäftigte liest es in diesem Durchlauf",
+ "web.strip.fyi_send_hint": "Alles jetzt an die Sitzung geben: Eine freie oder schlafende übernimmt es in einem neuen Durchlauf, eine beschäftigte liest es noch in diesem Durchlauf",
  "web.strip.head_fyi": "Zur Info",
  "web.strip.head_queue": "In der Warteschlange",
  "web.strip.interrupt": "Durchlauf abbrechen",

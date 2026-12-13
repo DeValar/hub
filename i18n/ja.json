@@ -7432,7 +7432,7 @@
  "web.strip.failed_more": " ほか {count} 件が未配信です",
  "web.strip.failed_text": "{text}。メッセージは保存されています。もう一度送信できます。{more}",
  "web.strip.fyi_hint": "セッションの次のメッセージと一緒に届きます。「今すぐ送信」ですべてを一度に渡します",
- "web.strip.fyi_send_hint": "参考情報をすべて今セッションに渡します。空いていれば起こし、作業中ならこのターンで読み込みます",
+ "web.strip.fyi_send_hint": "これらをすべて今すぐセッションに渡します。空いているかスリープ中のセッションは新しいターンで受け取り、作業中のセッションはこのターン内で読みます",
  "web.strip.head_fyi": "参考情報",
  "web.strip.head_queue": "キュー内",
  "web.strip.interrupt": "ターンを中断",

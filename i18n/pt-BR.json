@@ -7567,7 +7567,7 @@
  "web.strip.failed_more": " Mais {count} não entregues",
  "web.strip.failed_text": "{text}. A mensagem está salva; você pode enviá-la novamente.{more}",
  "web.strip.fyi_hint": "Vai para a sessão com a próxima mensagem; Enviar agora entrega tudo isso de uma vez",
- "web.strip.fyi_send_hint": "Entregar agora à sessão tudo o que é para conhecimento: uma sessão livre é despertada, uma ocupada lê neste turno",
+ "web.strip.fyi_send_hint": "Passar tudo isso à sessão agora: se estiver livre ou adormecida, ela recebe num novo turno; se estiver ocupada, lê neste turno",
  "web.strip.head_fyi": "Para conhecimento",
  "web.strip.head_queue": "Na fila",
  "web.strip.interrupt": "Interromper turno",

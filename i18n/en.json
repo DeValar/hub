@@ -7488,7 +7488,7 @@
  "web.strip.failed_more": " {count} more not delivered",
  "web.strip.failed_text": "{text}. The message is saved, you can send it again.{more}",
  "web.strip.fyi_hint": "Goes to the session with its next message; Send now gives it all of this at once",
- "web.strip.fyi_send_hint": "Give the session everything for its information now: a free one is woken, a busy one reads it in this turn",
+ "web.strip.fyi_send_hint": "Give the session all of this now: a free or sleeping one takes it in a new turn, a busy one reads it in this turn",
  "web.strip.head_fyi": "For your information",
  "web.strip.head_queue": "In the queue",
  "web.strip.interrupt": "Interrupt turn",
