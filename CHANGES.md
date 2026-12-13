@@ -12,13 +12,6 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Right after `codex update` brings a new model, `hub task run --model codex/<id>` and `hub session model` take it:
   the command reads the model list of the hub's Codex anew when the program changed after the list was read. Before,
   the new model was refused for up to 6 hours unless the hub page was open. Nothing to enable
-- A Codex session now gets its messages while it works: everything in its queue goes into the running turn at once ("came
-  in the middle of your turn"), oldest first — letters of other sessions, the end of a `hub run`, the core's notes. Codex
-  takes in what comes during a turn and goes on, so one turn lasts hours; what the watchdog did not find urgent waited
-  all that time (a letter came 3 hours late and was answered from stale context), and after the turn went one message
-  per turn (20 turns in a row, most of them "already read in the log"). A task, and what its sender wrote after it,
-  still waits for the end of the turn; Claude sessions keep the watchdog's choice. Nothing to enable: restart the hub
-  (`hub restart`)
 - A Codex session's conversation size in the status line ("125k · 63%") is no longer stale. Codex compacts a long turn
   by itself, and the line kept the size from the end of the previous turn, hours ago; now, as with Claude, after such a
   compaction the size is not shown until the turn ends. Nothing to enable: restart the hub (`hub restart`)

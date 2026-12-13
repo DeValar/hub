@@ -2707,9 +2707,7 @@ def _session_event(st, ev, data, actions):
         # what was inserted mid-turn with no turn of its own yet dies with the process: withdrawn, not delivered by the
         # next turn (2026-10-27: "STOP" inserted mid-step was read after the cut and run as a turn). Claude Code gives no
         # sign of reading an insertion inside the turn, so "not read" is "the turn that got it is still running". A line
-        # typed into stdin of a free one goes back to its queue, as before (it comes when the executor is woken). Codex
-        # tells which insertions it took: the others go back to the queue, and with it to whoever raised the executor
-        _codex_unread_back(st, sess, ts)
+        # typed into stdin of a free one goes back to its queue, as before (it comes when the executor is woken)
         unread = set(sess.pop("inserted_unread", None) or [])
         for m in st["messages"].values():
             if m["session"] == name and m["state"] == "delivered" and m["id"] in unread:
@@ -3336,11 +3334,8 @@ def _session_event(st, ev, data, actions):
         # a new process or none: what the old one had in its stdin is gone with it; the turn ended (idle, or the process
         # let go: the owner took it into his terminal, it ended itself): Claude Code read the insertion inside it (an
         # insertion does not always get a turn with its mark), starts the next turn on it, or it went with the process
-        gone = kind == "session.exited" or kind == "session.started" and data.get("source") not in ("clear", "compact")
-        if gone:
-            _codex_unread_back(st, sess, ts)
         unread = sess.pop("inserted_unread", None)
-        if gone:
+        if kind == "session.exited" or kind == "session.started" and data.get("source") not in ("clear", "compact"):
             sess.pop("stdin_unread", None)   # a new process or none: no line of the old stdin is read any more
         elif unread:
             sess["stdin_unread"] = True   # the same process may start the next turn on it: _batch waits for that turn
@@ -8525,8 +8520,6 @@ def _pump(st, ev, actions, pumped=None):
             for m in active.get(name, []):
                 if m.get("urgent") and m["state"] == "queued":
                     _rush(st, m, ts, actions)
-            if name in active and _whole_queue(st, sess, ts):
-                _queue_into_turn(st, active[name], ts, actions)
         if sess["state"] != "idle":
             continue
         if parking.compacting(sess, ts):
@@ -9207,75 +9200,11 @@ def _inject(st, ev, data, actions):
         if msg and overtaken(data, {NOT_QUEUED: msg.get("since"), NOT_IN_TURN: sess.get("since")}.get(why)):
             return   # the message was already delivered or the turn ended while the watchdog weighed urgency
         raise Rejected(why)
-    _typed_mid_turn(st, msg, ev["ts"], actions)
-
-
-MID_TURN = "(came in the middle of your turn — take it into account now) "
-
-
-def _typed_mid_turn(st, msg, ts, actions):
-    _msg_move(msg, "_inject", ts)
-    msg["injected"], msg["delivered_at"] = True, ts
+    _msg_move(msg, "_inject", ev["ts"])
+    msg["injected"], msg["delivered_at"] = True, ev["ts"]
     _ride(st, msg)
     _unread(st, msg)
-    _typed(msg, ts, actions, note=MID_TURN)
-
-
-def _whole_queue(st, sess, ts):
-    """A Codex session in a turn takes its whole queue into that turn (owner 12.12: "the information does not reach it",
-    "it takes up one old message per turn and does not read the input of the others"). Codex takes what comes during
-    a turn into it (turn/steer) and goes on, so its turn runs for hours: what the watchdog did not find urgent (every
-    core note, most letters) waited all that time, and after the turn went one per turn, oldest first (journal 12.12:
-    a letter 3 h, then 20 turns in a row). Not the hub and the liaison (their turns route by the message they are on),
-    not while the conversation is being compacted (it goes in when that ends), not in a dark wake."""
-    return _running_engine(st, sess) == engines.CODEX and sess.get("kind") != "hub" \
-        and not liaison.is_liaison(st, sess["name"]) \
-        and not parking.compacting(sess, ts) and "dark" not in st
-
-
-def _running_engine(st, sess):
-    """The engine of the session's process now: a switch not done yet still runs on the one it leaves (_engine_log)."""
-    return (sess.get("engine_switch") or {}).get("from") or _engine(st, sess)
-
-
-def _queue_into_turn(st, mine, ts, actions):
-    """Type into the running turn every queued message the core lets in mid-turn (inject_refused), in the queue's order.
-    What it does not (a task, a schedule job, a command, one held for the hub) waits for the end of the turn, and so does
-    everything its sender wrote after it: a letter does not overtake the task it is about (as in _batch)."""
-    stopped = set()
-    for m in sorted(mine, key=queue_key):
-        if m["state"] != "queued":
-            continue
-        who = (forms.sender(m) or {}).get("name") or m.get("origin")
-        if who in stopped or not _insert_now(st, m, ts, actions):
-            stopped.add(who)
-
-
-def _codex_unread_back(st, sess, ts):
-    """A Codex session's process goes (it crashed, it is relaunched, an executor is stopped) with insertions no turn
-    took: Codex reports each input it takes (a turn.started with its mark clears it from inserted_unread), so these
-    never reached the model — they go back to the queue. Claude Code gives no such sign: its insertions stay as they
-    are. What rode with an insertion (an FYI) is not put back: it was not typed on its own."""
-    if _running_engine(st, sess) != engines.CODEX:
-        return
-    for mid in list(sess.get("inserted_unread") or ()):
-        m = st["messages"].get(mid)
-        if m and m["session"] == sess["name"] and m["state"] == "delivered" and m.get("injected"):
-            _msg_move(m, "_unread_back", ts)
-            m.pop("injected", None)
-            m.pop("delivered_at", None)
-            sess["inserted_unread"].remove(mid)
-
-
-def _insert_now(st, msg, ts, actions):
-    """A queued message of a Codex session goes into its running turn now (_queue_into_turn), as the watchdog's insertion
-    does; when the core's own rule refuses it (the turn ended, a task, held for the hub) or the hub is in a dark wake
-    (_rush) it waits in the queue as before. Not for Claude Code: there an insertion is a line in stdin that goes with
-    the process if it is relaunched before reading it; Codex's host starts a new turn with a steer that came too late."""
-    if msg.get("handover") or inject_refused(st, msg):   # a task routed to an executor is its (_rush, _route)
-        return False
-    _typed_mid_turn(st, msg, ts, actions)
-    return True
+    _typed(msg, ev["ts"], actions, note="(came in the middle of your turn — take it into account now) ")
 
 
 def by_watch_or_owner(data):

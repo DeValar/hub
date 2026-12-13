@@ -135,39 +135,6 @@ class Fold(unittest.TestCase):
         self.ok("core.run_ended", rid, {"code": 0, "reason": "exit"})
         self.assertNotIn("for_delegation", self.told()[-1])
 
-    # --- the outcome to a session in a turn ------------------------------------------------------------------------------
-
-    def turn(self, name="maps"):
-        self.ok("turn.started", name, {})
-        self.assertEqual(self.st["sessions"][name]["state"], "busy")
-
-    def typed(self, mid):
-        return [a for a in self.acts if a.get("do") == "type" and a.get("message") == mid]
-
-    def test_on_codex_the_outcome_goes_into_the_running_turn(self):
-        # journal 12.12: a Codex turn took in messages for hours; the outcomes of its runs waited for its end and then
-        # took one turn each ("already read in the log, no rerun needed") — twenty in a row (reducer._whole_queue)
-        self.st["sessions"]["maps"]["engine"] = "codex"
-        self.turn()
-        rid = self.start()
-        self.ok("core.run_ended", rid, {"code": 0, "reason": "exit", "tail": "ok\n"})
-        (msg,) = self.told()
-        self.assertEqual((msg["state"], msg.get("injected")), ("delivered", True))
-        (act,) = self.typed(msg["id"])
-        self.assertIn("came in the middle of your turn", act["text"])
-        self.assertIn(f"hub run {rid} ended", act["text"])
-        self.ok("turn.stopped", "maps", {})
-        self.assertEqual([m["id"] for m in self.st["messages"].values() if m["state"] == "queued"], [])
-
-    def test_on_claude_the_outcome_waits_for_the_end_of_the_turn(self):
-        # an insertion into Claude Code is a line in stdin that goes with the process if it is relaunched unread: the
-        # outcome keeps the queue there
-        self.turn()
-        rid = self.start()
-        self.ok("core.run_ended", rid, {"code": 0, "reason": "exit"})
-        (msg,) = self.told()
-        self.assertEqual((msg["state"], self.typed(msg["id"])), ("queued", []))
-
     def test_ended_records_are_pruned_to_the_last_ones(self):
         for _ in range(hubrun.KEEP_ENDED + 3):
             rid = self.start()
