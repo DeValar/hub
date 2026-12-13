@@ -158,7 +158,40 @@ class RunOutcomeIntoTurn(unittest.TestCase):
         self.ok("turn.stopped", "maps", {})
         self.ok("session.exited", "maps", {"code": 0})
         got = self.st["messages"][msg["id"]]
-        self.assertEqual((got["state"], got.get("injected"), got.get("run_in_turn")), ("queued", None, None))
+        self.assertEqual((got["state"], got.get("injected")), ("queued", None))
+        self.assertNotIn("run_unread", self.st["sessions"]["maps"])
+
+    def test_a_new_thread_by_clear_brings_an_unread_outcome_back(self):
+        # review round 2: /clear starts a new Codex thread, the old one's input is gone
+        self.owner_turn()
+        msg = self.end(self.start())
+        self.ok("turn.stopped", "maps", {})
+        self.ok("session.started", "maps", {"session_id": "s-maps-2", "source": "clear"})
+        got = self.st["messages"][msg["id"]]
+        self.assertEqual((got["state"], got.get("injected")), ("typing", None))   # free: typed into the new thread
+
+    def test_the_wait_for_reading_ends_with_the_next_turn(self):
+        # review round 2: a mark Codex never reported would bring a stale notice back days later. Codex reads a steer
+        # within its turn, and one refused at the turn's end starts the next turn itself: a new turn on something else
+        # means it is gone either way
+        self.owner_turn()
+        msg = self.end(self.start())
+        self.ok("turn.stopped", "maps", {})
+        self.ok("message.received", None, {"to": "maps", "text": "next thing", **OWNER})
+        self.turn(marker=f"m{self.seq}")
+        self.assertNotIn("run_unread", self.st["sessions"]["maps"])
+        self.ok("turn.stopped", "maps", {})
+        self.ok("session.exited", "maps", {"code": 0})
+        self.assertEqual(self.st["messages"][msg["id"]]["state"], "delivered")
+
+    def test_another_sessions_turn_naming_the_mark_does_not_count_as_reading(self):
+        # review round 2: the mark of another session's message can show up in a turn's also
+        self.owner_turn()
+        msg = self.end(self.start())
+        self.ok("turn.started", "lead", {"marker": msg["id"]})
+        self.assertEqual(self.st["sessions"]["maps"]["run_unread"], [msg["id"]])
+        self.ok("session.exited", "maps", {"code": 1})
+        self.assertEqual(self.st["messages"][msg["id"]]["state"], "queued")
 
     def test_a_stopped_executor_withdraws_an_outcome_its_ended_turn_did_not_read(self):
         self.st["sessions"]["maps"].update(role="executor", raised_by="lead")
