@@ -133,6 +133,17 @@ class FeedCardAnswer(PageInChrome):
 
     ROADS = ("Northern road", "Southern road", "Coast road")
     TAP = "document.querySelectorAll('.ask-card label.opt input')[{}].click(), 1"
+    # one tap the page has taken, until the card goes to its sent line: a card drawn again right after the load drops a
+    # click made before it (no option checked, nothing sent — red next to other page tests in one process), so the tap
+    # goes again only while no option is checked and the card says no refusal (a refused answer reopens the card with
+    # its options cleared: that one must not be sent again)
+    TAKEN = {"until": "(() => { if (document.querySelector('.ask-card .sent-line')) return true;"
+                      " if (document.querySelector('.ask-card .error-text')?.textContent) return false;"
+                      " const o = document.querySelectorAll('.ask-card label.opt input');"
+                      " if (o.length > %d && ![...o].some((i) => i.checked)) o[%d].click(); return false; })()", "ms": 5000}
+
+    def taken(self, i):
+        return {**self.TAKEN, "until": self.TAKEN["until"] % (i, i)}
 
     def refused_tap(self, i=1):
         # a tap the core refused (409): the card opens again with the reason; the page sent nothing the core kept
@@ -168,8 +179,7 @@ class FeedCardAnswer(PageInChrome):
         self.assertNotIn("not chosen", line, got)
         # a tap on the next card is read as before: the refusal and "more context" left no mark on it
         self.ask(self.ROADS, rid="r2")
-        got = self.page({"wait": "Coast road"}, {"eval": self.TAP.format(2)},
-                        {"until": "!!document.querySelector('.ask-card .sent-line')", "ms": 5000})
+        got = self.page({"wait": "Coast road"}, self.taken(2))
         self.assertTrue(got[-1]["until"], got)
         self.sent()
         got = self.page({"until": "document.querySelectorAll('.row.answer .own-text').length === 2", "ms": 10000}, {"eval": self.LINES})
@@ -211,8 +221,7 @@ class FeedCardAnswer(PageInChrome):
         # which options it pressed by index — of two options with one label, the one he pressed
         self.ask(("Yes", "Yes", "No"))
         self.web.decide_wait = 0
-        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"wait": "No"}, {"eval": self.TAP.format(1)},
-                        {"until": "!!document.querySelector('.ask-card .sent-line')", "ms": 5000})
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"wait": "No"}, self.taken(1))
         self.assertTrue(got[-1]["until"], got)
         got = self.answered()
         self.assertEqual((got["answers"], got["picked"]), ({"Which?": "Yes"}, {"Which?": [1]}))

@@ -8,6 +8,7 @@ import tests  # noqa: F401 - keeps the machine's settings out
 import calendar
 import contextlib
 import fnmatch
+import gzip
 import hashlib
 import importlib.util
 import io
@@ -325,8 +326,16 @@ class Versions(unittest.TestCase):
 
 
 def tgz(path, files, mode="w:gz", links=None, hard=None, dirs=()):
-    """files: {name: (bytes, mode)}; links — symbolic, hard — hard links {name: target}; dirs — folders"""
-    with tarfile.open(path, mode) as t:
+    """files: {name: (bytes, mode)}; links — symbolic, hard — hard links {name: target}; dirs — folders. The same files
+    give the same bytes: gzip's header carries the time of writing, fixed here (versions() builds its archives anew on
+    each call, and a call in the next second had another sha256 than the pin of the first)."""
+    with contextlib.ExitStack() as stack:
+        if mode == "w:gz":
+            raw = stack.enter_context(open(path, "wb"))
+            packed = stack.enter_context(gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0))
+            t = stack.enter_context(tarfile.open(fileobj=packed, mode="w"))
+        else:
+            t = stack.enter_context(tarfile.open(path, mode))
         for name in dirs:
             info = tarfile.TarInfo(name)
             info.type, info.mode = tarfile.DIRTYPE, 0o755
@@ -343,6 +352,20 @@ def tgz(path, files, mode="w:gz", links=None, hard=None, dirs=()):
             info = tarfile.TarInfo(name)
             info.type, info.linkname = tarfile.LNKTYPE, target
             t.addfile(info)
+
+
+class Archives(unittest.TestCase):
+    def test_the_same_files_packed_a_second_later_are_the_same_bytes(self):
+        # Factory pins a part by the sha256 of its archive and builds the archive again in the check: one second apart
+        # the gzip header's time made them differ (red on a loaded machine)
+        d = tempfile.mkdtemp(prefix="hub-tgz-")
+        self.addCleanup(platforms.current.rmtree, d)
+        files, path = {"bin/gh": (b"\x7fELF", 0o755)}, os.path.join(d, "gh.tar.gz")
+        tgz(path, files)
+        first = sha(path)
+        with mock.patch("time.time", return_value=4102444800.0):   # 2100: another second, whatever the clock
+            tgz(path, files)
+        self.assertEqual(sha(path), first)
 
 
 def zipped(path, files):

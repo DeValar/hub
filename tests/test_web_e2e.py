@@ -34050,7 +34050,9 @@ class CleanTheme(PageInChrome):
                                      " getComputedStyle(document.querySelector('.sk-shine')).display]"}, {"touch": False})
         plates, opacity, band = got[-2]["eval"]
         self.assertTrue(plates)                                       # the plates stay
-        self.assertEqual((opacity, band), ("1", "none"))              # and stand still
+        # and stand still: no sweep; the plates' fade-in may still be in its last frame on a loaded machine (0.999923)
+        self.assertEqual(band, "none")
+        self.assertGreater(float(opacity), 0.99, opacity)
 
 
 class InheritedWebTests(unittest.TestCase):
