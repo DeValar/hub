@@ -67,6 +67,8 @@ class MainActivity : BridgeActivity() {
     private fun cover() {
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val c = SkeletonView(this, night)
+        // it takes the touches: the shell's list under it is not seen, a tap on the plates must not open a hub or the scanner
+        c.isClickable = true
         findViewById<ViewGroup>(android.R.id.content).addView(c, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT))
         // the page of the hub lives inside the system's bars (HubWindow pads its window by them): the plates too

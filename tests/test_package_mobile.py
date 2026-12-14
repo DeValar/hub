@@ -280,6 +280,14 @@ class LoadingScreen(unittest.TestCase):
         failed = app[app.index("async function open(hub"):]
         self.assertIn("} catch (e) {\n    shown();", failed[:failed.index("\n}\n")])
 
+    def test_the_launch_cover_takes_the_touches(self):
+        # while the last hub opens by itself the shell's list is under the launch's plates, unseen: a tap must not reach it
+        kt = self.read("android", "app", "src", "main", "java", "com", "icons8", "hub", "mobile", "MainActivity.kt")
+        cover = kt[kt.index("private fun cover()"):]
+        self.assertIn("c.isClickable = true", cover[:cover.index("\n    }\n")])
+        swift = self.read("ios", "App", "App", "Hub", "HubBridge.swift")
+        self.assertLess(swift.index("cover.isUserInteractionEnabled = true"), swift.index("view.addSubview(cover)"))
+
     def test_every_word_of_the_loading_screen_is_shown_by_both_windows(self):
         # the catalog keeps only the loading screen's words the windows say (no dead text in every language)
         import json

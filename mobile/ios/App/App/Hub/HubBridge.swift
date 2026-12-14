@@ -21,6 +21,8 @@ final class HubBridgeController: CAPBridgeViewController {
         cover.ground = UIColor(named: "LaunchBackground") ?? SkeletonView.ground
         cover.backgroundColor = cover.ground
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // it takes the touches: the shell's list under it is not seen, a tap on the plates must not open a hub or the scanner
+        cover.isUserInteractionEnabled = true
         view.addSubview(cover)
         self.cover = cover
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.coverLimit) { [weak self] in self?.uncover(fade: true) }
