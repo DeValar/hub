@@ -51,6 +51,10 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Phone app, Classic: a busy executor's name in the chat header is readable again. "Stop executor" took the header's
   first row and the name was drawn a letter a line; now the name keeps its width and whole words, and the stop buttons
   go to the next row. A short name still shares its row with "Stop". Reload the page — thanks: @GreatMedivack
+- Clean theme: the model and effort labels under the input field are no longer drawn under the buttons that a plugin puts
+  in that row (screen recording, design, examples and the like). The row now makes room for every button between the
+  field and the mic, so the labels move left, shorten or go into the model menu as the width needs. Reload the page
+  — thanks: @Eugenius-S (PR #170)
 
 ## 2026-12-13
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's

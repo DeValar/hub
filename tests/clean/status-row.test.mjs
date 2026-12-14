@@ -94,9 +94,17 @@ function page({ cardW = 366, tools = 0, vf = true, rtl = false, dict = false, sp
   const bar = { scrollWidth: cardW - 2 * PAD + 4, clientWidth: cardW - 2 * PAD, classList: { contains: () => false },
     getBoundingClientRect: () => flip(rect(PAD, cardW - 2 * PAD, rowTop)),
     children: [el(() => rect(PAD, Math.max(need, cardW - 2 * PAD), rowTop))],
-    querySelectorAll: (q) => [
-      el(send), ...(dict && q.includes(":scope > .dictate") ? [el(dictR)] : []), ...(tools ? [el(toolsR)] : []),
-    ] };
+    // the selectors are honoured: the plugin buttons stand in the row after the spacer with a class of the plugin's own (no slot
+    // place the core makes), so only a query for the right part of the row (".spacer ~ *") finds them
+    querySelectorAll: (q) => {
+      const parts = q.split(",").map((s) => s.trim());
+      const right = parts.some((s) => /\.spacer ~ \*$/.test(s));
+      return [
+        ...(right || parts.some((s) => /\.(mic|send)$/.test(s)) ? [el(send)] : []),
+        ...(dict && (right || parts.some((s) => /\.dictate$/.test(s))) ? [el(dictR)] : []),
+        ...(tools && right ? [el(toolsR)] : []),
+      ];
+    } };
   const card = { classList: { contains: () => false }, getBoundingClientRect: () => flip(rect(0, cardW, 90, 80)),
     querySelector: (q) => (q.includes(".bar") ? bar : q.includes(".attach") ? plus : null) };
   d.querySelector = (q) => (q.includes("form.composer") ? card : q.includes(".status") ? status : null);
@@ -192,6 +200,15 @@ test("fit.js: the status room is between '+' and the nearest button on the right
   const L = parseFloat(p.d.style.props["--fit-l"]), R = parseFloat(p.d.style.props["--fit-r"]);
   assert.equal(L, 12 + 32 + GAP, "left — '+' and the gap");
   assert.equal(900 - R, p.toolsR().left - GAP, "right — the plugin buttons and the gap");
+});
+
+test("fit.js: buttons a plugin puts in the row itself, between the spacer and the mic, take room from the status — the model and effort are never drawn under them", async () => {
+  for (const tools of [1, 2, 3]) for (const w of [1440, 1100, 900, 700, 600]) {
+    const p = await fitted({ cardW: w, tools });
+    if (p.up()) continue;
+    const R = w - parseFloat(p.d.style.props["--fit-r"]);
+    assert.ok(R <= p.toolsR().left - GAP, `${w}/${tools}: the status ends 8 before the first plugin button (${R} > ${p.toolsR().left - GAP})`);
+  }
 });
 
 test("fit.js: at the narrowest widths the row holds — the status goes away entirely only when there is no room at all", async () => {

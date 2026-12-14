@@ -1,5 +1,5 @@
 // The bottom row of the composer card in the Clean theme: «+», the status chips (executors, model, effort), plugin buttons
-// (a plugin's own .vf-slot), the camera, the mic and send. CSS container queries cannot see how much room the buttons on the
+// (a plugin's own .vf-slot, or buttons a plugin puts in the row), the camera, the mic and send. CSS container queries cannot see how much room the buttons on the
 // right take, so the room is shared here, by measuring: what stays and what gives way is decided by the real width, not by a
 // button count. The classes go on .dock-inner; what they do is in clean.css (the section «bottom row and status line»).
 //
@@ -79,7 +79,9 @@ export function mountFit(on) {
       const sr = box(status), cr = box(card);
       const left = shown(plus) ? box(plus).right + GAP : cr.left + 12;
       let right = cr.right - 12;
-      const occupants = [...bar.querySelectorAll(":scope > .mic, :scope > .send, :scope > .dictate"), ...d.querySelectorAll(".vf-slot .btn")];
+      // everything after the spacer is the right part of the row: the mic or send, dictation, and buttons a plugin put in the row
+      // itself with a class of its own — a fixed list of classes missed those, and the model and effort were drawn under them
+      const occupants = [...bar.querySelectorAll(":scope > .spacer ~ *, :scope > .mic, :scope > .send, :scope > .dictate"), ...d.querySelectorAll(".vf-slot .btn")];
       for (const e of occupants) {
         if (!shown(e)) continue;
         const r = box(e);
