@@ -656,6 +656,19 @@ class Sent(Waiting):
         self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
         self.assertEqual(self.st["delegations"][self.sub["id"]]["state"], "replied")
 
+    def test_a_release_with_no_turn_on_it_does_not_mute_the_next_answer(self):
+        # released while idle; then the setter asks anew and gets the same word: it is a new answer, it goes
+        self.executor_waits("passed")
+        t0 = self.st["delegations"][self.sub["id"]]["bg_held"]["ts"]
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
+        self.ev("session.background", "notes-ci", tasks=[])
+        since = self.seq
+        self.ev("message.received", None, to="notes-ci", text="did the second check pass too?", **by("notes"))
+        self.ev("turn.started", "notes-ci", marker=f"m{self.seq}")
+        self.ev("turn.result", "notes-ci", text="passed")
+        self.ev("turn.stopped", "notes-ci")
+        self.assertEqual([m["text"] for m in self.to("notes", since)], ["passed"])
+
     def test_a_long_message_on_another_matter_does_not_swallow_the_held_report_it_ends_with(self):
         # the wake turn asks the setter something long and ends with the very report it held: the report goes
         self.executor_waits(REPORT)
@@ -960,6 +973,20 @@ class OwnersTask(unittest.TestCase):
         self.wake_says("—")
         self.assertEqual(self.texts(), [(f"<b>w</b>, on the task “fix the feed”:\n{REPORT}", None)])
         self.assertEqual(self.page()[-1], REPORT)
+
+    def test_a_release_mid_turn_then_the_same_report_is_one_reply_on_his_page(self):
+        # the wake turn runs past the ceiling: the timer sends the report mid-turn, the turn then ends with it
+        tg = self.from_telegram("fix the feed", 5)
+        did, ts = self.held_continuation(tg, text=REPORT)
+        self.at("session.background", "w", {"tasks": []})
+        self.at("turn.started", "w", {"marker": None, "notice": {"ended": ["bw1"]}})
+        self.j.append("timer.fired", did, {}, ts=ts + delegations.BG_HOLD_MAX)
+        self.texts()
+        self.t = ts + delegations.BG_HOLD_MAX
+        self.at("turn.result", "w", {"text": REPORT})
+        self.at("turn.stopped", "w", {})
+        self.assertEqual(self.page().count(REPORT), 1, self.page())
+        self.assertEqual(self.core()["delegations"][did]["replies"], 2)   # the plan, the report
 
     def test_an_archived_release_shows_the_beginning_of_its_reply(self):
         # the record of an archived task keeps the beginning of its reply (trim); a release has no turn's text

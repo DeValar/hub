@@ -228,13 +228,12 @@ def brief_of(msg):
     return [units(a), units(b)]
 
 
-def move(st, d, event, ev, ctx, first=False, said=None, held="", given=False):
+def move(st, d, event, ev, ctx, first=False, said=None, held=""):
     """A transition by the DELEGATION table and its actions. ctx: new_message, notify. first: the first real result
     after a silent "—", or the answer to the core's "open" reminder (it goes to the hub as a result, not as a
     continuation). said: the turn's own text, when the reply also carries the lines held before it (_with_held): what
     the session gave the setter itself in this turn (`hub send`, got_result) is weighed against it, not against them;
-    "" — no turn's text (a release by the timer). held: the lines still held, what goes if it did. given: the setter
-    has the reply already (the timer sent it: bg_released)."""
+    "" — no turn's text (a release by the timer). held: the lines still held, what goes if it did."""
     to, todo, why = decide(DELEGATION, d["state"], event, checker(st, d))
     if to is None:
         raise Rejected(why)
@@ -271,7 +270,7 @@ def move(st, d, event, ev, ctx, first=False, said=None, held="", given=False):
             # 2026-10-07: 22 of 101); the lines held before it still go, alone (held: those its own messages did not
             # carry, gave_held). A release with no turn of its own (said "") is no such case: the session's marks of
             # what it sent are of another turn
-            told = given or bool(own.strip()) and bool(d.get("for_session")) and got_result(me, d["for_session"], own)
+            told = bool(own.strip()) and bool(d.get("for_session")) and got_result(me, d["for_session"], own)
             if told and held.strip():
                 text, told = held, False
             # «—» (passed it on, a check with nothing new) is not a result: it only woke the assigning session with an
@@ -1183,10 +1182,15 @@ def _answered(st, sess, did, ev, data, ctx, aside=False):
     # held: what goes if the setter has the turn's text already (move) — every line still held, the one equal to the
     # turn's text too: one its own messages carried is gone (gave_held), so the setter does not have it
     held = "\n\n".join(_held_lines(bg))
-    # the timer sent the held lines (mid-turn, past the ceiling): this turn ending with one of them sends it no more
-    gone = said.strip() in (d.pop("bg_released", None) or ())
+    # the timer sent the held lines mid-turn (past the ceiling): this very turn ending with one of them is no new reply
+    # — not to the setter, not on the owner's page; what was held after the release still goes
+    gone = d.pop("bg_released", None) or {}
+    if gone.get("turn") == (sess.get("turn_seq") or 0) and said.strip() in gone.get("lines", ()):
+        if not held.strip():
+            return
+        said = ""
     first = _reply_out(st, d, _with_held(bg, said), ev, later)
-    move(st, d, "_followup" if later else "_answered", ev, ctx, first=first, said=said, held=held, given=gone)
+    move(st, d, "_followup" if later else "_answered", ev, ctx, first=first, said=said, held=held)
 
 
 def _reply_out(st, d, reply, ev, later):
@@ -1664,7 +1668,8 @@ def timeout(st, ev, ctx):
         # Nothing left (only "—", or it gave every line to the setter itself: gave_held): a "—" — the task is handed in
         # all the same, and no "worked longer than 90 minutes" follows it
         lines = [x.strip() for x in _held_lines(bg) if x != HELD_MORE]
-        d["bg_released"] = lines   # a turn still running that ends with one of them does not send it again (_answered)
+        if on_it:   # the turn still running that ends with one of them does not send it again (_answered)
+            d["bg_released"] = {"lines": lines, "turn": sess.get("turn_seq") or 0}
         later = d["state"] != "working"
         move(st, d, "_followup" if later else "_answered", ev, ctx,
              first=_reply_out(st, d, bg["reply"] if lines else "—", ev, later), said="" if lines else "—")
