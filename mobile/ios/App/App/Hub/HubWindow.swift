@@ -852,6 +852,11 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         if webView === web, loading.stage == .loading, LinkPolicy.origin(webView.url?.absoluteString) == LinkPolicy.origin(hub.web) {
             keptShown(since: Date())
         }
+        // the page brought back: its document came, its files are given their own time now
+        if webView === web, backWatching, loading.stage == .loading {
+            backGen += 1
+            backWatch(gen: backGen)
+        }
         // the new document came: its state is looked for now (anew: the wait for the document is over)
         if webView === web, loading.stage == .ready, navigation === againNav {
             againGen += 1
@@ -923,12 +928,36 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
     /// The hub's page as last seen in this window, with its #route (a plugin's view, a chat).
     private var lastPage: URL?
 
+    private var backGen = 0
+    private var backWatching = false
+
+    /// The page brought back loads under the loading screen, where the shown window's watch (stateAgain) does not look:
+    /// its document not there in stateFor, or its files not in stateFor after it (as stateAgain gave them) — "Try again",
+    /// never a loading screen for good. Counted in looks, as there (a suspended app's time in the background is not the
+    /// page's); its document's commit starts the count anew; once its files are in, waitForState's own time runs.
+    private func backWatch(gen: Int, looks: Int = 0) {
+        guard gen == backGen else { return }
+        guard loading.stage == .loading else { backWatching = false; return }
+        if Double(looks) * 0.5 > Self.stateFor {
+            NSLog("HubWindow page brought back not in %d s", Int(Self.stateFor))
+            backGen += 1
+            backWatching = false
+            return loading.failed("state")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.backWatch(gen: gen, looks: looks + 1) }
+    }
+
     private func bringBack(_ w: WKWebView) {
         NSLog("HubWindow bringing the page back")
         // the hub's own page, shown when iOS took its process: the window's loading screen over it, as at the open (not
         // a white window for seconds), and the page where it was — a reload alone opened the hub's start, its view lost
         if w === web, let page = lastPage {
-            if loading.stage == .ready { loading.again(expected: UserDefaults.standard.integer(forKey: "hub.pages.\(hub.id)")) }
+            if loading.stage == .ready {
+                loading.again(expected: UserDefaults.standard.integer(forKey: "hub.pages.\(hub.id)"))
+                backGen += 1
+                backWatching = true
+                backWatch(gen: backGen)
+            }
             w.load(URLRequest(url: page))
         } else if w.url != nil {
             w.reload()

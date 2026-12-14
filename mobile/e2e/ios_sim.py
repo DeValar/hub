@@ -681,6 +681,8 @@ class Run:
                    f"mark seen: {bool(at)}; new streams after it: {len(streams)}")
         # the window's own watch: a reload whose state does not come says so with "Try again" (no skeleton for good)
         self.ui("test4jAReloadWithNoStateSaysSo")
+        # and a page brought back whose document the hub does not answer (fakehub's hold-page mark)
+        self.ui("test4kAPageBroughtBackWithNoDocumentSaysSo")
 
     def close(self):
         for n in list(self.procs):
