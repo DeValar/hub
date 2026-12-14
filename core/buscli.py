@@ -33,7 +33,7 @@ core checks them again (strict guards.from_owner, core/busstate.py) and decides 
   hub contacts link "<person>" <hub> / hub contacts unlink <hub>
   hub contacts rename "<person>" "<new name>" / hub contacts remove "<person>"   the owner's book (a name, an alias or an id)
 the liaison:
-  hub bus send <contact> [--agent <hint>] [--thread <T>] (--text-from mN | --text "…")
+  hub bus send <contact> [--agent <hint>] [--thread <T>] (--text-from mN [--text "…"] | --text "…")
   hub bus pass bN <session> [--note "…"]
   hub bus decline <bN|mN> [--why "…"]
   hub bus done bN [--why "…"]            read, nothing to do («thank you», «got it»): closed, nothing goes out
@@ -432,7 +432,8 @@ class Cli:
             if not n.isdigit():
                 raise SystemExit(i18n.t("cli.bus.usage"))
             skip.append(int(n))
-        if len(args) != 1 or (basis is None) == (text is None):
+        # both: the words of a message without --to that go out, verbatim (the core checks them against it)
+        if len(args) != 1 or (basis is None and text is None):
             raise SystemExit(i18n.t("cli.bus.usage"))
         data = {"contact": args[0], **({"agent": agent} if agent else {}), **({"thread": thread} if thread else {}),
                 **({"text_from": basis} if basis else {}), **({"text": text} if text is not None else {}),

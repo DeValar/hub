@@ -2,7 +2,9 @@
 session's `hub send liaison --to <contact> "…"`. A message to the liaison without --to may hold notes for the liaison
 (who asks, why, "the owner asks to answer", ids of this hub) next to the text: the core refuses it by reference, for any
 sender — a session's, the owner's own words, the hub's — with the code basis_without_to; the liaison sends the words that
-go out with --text, or asks the session for them with --to. The owner's answer to the liaison's question (his words in
+go out with `--text-from mN --text "…"`: verbatim from mN (text_not_in_basis otherwise), as its author's — whose request
+it is and the thread stay those of mN, also in a turn on two sessions' words —, or asks the session for them with --to.
+With a message written with --to, or with the owner's answer, both flags are refused. The owner's answer to the liaison's question (his words in
 its form, his words the core links to that question, the hub passing them with --card) is his words alone: it still goes
 by reference."""
 import tests  # noqa: F401 — do not see the machine's settings
@@ -20,7 +22,7 @@ FORM = {"questions": [{"question": "Send to maps-hub: «Are the tiles ready?»?"
 class TextFromWithoutTo(unittest.TestCase):
     def setUp(self):
         self.st, self.seq = reducer.empty(), 0
-        for n, extra in (("maps", {}), ("hub", {"kind": "hub"}), (liaison.NAME, {})):
+        for n, extra in (("maps", {}), ("api", {}), ("hub", {"kind": "hub"}), (liaison.NAME, {})):
             self.ev("session.requested", n, cwd=f"/{n}", session_id=n, channel="web", owner=True, **extra)
             self.ev("session.started", n)
         self.st["sessions"][liaison.NAME]["liaison"] = True
@@ -56,7 +58,7 @@ class TextFromWithoutTo(unittest.TestCase):
         self.assertIsNone(o)
         self.assertEqual(forms.code_of(why), "basis_without_to", why)
         self.assertIn(f"{mid} was written without --to {CONTACT}", str(why))
-        self.assertIn("--text", str(why))
+        self.assertIn(f"hub bus send {CONTACT} --text-from {mid} --text", str(why))   # the way that keeps whose it is
         self.assertEqual(self.st["bus"]["out"], {})
 
     # --- refused ------------------------------------------------------------------------------------------------
@@ -107,6 +109,82 @@ class TextFromWithoutTo(unittest.TestCase):
         o, why = self.send(text_from=mo)
         self.assertIsNone(why)
         self.assertEqual((o["source"], o["text"], o.get("answers")), ("owner", "Are the tiles of the north ready?", [m]))
+
+    # --- the words of it that go out, verbatim: --text-from mN --text "…" ------------------------------------------
+
+    def test_its_words_go_verbatim_as_the_sessions(self):
+        m = self.to_liaison("The owner asks to answer (his word m12): Text: «Are the tiles ready?»")
+        self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+        o, why = self.send(text_from=m, text="Are the tiles ready?")
+        self.assertIsNone(why)
+        self.assertEqual((o["basis"], o["source"], o["text"], busstate.whose(o)),
+                         (m, "maps", "Are the tiles ready?", "maps"))
+
+    def test_in_a_turn_on_two_sessions_words_they_stay_the_sessions(self):
+        m1 = self.to_liaison("Tell maps-hub: deploy is at 10:00")
+        m2 = self.to_liaison("Are the tiles ready?", sender="api", bus_to=CONTACT, bus_to_via="local")
+        self.ev("turn.started", liaison.NAME, src="hook", marker=m1, also=[m2])
+        o, why = self.send(text_from=m1, text="deploy is at 10:00")
+        self.assertIsNone(why)
+        self.assertEqual((o["source"], busstate.whose(o), o["text"]), ("maps", "maps", "deploy is at 10:00"))
+        o, why = self.send(text_from=m2)                                    # the other one, by reference as before
+        self.assertIsNone(why)
+        self.assertEqual((o["source"], o["text"]), ("api", "Are the tiles ready?"))
+
+    def test_the_quotes_around_them_stay_off(self):
+        for said, text, out in (("Text: «Are the tiles ready?»", "«Are the tiles ready?»", "Are the tiles ready?"),
+                                ("Text: \"Are the tiles ready?\"", " \"Are the tiles ready?\" ", "Are the tiles ready?"),
+                                ("Ask «them» now", "«them»", "them"),
+                                ("Say: the «north» tiles", "the «north» tiles", "the «north» tiles")):
+            with self.subTest(text=text):
+                m = self.to_liaison(said)
+                self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+                o, why = self.send(text_from=m, text=text)
+                self.assertIsNone(why)
+                self.assertEqual(o["text"], out)
+
+    def test_the_owners_and_the_hubs_words_without_to_go_verbatim_too(self):
+        for m, source in ((self.owner_says("Tell maps-hub: the tiles are late"), "owner"),
+                          (self.to_liaison("Pass to maps-hub: the tiles are late", sender="hub"), "hub")):
+            with self.subTest(source=source):
+                self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+                o, why = self.send(text_from=m, text="the tiles are late")
+                self.assertIsNone(why)
+                self.assertEqual((o["basis"], o["source"], o["text"]), (m, source, "the tiles are late"))
+
+    def test_words_that_are_not_in_it_are_refused(self):
+        m = self.to_liaison("Tell maps-hub: deploy is at 10:00")
+        self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+        for text in ("Deploy is at 11:00", "deploy is at 10:00, and the budget is fine", "deploy  is at 10:00"):
+            with self.subTest(text=text):
+                o, why = self.send(text_from=m, text=text)
+                self.assertIsNone(o)
+                self.assertEqual(forms.code_of(why), "text_not_in_basis", why)
+                self.assertIn(m, str(why))
+        o, why = self.send(text_from=m, text="«»")
+        self.assertIsNone(o)
+        self.assertEqual(str(why), str(busstate.EMPTY_TEXT))
+        self.assertEqual(self.st["bus"]["out"], {})
+
+    def test_with_a_message_written_with_to_both_are_refused(self):
+        m = self.to_liaison("Are the tiles ready?", bus_to=CONTACT, bus_to_via="local")
+        self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+        o, why = self.send(text_from=m, text="Are the tiles ready?")
+        self.assertIsNone(o)
+        self.assertIn("one of these is needed", str(why))
+        self.assertEqual(self.st["bus"]["out"], {})
+
+    def test_with_the_owners_answer_to_its_question_both_are_refused(self):
+        m = self.to_liaison("Are the tiles ready?", bus_to=CONTACT, bus_to_via="local")
+        self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+        self.assertIsNone(self.ev("permission.requested", liaison.NAME, src="hook", request_id="r1",
+                                  tool="AskUserQuestion", interactive=True, input=FORM))
+        self.ev("turn.ended", liaison.NAME, src="hook")
+        mo = self.owner_says("Are the tiles of the north ready?")
+        self.ev("turn.started", liaison.NAME, src="hook", marker=mo)
+        o, why = self.send(text_from=mo, text="Are the tiles of the north ready?")
+        self.assertIsNone(o)
+        self.assertIn("one of these is needed", str(why))
 
 
 if __name__ == "__main__":
