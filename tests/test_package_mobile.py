@@ -388,6 +388,17 @@ class LoadingScreen(unittest.TestCase):
         uncover = self.body(main, "fun uncover(fade: Boolean)")
         self.assertLess(uncover.index("cover = null"), uncover.index("paintBackground()"))
 
+    def test_the_ios_launch_screens_pictures_keep_their_sides_in_a_right_to_left_language(self):
+        # the pictures are not mirrored: pinned by leading and trailing they would swap sides in Arabic, the list's plates
+        # at the right and the limits' plate at the left
+        import re
+        story = self.read("ios", "App", "App", "Base.lproj", "LaunchScreen.storyboard")
+        for c in re.findall(r"<constraint [^>]*/>", story):
+            if 'secondItem="Bcu-3y-fUS"' in c and ("sk1-St-art" in c or "sk2-En-d00" in c):
+                self.assertNotRegex(c, r'Attribute="(leading|trailing)"', c)
+        self.assertIn('firstItem="sk1-St-art" firstAttribute="left" secondItem="Bcu-3y-fUS" secondAttribute="left"', story)
+        self.assertIn('firstItem="Bcu-3y-fUS" firstAttribute="right" secondItem="sk2-En-d00" secondAttribute="right"', story)
+
 
 if __name__ == "__main__":
     unittest.main()

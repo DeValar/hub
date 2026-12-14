@@ -35,9 +35,9 @@
                         <color key="backgroundColor" name="LaunchBackground"/>
                         <constraints>
                             <constraint firstItem="sk1-St-art" firstAttribute="top" secondItem="Bcu-3y-fUS" secondAttribute="top" id="c01-sk-top"/>
-                            <constraint firstItem="sk1-St-art" firstAttribute="leading" secondItem="Bcu-3y-fUS" secondAttribute="leading" id="c02-sk-lea"/>
+                            <constraint firstItem="sk1-St-art" firstAttribute="left" secondItem="Bcu-3y-fUS" secondAttribute="left" id="c02-sk-lea"/>
                             <constraint firstItem="sk2-En-d00" firstAttribute="top" secondItem="Bcu-3y-fUS" secondAttribute="top" id="c03-en-top"/>
-                            <constraint firstItem="Bcu-3y-fUS" firstAttribute="trailing" secondItem="sk2-En-d00" secondAttribute="trailing" id="c04-en-tra"/>
+                            <constraint firstItem="Bcu-3y-fUS" firstAttribute="right" secondItem="sk2-En-d00" secondAttribute="right" id="c04-en-tra"/>
                             <constraint firstItem="sk3-Fa-de0" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="c05-fa-lea"/>
                             <constraint firstAttribute="trailing" secondItem="sk3-Fa-de0" secondAttribute="trailing" id="c06-fa-tra"/>
                             <constraint firstAttribute="bottom" secondItem="sk3-Fa-de0" secondAttribute="bottom" id="c07-fa-bot"/>
