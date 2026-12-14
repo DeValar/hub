@@ -127,6 +127,27 @@ def is_core(msg):
     return (msg or {}).get("origin") in CORE_ORIGINS
 
 
+# --- why the hub itself raised a turn: the cause field of the message it wrote, and of turn.started ------------------
+# Fixed codes, not texts (the core's message texts change, these do not): the stats report counts turns by them. A
+# continuation after a hub restart, after a limit, after a network cut; a reminder about a task or a promise; a task's
+# result or outcome carried to whoever waits for it; the end of a `hub run`; a job of the schedule; any other core note
+CAUSES = ("restart", "limit", "network", "remind", "result", "run", "schedule", "other")
+RESTART, LIMIT, NETWORK, REMIND, RESULT, RUN, SCHEDULE, OTHER = CAUSES
+
+
+def turn_cause(msg):
+    """The cause code of a turn on message msg when the hub raised it itself: the message's cause field; without it a
+    core note is other and a schedule job's message schedule. None: someone wrote it (the owner, a session, a module,
+    a plugin) or there is no such message."""
+    if not isinstance(msg, dict) or msg.get("fyi_now"):   # the core's note on the owner's "Send now": his turn
+        return None
+    if msg.get("cause") in CAUSES:
+        return msg["cause"]
+    f = sender(msg)
+    kind = f["kind"] if f else fixed_kind(msg.get("origin"))
+    return SCHEDULE if kind == "schedule" else OTHER if kind == "core" else None
+
+
 def who_kind(prep, who):
     """The label's signature after the preposition prep (Russian or English "from") -> (kind, name): a word of its own language is a
     kind without a name, "module X" (ru or en) is module X, anything else is a session with that name. A client tail
