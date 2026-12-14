@@ -70,6 +70,12 @@ attaches to each session's next message only what it has not seen yet; the page 
   the setter itself does not arrive a second time; waits one after another hold the lines an hour at most, and a long
   run of them keeps the first and the latest ones with "[…]" between. Nothing to enable: restart the hub
   (`hub restart`) — thanks: @summers-julia (PR #171)
+- The phone app opens a big hub on its last screen at once — the session list and the last chats — instead of waiting
+  for the network at every start. The app kept that screen only while the whole hub fit its store, and a hub with a few
+  hundred sessions or a long schedule did not: now it keeps only what that screen draws (the sessions' rows, the jobs
+  still running, the delivery marks of the kept rows), about half the size or less. The finished jobs of the schedule's
+  folded list come with the live hub, seconds later. Nothing to enable: the page takes it after the update; the first
+  start after it waits for the network once — thanks: @visualpharm
 
 ## 2026-12-13
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's
