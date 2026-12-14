@@ -22,6 +22,10 @@ const HubPair = Cap?.Plugins?.HubPair;
 const Scanner = Cap?.Plugins?.CapacitorBarcodeScanner;
 const App = Cap?.Plugins?.App;
 const Dialog = Cap?.Plugins?.Dialog;   // @capacitor/dialog, when a build adds it: the system's own alert
+// the app starts on the list's skeleton (the launch screen, then the native layer over this page): it stays while the last hub
+// opens by itself (its window has the same plates), this page's own screen takes it away — no hub, a link, a failure. An
+// earlier build has no such call: it had no such layer
+const shown = () => HubView?.launched?.().catch(() => {});
 const PLATFORM = platformOf(Cap, navigator.userAgent);
 let mac = false;   // an iPhone app on an Apple Silicon Mac: the shell's pairing takes a picture of the code, not the camera's
 document.documentElement.classList.add(PLATFORM);
@@ -480,6 +484,7 @@ async function open(hub, to = "") {
       setLast(localStorage, hub.id);
     } catch { /* storage refused: the page is open all the same */ }
   } catch (e) {
+    shown();   // the list under the skeleton, with what went wrong (the window's own failures are on its screen)
     const code = e?.code || "";
     if (code === "hub_old") return say(t("mobile.shell.err_hub_old"));
     // Android's WebView without profiles, two hubs or more: one store for all of them — not opened (the audit, 08.12)
@@ -611,14 +616,18 @@ HubView?.addListener("revoked", async (e) => {
 // a new intent is always acted on (a second tap on the same push opens it again) and remembered, so that only the
 // launch intent a cold start replays is skipped
 let fresh = false;   // a new intent came while starting: it is the one the person just gave, the launch one is older
-App?.addListener("appUrlOpen", (e) => { fresh = true; firstTime(localStorage, e.url).catch(() => {}); link(e.url, "os"); });
+App?.addListener("appUrlOpen", (e) => { fresh = true; firstTime(localStorage, e.url).catch(() => {}); link(e.url, "os"); shown(); });
 await forgetOldLinks(localStorage).catch(() => {});   // before the launch link is looked at: it may be among them
 render();
 const launched = await App?.getLaunchUrl?.().catch(() => null);
-if (launched?.url && await firstTime(localStorage, launched.url).catch(() => true) && !fresh) link(launched.url, "os");
+if (launched?.url && await firstTime(localStorage, launched.url).catch(() => true) && !fresh) {
+  link(launched.url, "os");
+  shown();   // after the link's own step: a hub it opens is in its window first (the calls reach the app in order)
+}
 // nothing asked (no link, no push's tap; a launch link replayed again is not asked): the hub opened last (the only one
 // paired, when none was) opens by itself, the list is one step back from it
 else if (!fresh) {
   const first = startHub(load(localStorage), lastHub(localStorage));
   if (first) open(first);
+  else shown();
 }

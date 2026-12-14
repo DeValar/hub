@@ -22,7 +22,17 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "close", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "drop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "launched", returnType: CAPPluginReturnPromise),
     ]
+
+    /// The shell has started and shows its own screen (no hub opens by itself, a link asks first, a hub failed to open):
+    /// the launch's skeleton over it goes.
+    @objc func launched(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            (self?.bridge?.viewController as? HubBridgeController)?.uncover(fade: true)
+            call.resolve()
+        }
+    }
 
     /// One hub's window and what serves it; `sig` — what it was opened with (another channel or address: opened anew).
     /// Its proxy's events come here (`LoopbackProxy.Events`), for this window only. All on the main thread.
@@ -507,6 +517,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
             host.view.addSubview(w.view)
             w.didMove(toParent: host)
         }
+        (host as? HubBridgeController)?.uncover(fade: false)   // the window's own skeleton is over it now: the same plates
         w.shownAgain()
         trim(keep: Self.liveMost)
     }

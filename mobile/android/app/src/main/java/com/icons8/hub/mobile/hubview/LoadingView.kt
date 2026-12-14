@@ -17,10 +17,10 @@ import android.widget.TextView
 import com.icons8.hub.mobile.R
 
 /**
- * The window's own screen while the hub's page is not there yet (it covers the WebView, in the window's colours): the
- * hub's name, what is happening — connecting, then loading the page with a bar by the files the proxy has brought — or
- * why it stopped, with "Try again" and "Back to hubs". It shows only after a moment (DELAY): a page that comes fast —
- * a hub opened again, its files cached — never flashes it.
+ * The window's own screen while the hub's page is not there yet (it covers the WebView, in the window's colours): the list's
+ * skeleton — the page's own plates at the page's places (SkeletonView) — while it connects and loads, no words, no bar, no
+ * spinner (the owner, 14.12: "why can't we show the skeleton at once?"); it fades out over the page once the page has drawn
+ * the same skeleton, nothing moves. Why it stopped, with "Try again" and "Back to hubs", on the bare ground.
  */
 class LoadingView(context: Context, name: String, private val dark: Boolean,
                   private val retry: () -> Unit, private val back: () -> Unit) : FrameLayout(context) {
@@ -28,6 +28,8 @@ class LoadingView(context: Context, name: String, private val dark: Boolean,
 
     var stage = Stage.CONNECTING
         private set
+    /** The plates; the window keeps their top as its page's (HubWindow.stripFor). */
+    val skeleton = SkeletonView(context, dark)
     private val ui = Handler(Looper.getMainLooper())
     private val body = LinearLayout(context)
     private val title = TextView(context)
@@ -46,6 +48,7 @@ class LoadingView(context: Context, name: String, private val dark: Boolean,
     init {
         setBackgroundColor(if (dark) Color.rgb(0x12, 0x12, 0x14) else Color.rgb(0xF1, 0xF1, 0xF3))   // the hub's ground (Clean's --c-shell)
         isClickable = true   // over the page when it failed: nothing reaches it
+        addView(skeleton, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         body.orientation = LinearLayout.VERTICAL
         body.gravity = Gravity.CENTER_HORIZONTAL
         body.alpha = 0f
@@ -78,23 +81,25 @@ class LoadingView(context: Context, name: String, private val dark: Boolean,
         body.addView(bar, LinearLayout.LayoutParams(dp(220), dp(4)).apply { topMargin = dp(20) })
         body.addView(actions, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(24) })
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        // on the way only the bare ground (the owner, 14.12: a launch screen, then the page's skeleton at once — no words, no
-        // bar, no spinner); it goes when the page has drawn its first screen (drawn), a failure gets the words and buttons
+        // on the way only the skeleton (the owner, 14.12: the skeleton at once — no words, no bar, no spinner); it goes when the
+        // page has drawn its first screen (drawn), a failure gets the words and buttons
         connecting()
     }
 
-    /** The bare ground over the page (again after "Try again": the failure's words go). */
+    /** The skeleton over the page (again after "Try again": the failure's words go). */
     private fun ground() {
         animate().cancel()
         body.alpha = 0f
+        skeleton.visibility = View.VISIBLE
         visibility = View.VISIBLE
         alpha = 1f
     }
 
-    /** The screen goes, the page under it shows (faded: the ground and the page's skeleton are one colour). */
+    /** The screen goes, the page under it shows: the same plates at the same places, so a short fade (ease out; none when the
+     *  system's animations are off — the animator's scale is 0), nothing jumps. */
     private fun away() {
         if (visibility != View.VISIBLE) return
-        animate().alpha(0f).setDuration(FADE).withEndAction {
+        animate().alpha(0f).setDuration(FADE).setInterpolator(android.view.animation.DecelerateInterpolator()).withEndAction {
             if (stage == Stage.STATE || stage == Stage.READY) visibility = View.GONE
             alpha = 1f
         }.start()
@@ -176,6 +181,7 @@ class LoadingView(context: Context, name: String, private val dark: Boolean,
         bar.visibility = View.GONE
         spinner.visibility = View.GONE
         actions.visibility = View.VISIBLE
+        skeleton.visibility = View.GONE   // the words on the bare ground: plates under them would read as a list that is there
         body.animate().cancel()
         body.alpha = 1f
         visibility = View.VISIBLE

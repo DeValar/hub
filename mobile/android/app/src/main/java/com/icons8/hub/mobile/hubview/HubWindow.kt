@@ -84,6 +84,8 @@ class HubWindow(
         fun ready(id: String) {}
         /** The page's process is gone (the system took it for memory, or it crashed): this window can show nothing more. */
         fun gone(id: String) {}
+        /** The window is on the screen, its own skeleton over it: the launch's skeleton under it can go. */
+        fun onScreen() {}
     }
 
     /** The phone's hubs (id, name) for the strip's list: given again each time the shell shows the window — a hub added
@@ -192,6 +194,9 @@ class HubWindow(
     private fun stripFor(gone: Boolean) {
         strip.visibility = if (gone) View.GONE else View.VISIBLE
         web.layoutParams = (web.layoutParams as FrameLayout.LayoutParams).apply { topMargin = if (gone) 0 else dp(SWITCHER_DP) }
+        // the loading screen's plates where the page is: under the strip when it stays (until the page has said so they stand
+        // where its own switcher leaves them, at the top: the page of this hub's version takes the strip away)
+        loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)
     }
 
     /** The hub's origin as the document-start script rules write it: the default port left out (http 80, https 443). */
@@ -372,6 +377,7 @@ class HubWindow(
             (activity.findViewById<ViewGroup>(android.R.id.content)).addView(container,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
+        host.onScreen()
         ViewCompat.requestApplyInsets(container)
         back.remove()
         activity.onBackPressedDispatcher.addCallback(activity, back)

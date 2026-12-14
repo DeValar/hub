@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- the launch screen's background: the shell's own on Android (the bg variable of :root.android in shell/index.html), so the splash hands over without a flash -->
+    <!-- the shell's own background on Android (the bg variable of :root.android in shell/index.html): its screens' ground -->
     <color name="hub_launch_background">#FFFFFFFF</color>
+    <!-- the hub's ground (Clean's --c-shell, shell/skeleton.json): the system's splash and the list's skeleton after it -->
+    <color name="hub_ground">#FFF1F1F3</color>
 </resources>

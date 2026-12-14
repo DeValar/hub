@@ -16,10 +16,11 @@
     </style>
 
 
-    <!-- the launch: the app's icon in the middle of the shell's own background (white, or dark at night — values-night),
-         the system's splash on Android 12+, the library's copy before it; BridgeActivity switches to NoActionBar -->
+    <!-- the launch: the app's icon in the middle of the hub's ground (Clean's --c-shell, dark at night — values-night), the
+         system's splash on Android 12+, the library's copy before it (it can hold only an icon and a colour); the activity's
+         first frame is the list's skeleton on the same ground (MainActivity.cover); BridgeActivity switches to NoActionBar -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">@color/hub_launch_background</item>
+        <item name="windowSplashScreenBackground">@color/hub_ground</item>
         <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
     </style>

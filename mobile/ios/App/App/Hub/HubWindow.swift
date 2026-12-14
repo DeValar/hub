@@ -206,6 +206,17 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
     private var bar: UIControl!
     private var barHeight: NSLayoutConstraint!
 
+    /// The loading screen's plates where the page will put them: from the top of the page's frame, as the strip will be once
+    /// the page has said whether it keeps it (a page that switches hubs itself takes it away as soon as its document is in —
+    /// the plates stand where they will be then, not 32 lower for a moment and then up), to the page's bottom.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard loading != nil, barHeight != nil else { return }
+        let strip = stripSeen == nil ? (Self.pageMenus ? 0 : Self.switcherHeight) : barHeight.constant
+        loading.skeleton.top = area.frame.minY - barHeight.constant + strip
+        loading.skeleton.bottomInset = max(0, view.bounds.height - area.frame.maxY)
+    }
+
     /// Whether the window keeps its strip: not when the phone has one hub (nothing to switch to) and the page offers "Hubs" in
     /// its own ☰ menu (it says so by the class app-switch, set for a window with the mark in its User-Agent). The page, an
     /// earlier hub's, without that item keeps the strip: the way to the list is never taken away.

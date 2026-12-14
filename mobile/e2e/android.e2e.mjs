@@ -480,12 +480,15 @@ test("started again with the hub out of reach: the hub as last seen, then live o
 });
 
 // the owner (08.12): the loading screen went with the page's files, the hub's state came long after — an empty list
-// with no sign of loading. Since 14.12 (the owner: "a launch screen, then the skeleton at once") the window has no screen
-// of its own on the way: the page's skeleton stands until it has drawn the list
+// with no sign of loading. Since 14.12 (the owner: "a launch screen, then the skeleton at once"; then "an empty window for a
+// second or two — why not the skeleton at once?") the window has no words of its own on the way: its own skeleton (the
+// page's plates, shell/skeleton.json) from its first frame, then the page's skeleton until it has drawn the list
 test("a slow first state: no screen over the page's skeleton until the list is drawn", { skip, timeout: 120000 }, async () => {
   fs.writeFileSync(path.join(tmp, "slow-stream"), "8");   // the stand holds the page's stream this long
   try { await nothingKept(async () => {
     await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
+    assert.ok(await until("the window's own skeleton", () => /hub-skeleton/.test(screen()), 5000), "the skeleton at once, not an empty window");
+    assert.ok(!/Getting the hub's sessions|Loading the hub|Connecting/.test(screen()), "no words over the skeleton");
     const port = await until("the window", async () => {
       const t = await (await fetch(`http://127.0.0.1:${devtools}/json`)).json();
       return t.map((x) => x.url).find((u) => u.startsWith("http://127.0.0.1:"))?.split(":")[2].replace(/\D.*$/, "");

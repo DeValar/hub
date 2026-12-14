@@ -71,6 +71,14 @@ class HubViewPlugin : Plugin() {
     @PluginMethod
     fun open(call: PluginCall) = activity.runOnUiThread { openNow(call) }
 
+    /** The shell has started and shows its own screen (no hub opens by itself, a link asks first, a hub failed to open): the
+     *  launch's skeleton over it goes. */
+    @PluginMethod
+    fun launched(call: PluginCall) = activity.runOnUiThread {
+        (activity as? MainActivity)?.uncover(true)
+        call.resolve()
+    }
+
     private fun openNow(call: PluginCall) {
         val id = call.getString("id")
         val name = call.getString("name") ?: ""

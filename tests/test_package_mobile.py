@@ -74,5 +74,92 @@ class LaunchColour(unittest.TestCase):
                                                     "LaunchBackground.colorset", "Contents.json")))
 
 
+class LaunchSkeleton(unittest.TestCase):
+    """The app opens on the list's skeleton (the owner, 14.12: no empty window). One source: shell/skeleton.json, measured
+    from the page's own skeleton (mobile/tools/skeleton.py; tests/test_web_e2e.py checks it still agrees with the page).
+    The launch screen's pictures are shot from the same page and the native windows draw the file."""
+
+    ASSETS = os.path.join(mobile.MOBILE, "ios", "App", "App", "Assets.xcassets")
+
+    def read(self, *path):
+        with open(os.path.join(mobile.MOBILE, *path), encoding="utf-8") as f:
+            return f.read()
+
+    def spec(self):
+        import json
+        return json.loads(self.read("shell", "skeleton.json"))
+
+    @staticmethod
+    def png_size(path):
+        import struct
+        with open(path, "rb") as f:
+            head = f.read(24)
+        assert head[:8] == b"\x89PNG\r\n\x1a\n", path
+        return struct.unpack(">II", head[16:24])
+
+    def test_the_file_has_the_plates_and_both_looks(self):
+        s = self.spec()
+        self.assertEqual(s["width"], 390)
+        self.assertGreater(len(s["plates"]), 20)
+        for p in s["plates"]:
+            self.assertEqual(sorted(p), sorted({"y", "w", "h", "r", "x" if "x" in p else "end"}), p)
+            self.assertTrue(all(isinstance(v, (int, float)) and v >= 0 for v in p.values()), p)
+        for k in ("ground", "plate"):
+            self.assertEqual(sorted(s[k]), ["dark", "light"])
+            self.assertTrue(all(len(c) == 4 and 0 <= c[3] <= 1 for c in s[k].values()), s[k])
+        self.assertTrue(all(c[3] == 1 for c in s["ground"].values()), "the ground is opaque")
+
+    def test_the_launch_ground_is_the_skeletons_ground(self):
+        import json
+        colors = json.loads(self.read("ios", "App", "App", "Assets.xcassets", "LaunchBackground.colorset", "Contents.json"))["colors"]
+        by = {bool(e.get("appearances")): [round(float(e["color"]["components"][k]) * 255) for k in ("red", "green", "blue")]
+              for e in colors}
+        g = self.spec()["ground"]
+        self.assertEqual((by[False], by[True]), (g["light"][:3], g["dark"][:3]))
+        # Android: the system's splash and the window's first frame stand on the same ground (hub_ground)
+        import re
+        res = os.path.join("android", "app", "src", "main", "res")
+        got = [re.search(r'name="hub_ground">#FF([0-9A-F]{6})<', self.read(res, v, "hub_colors.xml")).group(1)
+               for v in ("values", "values-night")]
+        self.assertEqual(got, ["".join(f"{c:02X}" for c in g[k][:3]) for k in ("light", "dark")])
+
+    def test_the_launch_screen_shows_the_pictures_shot_from_the_page_at_their_size(self):
+        import json
+        import re
+        story = self.read("ios", "App", "App", "Base.lproj", "LaunchScreen.storyboard")
+        s = self.spec()
+        for name in ("LaunchSkeleton", "LaunchSkeletonEnd", "LaunchSkeletonFade"):
+            with self.subTest(name=name):
+                self.assertIn(f'image="{name}"', story)
+                folder = os.path.join(self.ASSETS, name + ".imageset")
+                images = json.load(open(os.path.join(folder, "Contents.json"), encoding="utf-8"))["images"]
+                looks = {(bool(i.get("appearances")), i["scale"]) for i in images}
+                self.assertTrue({(False, "2x"), (False, "3x"), (True, "2x"), (True, "3x")} <= looks, looks)
+                w2, h2 = self.png_size(os.path.join(folder, next(i["filename"] for i in images if i["scale"] == "2x")))
+                declared = re.search(rf'<image name="{name}" width="([\d.]+)" height="([\d.]+)"/>', story)
+                self.assertIsNotNone(declared, f"the storyboard does not declare {name}'s size")
+                self.assertEqual((float(declared.group(1)), float(declared.group(2))), (w2 / 2, h2 / 2))
+        # the plates' picture holds every plate (it ends just under the last one), the fade is the list's own
+        _, h2 = self.png_size(os.path.join(self.ASSETS, "LaunchSkeleton.imageset", "LaunchSkeleton@2x.png"))
+        last = max(p["y"] + p["h"] for p in s["plates"])
+        self.assertTrue(last <= h2 / 2 <= last + 4, (last, h2 / 2))
+        self.assertIn(f'firstAttribute="height" constant="{s["list"]["fadeOut"]:g}"', story)
+        # under the status bar, as the window's page: held to the safe area's top
+        for pic in ("sk1-St-art", "sk2-En-d00"):
+            self.assertRegex(story, rf'firstItem="{pic}" firstAttribute="top" secondItem="[^"]+" secondAttribute="top"')
+
+    def test_both_windows_draw_the_file(self):
+        # the native skeleton reads the shell's file (copied into the app with the shell) by the keys it has
+        swift = self.read("ios", "App", "App", "Hub", "SkeletonView.swift")
+        kotlin = self.read("android", "app", "src", "main", "java", "com", "icons8", "hub", "mobile", "hubview", "SkeletonView.kt")
+        self.assertIn('forResource: "skeleton", withExtension: "json", subdirectory: "public"', swift)   # the shell's folder in the app
+        self.assertIn('"public/skeleton.json"', kotlin)
+        import json
+        self.assertEqual(json.loads(self.read("capacitor.config.json"))["webDir"], "shell")   # what goes there: the shell's folder
+        for code in (swift, kotlin):
+            for key in ("plates", "ground", "plate", "fadeIn", "fadeOut", "end"):
+                self.assertIn(f'"{key}"', code)
+
+
 if __name__ == "__main__":
     unittest.main()

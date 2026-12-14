@@ -591,9 +591,11 @@ final class HubE2E: XCTestCase {
     }
 
     /// No words of its own while the hub is on its way (the owner, 14.12: "a launch screen, then the skeleton at once — no
-    /// bar, no spinner"): the launch screen goes straight to the page, whose skeleton stands until the hub's first state.
-    /// Only a failure has a screen: the hub out of reach with "Try again" that opens it once it answers again. The steps
-    /// are shot for the design pass (HUB_E2E_THEME names the shots).
+    /// bar, no spinner"; then: "the person waits in an empty window, may think it hung — why not the skeleton at once?"):
+    /// the window is the list's skeleton from its first frame (the page's plates, shell/skeleton.json) until the page has
+    /// drawn its own, whose skeleton stands until the hub's first state. Only a failure has a screen, with no plates: the
+    /// hub out of reach with "Try again" that opens it once it answers again. The steps are shot for the design pass
+    /// (HUB_E2E_THEME names the shots).
     func test46LoadingScreen() throws {
         let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
         let theme = env["HUB_E2E_THEME"] ?? "light"
@@ -609,8 +611,11 @@ final class HubE2E: XCTestCase {
         app.launchEnvironment["HUB_E2E_NOTHING_KEPT"] = "1"
         launch()
         openHub()
+        let plates = app.otherElements["hub-skeleton"]   // the window's own skeleton (a debug build names it)
+        XCTAssertTrue(plates.waitForExistence(timeout: 5), "the skeleton at once, not an empty window")
         Thread.sleep(forTimeInterval: 2)
         noSteps("the hello on its way")
+        XCTAssertTrue(plates.exists, "the skeleton while the hello is on its way")
         shot("loading-\(theme)-1-connecting")
         // the page's stream held a while (a big hub's first state, megabytes through the channel): its files come and
         // its skeleton stands, no screen over it, then the list comes
@@ -624,6 +629,7 @@ final class HubE2E: XCTestCase {
         shot("loading-\(theme)-3-state")
         unmark("slow-stream")
         XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 90), "the page")
+        XCTAssertFalse(plates.exists, "the window's skeleton gone under the page's")
         back()
         unmark("release")
         try mark("down")
@@ -631,6 +637,7 @@ final class HubE2E: XCTestCase {
         let retry = app.buttons["Try again"]
         XCTAssertTrue(retry.waitForExistence(timeout: 30), "out of reach: Try again")
         XCTAssertTrue(app.buttons["Back to hubs"].exists)
+        XCTAssertFalse(plates.exists, "the failure's words on the bare ground, no plates under them")
         shot("loading-\(theme)-4-failed")
         unmark("down")
         try mark("up")

@@ -7,12 +7,18 @@ import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.getcapacitor.BridgeActivity
 import com.icons8.hub.mobile.channel.PairPlugin
 import com.icons8.hub.mobile.hubview.HubViewPlugin
 import com.icons8.hub.mobile.hubview.HubWindow
+import com.icons8.hub.mobile.hubview.LoadingView
+import com.icons8.hub.mobile.hubview.SkeletonView
 
 class MainActivity : BridgeActivity() {
     private var filesDone: ((Array<Uri>?) -> Unit)? = null
@@ -48,6 +54,43 @@ class MainActivity : BridgeActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         paintBackground()
+        if (savedInstanceState == null) cover()
+    }
+
+    private var cover: SkeletonView? = null
+
+    /** The list's skeleton from the activity's first frame (after the system's splash, which can hold only the icon on the
+     *  hub's ground): over the shell while it starts and decides. The last hub opening by itself comes in its window with the
+     *  same plates (onScreen: this one goes at once); the shell's own screen takes it away (HubView.launched); a shell that
+     *  never says so has it fade after a while — never a skeleton for ever. Not when the activity is made again (a day/night
+     *  switch keeps it, a recreation after the system took the process has the shell's state to show). */
+    private fun cover() {
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val c = SkeletonView(this, night)
+        findViewById<ViewGroup>(android.R.id.content).addView(c, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT))
+        // the page of the hub lives inside the system's bars (HubWindow pads its window by them): the plates too
+        ViewCompat.setOnApplyWindowInsetsListener(c) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            c.contentTop = bars.top
+            c.bottomInset = bars.bottom
+            insets
+        }
+        cover = c
+        c.postDelayed({ uncover(true) }, COVER_LIMIT)
+    }
+
+    /** The launch's skeleton goes: at once under a hub's window, by a short fade over the shell's own screen. */
+    fun uncover(fade: Boolean) {
+        val c = cover ?: return
+        cover = null
+        val gone = { (c.parent as? ViewGroup)?.removeView(c) }
+        if (!fade) { gone(); return }
+        c.animate().alpha(0f).setDuration(LoadingView.FADE).setInterpolator(DecelerateInterpolator()).withEndAction { gone() }.start()
+    }
+
+    companion object {
+        const val COVER_LIMIT = 8000L
     }
 
     // the manifest keeps the activity through a day/night switch (uiMode), so the colour is taken again then
@@ -80,6 +123,8 @@ class MainActivity : BridgeActivity() {
         override fun ready(id: String) = ready(id)
 
         override fun gone(id: String) = gone(id)
+
+        override fun onScreen() = uncover(false)
 
         override fun chooseFiles(intent: Intent, done: (Array<Uri>?) -> Unit) {
             filesDone?.invoke(null)   // a chooser still open is answered "nothing" first: the page's callback must fire once

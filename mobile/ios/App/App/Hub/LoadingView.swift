@@ -1,11 +1,12 @@
 import UIKit
 
-/// The window's own screen. While the hub is on its way — connecting, the page's files — it is the bare ground of the
-/// launch screen, no title, no bar, no spinner: a half-built page (its stylesheets in, its scripts not yet) is never
-/// seen. Once the page's document is in, the screen goes and the page's own skeleton of the list stands until the hub's
-/// first snapshot, as the big apps open (the owner, 14.12: "a launch screen, then the skeleton at once"). A hub that
-/// could not open gets the hub's name, why it stopped, "Try again" and "Back to hubs". The stages are kept: the window's
-/// gestures and its watch of the page go by them. The same screen as the Android LoadingView.
+/// The window's own screen. While the hub is on its way — connecting, the page's files — it is the list's skeleton, the
+/// page's own plates at the page's places (SkeletonView), as the launch screen before it: no empty window, no title, no
+/// bar, no spinner (the owner, 14.12: "why can't we show the skeleton at once?"); a half-built page (its stylesheets in,
+/// its scripts not yet) is never seen. Once the page has drawn its first screen — its head and the same skeleton — this one
+/// fades out over it and nothing moves. A hub that could not open gets the hub's name, why it stopped, "Try again" and
+/// "Back to hubs" on the bare ground. The stages are kept: the window's gestures and its watch of the page go by them. The
+/// same screen as the Android LoadingView.
 final class LoadingView: UIView {
     enum Stage { case connecting, loading, state, failed, ready }
 
@@ -14,6 +15,8 @@ final class LoadingView: UIView {
     private(set) var stage = Stage.connecting
     var onRetry: (() -> Void)?
     var onBack: (() -> Void)?
+    /// The plates; the window keeps their top, their bottom and their ground as its page's (HubWindow.viewDidLayoutSubviews).
+    let skeleton = SkeletonView()
     private let body = UIStackView()
     private let title = UILabel()
     private let status = UILabel()
@@ -32,7 +35,11 @@ final class LoadingView: UIView {
         super.init(frame: .zero)
         backgroundColor = background
         isUserInteractionEnabled = true   // the page below is not there yet: nothing reaches it
-        body.isHidden = true   // the bare ground until a failure has words to say
+        skeleton.ground = background
+        skeleton.frame = bounds
+        skeleton.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(skeleton)
+        body.isHidden = true   // the skeleton until a failure has words to say
         body.axis = .vertical
         body.alignment = .center
         body.spacing = 8
@@ -88,21 +95,31 @@ final class LoadingView: UIView {
         return b
     }
 
-    /// The bare ground over the page (again after "Try again": the failure's words go).
+    /// The ground the window has (the page's theme-color, kept from the last open): the screen's and the plates'.
+    override var backgroundColor: UIColor? {
+        didSet { if let c = backgroundColor { skeleton.ground = c } }
+    }
+
+    /// The skeleton over the page (again after "Try again": the failure's words go).
     private func ground() {
         layer.removeAllAnimations()
         body.isHidden = true
+        skeleton.isHidden = false
         isHidden = false
         alpha = 1
     }
 
-    /// The screen goes, the page under it shows (faded: the ground and the page's skeleton are one colour, nothing jumps).
+    /// The screen goes, the page under it shows: the same plates at the same places on the same ground, so it fades (ease
+    /// out, short), nothing jumps; with Reduce Motion it goes at once.
     private func away() {
         guard !isHidden else { return }
-        UIView.animate(withDuration: Self.fade, animations: { self.alpha = 0 }, completion: { _ in
+        let gone = {
             if self.stage == .state || self.stage == .ready { self.isHidden = true }
             self.alpha = 1
-        })
+        }
+        if UIAccessibility.isReduceMotionEnabled { return gone() }
+        UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveEaseOut, .beginFromCurrentState],
+                       animations: { self.alpha = 0 }, completion: { _ in gone() })
     }
 
     /// The hub's hello on its way (again after "Try again").
@@ -145,6 +162,7 @@ final class LoadingView: UIView {
                                 : reason == "unreachable" ? "loading_err_unreachable"
                                 : reason == "state" ? "loading_err_state" : "loading_err_channel")
         layer.removeAllAnimations()
+        skeleton.isHidden = true   // the words on the bare ground: plates under them would read as a list that is there
         body.isHidden = false
         isHidden = false
         alpha = 1
