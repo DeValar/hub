@@ -615,6 +615,38 @@ class NotDropped(Waiting):
         self.assertIn("check started, waiting for it", m["text"])
 
 
+class Clock(Waiting):
+    """BG_HOLD counts from the first held result, and again from one that holds for a wait started anew (journal 10.12:
+    "waiting for the run", the timer in the turn on its end, "waiting for run #2" — released mid-run, and the next
+    "waiting…" went at once: three messages, not one). The held lines are the latest HELD_LINES."""
+
+    def test_a_new_wait_counts_the_hold_from_its_result(self):
+        self.executor_waits()
+        t0 = self.st["delegations"][self.sub["id"]]["bg_held"]["ts"]
+        self.ev("session.background", "notes-ci", tasks=[], ts=t0 + 1200)
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw1"]}, ts=t0 + 1201)
+        self.ev("session.background", "notes-ci", **dict(WAIT, id="bw2"), ts=t0 + 1202)
+        self.ev("turn.result", "notes-ci", text="photos in, waiting for run #2", ts=t0 + 1203)
+        self.ev("turn.stopped", "notes-ci", ts=t0 + 1204)
+        held = self.st["delegations"][self.sub["id"]]["bg_held"]
+        self.assertEqual(held["ts"], t0 + 1203)
+        self.assertIn(t0 + 1203 + delegations.BG_HOLD,
+                      [at for at, did, _ in delegations.pending(self.st, t0 + 1205) if did == self.sub["id"]])
+        # the timer of the first hold is no release now
+        since = self.seq
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
+        self.assertEqual(self.to("notes", since), [])
+
+    def test_the_held_lines_are_the_latest_ones(self):
+        held = None
+        for i in range(delegations.HELD_LINES + 3):
+            held = delegations._held_lines(held and {"lines": held}, f"waiting for run #{i}")
+        self.assertEqual(len(held), delegations.HELD_LINES)
+        self.assertEqual(held[0], delegations.HELD_MORE)
+        self.assertEqual(held[-1], f"waiting for run #{delegations.HELD_LINES + 2}")
+        self.assertEqual(held[1], "waiting for run #4")
+
+
 class OwnersTask(unittest.TestCase):
     """The owner's task: his page and Telegram show the reply as the core sent it — the lines held before it, then the
     turn's own text — and the held lines the timer released (no turn ended) as his task's reply too. That release, and a

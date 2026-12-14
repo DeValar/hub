@@ -54,6 +54,11 @@ BG_HOLD = 30 * 60
 # The task states whose turn result may be held for its background (_bg_hold): in work, and a handed-in task going on
 # (an addition after its first reply: the plan went, the work and its waits came in the continuation; journal 13.12)
 BG_HOLDING = ("working", "replied", "stopped")
+# The held results a reply carries at most (_held_lines): the latest ones; the earlier ones give way to one "[…]" line
+# (each is in the task's record as an interim result): a session that waited fifteen times in a row is one message,
+# not fifteen "waiting…" paragraphs
+HELD_LINES = 10
+HELD_MORE = "[…]"
 # Archive (core.archived, spec deleg-archive): a handed-in task of a removed executor after ARCHIVE_AFTER keeps only
 # the beginnings of its texts in the record (full context in tasks/<id>.md, full reply in the journal and the
 # transcript). 600 is the longest reader of the result (a departed executor's "last result" is last[:600]); 2 days
@@ -1064,6 +1069,8 @@ def _held_lines(held, text=None):
     t = (text or "").strip()
     if t and t != "—" and t not in (x.strip() for x in lines):
         lines.append(text)
+    if len(lines) > HELD_LINES:   # the latest ones; "[…]" in place of the earlier ones (they are in the task's record)
+        lines = [HELD_MORE] + [x for x in lines if x != HELD_MORE][-(HELD_LINES - 1):]
     return lines
 
 
@@ -1179,8 +1186,9 @@ def _passed_on(st, sess, d, ev, data, ctx):
 def _bg_hold(st, sess, d, ev, data, pin=True):
     """The session's own background work for the task still runs (bg_holds): the turn result is interim, into the task's
     record; nobody is told, the task stays in work (a handed-in one stays replied). The turn Claude Code starts when the
-    background ends attaches the task again (on_turn) and its result is the reply (the continuation). The latest interim
-    result is held (bg_held): with no such turn it goes out as the reply BG_HOLD after the first one (timeout). An
+    background ends attaches the task again (on_turn) and its result is the reply (the continuation). The interim
+    results are held (bg_held): with no such turn they go out as the reply BG_HOLD after the first one, or after the
+    latest one that holds for a wait started anew (timeout). An
     interim report is a report: the 90-minute TIMEOUT counts from it, so a hold never ends in "worked longer than 90
     minutes". pin: the task is the one the session works on now (last_task), not when the turn was on other work
     (bg_also): a later turn of that work, on the end of its own job, is not the task's."""
@@ -1191,8 +1199,13 @@ def _bg_hold(st, sess, d, ev, data, pin=True):
     # bg: the waits it holds for — the turn on the end of one of them is the task's (on_turn). lines: every held result
     # in order, reply: them joined — what goes out (the reply after the hold, or the release), none of them lost
     lines = _held_lines(first, data.get("text"))
+    bg = sorted(b["id"] for b in own)
+    # ts: BG_HOLD counts from the first held result, and again from a result that holds for a wait it started anew (the
+    # run after a fix): the waits went on and ended, so none of them was left up (journal 10.12: "waiting for the run",
+    # "waiting for run #2", released mid-run by the timer, then the next "waiting…" went at once: three messages, not one)
+    anew = not first or set(bg) - set(first.get("bg") or ())
     d["bg_held"] = {"reply": "\n\n".join(lines) or data.get("text") or "", "lines": lines, "seq": ev["seq"],
-                    "ts": first["ts"] if first else ev["ts"], "bg": sorted(b["id"] for b in own)}
+                    "ts": ev["ts"] if anew else first["ts"], "bg": bg}
     d["passed_seq"] = ev["seq"]   # interim: not in "Done" and not in Telegram, like a mini-hub's (reducer)
     d["deadline"] = max(d["deadline"], ev["ts"] + TIMEOUT_SECONDS)
     if pin:
