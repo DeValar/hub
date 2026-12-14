@@ -556,5 +556,23 @@ class AgentHeld(unittest.TestCase):
             self.assertEqual(len(reflect(since)), 1 if n == 1 else 0)
 
 
+class Sent(Waiting):
+    """The wake turn gives the setter the full result itself (`hub send`) and ends with it: the reply after a hold
+    carries the held lines in front, so the result is weighed against the turn's own text, not against the joined
+    reply — otherwise the core sent the same report a second time (a week of one hub's journal: 5)."""
+
+    def test_a_report_the_executor_sent_itself_goes_once(self):
+        self.executor_waits()
+        since = self.seq
+        self.ev("session.background", "notes-ci", tasks=[])
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw1"]})
+        self.ev("message.received", None, to="notes", text=REPORT, **by("notes-ci"))
+        self.ev("turn.result", "notes-ci", text=REPORT)
+        self.ev("turn.stopped", "notes-ci")
+        got = [m["text"] for m in self.to("notes", since)]
+        self.assertEqual(sum(REPORT in t for t in got), 1, got)
+        self.assertEqual(self.st["delegations"][self.sub["id"]]["state"], "replied")
+
+
 if __name__ == "__main__":
     unittest.main()

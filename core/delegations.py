@@ -217,10 +217,11 @@ def brief_of(msg):
     return [units(a), units(b)]
 
 
-def move(st, d, event, ev, ctx, first=False):
+def move(st, d, event, ev, ctx, first=False, said=None):
     """A transition by the DELEGATION table and its actions. ctx: new_message, notify. first: the first real result
     after a silent "—", or the answer to the core's "open" reminder (it goes to the hub as a result, not as a
-    continuation)."""
+    continuation). said: the turn's own text, when the reply also carries the lines held before it (_with_held): what
+    the session gave the setter itself in this turn (`hub send`, got_result) is weighed against it, not against them."""
     to, todo, why = decide(DELEGATION, d["state"], event, checker(st, d))
     if to is None:
         raise Rejected(why)
@@ -245,6 +246,7 @@ def move(st, d, event, ev, ctx, first=False):
                                **({"frm": forms.origin_from("session", d["by"])} if d.get("by") else {}))
         elif act in ("replied", "followup"):
             text = d["reply"] or ""
+            own = text if said is None else said
             up, me = st["sessions"].get(d.get("for_session") or "") or {}, st["sessions"].get(name) or {}
             sent = False   # whether the full result was sent to the recipient in this turn
             peer = closes_itself(st, d, me)
@@ -254,7 +256,7 @@ def move(st, d, event, ev, ctx, first=False):
             # empty line; the state still moves, and the first real result after it goes out (owner 02.11). The raiser
             # of a mini-hub executor (minihub.boss: the mini-hub, or an executor that ran a subtask) gets no REPLIED for
             # it (_notify_hub): the "—" is how it learns the executor is done
-            if d.get("for_session") and not got_result(me, d["for_session"], text) \
+            if d.get("for_session") and not got_result(me, d["for_session"], own) \
                     and (text.strip() != "—" or minihub.boss(st, me) == d["for_session"]):
                 if up.get("kind") == "hub" and minihub.runner(me) and not d.get("onboarded"):
                     from core.executors import ONBOARD   # hub executor: onboarding of the direction (2026-10-04), once
@@ -276,7 +278,7 @@ def move(st, d, event, ev, ctx, first=False):
             if peer:
                 # a "—" after it gave the setter the result itself (`hub send`) still carries the line on closing it:
                 # the hub gets no REPLIED here, so without it nobody would close the task (review of PR #31)
-                if not sent and (text.strip() != "—" or got_result(me, d["for_session"], text)):
+                if not sent and (text.strip() != "—" or got_result(me, d["for_session"], own)):
                     ctx["new_message"](st, f"m{ev['seq']}x1", d["for_session"], CLOSE_IT.format(id=d["id"]), ev["ts"],
                                        origin=forms.ORIGIN_CORE, task=d["id"])
                 continue
@@ -1134,7 +1136,7 @@ def _answered(st, sess, did, ev, data, ctx, aside=False):
         else:   # a new reply: the countdown, reminder included, starts again
             d.pop("open_answered", None), d.pop("open_read", None)
     trail(st, d["id"], d["session"], RESULT + d["reply"])
-    move(st, d, "_followup" if later else "_answered", ev, ctx, first=first or to_hub)
+    move(st, d, "_followup" if later else "_answered", ev, ctx, first=first or to_hub, said=data.get("text") or "")
 
 
 def _passed_on(st, sess, d, ev, data, ctx):
