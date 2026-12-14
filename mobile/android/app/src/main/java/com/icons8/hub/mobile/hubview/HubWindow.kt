@@ -400,19 +400,33 @@ class HubWindow(
      *  in, its layout done): not at its adding, when a frame may still show it unpadded or not laid out — the plates would
      *  step for a frame. A window that never gets its insets leaves the cover to its own time limit. */
     private fun onScreenWhenPlaced() {
+        unplaced()
         val tree = container.viewTreeObserver
-        tree.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
                 if (!insetsIn || container.isLayoutRequested) return true
-                if (container.viewTreeObserver.isAlive) container.viewTreeObserver.removeOnPreDrawListener(this)
+                unplaced()
                 host.onScreen()
                 return true
             }
-        })
+        }
+        tree.addOnPreDrawListener(listener)
+        placing = tree to listener
+    }
+
+    /** The wait for the first placed frame, if any: taken off the observer it was put on (a window hidden or ended before
+     *  that frame must not leave it on the activity's, running every frame and holding the window). */
+    private var placing: Pair<ViewTreeObserver, ViewTreeObserver.OnPreDrawListener>? = null
+
+    private fun unplaced() {
+        val (tree, listener) = placing ?: return
+        placing = null
+        if (tree.isAlive) tree.removeOnPreDrawListener(listener)
     }
 
     /** Off the screen, alive: the page goes on hidden (its stream lets go after a while, api.js), shown again by show(). */
     fun hide() {
+        unplaced()
         fold?.stop()
         fold = null
         back.remove()
