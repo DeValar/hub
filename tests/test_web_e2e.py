@@ -4887,13 +4887,16 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[-1]["eval"], [1, True, True])
 
     def test_the_theme_tab_names_the_folder_of_this_hubs_own_themes(self):
-        # not the main hub's ~/.config/hub-core/themes/: the page asks /api/themes, which names the folder it reads
+        # not the main hub's ~/.config/hub-core/themes/: the page asks /api/themes, which names the folder it reads. The
+        # hint says the default folder until that answer comes: the wait is for this hub's folder itself (waiting for any
+        # "themes/" read the default on a loaded machine)
+        folder = self.h_themes_folder()
         got = self.page({"local": {"hub.settingsTab": "theme"}}, {"go": f"http://127.0.0.1:{self.port}/#/settings"},
-                        {"until": "[...document.querySelectorAll('.settings-sec .hint')].some(h => h.textContent.includes('themes/'))"},
+                        {"until": "[...document.querySelectorAll('.settings-sec .hint')].some(h => h.textContent.includes(%s))"
+                                  % json.dumps(folder)},
                         {"eval": "[...document.querySelectorAll('.settings-sec .hint')].map(h => h.textContent).find(x => x.includes('themes/'))"},
                         {"errors": 500})
-        self.assertTrue(got[-3]["until"])
-        folder = self.h_themes_folder()
+        self.assertTrue(got[-3]["until"], got)
         self.assertIn(folder, got[-2]["eval"])
         self.assertNotIn("{folder}", got[-2]["eval"])
 
