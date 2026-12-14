@@ -139,7 +139,21 @@ class StoppedQueue(unittest.TestCase):
         self.ok("session.stop_requested", "maps", session("lead"))
         (note,) = self.at("lead", "aside")
         self.assertIn(f"/home/x/runs/{rid}/out.log", note["text"])
+        self.assertIn("unit failed see the log", note["text"])   # one line of the list
         self.assertTrue(any(mark[2] == "core.hubrun.ended" for mark in note.get("l10n") or ()))
+
+    def test_an_outcome_an_earlier_core_forwarded_keeps_its_run_in_the_note(self):
+        # review: an outcome an earlier core moved on with a head before it; its raiser, an executor too, is stopped
+        self.st["sessions"]["lead"].update(role="executor", raised_by="tiles")
+        self.ok("turn.started", "maps", {})
+        (rid,) = self.runs(1)
+        (msg,) = self.at("maps", "queued")
+        reducer.coretext.prepend(msg, "(This was for executor maps-0 — it was stopped.)\n")
+        msg["session"] = "lead"
+        self.ok("session.stop_requested", "lead", session("tiles"))
+        (note,) = self.at("tiles", "aside")
+        self.assertIn(f"hub run {rid} ended: exit 0", note["text"])
+        self.assertIn(f"/home/x/runs/{rid}/out.log", note["text"])
 
     def test_letters_of_sessions_and_people_go_on_one_by_one_as_before(self):
         self.ok("turn.started", "maps", {})
