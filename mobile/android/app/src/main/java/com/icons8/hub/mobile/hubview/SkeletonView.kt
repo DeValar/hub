@@ -41,6 +41,8 @@ class SkeletonView(context: Context, private val dark: Boolean) : View(context) 
         set(v) { if (field != v) { field = v; invalidate() } }
 
     private val spec = load(context)
+    /** The ground the plates lie on (the page's own, from the file); null — no file. */
+    val ground: Int? = spec?.let { if (dark) it.groundDark else it.groundLight }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fade = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
     private val light = Paint()
@@ -54,7 +56,7 @@ class SkeletonView(context: Context, private val dark: Boolean) : View(context) 
         } else {
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
-        spec?.let { setBackgroundColor(if (dark) it.groundDark else it.groundLight) }
+        ground?.let { setBackgroundColor(it) }
     }
 
     override fun onDraw(canvas: Canvas) {

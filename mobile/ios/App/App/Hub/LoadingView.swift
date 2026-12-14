@@ -97,7 +97,7 @@ final class LoadingView: UIView {
         return b
     }
 
-    /// The ground the window has (the page's theme-color, kept from the last open): the screen's and the plates'.
+    /// The screen's ground, the plates' too.
     override var backgroundColor: UIColor? {
         didSet { if let c = backgroundColor { skeleton.ground = c } }
     }

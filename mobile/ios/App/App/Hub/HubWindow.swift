@@ -179,8 +179,9 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
                 self.refreshEdge()
             }
         }
-        // the window's own screen until the page is there (connecting, loading, why it stopped): over all of it
-        loading = LoadingView(name: hub.name.isEmpty ? hub.id : hub.name, background: background)
+        // the window's own screen until the page is there (connecting, loading, why it stopped): over all of it, the status
+        // bar's and the home indicator's places too, on the skeleton's ground (shell/skeleton.json: the page's own)
+        loading = LoadingView(name: hub.name.isEmpty ? hub.id : hub.name, background: SkeletonView.ground)
         loading.onRetry = { [weak self] in self.map { $0.onRetry?($0.hub.id) } }
         loading.onBack = { [weak self] in self?.close("back") }
         loading.translatesAutoresizingMaskIntoConstraints = false

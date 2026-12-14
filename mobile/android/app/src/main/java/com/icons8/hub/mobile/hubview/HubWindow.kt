@@ -139,7 +139,10 @@ class HubWindow(
     init {
         WebView.setWebContentsDebuggingEnabled(debuggable())
         val background = if (dark) Color.rgb(0x12, 0x12, 0x14) else Color.WHITE
-        container.setBackgroundColor(background)
+        // the system bars' places (the window is edge to edge and padded by them) show the container: the loading screen's
+        // ground while it covers the window, so the bars and the plates are one ground; the page's colour after it
+        container.setBackgroundColor(loading.ground)
+        loading.onCover = { container.setBackgroundColor(if (it) loading.ground else background) }
         configure()
         web.setBackgroundColor(background)   // no white flash before the page paints
         // the page lives below the strip with the hub's name; the loading screen covers both (stripFor may take the strip away)

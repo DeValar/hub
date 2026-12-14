@@ -254,6 +254,18 @@ class LoadingScreen(unittest.TestCase):
         self.assertGreaterEqual(hello_kt.count("e.asking !== ask"), 5)
         self.assertGreaterEqual(hello_swift.count("e.asking == ask"), 3)
 
+    def test_the_system_bars_take_the_skeletons_ground_while_it_shows(self):
+        # the window is edge to edge: the status bar's and the gesture bar's places show what is under them — the loading
+        # screen's ground (the file's, the page's own), not the page's white, while the plates are there
+        kt = self.read(self.HUB, "HubWindow.kt")
+        self.assertIn("container.setBackgroundColor(loading.ground)", kt)
+        self.assertIn("loading.onCover = { container.setBackgroundColor(if (it) loading.ground else background) }", kt)
+        self.assertIn("val ground = skeleton.ground ?:", self.read(self.HUB, "LoadingView.kt"))
+        # iOS: the screen spans the whole window (the bars' places too) on the skeleton's ground
+        swift = self.read("ios", "App", "App", "Hub", "HubWindow.swift")
+        self.assertIn("LoadingView(name: hub.name.isEmpty ? hub.id : hub.name, background: SkeletonView.ground)", swift)
+        self.assertIn("loading.topAnchor.constraint(equalTo: root.topAnchor), loading.bottomAnchor.constraint(equalTo: root.bottomAnchor)", swift)
+
     def test_every_word_of_the_loading_screen_is_shown_by_both_windows(self):
         # the catalog keeps only the loading screen's words the windows say (no dead text in every language)
         import json

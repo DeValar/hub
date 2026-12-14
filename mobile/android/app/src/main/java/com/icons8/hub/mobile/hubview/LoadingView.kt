@@ -45,8 +45,14 @@ class LoadingView(context: Context, private val name: String, private val dark: 
     private val muted = if (dark) Color.rgb(0xA0, 0xA0, 0xA8) else Color.rgb(0x6B, 0x6B, 0x73)
     private val accent = if (dark) Color.rgb(0x5E, 0x9B, 0xFF) else Color.rgb(0x1F, 0x6F, 0xEB)
 
+    /** Its ground: the skeleton's (shell/skeleton.json, the page's own). The window's system bars take it while it shows
+     *  (onCover): no white or grey bands above and below the plates. */
+    val ground = skeleton.ground ?: if (dark) Color.rgb(0x12, 0x12, 0x14) else Color.rgb(0xF1, 0xF1, 0xF3)
+    /** It covers the window (true) or has gone (false). */
+    var onCover: ((Boolean) -> Unit)? = null
+
     init {
-        setBackgroundColor(if (dark) Color.rgb(0x12, 0x12, 0x14) else Color.rgb(0xF1, 0xF1, 0xF3))   // the hub's ground (Clean's --c-shell)
+        setBackgroundColor(ground)
         isClickable = true   // over the page while it shows: nothing reaches the page under it
         addView(skeleton, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         body.orientation = LinearLayout.VERTICAL
@@ -86,6 +92,7 @@ class LoadingView(context: Context, private val name: String, private val dark: 
         skeleton.visibility = View.VISIBLE
         visibility = View.VISIBLE
         alpha = 1f
+        onCover?.invoke(true)
         actions.visibility = View.GONE
         status.setText(if (stage == Stage.CONNECTING) R.string.loading_connecting else R.string.loading_page)
         // one element for a screen reader, the whole wait: the hub's name and that it loads
@@ -125,6 +132,7 @@ class LoadingView(context: Context, private val name: String, private val dark: 
             going = false
             visibility = View.GONE
             alpha = 1f
+            onCover?.invoke(false)
         }.start()
     }
 
@@ -195,6 +203,7 @@ class LoadingView(context: Context, private val name: String, private val dark: 
         body.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         visibility = View.VISIBLE
         alpha = 1f
+        onCover?.invoke(true)
     }
 
     /** The page is there: the screen goes (faded when it was seen). */
