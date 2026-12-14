@@ -275,18 +275,21 @@ class LoopbackProxy(
         headers.addUnsafeNonAscii("If-None-Match", e.etag)
         val request = OkRequest.Builder().url(url).headers(headers.build()).get().build()
         try {
-            (paths?.execute(false, request) ?: client.newCall(request).execute()).use { r ->
-                val a = Answer.recheck(r.code, r.header("Content-Type")) { r.peekBody(4096).string() }
-                if (a.revoked && open) events.revoked()
-                val bytes = if (a.copy == Answer.CopyAct.KEEP) fitting(r) else null
-                if (bytes != null) store?.put(name, rules.downstreamHeaders(r.headers.map { it.first to it.second }), bytes, e.lang)
-                else if (a.copy != Answer.CopyAct.NONE) store?.remove(name)
-            }
+            (paths?.execute(false, request) ?: client.newCall(request).execute()).use { r -> rechecked(name, r, e.lang) }
         } catch (ex: IOException) {
             if (reason(ex) == "key_changed" && open) events.failed("key_changed")
         } catch (ex: Exception) {
             if (open) Log.w(TAG, "revalidate: $ex")
         }
+    }
+
+    /** The hub's answer to a kept copy asked beside, as Answer.recheck reads it: the copy kept, replaced or dropped. */
+    private fun rechecked(name: String, r: okhttp3.Response, lang: String) {
+        val a = Answer.recheck(r.code, r.header("Content-Type")) { r.peekBody(4096).string() }
+        if (a.revoked && open) events.revoked()
+        val bytes = if (a.copy == Answer.CopyAct.KEEP) fitting(r) else null
+        if (bytes != null) store?.put(name, rules.downstreamHeaders(r.headers.map { it.first to it.second }), bytes, lang)
+        else if (a.copy != Answer.CopyAct.NONE) store?.remove(name)
     }
 
     /**
