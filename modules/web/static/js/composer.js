@@ -206,10 +206,12 @@ export function buildComposer(props) {
   let sized = "", measuredText = null, measuredAt = 0, shown = 0;
   // scrollHeight is whole pixels, a line may not be (text size 1.2 is 22.4993 px, a page zoom or a screen ratio makes more of
   // them): the height taken from it can be a fraction short, and the content then scrolls by a fraction of a pixel (a scroll bar
-  // and Clean's fade in an empty field). The field is asked to scroll as far as it can; if it can, it gets a pixel more.
-  // Not when a cap clips it (40% of the window, a theme's own max-height): it scrolls on purpose. Its scroll position stays
+  // and Clean's fade in an empty field). scrollHeight and clientHeight are both whole there, equal, so only the scroll range
+  // shows it: the field is asked to scroll as far as it can; if it can, it gets a pixel more.
+  // Not when a cap clips it (40% of the window, a theme's own max-height in any unit): it scrolls on purpose. A clip is more than
+  // a rounding apart, scrollHeight over clientHeight; the CSS value is not parsed (a percentage is not pixels). Its scroll position stays
   const fit = () => {
-    if (shown >= Math.min(innerHeight * 0.4, parseFloat(getComputedStyle(ta).maxHeight) || Infinity)) return;
+    if (shown >= innerHeight * 0.4 || ta.scrollHeight - ta.clientHeight > 1) return;
     const top = ta.scrollTop;
     ta.scrollTop = 1e6;
     const short = ta.scrollTop > 0;

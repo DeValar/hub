@@ -29929,6 +29929,32 @@ class CleanTheme(PageInChrome):
         self.assertGreater(end["was"], 100, end)               # it did scroll
         self.assertEqual((end["one"], end["same"]), (end["was"],) * 2, end)   # and stays where it was, not at the first line
 
+    def test_a_percentage_max_height_is_not_read_as_pixels_by_the_height_fit(self):
+        # a theme may cap the field in percent: getComputedStyle keeps "50%" there, and "50" read as pixels stopped the height fit
+        # for any field over 50 px, so a fractional line stuck out again (a scroll bar and Clean's fade). Page zoom 1.51 and text
+        # size 1.2 make three lines overflow by a fraction (scrollHeight and clientHeight are equal there: whole pixels).
+        # Case "far": 50% of a parent 600 px high is 300 px, three lines do not reach it, the field is covered as without a cap.
+        # Case "clips": 50% of 200 px is 100 px, eight lines are over it: the box stays at the cap, the fit does not push it
+        self.maps_agent()
+        field = "document.querySelector('.dock .composer textarea')"
+        run = (f"(() => {{ const t = {field}; t.focus(); t.parentElement.style.height = '__PARENT__px'; t.style.setProperty('max-height', '50%', 'important');"
+               " const put = (v) => { t.value = v; t.dispatchEvent(new InputEvent('input', {bubbles: true})); };"
+               " for (let i = 1; i <= __LINES__; i++) put(Array(i).fill('line').join('\\n'));"
+               " const box = t.getBoundingClientRect().height, parent = t.parentElement.getBoundingClientRect().height;"
+               " return JSON.stringify({ cap: getComputedStyle(t).maxHeight, box, parent, range: (t.scrollTop = 1e6, t.scrollTop) }); })()")
+        zoom = {"eval": "(document.documentElement.style.zoom = '1.51', 1)"}
+        for case, parent, lines in (("far", 600, 3), ("clips", 200, 8)):
+            with self.subTest(case=case):
+                got = self.page(*self.open_clean_chat(1, "1.2"), zoom, {"sleep": 500},
+                                {"eval": run.replace("__PARENT__", str(parent)).replace("__LINES__", str(lines))})
+                end = json.loads(got[-1]["eval"])
+                self.assertEqual(end["cap"], "50%", end)
+                if case == "far":
+                    self.assertGreater(end["box"], 50 * 1.51, end)    # three lines, over the 50 px that "50%" reads as
+                    self.assertEqual(end["range"], 0, end)            # and nothing sticks out of the box
+                else:
+                    self.assertLess(abs(end["box"] - end["parent"] / 2), 0.5, end)   # it stops at the cap, not a pixel over
+
     def test_the_message_field_follows_its_text_in_clean(self):
         self.check_the_message_field_follows_its_text(self.go("#/s/a"))
 
