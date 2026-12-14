@@ -22,23 +22,17 @@ const root = document.documentElement;
 
 export const on = /\bAgentsHubCache\/1\b/.test(navigator.userAgent);
 
-// The fields of a session the first screen draws — its row in the list, the head of its chat, its panel — read off the
-// page's code and the themes (Classic, Clean). The rest of a session (the answers it got, its process) grows with the hub
-// and waits for the live snapshot, seconds later.
-export const SESSION = ["about", "attention", "away", "background", "backlog", "claude", "compacting", "context", "core_unread",
-  "critic", "cwd", "effort", "engine", "engine_off", "executors_live", "gist", "icon", "info", "kind", "label", "label_crew",
-  "last_out", "limit_cut", "mcp_wait", "minihub", "minihub_dirty", "minihub_pending", "model", "name", "out_head",
-  "out_head_ts", "own_icon", "owner_out", "owner_reply", "parallel", "parked", "pending", "raised_by", "recap", "refused",
-  "relay", "reply_head", "reply_ts", "requests", "retired", "role", "seen", "session_id", "shown", "since", "solo_auto", "spec",
-  "specs_on", "state", "status", "stopped", "stops", "system", "terminal", "todos", "tools", "trains", "unread", "usage",
-  "waited", "waiting"];
+// A session's row as kept: whole, but for what piles up with the hub and no screen draws before the live snapshot —
+// the answers it got (a card this page answered marks itself by them; a page just started answered none) and its settled
+// tool requests (the list marks only those waiting for the owner, sidebar needsOwner). Read off the page's code and the
+// themes (Classic, Clean): a field the core adds later stays kept, plugins see the row they see live.
+const PILED = ["answered"];
 // the jobs a screen shows (the schedule's list, a chat's "in the schedule" chip); done and removed ones only pile up
 const LIVE_JOBS = ["active", "paused", "expired"];
 
 const session = (s) => {
-  const o = {};
-  for (const k of SESSION) if (s[k] !== undefined) o[k] = s[k];
-  // the list marks only the requests that wait for the owner (sidebar needsOwner); granted and denied ones only pile up
+  const o = { ...s };
+  for (const k of PILED) delete o[k];
   if (Array.isArray(o.requests)) o.requests = o.requests.filter((r) => r?.state === "needs-owner");
   return o;
 };
