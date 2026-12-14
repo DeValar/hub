@@ -26,6 +26,10 @@ const ROUTE = "abcdefghijklmnopqrstuvwxyz";
 const S = "s1.example.test";
 const skip = !SERIAL || !APK ? "HUB_E2E_SERIAL and HUB_E2E_APK name the emulator and the test build" : false;
 const PERF = !!process.env.HUB_E2E_PERF;
+// the stand's page and sign-in form are an earlier hub's (HUB_E2E_EARLIER_HUB=1: the core's tree before the page said its
+// state, html[data-hub-state]): the window goes by the page's marks, at the same moments
+const EARLIER_HUB = !!process.env.HUB_E2E_EARLIER_HUB;
+const STATE = "document.documentElement.getAttribute('data-hub-state')";
 const ANDROID = process.env.ANDROID_HOME || path.join(os.homedir(), ".cache", "hub-mobile", "android-sdk");
 const PYLIB = path.join(os.homedir(), ".hub-core", "pylib");
 
@@ -464,11 +468,12 @@ test("started again with the hub out of reach: the hub as last seen, then live o
     await relaunch();   // the last hub opens by itself
     const p2 = await until("the window", async () => (await windowPage()).split(":")[2]?.replace(/\D.*$/, ""), 30000);
     const kept = await until("the kept hub on the screen", () => cdp(`127.0.0.1:${p2}`,
-      "document.documentElement.classList.contains('from-cache') && ({ title: document.title, rows: document.querySelectorAll('[data-session], .srow, .feed [data-key]').length, s: document.querySelector('#conn .dot')?.dataset.s })"), 30000);
+      `document.documentElement.classList.contains('from-cache') && ({ title: document.title, rows: document.querySelectorAll('[data-session], .srow, .feed [data-key]').length, s: document.querySelector('#conn .dot')?.dataset.s, state: ${STATE} })`), 30000);
     console.log(`HUBE2E first screen with no hub: ${Date.now() - t0} ms`);
     assert.equal(kept.title, title);
     assert.ok(kept.rows > 0, `the list as it was: ${JSON.stringify(kept)}`);
     assert.notEqual(kept.s, "ok", "not said to be live");
+    assert.equal(kept.state, EARLIER_HUB ? null : "cached", "the page's own word");
     await until("the loading screen gone", () => !/Loading the hub|Connecting|Getting the hub/.test(screen()), 15000);
     adb("reverse", `tcp:${hubPort}`, `tcp:${hubPort}`);   // the hub back
     await until("live", () => cdp(`127.0.0.1:${p2}`, "!document.documentElement.classList.contains('from-cache') && ['ok', 'warn'].includes(document.querySelector('#conn .dot')?.dataset.s)"), 90000);
@@ -517,15 +522,17 @@ test("a stream opened, its first snapshot late: the loading screen stays until t
     });
     const waiting = await until("the stream open, no snapshot yet, the screen still there", async () => {
       if (!screen().includes("Getting the hub's sessions")) return false;
-      const p = await cdp(`127.0.0.1:${port}`, "({ s: document.querySelector('#conn .dot')?.dataset.s, snap: document.documentElement.getAttribute('data-snap') })");
+      const p = await cdp(`127.0.0.1:${port}`, `({ s: document.querySelector('#conn .dot')?.dataset.s, snap: document.documentElement.getAttribute('data-snap'), state: ${STATE} })`);
       return p.s === "ok" && p;
     }, 20000);
     assert.equal(waiting.snap, "", `the connection mark is on, the first snapshot is not: ${JSON.stringify(waiting)}`);
+    assert.equal(waiting.state, EARLIER_HUB ? null : "", `the page's own word: not there yet (${JSON.stringify(waiting)})`);
     await sleep(2000);
     assert.ok(screen().includes("Getting the hub's sessions"), "the screen holds while the connection mark is on and the list is not");
     await until("the screen gone", () => !/Getting the hub's sessions|Loading the hub|Connecting/.test(screen()), 30000);
-    const p = await cdp(`127.0.0.1:${port}`, "({ snap: document.documentElement.dataset.snap, rows: document.querySelectorAll('[data-session], .srow, .feed [data-key]').length })");
+    const p = await cdp(`127.0.0.1:${port}`, `({ snap: document.documentElement.dataset.snap, rows: document.querySelectorAll('[data-session], .srow, .feed [data-key]').length, state: ${STATE} })`);
     assert.equal(p.snap, "1", `the list was there when the screen went: ${JSON.stringify(p)}`);
+    assert.equal(p.state, EARLIER_HUB ? null : "ok", `the page's own word: ${JSON.stringify(p)}`);
   }); } finally {
     fs.rmSync(path.join(tmp, "late-snapshot"), { force: true });
   }
@@ -717,6 +724,7 @@ test("a hub with a password: the window shows its sign-in form, signed in — th
     }, 30000).catch(async (e) => { await shots("signin-failed"); throw e; });
     await shots("signin");
     assert.equal(await until("the open call answered", () => cdp("localhost", "window.__opened")), "opened");
+    assert.equal(await cdp(`127.0.0.1:${port}`, STATE), EARLIER_HUB ? null : "signin", "the form's own word");
     // the window's own screen gone: the form is what the person sees, not a broken connection with "Try again"
     const seen = await until("the loading screen gone", () => {
       const x = screen();
