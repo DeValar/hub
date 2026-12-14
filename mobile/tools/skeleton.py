@@ -12,8 +12,8 @@ anew.
     python3 mobile/tools/skeleton.py --images   the launch screen's pictures (ios/App/App/Assets.xcassets/LaunchSkeleton*)
 
 shell/skeleton.json: the plates in points from the top of the page's viewport (under the status bar and the window's strip),
-`x` from the start edge or `end` from the far one; the list's box (its top, its fades); the ground and the plates' colour,
-light and dark (RGBA, alpha 0..1). tests/test_web_e2e.py measures the page the same way and checks the file still agrees.
+`x` from the start edge or `end` from the far one; the list's box (its top, its sides from the edges, its fades); the ground and the plates' colour,
+light and dark (RGBA, alpha 0..1); the band of light that sweeps the list (`shine`: its colour, width, sweep and curve). tests/test_web_e2e.py measures the page the same way and checks the file still agrees.
 """
 import base64
 import json
@@ -48,6 +48,17 @@ def rgba(css):
     return [int(n[0]), int(n[1]), int(n[2]), round(n[3], 3) if len(n) > 3 else 1]
 
 
+def shine(light, dark):
+    """The list's band of light: its colour in both looks, its width (a part of the list's box, `list` start..end, which
+    also clips it), its sweep from `from` to `to` band widths in `ms`, linear and endless, start to end. The windows run it on the wall clock's phase (Unix ms % ms), as the
+    page does (js/skeleton.js), so the hand-over shows one band. None — the page has no band (then the plates stand still)."""
+    a, b = light.get("shine"), dark.get("shine")
+    if not a or not b:
+        return None
+    return {"light": rgba(a["color"]), "dark": rgba(b["color"]), "width": a["width"], "from": a["from"], "to": a["to"],
+            "ms": a["ms"], "easing": a["easing"]}
+
+
 def spec(light, dark):
     """The file's content from the page measured light and dark (the geometry is the same; the colours are each its own)."""
     return {
@@ -55,9 +66,10 @@ def spec(light, dark):
                  "measured 390 wide by mobile/tools/skeleton.py: the app draws it from its first frame until the page has "
                  "drawn its own. Do not edit: run the tool.",
         "width": light["width"],
-        "list": {k: light["list"][k] for k in ("top", "fadeIn", "fadeOut")},
+        "list": {k: light["list"][k] for k in ("top", "start", "end", "fadeIn", "fadeOut")},
         "ground": {"light": rgba(light["ground"]), "dark": rgba(dark["ground"])},
         "plate": {"light": rgba(light["plate"]), "dark": rgba(dark["plate"])},
+        "shine": shine(light, dark),
         "plates": light["plates"],
     }
 
@@ -89,7 +101,7 @@ def differences(want, got):
             for i, (x, y) in enumerate(zip(a, b)):
                 near(x, y, f"{path}{i}.")
         elif isinstance(a, (int, float)) and isinstance(b, (int, float)):
-            if abs(a - b) > (0.01 if isinstance(a, float) and a < 1 and path.startswith(("ground", "plate")) else TOLERANCE):
+            if abs(a - b) > (0.01 if isinstance(a, float) and a < 1 and path.startswith(("ground", "plate", "shine")) else TOLERANCE):
                 out.append(f"{path[:-1]}: {a} in the file, {b} on the page")
         elif a != b:
             out.append(f"{path[:-1]}: {a!r} in the file, {b!r} on the page")

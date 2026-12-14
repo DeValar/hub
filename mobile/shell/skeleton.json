@@ -1,9 +1,10 @@
 {
  "about": "The page's skeleton of the list as the app's window shows it before the hub's first snapshot, measured 390 wide by mobile/tools/skeleton.py: the app draws it from its first frame until the page has drawn its own. Do not edit: run the tool.",
  "width": 390,
- "list": {"top": 72.22, "fadeIn": 8, "fadeOut": 56},
+ "list": {"top": 72.22, "start": 20, "end": 20, "fadeIn": 8, "fadeOut": 56},
  "ground": {"light": [241, 241, 243, 1], "dark": [18, 18, 20, 1]},
  "plate": {"light": [0, 0, 0, 0.06], "dark": [255, 255, 255, 0.08]},
+ "shine": {"light": [255, 255, 255, 0.5], "dark": [255, 255, 255, 0.06], "width": 0.4, "from": -1, "to": 2.5, "ms": 1400, "easing": "linear"},
  "plates": [
   {"y": 17.11, "w": 136, "h": 20, "r": 6, "end": 16},
   {"x": 20, "y": 84.22, "w": 40, "h": 40, "r": 8},

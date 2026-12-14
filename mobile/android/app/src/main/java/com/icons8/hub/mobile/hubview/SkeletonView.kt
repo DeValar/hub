@@ -1,5 +1,6 @@
 package com.icons8.hub.mobile.hubview
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -18,13 +19,19 @@ import org.json.JSONObject
  * colours (the owner, 14.12: the app opens on the skeleton, never an empty window). Nothing is drawn anew here — the plates
  * are the shell's skeleton.json (in the app with the shell, assets `public/`), which mobile/tools/skeleton.py measures from
  * the page's own skeleton and tests/test_web_e2e.py checks against it. Only the plates: the head of the list (the hub's
- * name, the chips, ☰) is the page's own type and comes with the page, in place. The plates stand still. The same view as the
- * iOS SkeletonView.
+ * name, the chips, ☰) is the page's own type and comes with the page, in place. The page's band of light sweeps the list here
+ * too, the same band (its colour, width, sweep and curve are the file's, measured from the page) on the same phase — the wall
+ * clock's, as the page runs its own — so when the page's skeleton takes the place of this one the band goes on where it was;
+ * none when the system's animations are off (the page's reduced motion follows the same switch). The same view as the iOS
+ * SkeletonView.
  */
 class SkeletonView(context: Context, private val dark: Boolean) : View(context) {
     class Plate(val x: Float?, val end: Float?, val y: Float, val w: Float, val h: Float, val r: Float)
-    class Spec(val plates: List<Plate>, val listTop: Float, val fadeIn: Float, val fadeOut: Float,
-               val groundLight: Int, val groundDark: Int, val plateLight: Int, val plateDark: Int)
+    /** The band of light: `width` a part of the list's, sweeping from `from` to `to` band widths in `ms`, linear, endless. */
+    class Shine(val light: Int, val dark: Int, val width: Float, val from: Float, val to: Float, val ms: Long)
+    class Spec(val plates: List<Plate>, val listTop: Float, val listStart: Float, val listEnd: Float, val fadeIn: Float,
+               val fadeOut: Float, val groundLight: Int, val groundDark: Int, val plateLight: Int, val plateDark: Int,
+               val shine: Shine?)
 
     /** Where the page's viewport begins in this view (under the status bar and the window's strip), px: the plates' 0. */
     var contentTop = 0
@@ -36,6 +43,7 @@ class SkeletonView(context: Context, private val dark: Boolean) : View(context) 
     private val spec = load(context)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fade = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+    private val light = Paint()
     private val box = RectF()
 
     init {
@@ -62,6 +70,21 @@ class SkeletonView(context: Context, private val dark: Boolean) : View(context) 
         // the rows and the groups' headings, faded at both ends as the page's list is (its mask): drawn in a layer, then cut
         val layer = canvas.saveLayer(0f, listTop, width.toFloat(), listBottom, null)
         for (p in s.plates) if (p.y >= s.listTop) plate(canvas, p, d)
+        val sh = s.shine
+        if (sh != null && ValueAnimator.areAnimatorsEnabled()) {
+            // the band over the plates, inside the list's box across, where the wall clock's phase puts it; drawn again next frame
+            val start = s.listStart * d
+            val across = (width - start - s.listEnd * d).coerceAtLeast(0f)
+            val w = across * sh.width
+            val x = start + w * (sh.from + (sh.to - sh.from) * phase(System.currentTimeMillis(), sh.ms).toFloat())
+            val c = if (dark) sh.dark else sh.light
+            light.shader = LinearGradient(x, 0f, x + w, 0f, intArrayOf(c and 0x00FFFFFF, c, c and 0x00FFFFFF), null, Shader.TileMode.CLAMP)
+            canvas.save()
+            canvas.clipRect(start, listTop, start + across, listBottom)
+            canvas.drawRect(x, listTop, x + w, listBottom, light)
+            canvas.restore()
+            postInvalidateOnAnimation()
+        }
         val h = listBottom - listTop
         fade.shader = LinearGradient(0f, listTop, 0f, listBottom, intArrayOf(0, Color.BLACK, Color.BLACK, 0),
             floatArrayOf(0f, (s.fadeIn * d / h).coerceIn(0f, 1f), ((h - s.fadeOut * d) / h).coerceIn(0f, 1f), 1f), Shader.TileMode.CLAMP)
@@ -95,12 +118,29 @@ class SkeletonView(context: Context, private val dark: Boolean) : View(context) 
                 val p = a.getJSONObject(i)
                 Plate(if (p.has("x")) p.getDouble("x").toFloat() else null, if (p.has("end")) p.getDouble("end").toFloat() else null,
                     p.getDouble("y").toFloat(), p.getDouble("w").toFloat(), p.getDouble("h").toFloat(), p.optDouble("r", 0.0).toFloat())
-            }.filter { it.x != null || it.end != null }, list.optDouble("top", 0.0).toFloat(), list.optDouble("fadeIn", 0.0).toFloat(),
+            }.filter { it.x != null || it.end != null }, list.optDouble("top", 0.0).toFloat(), list.optDouble("start", 0.0).toFloat(),
+                list.optDouble("end", 0.0).toFloat(), list.optDouble("fadeIn", 0.0).toFloat(),
                 list.optDouble("fadeOut", 0.0).toFloat(), color(g.getJSONArray("light")), color(g.getJSONArray("dark")),
-                color(c.getJSONArray("light")), color(c.getJSONArray("dark")))
+                color(c.getJSONArray("light")), color(c.getJSONArray("dark")), shine(o.optJSONObject("shine")))
         } catch (_: Exception) {
             null
         }
+
+        /** The file's band, or null (none in the file, or one this view cannot run: only a linear sweep is drawn, as the page has it). */
+        fun shine(o: JSONObject?): Shine? = try {
+            if (o == null || o.optString("easing") != "linear") null else {
+                val w = o.getDouble("width").toFloat()
+                val ms = o.getDouble("ms").toLong()
+                if (w <= 0f || ms <= 0L) null else Shine(color(o.getJSONArray("light")), color(o.getJSONArray("dark")), w,
+                    o.getDouble("from").toFloat(), o.getDouble("to").toFloat(), ms)
+            }
+        } catch (_: Exception) {
+            null
+        }
+
+        /** Where the band is at a moment, 0..<1 of its sweep: the wall clock's phase (Unix ms % one sweep), the page's own
+         *  (js/skeleton.js alignListBand) — two skeletons on one phone show one band. */
+        fun phase(nowMs: Long, sweepMs: Long): Double = Math.floorMod(nowMs, sweepMs).toDouble() / sweepMs
 
         /** [r, g, b, a] — 0…255 and an alpha 0…1, as the page's CSS has it. */
         fun color(a: JSONArray): Int = (Math.round(a.getDouble(3) * 255).toInt() shl 24) or (a.getInt(0) shl 16) or

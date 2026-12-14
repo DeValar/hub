@@ -5,15 +5,20 @@ import UIKit
 /// plates are the shell's skeleton.json (copied into the app with the shell, `public/`), which mobile/tools/skeleton.py
 /// measures from the page's own skeleton and tests/test_web_e2e.py checks against it; the launch screen's pictures are shot
 /// from the same page. Only the plates: the head of the list (the hub's name, the chips, ☰) is the page's own type and comes
-/// with the page, in place. The plates stand still (the page's band of light comes with the page). The same view as the
-/// Android SkeletonView.
+/// with the page, in place. The page's band of light sweeps the list here too, the same band (its colour, width, sweep and
+/// curve are the file's, measured from the page) on the same phase — the wall clock's, as the page runs its own — so when
+/// the page's skeleton takes the place of this one the band goes on where it was; none with Reduce Motion, as on the page.
+/// The same view as the Android SkeletonView.
 final class SkeletonView: UIView {
     struct Plate { let x: CGFloat?, end: CGFloat?, y: CGFloat, w: CGFloat, h: CGFloat, r: CGFloat }
+    /// The band of light: `width` a part of the list's, sweeping from `from` to `to` band widths in `ms`, linear, endless.
+    struct Shine { let light: UIColor, dark: UIColor, width: CGFloat, from: CGFloat, to: CGFloat, ms: Double }
     struct Spec {
         let plates: [Plate]
-        let listTop: CGFloat, fadeIn: CGFloat, fadeOut: CGFloat
+        let listTop: CGFloat, listStart: CGFloat, listEnd: CGFloat, fadeIn: CGFloat, fadeOut: CGFloat
         let ground: (light: UIColor, dark: UIColor)
         let plate: (light: UIColor, dark: UIColor)
+        let shine: Shine?
     }
 
     /// The file of this build (nil — not there or not readable: no plates, the ground alone).
@@ -33,8 +38,23 @@ final class SkeletonView: UIView {
             guard x != nil || end != nil else { return nil }
             return Plate(x: x, end: end, y: y, w: w, h: h, r: n(p["r"]) ?? 0)
         }
-        return Spec(plates: all, listTop: n(list["top"]) ?? 0, fadeIn: n(list["fadeIn"]) ?? 0, fadeOut: n(list["fadeOut"]) ?? 0,
-                    ground: (gl, gd), plate: (pl, pd))
+        return Spec(plates: all, listTop: n(list["top"]) ?? 0, listStart: n(list["start"]) ?? 0, listEnd: n(list["end"]) ?? 0, fadeIn: n(list["fadeIn"]) ?? 0, fadeOut: n(list["fadeOut"]) ?? 0,
+                    ground: (gl, gd), plate: (pl, pd), shine: shine(o["shine"]))
+    }
+
+    /// The file's band, or nil (none in the file, or one this view cannot run: only a linear sweep is drawn, as the page has it).
+    static func shine(_ v: Any?) -> Shine? {
+        let n = { (v: Any?) in (v as? NSNumber).map { CGFloat(truncating: $0) } }
+        guard let o = v as? [String: Any], o["easing"] as? String == "linear", let light = color(o["light"]), let dark = color(o["dark"]),
+              let w = n(o["width"]), w > 0, let from = n(o["from"]), let to = n(o["to"]), let ms = n(o["ms"]), ms > 0 else { return nil }
+        return Shine(light: light, dark: dark, width: w, from: from, to: to, ms: Double(ms))
+    }
+
+    /// Where the band is at a moment, 0..<1 of its sweep: the wall clock's phase (Unix ms % one sweep), the page's own
+    /// (js/skeleton.js alignListBand) — two skeletons on one phone show one band.
+    static func phase(nowMs: Double, sweepMs: Double) -> Double {
+        let p = nowMs.truncatingRemainder(dividingBy: sweepMs) / sweepMs
+        return p < 0 ? p + 1 : p
     }
 
     /// [r, g, b, a] — 0…255 and an alpha 0…1, as the page's CSS has it.
@@ -58,7 +78,9 @@ final class SkeletonView: UIView {
     private let head = CALayer()     // the limits' plate in the chips' row: above the list, no fade
     private let list = CALayer()     // the rows and the groups' headings, faded at both ends as the page's list (its mask)
     private let fade = CAGradientLayer()
-    private var drawn: (CGSize, CGFloat, CGFloat, Bool)?
+    private let lane = CALayer()           // the list's box across (its sides), which holds and clips the band
+    private let band = CAGradientLayer()   // the band of light, in the list: under its fade, as the page's
+    private var drawn: (CGSize, CGFloat, CGFloat, Bool, Bool)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -77,7 +99,16 @@ final class SkeletonView: UIView {
         list.mask = fade
         // the system's look switched while it shows: the ground's colour (dynamic) and with it the plates' are drawn again
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: SkeletonView, _: UITraitCollection) in v.setNeedsLayout() }
+        lane.masksToBounds = true
+        lane.addSublayer(band)
+        band.startPoint = CGPoint(x: 0, y: 0.5)
+        band.endPoint = CGPoint(x: 1, y: 0.5)
+        // Reduce Motion switched while it shows: the band goes or comes
+        NotificationCenter.default.addObserver(self, selector: #selector(motionChanged),
+                                               name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
+
+    @objc private func motionChanged() { setNeedsLayout() }
 
     required init?(coder: NSCoder) { fatalError("not from a storyboard") }
 
@@ -90,9 +121,9 @@ final class SkeletonView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard let s = Self.spec else { return }
-        let size = bounds.size, dark = self.dark
-        if let d = drawn, d.0 == size, d.1 == top, d.2 == bottomInset, d.3 == dark { return }
-        drawn = (size, top, bottomInset, dark)
+        let size = bounds.size, dark = self.dark, still = UIAccessibility.isReduceMotionEnabled
+        if let d = drawn, d.0 == size, d.1 == top, d.2 == bottomInset, d.3 == dark, d.4 == still { return }
+        drawn = (size, top, bottomInset, dark, still)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         head.sublayers?.forEach { $0.removeFromSuperlayer() }
@@ -119,6 +150,25 @@ final class SkeletonView: UIView {
                 l.frame = CGRect(x: x, y: top + p.y, width: p.w, height: p.h)
                 head.addSublayer(l)
             }
+        }
+        band.removeAnimation(forKey: "shine")
+        if let sh = s.shine, !still, listHeight > 0 {
+            let c = dark ? sh.dark : sh.light, across = max(0, size.width - s.listStart - s.listEnd), w = across * sh.width
+            band.colors = [c.withAlphaComponent(0).cgColor, c.cgColor, c.withAlphaComponent(0).cgColor]
+            lane.frame = CGRect(x: s.listStart, y: 0, width: across, height: listHeight)
+            band.frame = CGRect(x: 0, y: 0, width: w, height: listHeight)
+            list.addSublayer(lane)   // over the plates
+            let a = CABasicAnimation(keyPath: "transform.translation.x")
+            a.fromValue = sh.from * w
+            a.toValue = sh.to * w
+            a.duration = sh.ms / 1000
+            a.repeatCount = .infinity
+            a.timingFunction = CAMediaTimingFunction(name: .linear)
+            a.isRemovedOnCompletion = false
+            // begun as long ago as the wall clock's phase says: the band stands where the page's stands at this moment
+            a.beginTime = band.convertTime(CACurrentMediaTime(), from: nil)
+                - Self.phase(nowMs: Date().timeIntervalSince1970 * 1000, sweepMs: sh.ms) * a.duration
+            band.add(a, forKey: "shine")
         }
         CATransaction.commit()
     }

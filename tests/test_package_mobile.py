@@ -157,8 +157,25 @@ class LaunchSkeleton(unittest.TestCase):
         import json
         self.assertEqual(json.loads(self.read("capacitor.config.json"))["webDir"], "shell")   # what goes there: the shell's folder
         for code in (swift, kotlin):
-            for key in ("plates", "ground", "plate", "fadeIn", "fadeOut", "end"):
+            for key in ("plates", "ground", "plate", "fadeIn", "fadeOut", "end", "shine", "start", "width", "from", "to", "ms", "easing"):
                 self.assertIn(f'"{key}"', code)
+
+    def test_the_band_of_light_is_the_pages_and_runs_on_the_wall_clock_as_the_page_does(self):
+        # the window's skeleton sweeps the page's band (measured into the file) on the phase the page's own takes: Unix ms % one
+        # sweep (js/skeleton.js alignListBand) — at the hand-over the two are one band, nothing jumps; with reduced motion none
+        b = self.spec()["shine"]
+        self.assertEqual(b["easing"], "linear", "the windows draw a linear sweep only")
+        self.assertTrue(0 < b["width"] < 1 and b["from"] < 0 < 1 < b["to"] and b["ms"] > 0, b)
+        self.assertTrue(all(len(c) == 4 and 0 < c[3] <= 1 for c in (b["light"], b["dark"])), b)
+        swift = self.read("ios", "App", "App", "Hub", "SkeletonView.swift")
+        kotlin = self.read("android", "app", "src", "main", "java", "com", "icons8", "hub", "mobile", "hubview", "SkeletonView.kt")
+        self.assertIn("Date().timeIntervalSince1970 * 1000", swift)
+        self.assertIn("System.currentTimeMillis()", kotlin)
+        self.assertIn("UIAccessibility.isReduceMotionEnabled", swift)
+        self.assertIn("ValueAnimator.areAnimatorsEnabled()", kotlin)
+        with open(os.path.join(mobile.ROOT, "modules", "web", "static", "js", "skeleton.js"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("a.startTime = -(performance.timeOrigin % sweep)", page)
 
 
 if __name__ == "__main__":

@@ -33,10 +33,20 @@ JSON.stringify((() => {
   const mask = list ? getComputedStyle(list).maskImage || getComputedStyle(list).webkitMaskImage : "";
   const stops = [...String(mask).matchAll(/(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
   const plate = document.querySelector("#sk-list .sk-av");
+  // the band of light over the list: its colour (the gradient's middle; its ends are the colour at no alpha), its width as a part
+  // of the list's, where its sweep starts and ends in band widths (the keyframes' translateX), one sweep in ms and its curve
+  const band = list && list.querySelector(".sk-shine"), bs = band && getComputedStyle(band);
+  const anim = band && band.getAnimations().find((a) => /^sk-shine/.test(a.animationName || ""));
+  const frames = anim ? anim.effect.getKeyframes().map((k) => parseFloat(String(k.transform).replace(/^translateX\(/, "")) / 100) : [];
+  const shine = bs && bs.display !== "none" && anim ? {
+    color: (String(bs.backgroundImage).match(/rgba?\([^)]*\)/g) || [])[1] || "",
+    width: r2(band.getBoundingClientRect().width / lb.width), from: frames[0], to: frames[frames.length - 1],
+    ms: Number(anim.effect.getTiming().duration), easing: bs.animationTimingFunction,
+  } : null;
   return {
     width: W, height: document.documentElement.clientHeight,
-    list: { top: r2(lb.y), bottom: r2(lb.bottom), fadeIn: stops[0] ?? 0, fadeOut: stops[1] ?? 0 },
-    ground: getComputedStyle(document.body).backgroundColor, plate: plate ? getComputedStyle(plate).backgroundColor : "",
+    list: { top: r2(lb.y), bottom: r2(lb.bottom), start: r2(lb.x ?? 0), end: r2(W - (lb.right ?? W)), fadeIn: stops[0] ?? 0, fadeOut: stops[1] ?? 0 },
+    ground: getComputedStyle(document.body).backgroundColor, plate: plate ? getComputedStyle(plate).backgroundColor : "", shine,
     dark: document.documentElement.classList.contains("th-clean-dark"), plates,
   };
 })())

@@ -29,6 +29,34 @@ class SkeletonViewTest {
     }
 
     @Test
+    fun theShellsFileHasThePagesBand() {
+        val s = SkeletonView.parse(file())!!
+        val b = s.shine
+        assertNotNull("the band of light of the page's skeleton", b)
+        b!!
+        assertEquals(0x80FFFFFF.toInt(), b.light)   // white at 0.5 (127.5 rounds up)
+        assertEquals(0x0FFFFFFF, b.dark)    // white at 0.06
+        assertTrue(b.width > 0f && b.width < 1f && b.from < 0f && b.to > 1f && b.ms > 0L)
+        assertTrue(s.listStart >= 0f && s.listEnd >= 0f)
+    }
+
+    @Test
+    fun theBandIsWhereTheWallClockSaysAsOnThePage() {
+        assertEquals(0.0, SkeletonView.phase(1_400_000L, 1400L), 1e-9)
+        assertEquals(0.5, SkeletonView.phase(1_400_700L, 1400L), 1e-9)
+        assertEquals(0.25, SkeletonView.phase(350L, 1400L), 1e-9)
+    }
+
+    @Test
+    fun aBandOtherThanALinearSweepIsNotDrawn() {
+        val base = "{\"light\": [255, 255, 255, 0.5], \"dark\": [255, 255, 255, 0.06], \"width\": 0.4, \"from\": -1, \"to\": 2.5, \"ms\": 1400"
+        assertNotNull(SkeletonView.shine(org.json.JSONObject("$base, \"easing\": \"linear\"}")))
+        assertNull(SkeletonView.shine(org.json.JSONObject("$base, \"easing\": \"ease\"}")))
+        assertNull(SkeletonView.shine(org.json.JSONObject("$base}")))
+        assertNull(SkeletonView.shine(null))
+    }
+
+    @Test
     fun aBrokenFileDrawsNoPlates() {
         for (bad in listOf("", "{}", "[]", "{\"plates\": []}", "not json")) assertNull(bad, SkeletonView.parse(bad))
     }

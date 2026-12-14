@@ -33729,6 +33729,28 @@ class CleanTheme(PageInChrome):
         self.assertEqual(tool.differences(want, tool.spec(got["light"], got["dark"])), [],
                          "mobile/shell/skeleton.json is not the page's skeleton: run python3 mobile/tools/skeleton.py --write --images")
 
+    def test_the_lists_band_of_light_runs_on_the_wall_clocks_phase_as_the_apps_own_skeleton(self):
+        # the phone app sweeps the page's band over its own skeleton before the page is there, where Unix ms % one sweep puts it
+        # (SkeletonView, iOS and Android); the page's band must stand at the same place at that moment, not where its own start
+        # put it — else at the hand-over the band jumps
+        app = ("{ const u = navigator.userAgent + ' AgentsHub/1.0 (iOS) AgentsHubSwitch/1';"
+               " Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => u }); }"
+               " window.webkit = { messageHandlers: { hubSwitch: { postMessage() {} } } };")
+        probe = ("(() => { const b = document.querySelector('#sk-list > .sk-shine');"
+                 " const a = b && b.getAnimations().find((x) => /^sk-shine/.test(x.animationName));"
+                 " if (!a) return -1; const sweep = a.effect.getTiming().duration;"
+                 " const want = (performance.timeOrigin + document.timeline.currentTime) % sweep, got = a.currentTime % sweep;"
+                 " const d = Math.abs(got - want); return Math.min(d, sweep - d); })()")
+        with self.sk_stream_held(seconds=8):
+            r = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank"},
+                          {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
+                          {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": app},
+                          {"until": "!!document.getElementById('sk-list') && document.documentElement.hasAttribute('data-snap')", "ms": 8000},
+                          {"sleep": 300}, {"eval": probe}, {"touch": False})
+        self.assertTrue(r[5]["until"], "no skeleton in the app's window")
+        self.assertGreaterEqual(r[7]["eval"], 0, "the list has no band")
+        self.assertLess(r[7]["eval"], 5, "the band is not where the wall clock's phase puts it (ms apart)")
+
     def test_in_the_phone_app_the_limits_plate_stands_in_the_chips_row_and_the_limits_come_to_its_place(self):
         # the app that switches hubs (html.app-switch) heads its list with the chips' row and the limits at its right end: until the
         # first snapshot the plate of the limits stands there (not in the footer, which that head leaves empty) and the live limits then
