@@ -1119,19 +1119,27 @@ def _answered(st, sess, did, ev, data, ctx, aside=False):
     d.pop("held", None)   # an ordinary result is newer than the held one: it goes out
     # what it held for its background goes out with it, before it (journal 14.12: a held report behind "the report
     # above stands" reached nobody); a "—" after a held report is the report
-    reply = _with_held(d.pop("bg_held", None), data.get("text"))
+    first = _reply_out(st, d, _with_held(d.pop("bg_held", None), data.get("text")), ev, later)
+    move(st, d, "_followup" if later else "_answered", ev, ctx, first=first, said=data.get("text") or "")
+
+
+def _reply_out(st, d, reply, ev, later):
+    """The task's reply is this (a turn's result with the lines held before it, or the held lines released by the
+    timer): into the record, with its quiet and reminder marks. True — it goes to the hub as the task's result, not as
+    a continuation (move: first). later: the task was handed in already."""
+    out = (reply or "").strip()
     # the first turn said only "—" (the task went to replied silently): the real result that comes later is the
     # task's result for the hub, not a continuation, otherwise nobody gets it to close the task. Only for the owner's
     # task: a session that set the task gets the result itself, the hub is not told twice
     first = later and d["state"] == "replied" and d["for"] and not d.get("answered_at") \
-        and (d.get("reply") or "").strip() == "—" and text != "—"
-    answer = later and text != "—" and answered_reminder(d, ev["ts"])
+        and (d.get("reply") or "").strip() == "—" and out != "—"
+    answer = later and out != "—" and answered_reminder(d, ev["ts"])
     # the answer to the core's "open" reminder on the owner's task goes to the hub as the task's result, unless a
     # session waits for it (`--for`): that one gets it itself
     up = st["sessions"].get(d.get("for_session") or "") or {}
     to_hub = bool(answer and d["for"]) and up.get("state") in (None, "removed", "closed", "failed")
     d["reply"], d["replied_seq"] = reply, ev["seq"]
-    if d["reply"].strip() != "—":   # "—" is a quiet check result, not a new reply: it does not reset quiet
+    if out != "—":   # "—" is a quiet check result, not a new reply: it does not reset quiet
         d["answered_at"] = d["quiet_mark"] = ev["ts"]
         d["replies"] = d.get("replies", 0) + 1   # results the owner sees: the quote of his message goes on the first
         if answer:
@@ -1139,7 +1147,7 @@ def _answered(st, sess, did, ev, data, ctx, aside=False):
         else:   # a new reply: the countdown, reminder included, starts again
             d.pop("open_answered", None), d.pop("open_read", None)
     trail(st, d["id"], d["session"], RESULT + d["reply"])
-    move(st, d, "_followup" if later else "_answered", ev, ctx, first=first or to_hub, said=data.get("text") or "")
+    return bool(first or to_hub)
 
 
 def _passed_on(st, sess, d, ev, data, ctx):
@@ -1566,13 +1574,10 @@ def timeout(st, ev, ctx):
         d.pop("bg_held")
         if d["state"] in BG_HOLDING:
             # no turn on it (a stand left up, or the wake turn never came): the held results are the reply (for a
-            # handed-in task, its continuation)
-            d["reply"], d["replied_seq"] = bg["reply"], bg["seq"]
-            if d["reply"].strip() != "—":
-                d["answered_at"] = d["quiet_mark"] = ev["ts"]   # it reaches whoever set it now: quiet counts from here
-                d["replies"] = d.get("replies", 0) + 1
-            trail(st, d["id"], d["session"], RESULT + d["reply"])
-            move(st, d, "_answered" if d["state"] == "working" else "_followup", ev, ctx)
+            # handed-in task, its continuation). It reaches whoever set it now: quiet counts from here, and the reply is
+            # this event's (replied_seq) — the owner's page and Telegram show it as his task's reply (core/views.py)
+            later = d["state"] != "working"
+            move(st, d, "_followup" if later else "_answered", ev, ctx, first=_reply_out(st, d, bg["reply"], ev, later))
             return
     held = d.get("held")
     if held and held["ts"] + MONITOR_HOLD <= ev["ts"]:

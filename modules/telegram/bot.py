@@ -2749,6 +2749,10 @@ class Bot:
                                route={"session": name})
                 self.st["cards"].pop(key, None)   # after: a network failure — the repeat will find the card
             return
+        if kind == "timer.fired" and (d := st.get("delegations", {}).get(ev.get("entity") or "")):
+            if d.get("replied_seq") == ev["seq"] and d["for"]:
+                self.released(st, ev, d)
+            return
         if kind == "timer.fired" and str(ev.get("entity", "")).startswith("q:"):
             q = next((q for q in owner.questions(st) if q[0] == ev["entity"]), None)
             if q and st["owner"]["reminders"].get(q[0]) == data.get("n") and not self.quiet():   # quiet — and no reminders
@@ -2787,6 +2791,9 @@ class Bot:
 
     def on_result(self, st, ev, name, data):
         text = reducer.shown_text(data.get("text")).strip()   # HANDOFF-DONE is for the core (it puts the session to sleep)
+        task = next((d for d in st.get("delegations", {}).values() if d.get("replied_seq") == ev["seq"] and d["for"]), None)
+        if task and not data.get("is_error"):   # his task's reply: with the lines held before it (delegations._with_held)
+            text = views.task_reply_text(task, data.get("text")).strip()
         sess = st["sessions"][name]
         root = ev["_root"] if "_root" in ev else sess.get("turn_root")   # the turn chain as of the result (queue)
         marker = self.st["turn"].get(name)
@@ -2830,27 +2837,8 @@ class Bot:
             self.react(to, "👍", auto=True)
             self.voice_reply(text, to, {"session": name})
             return
-        for d in st.get("delegations", {}).values():
-            if d.get("replied_seq") == ev["seq"] and d["for"]:
-                here, tg = self.in_telegram(st, chain.task_root(d))
-                if not (here or self.away(st) or for_owner):
-                    return   # a task for his message from the page — the answer is on the page (telegram.page_results — here too)
-                to = self.st["owner_msgs"].get(d["for"]) or tg
-                self.remember(name, root, to, st)
-                route = {"session": name, "delegation": d["id"]}
-                # a page task (telegram.page_results) has no message of his to reply to — nothing to quote: every result of it is
-                # the session line with the task's words (otherwise each one would be "the first reply")
-                if for_owner and not to or not self.first_reply(name, to):   # the next result of the task — the session line, not another "answer" to the question
-                    words = " ".join((d.get("words") or "").split())
-                    who = f"<b>{html.escape(name)}</b>"
-                    if words:
-                        who = i18n.t("telegram.by_task", who=who, task=html.escape(words[:40]) + ("…" if len(words) > 40 else ""))
-                    return self.send(text, head=f"{who}:", route=route, cwd=cwd, fold=True)
-                self.send(text, head=i18n.t("telegram.replies", name=f"<b>{html.escape(name)}</b>"), reply_to=to, route=route, cwd=cwd, fold=True)
-                self.mark_quoted(name, to)
-                self.react(to, "👍", auto=True)
-                self.voice_reply(text, to, route)
-                return
+        if task:
+            return self.task_reply(st, task, name, text, root, for_owner, cwd)
         if asked:  # the owner wrote to this session himself (a reply) or the hub passed his words (--for) — its answer to him
             self.remember(name, root, asked, st)
             self.send(text, head=f"<b>{html.escape(name)}</b>:", reply_to=asked, route={"session": name}, cwd=cwd, fold=True)
@@ -2874,6 +2862,39 @@ class Bot:
             self.send(text, head=f"<b>{html.escape(name)}</b>:", reply_to=to, route={"session": name}, cwd=cwd, fold=True)
             self.mark_quoted(name, to)
             self.voice_reply(text, to, {"session": name})
+
+    def task_reply(self, st, d, name, text, root, for_owner, cwd):
+        """An executor's reply to his task d: into the thread of his message (a turn's result, or the held lines the
+        timer released)."""
+        here, tg = self.in_telegram(st, chain.task_root(d))
+        if not (here or self.away(st) or for_owner):
+            return   # a task for his message from the page — the answer is on the page (telegram.page_results — here too)
+        to = self.st["owner_msgs"].get(d["for"]) or tg
+        self.remember(name, root, to, st)
+        route = {"session": name, "delegation": d["id"]}
+        # a page task (telegram.page_results) has no message of his to reply to — nothing to quote: every result of it is
+        # the session line with the task's words (otherwise each one would be "the first reply")
+        if for_owner and not to or not self.first_reply(name, to):   # the next result of the task — the session line, not another "answer" to the question
+            words = " ".join((d.get("words") or "").split())
+            who = f"<b>{html.escape(name)}</b>"
+            if words:
+                who = i18n.t("telegram.by_task", who=who, task=html.escape(words[:40]) + ("…" if len(words) > 40 else ""))
+            return self.send(text, head=f"{who}:", route=route, cwd=cwd, fold=True)
+        self.send(text, head=i18n.t("telegram.replies", name=f"<b>{html.escape(name)}</b>"), reply_to=to, route=route, cwd=cwd, fold=True)
+        self.mark_quoted(name, to)
+        self.react(to, "👍", auto=True)
+        self.voice_reply(text, to, route)
+
+    def released(self, st, ev, d):
+        """The held lines of his task went out as its reply on the timer (delegations.timeout): no turn ended, so it is
+        the task's reply by itself — to the thread of his message as a turn's result would go."""
+        name = d["session"]
+        sess = st["sessions"].get(name)
+        text = views.task_reply_text(d, "").strip()
+        if not sess or not text or text in ("—", "-") or minihub.boss(st, sess):
+            return   # (a mini-hub's executor: its result goes only to the mini-hub, as on_result)
+        root = chain.task_root(d)
+        self.task_reply(st, d, name, text, root, self.page_results() and not self.own_talk(st, name, root), sess.get("cwd"))
 
     @staticmethod
     def own_talk(st, name, root):

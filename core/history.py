@@ -644,7 +644,8 @@ def _replies(r, end, made, start):
         seq = d.get("replied_seq") if isinstance(d, dict) else None
         e = made.get(seq) if isinstance(seq, int) and seq >= start else None
         asked = (messages.get(d.get("for")) or {}).get("session") if e else None
-        if not e or e["type"] != "turn.result" or seq in have or not asked:
+        # (a timer.fired: the held lines released as the reply, delegations.timeout)
+        if not e or e["type"] not in ("turn.result", "timer.fired") or seq in have or not asked:
             continue
         for who, row in views._items(end, e):
             if row.get("kind") != "reply" or row.get("delegation") != d.get("id") or who != asked:

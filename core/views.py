@@ -1181,6 +1181,32 @@ def _member_of(data):
     return {"member": {"name": reducer.group_name(who)}} if who else {}
 
 
+def task_reply_text(d, text):
+    """What the owner reads as an executor's reply to his task: the reply as the core sent it — the lines held for the
+    task's background, then the turn's own text (delegations._with_held) — or the turn's text when the record keeps
+    only the beginning of the reply (archived, trim)."""
+    reply = d.get("reply") or ""
+    return reducer.shown_text(text if d.get("trimmed") or not reply.strip() else reply)
+
+
+def _task_reply(st, d, base, name, text):
+    """The executor's reply to the owner — into the conversation where the owner asked (the hub timeline), under his
+    message: (session, record)."""
+    owner_msg = st["messages"].get(d["for"], {})
+    words = " ".join((d.get("words") or "").split())
+    # the quote of his message goes on the first result for the task; the following ones (mini-hub interim results,
+    # wake-ups) — as the same session row, with a short note on which task (10-25, as in Telegram)
+    reply = {**base, "kind": "reply", "from": name, "for": d["for"], "delegation": d["id"],
+             "text": task_reply_text(d, text)}
+    if not _first_reply(st, d, base["seq"]):
+        reply["again"] = True
+        if words:
+            reply["task"] = words[:30] + ("…" if len(words) > 30 else "")
+    else:
+        reply["quote"] = (d.get("words") or "")[:160]
+    return owner_msg.get("session") or "hub", reply
+
+
 def _first_reply(st, d, seq):
     """Is this the executor's first result for this owner message? Only it goes as a quote ("replied to your message"); the count is
     results for the task (delegations.on_result, "-" does not count) and results of other tasks of the same session for the same message."""
@@ -1468,21 +1494,11 @@ def _items(st, ev):
                                  "text": reducer.shown_text(data.get("text")) or i18n.t("core.views.turn_error")}))
         for d in st.get("delegations", {}).values():
             if d.get("replied_seq") == ev["seq"] and d["for"]:
-                # the executor's reply to the owner — into the conversation where the owner asked (the hub timeline), under his message
-                owner_msg = st["messages"].get(d["for"], {})
-                words = " ".join((d.get("words") or "").split())
-                # the quote of his message goes on the first result for the task; the following ones (mini-hub interim results,
-                # wake-ups) — as the same session row, with a short note on which task (10-25, as in Telegram)
-                reply = {**base, "kind": "reply", "from": name, "for": d["for"], "delegation": d["id"],
-                         "text": reducer.shown_text(data.get("text", ""))}
-                if not _first_reply(st, d, ev["seq"]):
-                    reply["again"] = True
-                    if words:
-                        reply["task"] = words[:30] + ("…" if len(words) > 30 else "")
-                else:
-                    reply["quote"] = (d.get("words") or "")[:160]
-                items.append((owner_msg.get("session") or "hub", reply))
+                items.append(_task_reply(st, d, base, name, data.get("text", "")))
         return items
+    if kind == "timer.fired" and (d := st.get("delegations", {}).get(ev.get("entity") or "")) \
+            and d.get("replied_seq") == ev["seq"] and d["for"]:
+        return [_task_reply(st, d, base, d["session"], "")]   # the held lines released by the timer (delegations.timeout)
     if kind == "permission.requested" and data.get("auto") == "allow" and ev.get("src") == "host":
         inp = data.get("input") or {}
         what = str(inp.get("command") or inp.get("file_path") or inp.get("path") or "").split("\n")[0][:120]

@@ -12,7 +12,7 @@ task as before. A result with no background replies at once, as always."""
 import tests  # noqa: F401 — do not see the machine's settings
 import unittest
 
-from core import delegations
+from core import delegations, journal
 from tests.test_minihub import Delegating, by
 
 WAIT = {"id": "bw1", "kind": "bash", "title": "wait for the five photos"}
@@ -99,8 +99,9 @@ class Held(Waiting):
         since = self.seq
         self.ev("timer.fired", self.sub["id"], ts=held["ts"] + delegations.BG_HOLD, src="core", channel="core")
         sub = self.st["delegations"][self.sub["id"]]
+        # the reply is the timer's (the owner's page and Telegram show it at that event)
         self.assertEqual((sub["state"], sub["replied_seq"], sub["reply"]),
-                         ("replied", res, "stand on :8801 is up, done: /x/report.md"))
+                         ("replied", self.seq, "stand on :8801 is up, done: /x/report.md"))
         self.assertEqual(len(self.to("notes", since)), 1)
 
     def test_an_explicit_done_closes_it(self):
@@ -334,7 +335,7 @@ class Continued(Waiting):
 
     def test_a_continuation_whose_wait_never_ends_releases_its_line(self):
         m = self.plan_then_go()
-        res = self.continuation_waits(m["id"], "stand on :8801 is up for the review")
+        self.continuation_waits(m["id"], "stand on :8801 is up for the review")
         held = self.st["delegations"][self.sub["id"]]["bg_held"]
         self.assertIn(held["ts"] + delegations.BG_HOLD,
                       [at for at, did, _ in delegations.pending(self.st) if did == self.sub["id"]])
@@ -342,7 +343,7 @@ class Continued(Waiting):
         self.ev("timer.fired", self.sub["id"], ts=held["ts"] + delegations.BG_HOLD, src="core", channel="core")
         sub = self.st["delegations"][self.sub["id"]]
         self.assertEqual((sub["state"], sub["replied_seq"], sub["reply"]),
-                         ("replied", res, "stand on :8801 is up for the review"))
+                         ("replied", self.seq, "stand on :8801 is up for the review"))
         self.assertEqual(len(self.to("notes", since)), 1)
 
     def test_a_wait_known_at_the_last_reply_does_not_hold_the_next_answer(self):
@@ -612,6 +613,86 @@ class NotDropped(Waiting):
         self.background_ends("check green, MR !2 merged")
         (m,) = self.to("notes", since)
         self.assertIn("check started, waiting for it", m["text"])
+
+
+class OwnersTask(unittest.TestCase):
+    """The owner's task: his page and Telegram show the reply as the core sent it — the lines held before it, then the
+    turn's own text — and the held lines the timer released (no turn ended) as his task's reply too. That release, and a
+    "—" after a held report, is the task's first real result after a silent "—": REPLIED to the hub."""
+
+    from tests.test_answers_where_asked import AnswersWhereAsked as W
+    setUp, tearDown, spooled, msg, ingest = W.setUp, W.tearDown, W.spooled, W.msg, W.ingest
+    from_telegram, from_web, session, by, core, texts, delegate = (W.from_telegram, W.from_web, W.session, W.by,
+                                                                    W.core, W.texts, W.delegate)
+    del W
+
+    def held_continuation(self, mid, first="plan: two steps", text="MR !31 open, waiting for its CI"):
+        self.session("w")
+        did, task = self.delegate(mid)
+        self.j.append("turn.started", "w", {"marker": task})
+        self.j.append("turn.result", "w", {"text": first})
+        self.j.append("turn.stopped", "w", {})
+        self.j.append("turn.started", "w", {"marker": None})
+        self.j.append("session.background", "w", dict(WAIT))
+        self.j.append("turn.result", "w", {"text": text})
+        self.j.append("turn.stopped", "w", {})
+        d = self.core()["delegations"][did]
+        self.assertEqual((d["state"], d["bg_held"]["lines"]), ("replied", [text]))
+        return did, d["bg_held"]["ts"]
+
+    def release(self, did, ts):
+        return self.j.append("timer.fired", did, {}, ts=ts + delegations.BG_HOLD + 1)
+
+    def replied_to_hub(self, did):
+        """REPLIED of the task to the hub past the silent "—" of its first turn."""
+        return [m["text"] for m in self.core()["messages"].values()
+                if m["text"].startswith(f"REPLIED {did}") and not m["text"].endswith('"—"')]
+
+    def page(self):
+        from core import views
+        r = views.Reader()
+        for e in journal.read(self.j.path):
+            r.feed(e)
+        return [x["text"] for x in r.timelines.get("hub", []) if x["kind"] == "reply"]
+
+    def test_the_timer_release_reaches_his_telegram_and_his_page(self):
+        tg = self.from_telegram("fix the feed", 5)
+        did, ts = self.held_continuation(tg)
+        self.texts()
+        self.fake.calls.clear()
+        self.release(did, ts)
+        self.assertEqual(self.texts(), [("<b>w</b>, on the task “fix the feed”:\nMR !31 open, waiting for its CI", None)])
+        self.assertEqual(self.page(), ["plan: two steps", "MR !31 open, waiting for its CI"])
+
+    def test_a_dash_after_the_held_report_brings_the_report_to_him(self):
+        tg = self.from_telegram("fix the feed", 5)
+        self.held_continuation(tg, text=REPORT)
+        self.texts()
+        self.fake.calls.clear()
+        self.j.append("session.background", "w", {"tasks": []})
+        self.j.append("turn.started", "w", {"marker": None, "notice": {"ended": ["bw1"]}})
+        self.j.append("turn.result", "w", {"text": "—"})
+        self.j.append("turn.stopped", "w", {})
+        self.assertEqual(self.texts(), [(f"<b>w</b>, on the task “fix the feed”:\n{REPORT}", None)])
+        self.assertEqual(self.page()[-1], REPORT)
+
+    def test_the_first_real_result_after_a_silent_dash_is_replied_on_the_timer(self):
+        web = self.from_web("fix the feed")
+        did, ts = self.held_continuation(web, first="—")
+        self.assertEqual(self.replied_to_hub(did), [])
+        self.release(did, ts)
+        (line,) = self.replied_to_hub(did)
+        self.assertNotIn("(continuation)", line)
+
+    def test_the_first_real_result_after_a_silent_dash_is_replied_on_a_dash_too(self):
+        web = self.from_web("fix the feed")
+        did, _ = self.held_continuation(web, first="—", text=REPORT)
+        self.j.append("session.background", "w", {"tasks": []})
+        self.j.append("turn.started", "w", {"marker": None, "notice": {"ended": ["bw1"]}})
+        self.j.append("turn.result", "w", {"text": "—"})
+        self.j.append("turn.stopped", "w", {})
+        (line,) = self.replied_to_hub(did)
+        self.assertIn("full report", line)
 
 
 if __name__ == "__main__":
