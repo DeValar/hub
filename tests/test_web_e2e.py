@@ -21437,6 +21437,33 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[-1]["eval"]["plates"], [self.REVIEW])
         self.assertEqual(got[-1]["eval"]["kept"], ["gone", None])
 
+    def test_the_star_stack_shows_a_longer_language_whole_at_the_lists_width(self):
+        # Russian at the list's default width on a wide screen: the plates' lines are longer than one line there and wrap,
+        # none loses its end to an ellipsis; folded, the plate behind still peeks out by 10 over the taller front one
+        cfg = os.path.join(self.state, "hub-lang.json")
+        with open(cfg, "w") as f:
+            json.dump({"update": {"enabled": False}, "language": "ru"}, f)
+        env = mock.patch.dict(os.environ, {"HUB_CONFIG": cfg})
+        env.start()
+        self.addCleanup(env.stop)
+        ru = json.loads((pathlib.Path(__file__).resolve().parent.parent / "i18n" / "ru.json").read_text(encoding="utf-8"))
+        self.star_stand()
+        self.star_answer()
+        whole =("(() => { const c = document.getElementById('star-card'); return [...c.querySelectorAll('.star-t, .star-s')]"
+                 ".map((n) => [n.textContent, n.scrollWidth <= n.clientWidth + 0.5 && n.getBoundingClientRect().right"
+                 " <= n.closest('a').getBoundingClientRect().right]); })()")
+        for theme in ("classic", "clean"):
+            got = self.page({"size": [1440, 900]}, {"go": "about:blank", "look": None}, {"local": {"hub.theme": json.dumps({"id": f"core:{theme}"})}},
+                            {"go": f"http://127.0.0.1:{self.port}/#/"}, {"until": "!!document.getElementById('star-card')?.offsetWidth", "ms": 8000},
+                            {"sleep": 400}, {"eval": self.STAR_HIT}, {"eval": "(document.getElementById('star-card').dataset.open = '1', 1)"},
+                            {"sleep": 300}, {"eval": whole})
+            folded, lines = got[6]["eval"], got[-1]["eval"]
+            self.assertEqual([t for t, _ in lines], [ru[k] for k in ("web.star.review", "web.star.review_line", "web.star.go",
+                                                                     "web.star.star_line")], theme)
+            self.assertEqual([ok for _, ok in lines], [True] * 4, (theme, lines))
+            self.assertEqual(folded["peek"], 10, (theme, folded))
+            self.assertEqual(folded["review"], [True, False], (theme, folded))
+
     def test_the_star_card_in_classic_draws_the_designers_signs(self):
         # Classic: the plates carry the mockup's own signs (inline, not the sprite's star and cross): the review, the star, the crosses
         self.star_stand()
