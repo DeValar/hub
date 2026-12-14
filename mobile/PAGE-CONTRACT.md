@@ -8,6 +8,7 @@ app for months, so the page keeps answering the earlier ones too.
 
 | What | Where on the page | What the app does with it |
 |---|---|---|
+| It is the hub's page, styled | `document.styleSheets.length > 0` once loaded (the main page and the sign-in page carry their styles) | only then the window reads the rest; a page without a sheet (an error the proxy answered, a blank one) is not the hub's yet |
 | Its state | `html[data-hub-state]` (below) | its loading screen stays until the hub's state is on the page |
 | It keeps the safe area itself | `meta[name=viewport]` has `viewport-fit=cover` (first-paint.js, in the app only) | the window reaches the screen's edges |
 | "Hubs" is in its ☰ menu | `html.app-switch` | with one hub on the phone the window drops its own strip |
@@ -29,7 +30,8 @@ redesign of the page does not move the moment the app's loading screen goes.
 - `signin` — the hub's sign-in form. The app lifts its screen; the form is what the person sees.
 
 The app reads it with one probe, the same text in both windows (`mobile/test/stateprobe.test.mjs` holds them equal).
-An unknown value is waited on, like `""`, until the window's time for the state runs out.
+A value the app does not know lifts its screen as `ok` does: phones keep their builds, so a new value can only mean
+"the page is there"; waiting is `""` and `off` only.
 
 ### For earlier builds of the app and earlier hubs
 

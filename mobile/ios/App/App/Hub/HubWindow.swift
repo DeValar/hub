@@ -419,9 +419,10 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
     /// the page tries again). A page of an earlier hub has no attribute at all (a page of this one has it empty from
     /// its start): for it the connection mark is all there is — "ok" by it. "old" — no #conn: nothing to wait for.
     /// A page of this hub says it all itself, html[data-hub-state] (mobile/PAGE-CONTRACT.md: on, empty, from its first
-    /// paint — "wait"); the marks above are read only for a page without it, an earlier hub's.
+    /// paint — "wait"; a word this build does not know is a page that is there, "ok"); the marks above are read only for
+    /// a page without it, an earlier hub's.
     static let stateProbe = "(() => { const h = document.documentElement.getAttribute('data-hub-state');"
-        + " if (h !== null) return h || 'wait';"
+        + " if (h !== null) return h === '' ? 'wait' : ['off', 'cached', 'signin'].includes(h) ? h : 'ok';"
         + " if (document.querySelector('form[action=\"/signin\"]')) return 'signin';"
         + " const d = document.querySelector('#conn .dot'); if (!d) return 'old';"
         + " if (document.documentElement.classList.contains('from-cache')) return 'cached';"

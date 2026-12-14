@@ -26,9 +26,11 @@ const ROUTE = "abcdefghijklmnopqrstuvwxyz";
 const S = "s1.example.test";
 const skip = !SERIAL || !APK ? "HUB_E2E_SERIAL and HUB_E2E_APK name the emulator and the test build" : false;
 const PERF = !!process.env.HUB_E2E_PERF;
-// the stand's page and sign-in form are an earlier hub's (HUB_E2E_EARLIER_HUB=1: the core's tree before the page said its
-// state, html[data-hub-state]): the window goes by the page's marks, at the same moments
+// HUB_E2E_EARLIER_HUB=<a core's tree of before html[data-hub-state]> (e.g. `git archive` of an earlier release): the
+// stand's page, Files and hub (fakehub.py, its sign-in form) run from there — an earlier hub's page, whose state the window
+// reads from the page's marks, at the same moments
 const EARLIER_HUB = !!process.env.HUB_E2E_EARLIER_HUB;
+const HUB_CORE = process.env.HUB_E2E_EARLIER_HUB || core;
 const STATE = "document.documentElement.getAttribute('data-hub-state')";
 const ANDROID = process.env.ANDROID_HOME || path.join(os.homedir(), ".cache", "hub-mobile", "android-sdk");
 const PYLIB = path.join(os.homedir(), ".hub-core", "pylib");
@@ -45,7 +47,7 @@ function freePort() {
 }
 
 function start(cmd, args, env, log) {
-  const p = spawn(cmd, args, { cwd: core, env: { ...process.env, ...env }, stdio: ["ignore", fs.openSync(log, "w"), fs.openSync(log, "a")] });
+  const p = spawn(cmd, args, { cwd: HUB_CORE, env: { ...process.env, ...env }, stdio: ["ignore", fs.openSync(log, "w"), fs.openSync(log, "a")] });
   procs.push(p);
   return p;
 }
@@ -149,7 +151,7 @@ before(async () => {
     HUB_CONFIG_DIR: path.join(tmp, "cfg"), HUB_CONFIG: path.join(tmp, "cfg", "hub.json"), HUB_NO_STATS: "1", HUB_SESSION: "" };
   start("python3", ["-m", "modules.web.server"], hubEnv, path.join(tmp, "page.log"));
   start("python3", ["-m", "modules.files.server"], hubEnv, path.join(tmp, "files-server.log"));   // the hub's Files (their sheet)
-  start("python3", [path.join(here, "..", "test", "fakehub.py"), "--listen", `127.0.0.1:${hubPort}`, "--web", String(web),
+  start("python3", [path.join(HUB_CORE, "mobile", "test", "fakehub.py"), "--listen", `127.0.0.1:${hubPort}`, "--web", String(web),
     "--files", String(files), "--route", ROUTE, "--s", S, "--dir", tmp, `--pair-token=${token}`, "--name", "Stand hub",   // "=": a token may begin with "-"
     // the hub's direct port at home, kept out of hello (no-direct) but for its own test: the others go by the service
     "--direct", `${EMULATOR_HOST},${directWeb},${directFiles}`],

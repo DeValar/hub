@@ -689,9 +689,10 @@ class HubWindow(
         // last seen, drawn from the page's own store while the stream is on its way (appcache.js: the page says it is
         // connecting); "old" — no #conn; "signin" — the hub's own sign-in form (its page's password): shown, nothing to
         // wait for. A page of this hub says it all itself, html[data-hub-state] (mobile/PAGE-CONTRACT.md: on, empty, from
-        // its first paint — "wait"); the marks above are read only for a page without it, an earlier hub's
+        // its first paint — "wait"; a word this build does not know is a page that is there, "ok"); the marks above are
+        // read only for a page without it, an earlier hub's
         const val STATE_PROBE = "(() => { const h = document.documentElement.getAttribute('data-hub-state');" +
-            " if (h !== null) return h || 'wait';" +
+            " if (h !== null) return h === '' ? 'wait' : ['off', 'cached', 'signin'].includes(h) ? h : 'ok';" +
             " if (document.querySelector('form[action=\"/signin\"]')) return 'signin';" +
             " const d = document.querySelector('#conn .dot'); if (!d) return 'old';" +
             " if (document.documentElement.classList.contains('from-cache')) return 'cached';" +

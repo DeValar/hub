@@ -58,6 +58,8 @@ for (const [os, src] of Object.entries(SOURCES)) {
     assert.equal(ask(src, { state: "cached" }), "cached");
     assert.equal(ask(src, { state: "ok" }), "ok");
     assert.equal(ask(src, { state: "signin" }), "signin");
+    assert.equal(ask(src, { state: "a-later-word" }), "ok", "a word of a later page: the page is there");
+    assert.equal(ask(src, { state: "old" }), "ok");
     // a redesign moved or dropped the marks: the moment stays the page's word
     assert.equal(ask(src, { state: "", dot: null }), "wait", "no #conn on a page that says it is not there yet");
     assert.equal(ask(src, { state: "", dot: "ok", snap: "1" }), "wait", "the marks are not read");
