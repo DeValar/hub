@@ -1562,6 +1562,7 @@
  "cli.send.no_session": "no session {name}; who exists — hub status",
  "cli.send.no_session_near": "no session {name} — maybe {near}?; who exists — hub status",
  "cli.send.passed_minihub": "{ref} went to {got}, not to {name}: the owner's words to a mini-hub's executor go to the mini-hub, it passes them on",
+ "cli.send.task_or_hub": "--about and --for go to a task or a session of this hub, --to, --thread and --attach to another hub through the liaison: one of them in a message",
  "cli.send.to_closed": "session {name} is closed: the message cannot be delivered. To bring it back — hub session revive {name} (the hub); who is there — hub status",
  "cli.send.to_failed": "session {name} has failed: the message cannot be delivered. To bring it back — hub session revive {name} (the hub); who is there — hub status",
  "cli.send.to_form_wait": "{name} is waiting for the owner's answer to its form — your message arrives when he answers",

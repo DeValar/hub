@@ -1584,6 +1584,7 @@
  "cli.send.no_session": "нет сессии {name}; кто есть — hub status",
  "cli.send.no_session_near": "нет сессии {name} — может, {near}?; кто есть — hub status",
  "cli.send.passed_minihub": "{ref} ушло к {got}, а не к {name}: слова владельца исполнителю мини-хаба идут мини-хабу, он передаёт их сам",
+ "cli.send.task_or_hub": "--about и --for — задаче или сессии этого хаба, --to, --thread и --attach — другому хабу через связного: в одном сообщении что-то одно",
  "cli.send.to_closed": "сессия {name} закрыта: сообщение не доставить. Вернуть её — hub session revive {name} (хаб); кто есть — hub status",
  "cli.send.to_failed": "сессия {name} упала: сообщение не доставить. Вернуть её — hub session revive {name} (хаб); кто есть — hub status",
  "cli.send.to_form_wait": "{name} ждёт ответа владельца на свою форму — твоё сообщение дойдёт, когда он ответит",
