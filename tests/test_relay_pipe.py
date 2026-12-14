@@ -61,6 +61,72 @@ class Says(busrelay.Client):
         return {**headers, "X-Hub-Bus-V": self.version}, nonce, mine
 
 
+class Rechunk:
+    """A proxy in front of the relay that passes a request as it came and sends an answer back in chunks, without its
+    Content-Length (as a proxy that compresses the answer for the way to it and opens it again does) — or, `length`
+    given, with that Content-Length instead of the relay's."""
+
+    def __init__(self, upstream, length=None):
+        import http.client
+        import http.server
+        port = int(upstream.rsplit(":", 1)[1])
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def relay_it(self):
+                up = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+                up.putrequest(self.command, self.path, skip_host=True, skip_accept_encoding=True)
+                for k, v in self.headers.items():
+                    up.putheader(k, v)
+                up.endheaders()
+                left = int(self.headers.get("Content-Length") or 0)
+                while left:
+                    chunk = self.rfile.read(min(65536, left))
+                    if not chunk:
+                        break
+                    up.send(chunk)
+                    left -= len(chunk)
+                r = up.getresponse()
+                self.send_response(r.status)
+                for k, v in r.getheaders():
+                    if k.lower() not in ("content-length", "connection", "server", "date"):
+                        self.send_header(k, v)
+                if length is None:
+                    self.send_header("Transfer-Encoding", "chunked")
+                else:
+                    self.send_header("Content-Length", str(length))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                while True:
+                    b = r.read1(65536)
+                    if not b:
+                        break
+                    self.wfile.write(b if length is not None else b"%x\r\n%s\r\n" % (len(b), b))
+                if length is None:
+                    self.wfile.write(b"0\r\n\r\n")
+                up.close()
+
+            do_GET = do_PUT = do_POST = relay_it
+
+        import socketserver
+
+        class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+            daemon_threads = True
+
+        self.server = Server(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
 def v3(h, version="3"):
     c = Says(h.relay.url, h.relay.key, h.fp, h.tkey)
     c.version = version
@@ -259,6 +325,35 @@ class Pipe(unittest.TestCase):
         tp, _ = self.put(a, b, fid, data)
         b.client.relay_pub = os.urandom(32)               # another relay's key: its signature does not check
         self.refused("not_relay", b.client.pipe_get, a.fp, fid, 0, 0)
+        tp.join(30)
+
+    def via(self, h, **kw):
+        """h's client through a proxy in front of the relay (Rechunk)."""
+        proxy = Rechunk(self.relay.url, **kw)
+        self.addCleanup(proxy.stop)
+        return busrelay.Client(proxy.url, self.relay.key, h.fp, h.tkey)
+
+    def test_a_pipes_answer_a_proxy_sent_in_chunks_comes_whole_by_the_signed_length(self):
+        """A proxy in front of the relay may send the answer in chunks without its Content-Length: the length is the
+        signed line's, and the bytes come whole (before, every such file failed `bad_answer` and stayed pending)."""
+        a, b = self.pair()
+        fid, data = os.urandom(16).hex(), parts(2)
+        self.want(a, b, fid)
+        tp, put = self.put(a, b, fid, data)
+        b.client = self.via(b)
+        length, body = self.get_all(a, b, fid)
+        tp.join(30)
+        self.assertEqual((length, len(body)), (len(data), len(data)))
+        self.assertEqual(hashlib.sha256(body).hexdigest(), hashlib.sha256(data).hexdigest())
+        self.assertEqual(put[0], {"sent": len(data)})
+
+    def test_a_pipes_answer_of_another_length_than_the_signed_one_is_not_taken(self):
+        a, b = self.pair()
+        fid, data = os.urandom(16).hex(), os.urandom(3000)
+        self.want(a, b, fid)
+        tp, _ = self.put(a, b, fid, data)
+        b.client = self.via(b, length=2000)
+        self.refused("bad_answer", b.client.pipe_get, a.fp, fid, 0, 0)
         tp.join(30)
 
     # the pipes' limits
