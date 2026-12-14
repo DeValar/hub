@@ -14,6 +14,7 @@ from core import (appcode, appwatch, askexpired, backbone, board, budget, bussta
                   langdata, i18n, lessons, liaison, forms, limitresume, mcpwatch, minihub, modelrule, modprompt, modrun, modstate, news, owner, parking, pathmap, profcap, questions, redact, refusals, repocard, restart, schedule, specmode, system,
                   tools)
 from core.coretext import T
+from core.dispatch import NEXT, Chain
 from core.guards import checker
 from core.machines import (CLOSING, COMMAND_CONFIRM_SECONDS, CONFIRM_SECONDS, DELEGATION, ENDED, FACTS, GAVE_UP,
                            HUB_MAX_DELAY, LIVE, MAX_ATTEMPTS, MAX_RESTARTS, MESSAGE, OWNER, SESSION, SLEEP, decide,
@@ -224,6 +225,11 @@ DECISIONS_KEPT = 100   # `hub decided` records kept in the state for `hub decide
 PRUNABLE = ("delivered", "failed")
 # agent forks (before 04.10, replaced by executors): their events in old journals fold without consequences
 OLD_FORKS = ("session.fork_requested", "session.fork_failed", "session.queue_moved")
+# Codex (experimental): the pool's decisions are the Claude pool's
+# events on the Codex pool's record (_account), its rows and per-account sign-ins are its own facts. Accounts of folders
+# other than the hub's have their own types: a core without the pool refuses them instead of taking them for the hub's
+CODEX_POOL_KINDS = ("codex.switched", "codex.exhausted", "codex.waiting")
+CODEX_ACCOUNT_KINDS = ("codex.pool", "codex.account_login", "codex.account_logout", "codex.account_lost")
 
 
 def prunable(st, before):
@@ -488,7 +494,13 @@ def _held_outside(st, ev, sess, data):
                     MCP_HELD_OUTSIDE.format(tool=tool, name=sess["name"], cmd=cmd[:60]))
 
 
+APPLY = Chain()   # _apply's handlers: (st, ev, kind, data, actions, ctx)
+SESSION_COMMANDS = Chain()   # _session_event's handlers before the state machine: (st, ev, data, actions, name, kind,
+#                              ts, sess, current)
+
+
 def _apply(st, ev, actions):
+    """Fold one event into the state: the checks every event passes, then the handlers of its kind (APPLY)."""
     kind = ev["type"]
     data = ev.get("data") or {}
     # a process fact under the old name of an already renamed session (05.10: Stop came before the result, a rename in
@@ -508,6 +520,15 @@ def _apply(st, ev, actions):
         deputyroute.check(st, ev)
     ctx = {"new_message": new_message, "notify": lambda e, text, **kw: _notify_hub(st, e, text, **kw),
            "sleep": lambda name, e: _auto_sleep(st, name, e, actions)}
+    out = APPLY.run(kind, st, ev, kind, data, actions, ctx)
+    if out is NEXT:
+        raise Rejected("unknown event type")
+    return out
+
+
+@APPLY.on("timer.fired", "session.interrupt_requested", "host.error", prefix="critic.")
+def _critic_event(st, ev, kind, data, actions, ctx):
+    """A critic's request (core/criticflow.py): taken, routed, ended, its deadline, its process stopped or down."""
     if kind.startswith("critic."):   # a critic's request: taken, routed, ended (core/criticflow.py)
         return criticflow.fold(st, ev, data, actions, ctx)
     if kind == "timer.fired" and str(ev.get("entity", "")).startswith(criticflow.TIMER):   # its deadline
@@ -516,11 +537,23 @@ def _apply(st, ev, actions):
         criticflow.on_interrupt(st, ev, data, actions)
     if kind == "host.error":   # a critic that could not start: its request fails with the reason, not at its deadline
         criticflow.on_down(st, ev, data, actions)
+    return NEXT
+
+
+@APPLY.on("turn.tool", "turn.tool_result", "turn.result", "session.said")
+def _turn_touch(st, ev, kind, data, actions, ctx):
+    """What a step of a turn says before its own handler: a server it touched, the turn's last timeline row."""
     if kind in ("turn.tool", "turn.tool_result", "turn.result", "session.said"):
         mcpwatch.touched(st, ev, data)   # did the session touch a server that failed to come up (after the fix: "retry")
     if kind == "session.said" and shown_text(data.get("text", "")).strip() and not data.get("parent") \
             and ev.get("entity") in st["sessions"]:   # a helper agent's text is a step, not a feed row (journal.agent_steps)
         st["sessions"][ev["entity"]]["turn_said"] = ev["seq"]   # the turn's last timeline row: where its thumb leads (_settle)
+    return NEXT
+
+
+@APPLY.on("session.identified")
+def _identified(st, ev, kind, data, actions, ctx):
+    """The host learned who the session's process is: its id, pid, pane, socket."""
     if kind == "session.identified":
         if ev.get("entity") not in st["sessions"]:
             raise Rejected("unknown session")
@@ -529,6 +562,12 @@ def _apply(st, ev, actions):
             if data.get(field) is not None:
                 st["sessions"][ev["entity"]][field] = data[field]
         return
+    return NEXT
+
+
+@APPLY.on("owner.settings")
+def _owner_settings(st, ev, kind, data, actions, ctx):
+    """The owner's settings from hub.json the core keeps in its state."""
     if kind == "owner.settings":
         st["owner"]["tz"] = data.get("timezone") or "UTC"
         if "quiet_review" in data:   # non-working hours: cards pile up until 10:00 of a working day (core/owner.py, review_*)
@@ -585,6 +624,12 @@ def _apply(st, ev, actions):
         if "budget_gate" in data and (data["budget_gate"] is not False) != budget.gate(st):
             _budget_gate(st, ev, data["budget_gate"] is not False)
         return
+    return NEXT
+
+
+@APPLY.on("owner.away", "owner.back", "timer.fired")
+def _away_and_reminders(st, ev, kind, data, actions, ctx):
+    """The owner away and back, and the timers of an away, a card's reminder and a job's term."""
     if kind in ("owner.away", "owner.back") or (kind == "timer.fired" and ev.get("entity") == "owner"):
         return _owner_event(st, ev, data, "_away_expired" if kind == "timer.fired" else kind)
     if kind == "timer.fired" and str(ev.get("entity", "")).startswith("q:"):
@@ -592,6 +637,12 @@ def _apply(st, ev, actions):
         return
     if kind == "timer.fired" and str(ev.get("entity", "")).startswith(schedule.TIMER):   # a job's term is near
         return schedule.warn(st, ev, {"new_message": new_message, "hub": _hub})
+    return NEXT
+
+
+@APPLY.on("task.run_requested")
+def _run_requested(st, ev, kind, data, actions, ctx):
+    """`hub task run`: the checks of an executor's launch, or its place in the queue."""
     if kind == "task.run_requested":
         # an executor for a task (spec "tasks, specialists, executors", release 2): checks are here, the daemon makes the
         # copy and the launch (core/executors.events_for). No room or budget is not a refusal but a queue: the request
@@ -730,6 +781,13 @@ def _apply(st, ev, actions):
             _notify_hub(st, ev, RUN_QUEUED.format(name=name, by=raiser or WHO_OWNER_OF, n=executors.position(st, name),
                                                   wait=wait, task=run["task"][:200]))
         return
+    return NEXT
+
+
+@APPLY.on("task.auto_run", "task.queue_paused", "task.queue_resumed", "task.run_held", "task.run_ready", "task.run_go",
+          "task.run_cancelled", "task.adopted")
+def _run_queue(st, ev, kind, data, actions, ctx):
+    """The executors' queue: held, paused, resumed, let go, cancelled, an executor adopted."""
     if kind == "task.auto_run":
         # the core's former auto-raise for a busy specialist (04.10-05.10), for old journals only; now the hub decides
         # (hub route, _route)
@@ -875,6 +933,12 @@ def _apply(st, ev, actions):
             sess["backlog"] = data["backlog"]
         _modes_follow(st, ev, before)
         return
+    return NEXT
+
+
+@APPLY.on("question.dismissed", "question.shown", "ask.expired", "owner.invited", "owner.came", "question.withdrawn")
+def _cards(st, ev, kind, data, actions, ctx):
+    """The owner's cards: dismissed, shown, expired, withdrawn; the owner invited to a session and come."""
     if kind == "question.dismissed":
         # the owner closed a question card without answering (Esc, x; 04.10): the question is removed from the page,
         # Telegram and reminders; the session gets a note that no answer will come, so it does not wait or keep the
@@ -951,6 +1015,13 @@ def _apply(st, ev, actions):
                         origin=forms.ORIGIN_HUB if is_hub else forms.ORIGIN_OWNER,
                         **({} if is_hub else {"on_behalf": "owner"}))
         return
+    return NEXT
+
+
+@APPLY.on("task.noted", "task.backlog", "task.backlog_dropped", "direction.card", "task.backlog_closed",
+          "task.run_failed")
+def _backlogs(st, ev, kind, data, actions, ctx):
+    """A task's notes, the directions' backlogs and board cards, an executor that failed to launch."""
     if kind == "task.noted":
         # a task record grew (core/taskrec.py): the journal gets who and where; the counter is for the page
         d = st["delegations"].get(ev.get("entity") or "")
@@ -1050,6 +1121,13 @@ def _apply(st, ev, actions):
                 name=ev.get("entity"), reason=coretext.got(data, "reason") or REASON_UNKNOWN), ev["ts"],
                 origin=forms.ORIGIN_CORE, **_for_parent(st, run))
         return
+    return NEXT
+
+
+@APPLY.on("owner.decided_revoked", "contact.deputy_set", "contact.deputy_off", "question.routed",
+          "question.deputy_answered", "owner.decided")
+def _decisions_and_deputies(st, ev, kind, data, actions, ctx):
+    """The owner's decisions (`hub decided`) and the deputies: set, routed to, answered."""
     if kind == "owner.decided_revoked":
         return _decision_revoked(st, ev, data, actions)
     if kind in ("contact.deputy_set", "contact.deputy_off"):   # the owner's deputies (core/deputies.py, spec d2679763)
@@ -1096,6 +1174,12 @@ def _apply(st, ev, actions):
                         ev["ts"], origin=forms.ORIGIN_CORE)
             decisions[-1]["told"] = up["name"]   # a withdrawal tells it too
         return
+    return NEXT
+
+
+@APPLY.on("timer.fired")
+def _timers(st, ev, kind, data, actions, ctx):
+    """The rest of the timers: a delegation's, the hub's, a network cut's, the turns hold's."""
     if kind == "timer.fired" and str(ev.get("entity", "")).startswith("d"):
         return delegations.timeout(st, ev, ctx)
     if kind == "timer.fired" and str(ev.get("entity", "")).startswith("h:"):
@@ -1106,6 +1190,13 @@ def _apply(st, ev, actions):
         return restart.hold_fired(st)
     if kind == "timer.fired":
         return _timer(st, ev, data, actions)
+    return NEXT
+
+
+@APPLY.on("delegation.created", "delegation.done", "delegation.spec_accepted", "delegation.spec_dropped",
+          "owner.dismissed", "owner.seen")
+def _delegations(st, ev, kind, data, actions, ctx):
+    """Delegations made, done, their specs; the owner dismissed a guess or saw the lines."""
     if kind == "delegation.created":
         _may_rush(st, data)
         delegations.created(st, ev, data, ctx)
@@ -1163,6 +1254,12 @@ def _apply(st, ev, actions):
         seen = st["owner"].setdefault("seen", {})
         seen[ev["entity"]] = max(seen.get(ev["entity"], 0), int(data.get("seq") or 0))
         return
+    return NEXT
+
+
+@APPLY.on("turn.result")
+def _turn_result(st, ev, kind, data, actions, ctx):
+    """A turn's result: the reply to the owner and the raiser, the task, the session's marks."""
     if kind == "turn.result":
         _engine_log(st, ev, data)   # a hub with two engines: what the turn did, for the note after an engine switch
         if ev.get("entity") in st["sessions"]:
@@ -1391,6 +1488,14 @@ def _apply(st, ev, actions):
         if sess and sess["state"] in ("busy", "dialog"):
             _session_event(st, {**ev, "type": "_turn_ended"}, {}, actions)
         return
+    return NEXT
+
+
+@APPLY.on("session.close_requested", "session.close_ready", *OLD_FORKS, "session.reload_requested",
+          "session.worktree_removed", "session.worktree_dropped", "session.worktree_restored", "session.role_set",
+          "session.iconed", "layout.set", "session.renamed", "ext.post")
+def _session_upkeep(st, ev, kind, data, actions, ctx):
+    """A session's closing, reload, working copy, role, icon, name; the session list's layout; a module's post."""
     if kind in ("session.close_requested", "session.close_ready"):
         return _closing(st, ev, data, actions, ctx)
     if kind in OLD_FORKS:
@@ -1471,6 +1576,12 @@ def _apply(st, ev, actions):
         return _rename(st, ev, data, actions)
     if kind == "ext.post":
         return _ext_post(st, ev, data)
+    return NEXT
+
+
+@APPLY.on("session.waiting", "session.gist", "session.recap", "session.model_refused", "session.kit", "session.info")
+def _session_says(st, ev, kind, data, actions, ctx):
+    """What a session says of itself: whom it waits for, its gist and recap, its model, kit and process info."""
     if kind == "session.waiting":
         # what a session waits for is its own fact (owner decision 2026-10-03: if there is something to do, signal
         # that they wait for something; "free" says nothing useful); the hub and the owner can say it for it
@@ -1572,6 +1683,13 @@ def _apply(st, ev, actions):
             # right when the repo is connected; after a restart the hub logged in over and over for every session)
             mcpwatch.auth_notice(st, ev, sess, data.get("mcp_auth"), ctx["notify"])
         return
+    return NEXT
+
+
+@APPLY.on("mcp.logged_in", "mcp.reconnect_requested", "mcp.wait_dismissed", "mcp.login_requested",
+          "mcp.callback_given", "session.mcp_login", "catalog.loaded")
+def _mcp_and_catalog(st, ev, kind, data, actions, ctx):
+    """MCP sign-ins and reconnects (core/mcpwatch.py); the tool catalog loaded."""
     if kind == "mcp.logged_in":
         # logged in to an MCP (hub mcp login): sessions where it waited for login restart with the same conversation when free
         server = data.get("server")
@@ -1612,6 +1730,13 @@ def _apply(st, ev, actions):
         if data.get("restart_updated"):
             _plugins_updated(st, old)
         return
+    return NEXT
+
+
+@APPLY.on("browser.reset", "browser.status", "secret.requested", "secret.filled", "secret.failed", "secret.used",
+          "secret.copied", "secret.removed", "secret.denied", prefix="tools.")
+def _tools_browser_secrets(st, ev, kind, data, actions, ctx):
+    """A session's tools, the browser's state, the secrets' uses."""
     if kind.startswith("tools."):
         name = identity.address(st, ev.get("entity")) or ev.get("entity")   # "hub" as in tools.apply
         sess = st["sessions"].get(name) or {}
@@ -1688,6 +1813,13 @@ def _apply(st, ev, actions):
                       "where": data.get("origin") or data.get("program") or "",
                       **({"code": data["code"]} if isinstance(data.get("code"), int) else {})}
         return
+    return NEXT
+
+
+@APPLY.on("session.background", "session.background_output", "owner.notify", "owner.notify_resolved",
+          "core.claude_missing", "core.login_missing")
+def _background_and_notices(st, ev, kind, data, actions, ctx):
+    """A session's background work; the owner's notices; Claude Code or its sign-in missing."""
     if kind == "session.background":
         # the host saw a background command or agent start: the session is free but waits for them (as in CC, 30.09)
         sess = st["sessions"].get(ev.get("entity"))
@@ -1781,6 +1913,13 @@ def _apply(st, ev, actions):
         else:
             st.pop("login_missing", None)
         return
+    return NEXT
+
+
+@APPLY.on("update.checked", "update.modules", "update.testing", "agents.system", "rules.reviewed", "news.loaded",
+          "update.applied", "update.failed", "owner.file")
+def _updates_and_start_facts(st, ev, kind, data, actions, ctx):
+    """The updater's checks and results; what the core names at its start (system agents, rules, news); a file."""
     if kind == "update.checked":
         # the result of an update check (owner decision 2026-10-03: check updates in the About tab)
         # the check is over (result 'moved' has neither applied nor failed); update.checked is written by one cycle
@@ -1882,6 +2021,12 @@ def _apply(st, ev, actions):
         if not is_abs_path(path):
             raise Rejected(T("core.reducer.file_path", "a full path to the file is needed"))
         return
+    return NEXT
+
+
+@APPLY.on("watch.needs_owner", "session.attention_off", "watch.alert", "watch.surrender", "watch.promise")
+def _watchdog(st, ev, kind, data, actions, ctx):
+    """The watchdog's marks: waits for the owner, an alert, a surrender, a promise."""
     if kind == "watch.needs_owner":
         # watchdog: the turn result waits for something from the owner but there is no form question: a "waits for you"
         # mark on the session until the owner writes to it or it starts working again (owner decision 2026-09-30: it
@@ -1939,6 +2084,12 @@ def _apply(st, ev, actions):
         return
     if kind == "watch.promise":
         return _watch_promise(st, ev, data)
+    return NEXT
+
+
+@APPLY.on("account.limits")
+def _account_limits(st, ev, kind, data, actions, ctx):
+    """An account's limits as the daemon read them."""
     if kind == "account.limits":
         if data.get("engine") == "codex":   # Codex's limits are a row of their own
             return _codex_limits(st, ev, data)
@@ -2006,6 +2157,15 @@ def _apply(st, ev, actions):
         if name == acc.get("active") and not _codex_whole(st):
             st["limits"] = {**data, "ts": ev["ts"]}
         return
+    return NEXT
+
+
+@APPLY.on("account.switched", "account.exhausted", "account.waiting", *CODEX_POOL_KINDS, "executor.unmerged",
+          "engines.set", "session.engine_off", "engines.pinned", "codex.host", "codex.login", "codex.logout",
+          "codex.auth_lost", "codex.limit_reset", "codex.spent", *CODEX_ACCOUNT_KINDS, "account.token",
+          "account.no_token", "account.unblocked", "gateway.changed", "budget.mode", "speech.said")
+def _accounts_and_engines(st, ev, kind, data, actions, ctx):
+    """The account pools, the engines, the gateway, the budget mode; an unmerged branch; a voiced reply."""
     if kind in ("account.switched", "account.exhausted", "account.waiting") + CODEX_POOL_KINDS:
         return _account(st, ev, data, ctx)   # the Claude pool, or the Codex pool (codex.*: the same rules, its record)
     if kind == "executor.unmerged":   # an executor's branch is not merged into its base
@@ -2049,6 +2209,14 @@ def _apply(st, ev, actions):
     if kind == "speech.said":   # bot: the voice module did or did not voice a reply (core/providers.py, consecutive failures)
         from core import providers
         return providers.said(st, ev, data)
+    return NEXT
+
+
+@APPLY.on("mod.prompt", "module.forget", "run.requested", "run.stop_requested", "core.run_started", "core.run_ended",
+          "page.held", "core.archived",
+          prefix=("ext.", "module.", "mod.", "net.", "schedule.", "hub.restart_", "core.profile_", "profile."))
+def _modules_runs_schedule(st, ev, kind, data, actions, ctx):
+    """Extensions and modules, `hub run`, the schedule, a restart, the archive, the profiles' size cap."""
     if kind.startswith("ext."):  # extension facts (EXTENDING.md): "ext.<name>.<what>" go to the journal and do not change the state
         if len(kind.split(".")) < 3:
             raise Rejected(T("core.reducer.ext_kind", "an extension event is ext.<name>.<what>"))
@@ -2077,6 +2245,12 @@ def _apply(st, ev, actions):
         return delegations.archive(st, ev, data, ctx)
     if kind.startswith(("core.profile_", "profile.")):   # the size cap of an agent's CLAUDE.md (core/profcap.py)
         return _profile(st, ev, data, actions)
+    return NEXT
+
+
+@APPLY.on("core.pruned", "core.slept", "core.dark", "core.imported", "core.started")
+def _core_facts(st, ev, kind, data, actions, ctx):
+    """The core's own facts: pruned, slept, dark, imported, started."""
     if kind == "core.pruned":
         # long-delivered messages leave the state (they are in the journal); those needed by open assignments stay
         keep = {x for d in st["delegations"].values() if d["state"] not in ENDED for x in (d.get("for"), d.get("message"))}
@@ -2145,6 +2319,13 @@ def _apply(st, ev, actions):
                             cause=forms.RESTART, **({"root": sess["turn_root"]} if sess.get("turn_root") else {}),
                             **_continues(st, _head(sess), task))
         return restart.started(st, ev, ctx)
+    return NEXT
+
+
+@APPLY.on("turn.tool", "turn.tool_result", "session.mcp", "session.mcp_reconnected", "core.rejected", "cli.gave_up",
+          "spool.refused")
+def _steps_and_refusals(st, ev, kind, data, actions, ctx):
+    """A turn's steps and the MCP status they show; an event refused late; a core fact the spool refused."""
     if kind == "turn.tool" and ev.get("entity") in st["sessions"]:  # steps in a turn measure "big work"
         st["sessions"][ev["entity"]]["turn_tools"] = st["sessions"][ev["entity"]].get("turn_tools", 0) + 1
     if kind == "turn.tool_result":   # an MCP tool with an error: the MCP status right now (core/mcpwatch)
@@ -2172,6 +2353,12 @@ def _apply(st, ev, actions):
         raise Rejected(T("core.reducer.spool_core_only",
                          "{type}: only the core writes core.* events and the spool check count").format(
             type=data.get("type")))
+    return NEXT
+
+
+@APPLY.on("session.compacting", "session.compacted")
+def _compaction(st, ev, kind, data, actions, ctx):
+    """A compaction begun and ended: delivery and parking wait for it."""
     if kind == "session.compacting" and ev.get("entity") in st["sessions"]:
         # the host saw a compaction begin or end that nobody ordered (Claude Code compacts by itself at its threshold) or
         # that the core ordered (the same field, set at the command): the page says "compacting", delivery and parking
@@ -2191,10 +2378,22 @@ def _apply(st, ev, actions):
             sess["context"] = data["after"]
         elif data.get("ok", True):   # the hook of Claude Code's own, Codex (no length after it): unknown until the next turn
             sess.pop("context", None)
+    return NEXT
+
+
+@APPLY.on("settings.changed")
+def _reactions_off(st, ev, kind, data, actions, ctx):
+    """The reactions module switched off: pending reactions are dropped."""
     if kind == "settings.changed" and data.get("what") == "reactions.enabled" and not data.get("new"):
         for sess in st["sessions"].values():   # the module was switched off: pending reactions to lines are not sent to sessions
             for line in sess.pop("reacts", None) or {}:
                 _badge(st, line, None, own=True)   # and they are not in the feed: the session did not receive them
+    return NEXT
+
+
+@APPLY.on("host.done", "host.error")
+def _host_done(st, ev, kind, data, actions, ctx):
+    """What the host did with a command: a spawn, an MCP reconnect or sign-in, a compaction."""
     if kind == "host.done" and data.get("do") == "spawn" and data.get("conversation") == "lost" \
             and ev.get("entity") in st["sessions"]:
         refusals.lost(st["sessions"][ev["entity"]])   # a new conversation: nothing to cut, no fallback latched in it
@@ -2255,6 +2454,12 @@ def _apply(st, ev, actions):
     if kind in ("host.done", "host.error") and data.get("do") == "compact" and data.get("result") != "sent" \
             and ev.get("entity") in st["sessions"]:
         st["sessions"][ev["entity"]].pop("compacting", None)   # /compact was not sent (tmux, failure), so there will be no compaction
+    return NEXT
+
+
+@APPLY.on("spool.checked", "spool.flagged", "spool.mode", "settings.changed", *appwatch.FACTS, *configwatch.FACTS)
+def _watched_facts(st, ev, kind, data, actions, ctx):
+    """The mailbox check; the watched settings and the app's code layer."""
     if kind in ("spool.checked", "spool.flagged", "spool.mode"):   # admit.OWN
         from core import admit   # not at the top: admit takes NAME from here
         return admit.fold(st, ev)   # the mailbox check: its window and mode (core/admit.py)
@@ -2270,6 +2475,13 @@ def _apply(st, ev, actions):
             return configwatch.fold(st, ev, data)
         except configwatch.Bad as e:
             raise Rejected(str(e)) from None
+    return NEXT
+
+
+@APPLY.on("telegram.group", *FACTS, "message.inject", "message.fyi_now", "message.routed", "message.cancel",
+          "message.weighed", "message.received", "message.reacted", "permission.answered")
+def _messages(st, ev, kind, data, actions, ctx):
+    """Messages: received, inserted, routed, cancelled, weighed, reacted to; facts that change nothing."""
     if kind == "telegram.group":
         # the bot's word whether a Telegram group is bound (spec d2513429): its admins are the owner, so on a hub nobody
         # sits at (bus mode remote) a form goes there as a card instead of being refused (busstate.remote_form). Only the
@@ -2307,6 +2519,12 @@ def _apply(st, ev, actions):
         # a core module process (bin/hub: HUB_MODULE) does not answer for the owner
         raise Rejected(T("core.reducer.answer_module",
                          "the owner answers sessions' questions and permissions, not a module process"))
+    return NEXT
+
+
+@APPLY.on(prefix=("session.", "turn.", "dialog.", "permission."))
+def _session_family(st, ev, kind, data, actions, ctx):
+    """A session's process and commands: its state machine (_session_event)."""
     if kind.startswith(("session.", "turn.", "dialog.", "permission.")):
         out = _session_event(st, ev, data, actions)
         if kind in ("turn.stopped", "session.started"):   # a critic whose request ended while it worked or came up:
@@ -2314,6 +2532,12 @@ def _apply(st, ev, actions):
         elif kind.startswith("session."):   # a critic gone for good (failed, closed, removed): its request fails now
             criticflow.on_down(st, ev, data, actions)
         return out
+    return NEXT
+
+
+@APPLY.on("journal.scrub_requested", prefix=("chat.", "bus.", "core.bus_"))
+def _chats_bus_scrub(st, ev, kind, data, actions, ctx):
+    """The owner's chats with people, the hub bus, a journal scrub."""
     if kind.startswith("chat."):   # the owner's chats with people: the adapter's facts and the sessions' requests (core/chats.py)
         why = chats.fold(st, ev, data, actions)
         if why:
@@ -2329,7 +2553,7 @@ def _apply(st, ev, actions):
             raise Rejected(T("core.reducer.scrub_who", "the owner, or the hub on their word, starts a journal scrub"))
         actions.append({"do": "scrub_journal"})
         return
-    raise Rejected("unknown event type")
+    return NEXT
 
 
 # a command with no row for the session's state: the reason says who may first (a state hint names the next command,
@@ -2428,18 +2652,32 @@ def _folder_forward(st, ev, data, kind):
 
 
 def _session_event(st, ev, data, actions):
+    """A session's event: the commands that settle it before the state machine (SESSION_COMMANDS), then the machine
+    (_session_machine)."""
     name, kind, ts = ev.get("entity"), ev["type"], ev["ts"]
     sess = st["sessions"].get(name)
     current = sess["state"] if sess else SESSION["initial"]
     if kind == "turn.started" and data.get("marker"):
         data = _with_riders(st, name, data)
-    guarded = kind in ("session.requested", "permission.requested", "permission.answered", "session.remove_requested",
-                       "session.interrupt_requested", "session.stop_requested", "session.take_requested",
-                       "session.give_requested", "session.wake_requested")
+    out = SESSION_COMMANDS.run(kind, st, ev, data, actions, name, kind, ts, sess, current)
+    if out is not NEXT:
+        return out
+    return _session_machine(st, ev, data, actions, name, kind, ts, sess, current)
+
+
+@SESSION_COMMANDS.on("session.limit_reset", "session.resume_requested")
+def _limit_and_resume(st, ev, data, actions, name, kind, ts, sess, current):
+    """A session's limit reset; a resume of its cut turn."""
     if kind == "session.limit_reset":
         return _limit_reset(st, ev, data, sess, actions)
     if kind == "session.resume_requested":
         return _resume_requested(st, ev, data, sess)
+    return NEXT
+
+
+@SESSION_COMMANDS.on("session.effort_set")
+def _effort_set(st, ev, data, actions, name, kind, ts, sess, current):
+    """`hub session effort`: the session's reasoning level."""
     if kind == "session.effort_set":
         # the session's reasoning level (owner decision 2026-10-05: ask for higher effort when medium does not cope):
         # the owner, the hub or the session itself; a free session restarts with the same conversation and this level;
@@ -2449,6 +2687,12 @@ def _session_event(st, ev, data, actions):
         _effort_to(sess, str(data.get("level") or ""))
         _respawn(sess)
         return
+    return NEXT
+
+
+@SESSION_COMMANDS.on("session.cwd_set")
+def _cwd_set(st, ev, data, actions, name, kind, ts, sess, current):
+    """`hub session cwd`: the session's folder."""
     if kind == "session.cwd_set":
         # the working folder moved (owner decision 2026-10-06: agent folders go under the hub state directory): the
         # owner or the hub; a free session restarts in the new folder with the same conversation (--resume looks for
@@ -2484,6 +2728,12 @@ def _session_event(st, ev, data, actions):
             new_message(st, f"m{ev['seq']}", name, CWD_MOVED.format(cwd=cwd), ev["ts"],
                         origin=forms.ORIGIN_CORE, for_delegation=did)
         return
+    return NEXT
+
+
+@SESSION_COMMANDS.on("session.model_set")
+def _model_set(st, ev, data, actions, name, kind, ts, sess, current):
+    """`hub session model`: the session's model."""
     if kind == "session.model_set":
         # the session's model (owner decision 2026-10-05: the ability to change the model for anyone): like the
         # reasoning level, the owner, the hub or the session itself; `default` is the default model again; a free
@@ -2540,6 +2790,12 @@ def _session_event(st, ev, data, actions):
         _respawn(sess)
         _engine_back(st, sess, ev["ts"])   # asleep on an engine turned off, moved to one the hub has: comes up
         return
+    return NEXT
+
+
+@SESSION_COMMANDS.on("session.minihub_set", "session.spec_set", "session.solo_set", "session.parallel_set")
+def _modes_set(st, ev, data, actions, name, kind, ts, sess, current):
+    """A session's modes: mini-hub, spec, solo, parallel executors."""
     if kind == "session.minihub_set":
         return   # a per-session mini-hub flag exists only in old journals: now it is the hub's parallelism (core/minihub.py)
     if kind == "session.spec_set":
@@ -2610,6 +2866,12 @@ def _session_event(st, ev, data, actions):
         elif repocard.wanted(st, sess):   # a number for a folder that is not git: the card "make it a repository"
             repocard.ask(st, ev, sess)    # (core/repocard.py), not a silent solo
         return
+    return NEXT
+
+
+@SESSION_COMMANDS.on("session.folder_forwarding", "session.folder_forwarded", "session.folder", "session.repo_made")
+def _folder(st, ev, data, actions, name, kind, ts, sess, current):
+    """A session's folder: forwarded, changed, made a repository."""
     if kind in ("session.folder_forwarding", "session.folder_forwarded"):
         return _folder_forward(st, ev, data, kind)
     if kind == "session.folder":
@@ -2670,6 +2932,12 @@ def _session_event(st, ev, data, actions):
             raise Rejected("unknown session")
         actions.extend(repocard.made(st, ev, data))
         return
+    return NEXT
+
+
+@SESSION_COMMANDS.on("session.compact_requested")
+def _compact_requested(st, ev, data, actions, name, kind, ts, sess, current):
+    """`hub session compact`."""
     if kind == "session.compact_requested":
         # compact the conversation via Claude Code's /compact (owner decision 2026-10-05): the owner, the hub or the
         # session itself; the core sends it when the session is free (_pump). text is instructions on what to keep
@@ -2691,6 +2959,12 @@ def _session_event(st, ev, data, actions):
         if quiet:
             sess["idle_compacted"] = True   # not again until the next turn
         return
+    return NEXT
+
+
+@SESSION_COMMANDS.on("session.remove_requested")
+def _remove_requested(st, ev, data, actions, name, kind, ts, sess, current):
+    """`hub session remove`: a system agent stays; a free session stops first."""
     if kind == "session.remove_requested" and system.refused(st, name):
         raise Rejected(system.refused(st, name))
     if kind == "session.remove_requested" and current == "idle":
@@ -2714,6 +2988,12 @@ def _session_event(st, ev, data, actions):
                 why=why, name=name) + f" ({kind} in idle)")
         _session_event(st, {**ev, "type": "session.stop_requested", "removing": True}, data, actions)
         return _session_event(st, ev, data, actions)
+    return NEXT
+
+
+@SESSION_COMMANDS.on("session.stop_requested")
+def _stop_requested(st, ev, data, actions, name, kind, ts, sess, current):
+    """`hub session stop`: what the stop takes with it; the machine moves the session on."""
     if kind == "session.stop_requested":
         if not minihub.runner(sess):
             # the hint names hub session close: only to whoever may put it to sleep
@@ -2779,6 +3059,12 @@ def _session_event(st, ev, data, actions):
         for n, ask in enumerate(sess.pop("asks", None) or []):
             deputyroute.void(st, ev, sess, ask, deputyroute.WHY_WITHDRAWN, k=f"ds{n}")   # at a deputy: the route stops
             st["owner"]["reminders"].pop(f"q:{name}:{ask['request_id']}", None)
+    return NEXT
+
+
+@SESSION_COMMANDS.on("session.wake_requested", "session.parked")
+def _wake_and_park(st, ev, data, actions, name, kind, ts, sess, current):
+    """A wake of a dormant executor; a session parked."""
     if kind == "session.wake_requested" and executors.dormant(sess):
         # an executor that handed in is woken by the owner, the hub or whoever raised it
         who = _wake_who(st, sess, data)
@@ -2800,6 +3086,12 @@ def _session_event(st, ev, data, actions):
         if data.get("channel") != "core" or not sess or not parking.parkable(st, sess, now=ev["ts"],
                                                                              gone=data.get("why") == "restart"):
             raise Rejected(T("core.reducer.park_free", "only a free session with nothing to do can be parked"))
+    return NEXT
+
+
+@SESSION_COMMANDS.on("permission.answered", "permission.requested")
+def _cards_of_session(st, ev, data, actions, name, kind, ts, sess, current):
+    """A session's card answered or asked: the ones settled before the machine."""
     if kind == "permission.answered" and sess and busstate.card_answered(st, ev, data, sess, actions):
         return   # a card of the hub bus: the owner's decision is the core's (send, accept), not a form
     if kind == "permission.answered" and sess and _answer_ask(st, ev, data, sess):
@@ -2842,6 +3134,15 @@ def _session_event(st, ev, data, actions):
                         **({"masked": True} if data.get("masked") else {})})
         sess.pop("attention", None)   # it keeps working, so the watchdog's "waits for you" mark is not needed (as usual)
         return
+    return NEXT
+
+
+def _session_machine(st, ev, data, actions, name, kind, ts, sess, current):
+    """The session's state machine (core/machines.SESSION): who may, the next state; then the steps of the event, in
+    order, and those of the move to the new state."""
+    guarded = kind in ("session.requested", "permission.requested", "permission.answered", "session.remove_requested",
+                       "session.interrupt_requested", "session.stop_requested", "session.take_requested",
+                       "session.give_requested", "session.wake_requested")
     gdata = {**data, "_kind": sess.get("kind"), **_target(st, sess)} if guarded and sess else data
     to, todo, why = decide(SESSION, current, kind, checker(st, gdata) if guarded else None, name=_real(name))
     first = PERMISSION_FIRST.get(kind)
@@ -2855,7 +3156,19 @@ def _session_event(st, ev, data, actions):
         return _ask_hub_for_session(st, ev, data)
     if kind == "session.requested" and guards.raiser_revives(st, gdata):
         data = _raiser_revives(st, ev, data, sess)   # the raiser brings its own executor back (guards.revives)
+    sess = _session_requested(st, ev, data, name, kind, ts, sess, current)
+    _session_started(st, ev, data, actions, name, kind, ts, sess)
+    if kind in ("turn.started", "permission.requested"):
+        sess.pop("attention", None)  # it works again or asked via a form: the watchdog's "waits for you" mark is no longer needed
+    _turn_started(st, ev, data, name, kind, ts, sess, current)
+    _stopped_or_exited(st, data, kind, ts, sess, current)
+    _session_questions(st, ev, data, actions, name, kind, ts, sess, todo)
+    to = _permission_answered(st, ev, data, actions, name, kind, sess, to)
+    _session_move(st, ev, data, actions, name, kind, ts, sess, current, to, todo)
 
+
+def _session_requested(st, ev, data, name, kind, ts, sess, current):
+    """session.requested: a new session's record, or a woken one's (the same conversation); the session after it."""
     if kind == "session.requested" and current in SLEEP:
         pass  # wake: the same sessionId, the same conversation, the same set
     elif kind == "session.requested":
@@ -3014,6 +3327,11 @@ def _session_event(st, ev, data, actions):
             sess["engine"] = old["engine"]
         _engine_follows(st, sess, keep=bool(back))
         identity.remember(st, name, {"session_id": data.get("session_id")})
+    return sess
+
+
+def _session_started(st, ev, data, actions, name, kind, ts, sess):
+    """session.started: the process is up — its conversation, the continuation of a cut turn, the notes it owes."""
     if kind == "session.started":
         # the raise that cut a turn the filter stopped (core/refusals.py): the note before the session_id below changes
         refusals.started(st, sess, data, ts, new_message, f"m{ev['seq']}x4")
@@ -3093,8 +3411,10 @@ def _session_event(st, ev, data, actions):
             sess["resume"] = cut["id"]
         if cut:
             sess.pop("net_cut", None)   # the restart's or the limit's continuation carries on the same turn: not a second one
-    if kind in ("turn.started", "permission.requested"):
-        sess.pop("attention", None)  # it works again or asked via a form: the watchdog's "waits for you" mark is no longer needed
+
+
+def _turn_started(st, ev, data, name, kind, ts, sess, current):
+    """turn.started: the lines the turn took are delivered, its background work ended, the task follows the turn."""
     if kind == "turn.started":
         _reconnect_read(st, sess, data.get("marker"))   # before the line moves to delivered: its typing time is known
         parking.mcp_up(sess, reading=True)
@@ -3226,25 +3546,6 @@ def _session_event(st, ev, data, actions):
         for tid in _ended_ids(data):
             if job := sess.setdefault("background", {}).pop(tid, None):
                 _bg_gone(sess, [tid], ts, {tid: job})
-    if kind == "turn.stopped" and sess:
-        _owed_shown(sess, ts)   # its Stop comes before its result, and the next message may be typed between them
-    if kind == "session.exited":
-        sess.pop("compacting", None)
-        parking.mcp_up(sess)
-        refusals.exited(sess)   # the raise that carried the cut died before its start: no second cut (core/refusals.py)
-        _owed_shown(sess, ts)   # a turn cut with the process has no result: what it said is all the owner sees
-        bg = [t.get("title") or t.get("id") for t in (sess.get("background") or {}).values()]
-        if current in ("busy", "dialog") or bg:
-            # the turn or background work was cut with the process: after the launch, tell it to continue (02.10,
-            # restart --now: a free session with an agent in the background stayed silent)
-            sess["cut_turn"] = {"ts": ts, "background": bg, **({"crash": True} if data.get("crash") else {})}
-        _bg_gone(sess, sess.get("background") or {}, ts)
-        sess["background"] = {}  # the process left, and so did its background commands and agents
-        if current in chain.BUSY:   # the turn is cut: a continuation turn after the launch decides (a flag on the
-            # session: the cut record is overwritten by both a second cut and a restart for tools); the continuation is
-            # of the same matter, as after a limit
-            sess["resume_due"] = _continues(st, _head(sess), sess.get("delegation")) or True
-            _cut(st, sess)
     if kind == "turn.started" and data.get("marker"):
         # a turn with an mN mark is a fact of delivery of mN to this session, in whatever state the queue held it. Only
         # its own: another message's mark in the turn text (a background notification, an insertion) does not count as
@@ -3285,6 +3586,32 @@ def _session_event(st, ev, data, actions):
         delegations.on_turn(st, name, data.get("marker"), data.get("prompt_head"), fresh, ev["ts"],
                             also=data.get("also"), ended=_ended_ids(data))
 
+
+def _stopped_or_exited(st, data, kind, ts, sess, current):
+    """turn.stopped: what the turn said is shown; session.exited: the process left with its turn and background."""
+    if kind == "turn.stopped" and sess:
+        _owed_shown(sess, ts)   # its Stop comes before its result, and the next message may be typed between them
+    if kind == "session.exited":
+        sess.pop("compacting", None)
+        parking.mcp_up(sess)
+        refusals.exited(sess)   # the raise that carried the cut died before its start: no second cut (core/refusals.py)
+        _owed_shown(sess, ts)   # a turn cut with the process has no result: what it said is all the owner sees
+        bg = [t.get("title") or t.get("id") for t in (sess.get("background") or {}).values()]
+        if current in ("busy", "dialog") or bg:
+            # the turn or background work was cut with the process: after the launch, tell it to continue (02.10,
+            # restart --now: a free session with an agent in the background stayed silent)
+            sess["cut_turn"] = {"ts": ts, "background": bg, **({"crash": True} if data.get("crash") else {})}
+        _bg_gone(sess, sess.get("background") or {}, ts)
+        sess["background"] = {}  # the process left, and so did its background commands and agents
+        if current in chain.BUSY:   # the turn is cut: a continuation turn after the launch decides (a flag on the
+            # session: the cut record is overwritten by both a second cut and a restart for tools); the continuation is
+            # of the same matter, as after a limit
+            sess["resume_due"] = _continues(st, _head(sess), sess.get("delegation")) or True
+            _cut(st, sess)
+
+
+def _session_questions(st, ev, data, actions, name, kind, ts, sess, todo):
+    """A card the machine detached or deferred: saved for the owner, the session goes on."""
     if "detach_question" in todo and sess:
         sess.pop("card_owed", None)   # it asked a card: what a refusal left owed is asked (_owed_note)
     if "defer_question" in todo:
@@ -3359,6 +3686,10 @@ def _session_event(st, ev, data, actions):
                                 "since": ts, **({"why": data["why"]} if data.get("why") else {}),
                                 **({"told": told} if told else {}), **_card_results(st, name, data),
                                 **({"masked": True} if data.get("masked") else {})})
+
+
+def _permission_answered(st, ev, data, actions, name, kind, sess, to):
+    """permission.answered: the answer goes to the process; the state the session moves to after it."""
     if kind == "permission.answered":
         req = _take_request(sess, data.get("request_id"))
         _withdraw_permit_note(st, req)
@@ -3374,6 +3705,11 @@ def _session_event(st, ev, data, actions):
                         **({"masked": True} if req.get("masked") else {})})
         if sess["pending"]:
             to = "dialog"  # there are still questions: the session still waits for a human
+    return to
+
+
+def _session_move(st, ev, data, actions, name, kind, ts, sess, current, to, todo):
+    """The move to the new state: its records, the machine's actions, the session's messages."""
     if to != "dialog" and to != "busy":
         for req in sess["pending"]:
             _withdraw_permit_note(st, req)
@@ -7024,11 +7360,6 @@ def _num(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
-# Codex (experimental): the pool's decisions are the Claude pool's
-# events on the Codex pool's record (_account), its rows and per-account sign-ins are its own facts. Accounts of folders
-# other than the hub's have their own types: a core without the pool refuses them instead of taking them for the hub's
-CODEX_POOL_KINDS = ("codex.switched", "codex.exhausted", "codex.waiting")
-CODEX_ACCOUNT_KINDS = ("codex.pool", "codex.account_login", "codex.account_logout", "codex.account_lost")
 ACCOUNT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@+-]{0,79}")   # a pool account's name (core/profiles.NAME)
 LIMIT_CUT_CODEX_POOL = T("core.msg.limit_cut_codex_pool",
                          "The Codex limit cut off your turn; the hub moved Codex to another account and restarted you with "
