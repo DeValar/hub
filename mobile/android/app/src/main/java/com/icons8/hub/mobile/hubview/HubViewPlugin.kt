@@ -318,6 +318,7 @@ class HubViewPlugin : Plugin() {
                 if (e.asking !== ask) return@thread
                 val reason = LoopbackProxy.reason(ex)
                 if (reason == "key_changed") {   // (the call answered first: the list's closing would answer "closed")
+                    e.asking = null   // answered: the hello's time limit must not turn it into "The hub does not answer"
                     pendingDone(e, call) { it.reject(reason, reason) }
                     return@thread tell(e, "failed", reason)
                 }
@@ -330,6 +331,9 @@ class HubViewPlugin : Plugin() {
                 }
             }
             if (e.asking !== ask) return@thread   // too late: the window said the hub is out of reach
+            // answers that end the open here (the app or the hub too old, the phone's key revoked): the hello's time limit
+            // must not come after them with "The hub does not answer"; the others clear it on the UI thread with their step
+            if (hello == Hello.Answer.HubTooOld || hello == Hello.Answer.Revoked) e.asking = null
             when (hello) {
                 Hello.Answer.HubTooOld -> return@thread activity.runOnUiThread {
                     pendingDone(e, call) { it.reject("hub_old", "hub_old") }   // the list says it

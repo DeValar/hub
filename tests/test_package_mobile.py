@@ -399,6 +399,15 @@ class LoadingScreen(unittest.TestCase):
         self.assertIn('firstItem="sk1-St-art" firstAttribute="left" secondItem="Bcu-3y-fUS" secondAttribute="left"', story)
         self.assertIn('firstItem="Bcu-3y-fUS" firstAttribute="right" secondItem="sk2-En-d00" secondAttribute="right"', story)
 
+    def test_an_answered_hello_is_not_turned_into_a_silent_hub(self):
+        # Android: the hello's answers that end the open off the UI thread (the phone's key changed, revoked, the hub too old)
+        # clear the ask first: the 30 s limit must not come after them with "The hub does not answer"
+        hello = self.body(self.read(self.HUB, "HubViewPlugin.kt"), "private fun hello(call: PluginCall")
+        key = hello[hello.index('if (reason == "key_changed") {'):]
+        self.assertLess(key.index("e.asking = null"), key.index("pendingDone("))
+        self.assertIn("if (hello == Hello.Answer.HubTooOld || hello == Hello.Answer.Revoked) e.asking = null", hello)
+        self.assertLess(hello.index("e.asking = null\n            when (hello)"), hello.index("Hello.Answer.Revoked -> {"))
+
 
 if __name__ == "__main__":
     unittest.main()
