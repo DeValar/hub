@@ -682,6 +682,28 @@ class NotDropped(Waiting):
         self.assertIn("MR !2 open, waiting for its CI", m["text"])
         self.assertIn("MR !2 merged", m["text"])
 
+    def test_the_setters_letter_during_a_hold_is_the_tasks_next_step(self):
+        # it holds its line for a run; the setter writes "don't wait, restart it"; the run started in that turn ends:
+        # its result reaches the setter with what was held (before, the turn on the letter was no task's, the restarted
+        # run had no task, and its "passed" reached nobody)
+        self.executor_waits("full run started, waiting")
+        since = self.seq
+        self.ev("message.received", None, to="notes-ci", text="don't wait for it, restart with the fix", **by("notes"))
+        self.ev("turn.started", "notes-ci", marker=f"m{self.seq}")
+        self.ev("session.background", "notes-ci", tasks=[])
+        self.ev("session.background", "notes-ci", **dict(WAIT, id="bw2", title="full run again"))
+        self.ev("turn.result", "notes-ci", text="restarted with the fix, waiting")
+        self.ev("turn.stopped", "notes-ci")
+        self.assertEqual([m for m in self.to("notes", since) if "reply to task" in m.get("origin", "")], [])
+        self.ev("session.background", "notes-ci", tasks=[])
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw2"]})
+        self.ev("turn.result", "notes-ci", text="full run passed, 812 tests")
+        self.ev("turn.stopped", "notes-ci")
+        (m,) = [x for x in self.to("notes", since) if "reply to task" in x.get("origin", "")]
+        self.assertIn("full run started, waiting", m["text"])
+        self.assertIn("restarted with the fix, waiting", m["text"])
+        self.assertIn("full run passed", m["text"])
+
     def test_a_released_monitor_line_leaves_the_held_lines_held(self):
         from tests.test_followup import MONITOR
         m = self.plan_then_go()

@@ -851,7 +851,12 @@ def _followup(st, sess, msg):
         return
     mine = [d for d in done_for(st, sess["name"], sender, archived=True) if d["created"] <= msg["created"]]
     named = [d for d in mine if d["id"] == msg.get("about")]
-    d = named[0] if named else max(mine, key=born, default=None)
+    # a task in work that holds its result for a wait (_bg_hold) ended its turn as a handed-in one does: a letter of its
+    # setter then ("don't wait, restart it") is its next step too, and what that turn starts is the task's (the week's
+    # fold: the restarted run's "passed" and the release's report reached nobody, the turn on the letter was no task's)
+    held = [d for d in st["delegations"].values() if d["session"] == sess["name"] and d.get("for_session") == sender
+            and d.get("bg_held") and d["state"] == "working" and d["created"] <= msg["created"]]
+    d = named[0] if named else max(held or mine, key=born, default=None)
     if d:
         sess["delegation"] = sess["last_task"] = d["id"]
 
