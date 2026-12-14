@@ -48,6 +48,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   every file still goes in one piece, so an older receiving hub gets it as before. The transport's log (`hub-up.log`)
   also says when an answer on a file came from a proxy in front of the relay and not from the relay ("502 unsigned — a
   proxy in front of the relay answered, not the relay"). Takes effect after `hub restart`
+- Phone app, Classic: a busy executor's name in the chat header is readable again. "Stop executor" took the header's
+  first row and the name was drawn a letter a line; now the name keeps its width and whole words, and the stop buttons
+  go to the next row. A short name still shares its row with "Stop". Reload the page — thanks: @GreatMedivack
 
 ## 2026-12-13
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's

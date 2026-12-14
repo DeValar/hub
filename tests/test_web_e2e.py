@@ -32361,6 +32361,57 @@ class CleanTheme(PageInChrome):
         self.assertEqual(got[3]["closing"], True, got)
         self.assertEqual(got[-1], 1, got)
 
+    def test_in_the_phone_app_an_executors_name_keeps_its_words_next_to_its_stop_buttons(self):
+        # a colleague's report: in the app (Classic, 320 and 390) a busy executor's header has "Stop executor" (nowrap,
+        # ~240 px) — the name's column, growing from 0, stayed in the first row of the bar with 16-30 px and its name was
+        # drawn a letter a line. The name keeps a readable width and its words whole, the buttons go to the next row;
+        # a short name of a busy session still shares its row with "Stop", Clean (it hides "Stop executor") as it was
+        self.ev("session.requested", "maps", session_id="s-m", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "maps", session_id="s-m")
+        self.ev("turn.started", "maps", marker=None, prompt_head="work")
+        name = "maps-tile-cache-x"
+        self.ev("session.requested", name, session_id="s-x", cwd="/w", channel="cli", owner=True, executor=True, raised_by="maps")
+        self.ev("session.started", name, session_id="s-x")
+        self.ev("turn.started", name, marker=None, prompt_head="long work")
+        self.ev("turn.tool", name, id="t1", name="Bash", input={"command": "sleep 600"})
+        # every word of the name (a hub's names break after "-") stands on one line; the stop buttons' rows against the name's
+        probe = ("JSON.stringify((() => { const h = document.querySelector('main > .head'), n = h.querySelector('.head-name > h2'),"
+                 " t = n.firstChild, s = t.textContent, r = (e) => e.getBoundingClientRect(), split = [];"
+                 " for (const m of s.matchAll(/[^\\s-]+-?/g)) { const g = document.createRange(); g.setStart(t, m.index);"
+                 " g.setEnd(t, m.index + m[0].length); const tops = new Set([...g.getClientRects()].map((x) => Math.round(x.top)));"
+                 " if (tops.size > 1) split.push(m[0]); }"
+                 " const row = (q) => { const b = h.querySelector(q); return b && getComputedStyle(b).display !== 'none'"
+                 " ? Math.round(r(b).top) < Math.round(r(h.querySelector(':scope > .head-name')).bottom) : null; };"
+                 " return { w: Math.round(r(n).width), split, turn: row(':scope > .stop-turn'), exec: row(':scope > .stop-exec') }; })())")
+        for theme in ("classic", "clean"):
+            for width in (320, 390):
+                for ua in (self.AS_APP, self.AS_APP_SWITCH):
+                    def look(at):
+                        got = self.page({"size": [width, 741]}, {"touch": True}, {"safe": {"bottom": 34}}, {"go": "about:blank"},
+                                        {"local": {"hub.theme": json.dumps({"id": f"core:{theme}"})}},
+                                        {"go": f"http://127.0.0.1:{self.port}/#/s/{at}", "look": None, "init": ua},
+                                        {"until": "!!document.querySelector('main > .head .head-name > h2') && !!document.querySelector('main > .head > .stop-turn')", "ms": 8000},
+                                        {"sleep": 300}, {"eval": probe})
+                        self.assertTrue(got[-3]["until"], got)
+                        return json.loads(got[-1]["eval"])
+                    with self.subTest(theme=theme, width=width, switch=ua == self.AS_APP_SWITCH):
+                        ex, short = look(name), look("maps")
+                        self.assertEqual(ex["split"], [], ex)
+                        self.assertGreaterEqual(ex["w"], 120, ex)
+                        self.assertIn(ex["exec"], (False, None), ex)       # not beside the name (Clean hides it)
+                        self.assertEqual(short["split"], [], short)
+                        if theme == "classic":
+                            self.assertTrue(short["turn"], short)          # a short name: "Stop" stays in its row
+        shots = os.environ.get("HUB_TEST_SHOTS")   # a folder: the header as pictures, Classic light and dark, Clean, a wide window
+        for look, scheme, width in ((("classic", "light", 320), ("classic", "dark", 320), ("classic", "light", 390),
+                                     ("classic", "dark", 390), ("clean", "light", 390), ("classic", "light", 1300)) if shots else ()):
+            self.page({"size": [width, 741]}, {"touch": width < 600}, {"safe": {"bottom": 34}}, {"go": "about:blank"},
+                      {"local": {"hub.theme": json.dumps({"id": f"core:{look}"})}},
+                      {"go": f"http://127.0.0.1:{self.port}/#/s/{name}", "look": None, "init": self.AS_APP_SWITCH},
+                      {"until": "!!document.querySelector('main > .head > .stop-turn')", "ms": 8000}, {"sleep": 400},
+                      {"shot": os.path.join(shots, f"exec-head-{look}-{scheme}-{width}.png"), "theme": scheme,
+                       "clip": [0, 0, width, 200], "scale": 2 if width < 600 else 1})
+
     def test_in_the_phone_app_the_line_under_a_chats_header_stands_under_the_bar(self):
         # the review of the one bar: a session with a line under its header (.head-meta: background work, a direction's
         # board, a mini-hub's note) had the line in the bar's row — the name's column went to 0 and the name was drawn a
