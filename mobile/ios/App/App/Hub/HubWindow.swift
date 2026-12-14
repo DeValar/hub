@@ -436,15 +436,16 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         + " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;"
         + " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()"
 
-    /// The page has drawn its first screen: its scripts run (html[data-snap] is on, empty until the first snapshot), in a
-    /// window that takes the hub's switcher from the page (html.app-switch) its "Hub ▾" header is there, and its list
-    /// shows something: the list's skeleton (#sk-list displayed — Clean in a window up to 760) or, a page without one
-    /// (Classic, a wider window), the list from the first snapshot (data-snap "1"). Before it the window's ground covers
-    /// a header without its row, or an empty list with no sign of loading. As the Android window's DRAWN_PROBE.
+    /// The page has drawn its first screen: its scripts run (html[data-snap] is on, empty until the first snapshot) and its
+    /// list shows something: the list's skeleton on the screen (#sk-list laid out, its ancestors shown too — not a chat
+    /// opened by a link or a push over a hidden list — and fully there: an earlier hub fades it in after 300 ms) or, a
+    /// page without one (Classic, a wider window, a chat), the list from the first snapshot (data-snap "1"). Before it the
+    /// window's ground covers an empty list with no sign of loading. The "Hub ▾" row of a page that switches hubs itself
+    /// comes with the first snapshot over the same skeleton, as in a browser: it is not waited for (shell/skeleton.json is
+    /// measured from that page before it). As the Android window's DRAWN_PROBE.
     static let drawnProbe = "(() => { const r = document.documentElement; if (!r.hasAttribute('data-snap')) return false;"
-        + " if (r.classList.contains('app-switch') && !document.getElementById('hub-switch-row')) return false;"
         + " if (r.dataset.snap === '1') return true; const k = document.getElementById('sk-list');"
-        + " return !!k && getComputedStyle(k).display !== 'none'; })()"
+        + " return !!k && k.getClientRects().length > 0 && getComputedStyle(k).opacity === '1'; })()"
 
     /// The window's ground stays until the page has drawn its first screen (then the page's skeleton shows), the watch
     /// until the page shows the hub's state, not only its files; in stateFor — why not.

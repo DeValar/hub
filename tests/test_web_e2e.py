@@ -33819,27 +33819,41 @@ class CleanTheme(PageInChrome):
         # the app's window covers the page until it has drawn its first screen. A page with the list's skeleton (Clean, up to 760
         # wide) shows plates before the first snapshot: the window may go then. A page without one (Classic, or a wider window)
         # has an empty list until the first snapshot: the window stays until the list is drawn (data-snap "1") — not an empty
-        # list with no sign of loading. (A window that takes the hub's switcher from the page waits for its "Hub ▾" row too,
-        # which comes with the first snapshot: the app's window here is one without it.)
+        # list with no sign of loading. The window of a phone app that takes the hub's switcher from the page (AgentsHubSwitch
+        # and its channel) goes on the same skeleton: the "Hub ▾" row comes with the first snapshot, over plates already
+        # there — waiting for it kept the window's own screen over the page's skeleton until the snapshot, its words in after
+        # 3 s. A skeleton that is not on the screen is no sign of loading: the list hidden by its ancestor (a chat over it), or
+        # not yet faded in (an earlier hub's page waits 300 ms with it at opacity 0)
         app = ("{ const u = navigator.userAgent + ' AgentsHub/1.0 (iOS)';"
                " Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => u }); }")
+        switch = ("{ const u = navigator.userAgent + ' AgentsHub/1.0 (iOS) AgentsHubSwitch/1';"
+                  " Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => u });"
+                  " window.hubSwitch = { postMessage() {} }; }")
         probes = self.app_drawn_probes()
         self.assertEqual(len(probes), 2)
         ask = "[" + ", ".join(probes) + "]"
+        unseen = ("(() => { const a = document.querySelector('aside'), k = document.getElementById('sk-list');"
+                  " a.style.display = 'none'; const hidden = " + ask + "; a.style.display = '';"
+                  " k.style.opacity = '0'; const faded = " + ask + "; k.style.opacity = ''; return [hidden, faded]; })()")
         ready = "document.documentElement.hasAttribute('data-snap')"
-        for theme, width, early in (("core:clean-light", 390, True), ("core:classic", 390, False), ("core:clean-light", 900, False)):
-            with self.subTest(theme=theme, width=width), self.sk_stream_held(seconds=4):
+        for theme, width, ua, early in (("core:clean-light", 390, app, True), ("core:classic", 390, app, False),
+                                        ("core:clean-light", 900, app, False), ("core:clean-light", 390, switch, True),
+                                        ("core:clean-dark", 390, switch, True)):
+            with self.subTest(theme=theme, width=width, switch=ua is switch), self.sk_stream_held(seconds=4):
                 r = self.page({"size": [width, 741]}, {"touch": True}, {"go": "about:blank"},
                               {"local": {"hub.theme": json.dumps({"id": theme})}},
-                              {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": app},
+                              {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": ua},
                               {"until": ready, "ms": 8000}, {"sleep": 300},
-                              {"eval": "[document.documentElement.dataset.snap, " + ask + "]"},
+                              {"eval": "[document.documentElement.dataset.snap, " + ask + ","
+                                       " document.documentElement.classList.contains('app-switch'), " + unseen + "]"},
                               {"until": "document.documentElement.dataset.snap === '1'", "ms": 15000},
                               {"eval": ask}, {"touch": False})
                 self.assertTrue(r[5]["until"], "the page's scripts did not run")
-                snap, before = r[7]["eval"]
+                snap, before, switching, (hidden, faded) = r[7]["eval"]
                 self.assertEqual(snap, "", "the first snapshot came before the look: the stand did not hold it")
+                self.assertEqual(switching, ua is switch, "the page took the window for one that switches hubs, or not")
                 self.assertEqual(before, [early, early], "before the first snapshot: Android, iOS")
+                self.assertEqual((hidden, faded), ([False, False], [False, False]), "a skeleton not on the screen: Android, iOS")
                 self.assertTrue(r[8]["until"], "no first snapshot")
                 self.assertEqual(r[9]["eval"], [True, True], "the list drawn: Android, iOS")
 

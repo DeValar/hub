@@ -702,15 +702,16 @@ class HubWindow(
             " const s = d.dataset.s || 'wait', r = document.documentElement;" +
             " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;" +
             " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()"
-        /** The page has drawn its first screen: its scripts run (html[data-snap] on), where it takes the switcher of hubs
-         *  (html.app-switch) its "Hub ▾" header is there, and its list shows something: the list's skeleton (#sk-list
-         *  displayed — Clean in a window up to 760) or, a page without one (Classic, a wider window), the list from the first
-         *  snapshot (data-snap "1"). Before it the window's ground covers a header without its row, or an empty list with no
-         *  sign of loading. As the iOS window's drawnProbe. */
+        /** The page has drawn its first screen: its scripts run (html[data-snap] on) and its list shows something: the list's
+         *  skeleton on the screen (#sk-list laid out, its ancestors shown too — not a chat opened by a link or a push over a
+         *  hidden list — and fully there: an earlier hub fades it in after 300 ms) or, a page without one (Classic, a wider
+         *  window, a chat), the list from the first snapshot (data-snap "1"). Before it the window's ground covers an empty
+         *  list with no sign of loading. The "Hub ▾" row of a page that switches hubs itself comes with the first snapshot
+         *  over the same skeleton, as in a browser: it is not waited for (shell/skeleton.json is measured from that page
+         *  before it). As the iOS window's drawnProbe. */
         const val DRAWN_PROBE = "(() => { const r = document.documentElement; if (!r.hasAttribute('data-snap')) return false;" +
-            " if (r.classList.contains('app-switch') && !document.getElementById('hub-switch-row')) return false;" +
             " if (r.dataset.snap === '1') return true; const k = document.getElementById('sk-list');" +
-            " return !!k && getComputedStyle(k).display !== 'none'; })()"
+            " return !!k && k.getClientRects().length > 0 && getComputedStyle(k).opacity === '1'; })()"
         val TO = Regex("^s/[A-Za-z0-9._-]{1,80}(/q\\d{1,9})?$")
 
         /** The hub's own WebView profile (its cookies, storage, cache), deleted when the hub is forgotten. */
