@@ -239,6 +239,21 @@ class LoadingScreen(unittest.TestCase):
         self.assertIn('contentDescription = context.getString(R.string.loading_page).let { "$name, $it" }', kt)
         self.assertIn('skeleton.accessibilityLabel = (title.text ?? "") + ", " + Self.text("loading_page")', swift)
 
+    def test_a_hello_that_never_comes_ends_in_try_again(self):
+        # a hub that takes the connection and stays silent: the hello has a time limit, then the existing failure screen
+        # ("the hub does not answer", "Try again"); a late answer is let go (the window already said so)
+        kt = self.read(self.HUB, "HubViewPlugin.kt")
+        swift = self.read("ios", "App", "App", "Hub", "HubViewPlugin.swift")
+        self.assertIn("const val HELLO_FOR = 30_000L", kt)
+        self.assertIn("static let helloFor: TimeInterval = 30", swift)
+        self.assertIn('helloFailed(call, e, hubPaths, webBase, "unreachable")', kt)
+        self.assertIn('self.helloFailed(call, e, "unreachable")', swift)
+        hello_kt = self.body(kt, "private fun hello(call: PluginCall")
+        hello_swift = self.body(swift, "private func hello(_ call: CAPPluginCall")
+        # every answer of the hello is taken only while it is still the one asked
+        self.assertGreaterEqual(hello_kt.count("e.asking !== ask"), 5)
+        self.assertGreaterEqual(hello_swift.count("e.asking == ask"), 3)
+
     def test_every_word_of_the_loading_screen_is_shown_by_both_windows(self):
         # the catalog keeps only the loading screen's words the windows say (no dead text in every language)
         import json

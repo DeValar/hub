@@ -43,6 +43,8 @@ class HubViewPlugin : Plugin() {
         val id get() = window.hub.id
         var pending: PluginCall? = null
         var retry: (() -> Unit)? = null
+        /** the hello under way (a token of its ask), null — none: answered, failed or out of its time */
+        @Volatile var asking: Any? = null
         val ready get() = window.loading.stage == LoadingView.Stage.READY
         /** the window's refusal ("revoked", a changed key) is said once: the hello, the kept files' ask and the page's
          *  own requests may all meet it */
@@ -58,6 +60,7 @@ class HubViewPlugin : Plugin() {
     // by id, the order they were shown in (the last shown last)
     private val live = LinkedHashMap<String, Live>()
     private var shown: Live? = null
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
 
     private fun debuggable() = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
@@ -286,6 +289,12 @@ class HubViewPlugin : Plugin() {
         }
     }
 
+    /** The hello failed or never came: the window says why, with "Try again" (the hello anew). */
+    private fun helloFailed(call: PluginCall, e: Live, hubPaths: HubPaths, webBase: String, reason: String) {
+        e.window.loading.failed(reason)
+        e.retry = { e.window.loading.connecting(); hello(call, e, hubPaths, webBase, false) }
+    }
+
     /**
      * Asks the hub's hello (again after "Try again"), then loads its page — or says why not. `beside`: the page is
      * started at once (the phone keeps its document) and the hello only says no, or that the app is old.
@@ -293,23 +302,34 @@ class HubViewPlugin : Plugin() {
     private fun hello(call: PluginCall, e: Live, hubPaths: HubPaths, webBase: String, beside: Boolean) {
         e.retry = null
         if (beside) startPage(e)   // the page from the phone at once; the open call is answered when the hello is in
+        // a hub that takes the connection and never answers: the hello has HELLO_FOR, then the window says the hub is out
+        // of reach, with "Try again" (a late answer is let go). Not beside a page from the phone: it shows its own state
+        val ask = Any()
+        e.asking = ask
+        if (!beside) ui.postDelayed({
+            if (live[e.id] !== e || e.asking !== ask) return@postDelayed
+            e.asking = null
+            helloFailed(call, e, hubPaths, webBase, "unreachable")
+        }, HELLO_FOR)
         kotlin.concurrent.thread(name = "hub-hello") {
             val hello = try {
                 Hello.ask({ hubPaths.execute(false, it) }, webBase, appVersion())
             } catch (ex: Exception) {
+                if (e.asking !== ask) return@thread
                 val reason = LoopbackProxy.reason(ex)
                 if (reason == "key_changed") {   // (the call answered first: the list's closing would answer "closed")
                     pendingDone(e, call) { it.reject(reason, reason) }
                     return@thread tell(e, "failed", reason)
                 }
                 return@thread activity.runOnUiThread {
-                    if (live[e.id] !== e) return@runOnUiThread
+                    if (live[e.id] !== e || e.asking !== ask) return@runOnUiThread
+                    e.asking = null
                     // the page on its way from the phone shows the channel's state itself; the call is answered as opened
                     if (beside) return@runOnUiThread begin(call, e, false, started = true)
-                    e.window.loading.failed(reason)
-                    e.retry = { e.window.loading.connecting(); hello(call, e, hubPaths, webBase, false) }
+                    helloFailed(call, e, hubPaths, webBase, reason)
                 }
             }
+            if (e.asking !== ask) return@thread   // too late: the window said the hub is out of reach
             when (hello) {
                 Hello.Answer.HubTooOld -> return@thread activity.runOnUiThread {
                     pendingDone(e, call) { it.reject("hub_old", "hub_old") }   // the list says it
@@ -323,7 +343,8 @@ class HubViewPlugin : Plugin() {
                 // shown in the window; once passed, the proxy says so (signedIn) and hello is asked again. A page started
                 // from the phone's copy goes: it would show the hub as last seen until its stream failed
                 Hello.Answer.SignIn -> return@thread activity.runOnUiThread {
-                    if (live[e.id] !== e) return@runOnUiThread
+                    if (live[e.id] !== e || e.asking !== ask) return@runOnUiThread
+                    e.asking = null
                     e.proxy?.answerFromHub()   // the start below is not answered from the phone either
                     begin(call, e, false)
                 }
@@ -334,7 +355,8 @@ class HubViewPlugin : Plugin() {
                 }
             }
             activity.runOnUiThread {
-                if (live[e.id] !== e) return@runOnUiThread
+                if (live[e.id] !== e || e.asking !== ask) return@runOnUiThread
+                e.asking = null
                 val updateApp = (hello as Hello.Answer.Ok).updateApp
                 begin(call, e, updateApp, started = beside)
                 if (updateApp) {
@@ -566,6 +588,8 @@ class HubViewPlugin : Plugin() {
          * while switching between the two or three hubs a person works with is instant.
          */
         const val LIVE = 3
+        /** ms the hub's hello may take: a hub that takes the connection and stays silent ends in "Try again" */
+        const val HELLO_FOR = 30_000L
         /** Why a window left that keeps it alive hidden: the back gesture, the strip, "Add a hub", another hub over it. */
         private val KEEP = setOf("back", "switch", "add", "shell", "replaced")
     }
