@@ -1,0 +1,135 @@
+"""The size ratchet of the source (tools/code_size.py): a big function or file may shrink, not grow, and a new one may
+not cross the threshold. Dev only (tools/test.py DEV_ONLY): it reads the working copy, and a hub's own edits are no
+reason to roll an update back."""
+import tests  # noqa: F401 — hide the machine's settings
+import os
+import sys
+import textwrap
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import code_size  # noqa: E402
+
+BRANCHY = textwrap.dedent('''
+    def plan(trip, days):
+        """What to pack."""
+        out = []
+        for d in range(days):          # +1
+            if d % 2 and trip:         # +1 if, +1 and
+                out.append("map")
+            elif d == 3:               # +1
+                out.append("lamp")
+        try:
+            out += [x for x in trip if x]   # +1 loop, +1 condition
+        except ValueError:             # +1
+            pass
+        return out if out else None    # +1
+
+
+    class Route:
+        def leg(self, a):
+            def inner(b):
+                return b or a          # inner's own: +1
+            return inner(a)
+''')
+
+
+def tree(funcs=None, files=None):
+    return {"functions": dict(funcs or {}), "files": dict(files or {})}
+
+
+def base(funcs=None, files=None):
+    return {"thresholds": {"function_ccn": code_size.FUNC_CCN, "file_lines": code_size.FILE_LINES},
+            **tree(funcs, files)}
+
+
+class Measure(unittest.TestCase):
+    def test_complexity_is_mccabes_count_and_a_nested_function_is_apart(self):
+        found, lines, count = code_size.python_file("x.py", BRANCHY)
+        self.assertEqual(found["x.py::plan"][0], 9)
+        self.assertEqual(found["x.py::Route.leg"][0], 1)
+        self.assertEqual(found["x.py::Route.leg.inner"][0], 2)
+        self.assertEqual(count, 3)
+
+    def test_comments_docstrings_and_heads_are_not_code_lines(self):
+        found, lines, _ = code_size.python_file("x.py", BRANCHY)
+        self.assertEqual(found["x.py::plan"][1], 12)   # the def line counts, the docstring does not
+        commented = BRANCHY.replace("        out = []\n", "        # a note\n\n        out = []\n")
+        self.assertEqual(code_size.python_file("x.py", commented)[0]["x.py::plan"], found["x.py::plan"])
+        # the file: no def line, no class line, no docstring — plan's 11 lines of body and the two returns of Route
+        self.assertEqual(lines, 13)
+
+    def test_js_block_comments_are_not_code_lines(self):
+        text = "/* a\n * b\n */\nlet a = 1;\n// c\n\nlet b = 2; /* d */\n"
+        self.assertEqual(code_size._code_lines(text, "//"), {4, 7})
+
+
+class Ratchet(unittest.TestCase):
+    def test_the_tree_keeps_to_the_baseline(self):
+        problems = code_size.compare(code_size.measure(), code_size.load())
+        self.assertEqual(problems, [], "\n" + "\n".join(problems))
+
+    def test_a_grown_function_is_named_with_how_to_split_it(self):
+        got = code_size.compare(tree({"a.py::route": [21, 40]}), base({"a.py::route": [20, 40]}))
+        self.assertEqual(len(got), 1)
+        self.assertIn("a.py: route grew — complexity 20 → 21", got[0])
+        self.assertIn("split it", got[0])
+        got = code_size.compare(tree({"a.py::route": [20, 41]}), base({"a.py::route": [20, 40]}))
+        self.assertIn("code lines 40 → 41", got[0])
+
+    def test_a_new_function_or_file_over_the_threshold_fails(self):
+        got = code_size.compare(tree({"a.py::fresh": [16, 10]}, {"b.js": [1001, 0]}), base())
+        self.assertEqual(len(got), 2)
+        self.assertIn("a new function with complexity 16", got[0])
+        self.assertIn("b.js: 1001 code lines", got[1])
+
+    def test_a_grown_file_fails(self):
+        got = code_size.compare(tree(files={"b.py": [1201, 9]}), base(files={"b.py": [1200, 9]}))
+        self.assertIn("b.py grew — code lines 1200 → 1201", got[0])
+
+    def test_a_move_under_the_same_name_keeps_the_record(self):
+        self.assertEqual(code_size.compare(tree({"new.py::Pack.route": [20, 40]}), base({"a.py::route": [20, 40]})),
+                         [])
+        got = code_size.compare(tree({"new.py::route": [22, 40]}), base({"a.py::route": [20, 40]}))
+        self.assertIn("grew", got[0])
+
+    def test_update_lowers_and_drops_but_never_raises(self):
+        new, why = code_size.lowered(tree({"a.py::route": [18, 30], "a.py::grown": [30, 50]},
+                                          {"b.py": [1100, 4]}),
+                                     base({"a.py::route": [20, 40], "a.py::grown": [25, 50], "a.py::gone": [40, 9]},
+                                          {"b.py": [1200, 4], "c.py": [1300, 2]}))
+        self.assertIsNone(why)
+        self.assertEqual(new["functions"], {"a.py::route": [18, 30], "a.py::grown": [25, 50]})
+        self.assertEqual(new["files"], {"b.py": [1100, 4]})
+
+    def test_update_records_no_new_function_without_a_split(self):
+        new, why = code_size.lowered(tree({"a.py::fresh": [16, 10]}), base())
+        self.assertNotIn("a.py::fresh", new["functions"])
+        self.assertIn("--split", why)
+
+    def test_a_split_records_its_parts_within_the_complexity_that_left(self):
+        was = base({"a.py::route": [100, 300]}, {"a.py": [1500, 10]})
+        parts = tree({"a.py::north": [50, 100], "a.py::south": [45, 100]}, {"a.py": [1506, 13]})
+        new, why = code_size.lowered(parts, was, {"a.py::route": 5})   # 95 left, plus 2 parts: 97 >= 95
+        self.assertIsNone(why)
+        self.assertEqual(sorted(new["functions"]), ["a.py::north", "a.py::south"])
+        self.assertEqual(new["files"]["a.py"], [1506, 13])   # 3 functions more: up to 6 lines of glue
+        more = tree({"a.py::north": [60, 100], "a.py::south": [45, 100]}, {"a.py": [1500, 13]})
+        new, why = code_size.lowered(more, was, {"a.py::route": 5})
+        self.assertIn("more than left", why)
+        self.assertEqual(new["functions"], {})
+        glue = tree({"a.py::north": [50, 100], "a.py::south": [45, 100]}, {"a.py": [1507, 13]})
+        new, why = code_size.lowered(glue, was, {"a.py::route": 5})
+        self.assertIsNone(why)
+        self.assertEqual(new["files"]["a.py"], [1506, 13])
+        self.assertTrue(code_size.compare(glue, new))   # the 7th line of glue is a growth
+
+    def test_the_cli_split_needs_a_recorded_function(self):
+        new, why = code_size.lowered(tree({"a.py::north": [20, 10]}), base(), {"a.py::nowhere": 0})
+        self.assertIn("not in the baseline", why)
+
+
+if __name__ == "__main__":
+    unittest.main()

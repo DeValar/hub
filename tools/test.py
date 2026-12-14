@@ -119,7 +119,8 @@ STARTED = time.monotonic()
 FLAKE_LINE = "flaky (passed on retry): "   # modules/update reads the names after it
 SMOKE_SKIPPED = "core tests skipped"   # the line of a run that checked only the smoke step; tools/envmatrix reads it
 CHROME_AT_ONCE = 3              # chunks with Chrome at once (eight at load 80 gave 12 reds)
-DEV_ONLY = ("tests.test_portability_lint.", "tests.test_public_language.", "tests.test_codeedits_zones.")   # not in the update self-check: a hub's own test is no reason to roll back
+DEV_ONLY = ("tests.test_portability_lint.", "tests.test_public_language.", "tests.test_codeedits_zones.",
+            "tests.test_code_size.")   # not in the update self-check: a hub's own test is no reason to roll back
 CHUNK_KW = {}                   # extra subprocess arguments of a chunk: below normal priority on Windows in the self-check
 TIMES = os.path.join(tempfile.gettempdir(), "hub-core-test-times.json")
 ENV = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1"}   # before the tests load: tests/__init__.py changes the environment
