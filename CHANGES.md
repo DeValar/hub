@@ -22,8 +22,10 @@ attaches to each session's next message only what it has not seen yet; the page 
 - A result held while the executor's wait still runs is no longer lost behind its next one. Whoever set the task gets
   every held result in order, then the result of the turn that came when the wait ended, as one reply. Before, only that
   last turn's text went out: a full report held for a wait, followed by "the report above stands, the task is done",
-  reached the setter as that one line. A "waiting…" line before the result is the price. Nothing to enable: restart the
-  hub (`hub restart`) — thanks: @summers-julia (PR #171)
+  reached the setter as that one line. A "waiting…" line before the result is the price. On your own tasks the page and
+  Telegram show the whole reply too, including held lines released after 30 minutes, and a report the executor already
+  sent to the setter itself does not arrive a second time. Nothing to enable: restart the hub (`hub restart`) — thanks:
+  @summers-julia (PR #171)
 
 ## 2026-12-13
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's
