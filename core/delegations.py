@@ -1213,9 +1213,11 @@ def _bg_hold(st, sess, d, ev, data, pin=True):
     minutes". pin: the task is the one the session works on now (last_task), not when the turn was on other work
     (bg_also): a later turn of that work, on the end of its own job, is not the task's."""
     own = _bg_holding(sess, d, ev["ts"])
-    if not own:
-        return False
     first = d.get("bg_held")
+    # held_at: the first held line, never moved. Past BG_HOLD_MAX from it a result is held no more: it goes out with
+    # the lines (a timer in a turn on the task moves only the timer's clock, so waits in a row ended in 3 h of silence)
+    if not own or first and first.get("held_at", first["ts"]) + BG_HOLD_MAX <= ev["ts"]:
+        return False
     # bg: the waits it holds for — the turn on the end of one of them is the task's (on_turn). lines: every held result
     # in order, reply: them joined — what goes out (the reply after the hold, or the release), none of them lost
     # a line it gave the setter itself in this turn (`hub send`, got_result) is held no more: it has it
@@ -1230,7 +1232,8 @@ def _bg_hold(st, sess, d, ev, data, pin=True):
     anew = not first or not set(bg) & set(first.get("bg") or ())
     d["bg_held"] = {"reply": "\n\n".join(lines) or "—", "lines": lines, "seq": ev["seq"],
                     "ts": ev["ts"] if anew else first["ts"], "bg": bg,
-                    "since": first.get("since", first["ts"]) if first else ev["ts"]}
+                    "since": first.get("since", first["ts"]) if first else ev["ts"],
+                    "held_at": first.get("held_at", first["ts"]) if first else ev["ts"]}
     d["passed_seq"] = ev["seq"]   # interim: not in "Done" and not in Telegram, like a mini-hub's (reducer)
     d["deadline"] = max(d["deadline"], ev["ts"] + TIMEOUT_SECONDS)
     if pin:
