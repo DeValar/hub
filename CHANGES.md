@@ -26,6 +26,21 @@ attaches to each session's next message only what it has not seen yet; the page 
 - iPhone app: when iOS has ended a hub's page in the background, coming back to the app shows the hub's loading screen
   instead of a white window for seconds, and the page opens where it was (a section such as Usage, a chat) instead of
   the hub's start. Comes with the next app build
+- A turn the hub starts by itself now says why in the journal: the turn's start carries a fixed code (`cause`:
+  `restart`, `limit`, `network`, `remind`, `result`, `run`, `schedule`, `other`) instead of a reason that could only be
+  guessed from the core's message text, which changes between versions. A turn on the owner's or a session's words has
+  none. Where the hub's statistics are on (they stay off by default), each report also counts these turns by code and
+  the owner's own actions: messages, clicks on cards, sessions read on the page — numbers only. Takes effect after
+  `hub restart`
+- Stopping an executor no longer floods the agent that raised it with late `hub run` results. The results that waited
+  in the executor's queue used to go on one by one, and the agent spent a turn on each ("a late notice, nothing to
+  do"), close to a hundred turns at once after one stop. Now they come as one "For your information" note: which run,
+  how it ended and where its log is. Messages from people and sessions still go on as before. A Codex session also gets
+  a `hub run` result that ended while it compacted its conversation as soon as compaction is over, instead of at the
+  end of a turn that can last many hours. Takes effect after `hub restart`
+- The message field covers a fractional line also under a theme or plugin that caps its height in percent: a cap
+  such as "50%" was read as 50 px, so a field taller than that scrolled by a fraction of a pixel again (a scroll bar, in
+  Clean a fade). Reload the page — thanks: @eniwito (PR #169)
 - Files over the hub bus larger than 100 MB now arrive through a relay behind Cloudflare. Its upload limit refused the
   whole file every time, so such a file never came. Now, once the proxy in front of the relay refuses a file by its
   size, the sending hub sends files in pieces of 64 MB, and the receiving hub keeps each piece and asks for the next; a

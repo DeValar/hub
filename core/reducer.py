@@ -2142,7 +2142,7 @@ def _apply(st, ev, actions):
                 d = st["delegations"].get(sess.get("delegation") or sess.get("last_task") or "") or {}
                 task = d["id"] if d.get("session") == name and d.get("state") in ("working", "replied", "stopped") else None
                 new_message(st, f"m{ev['seq']}x6", name, RESTART_ASKED, ev["ts"], origin=forms.ORIGIN_CORE,
-                            **({"root": sess["turn_root"]} if sess.get("turn_root") else {}),
+                            cause=forms.RESTART, **({"root": sess["turn_root"]} if sess.get("turn_root") else {}),
                             **_continues(st, _head(sess), task))
         return restart.started(st, ev, ctx)
     if kind == "turn.tool" and ev.get("entity") in st["sessions"]:  # steps in a turn measure "big work"
@@ -2182,9 +2182,11 @@ def _apply(st, ev, actions):
                 sess["compacting"] = ev["ts"]
         else:
             sess.pop("compacting", None)
+            _runs_into_turn(st, sess, ev["ts"], actions)
     if kind == "session.compacted" and ev.get("entity") in st["sessions"]:
         sess = st["sessions"][ev["entity"]]
         sess.pop("compacting", None)   # compaction is over, the queue types again (_pump)
+        _runs_into_turn(st, sess, ev["ts"], actions)
         if data.get("ok") and isinstance(data.get("after"), int):
             sess["context"] = data["after"]
         elif data.get("ok", True):   # the hook of Claude Code's own, Codex (no length after it): unknown until the next turn
@@ -2762,12 +2764,18 @@ def _session_event(st, ev, data, actions):
                         "STOPPED: {name} — stopped by the owner; it had no task in progress. What it managed — hub show "
                         "{name}; to wake it — hub session wake {name} {wakers}.").format(
                 name=name, wakers=executors.wakers(sess, up)), ts, origin=forms.ORIGIN_CORE)
+        runs_held = []
         for m in st["messages"].values():
             if m["session"] == name and m["state"] == "queued" and up:
+                if m.get("hub_run"):
+                    runs_held.append(m)   # its runs' outcomes: one note for the lot, below
+                    continue
                 m["session"] = up
                 m.pop("handover", None)
                 coretext.prepend(m, T("core.msg.was_for_stopped",
                                       "(This was for executor {name} — it was stopped.)").format(name=name) + "\n")
+        if runs_held:
+            _stopped_runs(st, ev, name, up, runs_held)
         for n, ask in enumerate(sess.pop("asks", None) or []):
             deputyroute.void(st, ev, sess, ask, deputyroute.WHY_WITHDRAWN, k=f"ds{n}")   # at a deputy: the route stops
             st["owner"]["reminders"].pop(f"q:{name}:{ask['request_id']}", None)
@@ -3065,7 +3073,8 @@ def _session_event(st, ev, data, actions):
                 text = LIMIT_CUT + BG_CUT_LIMIT.format(bg="; ".join(bg))
             # the continuation is in the cut turn's chain (core/chain.py): a reply to its message goes where it was asked
             again = {"root": sess["turn_root"]} if sess.get("turn_root") else {}
-            cut = new_message(st, f"m{ev['seq']}x3", name, text, ts, origin=forms.ORIGIN_CORE, **again)
+            cut = new_message(st, f"m{ev['seq']}x3", name, text, ts, origin=forms.ORIGIN_CORE,
+                              cause=forms.LIMIT if limit and bg else forms.RESTART, **again)
             if isinstance(resumes, dict) and not limit:   # an assignment (its result is the reply) or an owner message (re)
                 cut.update(resumes)
             elif isinstance(own, dict) and not limit:   # the same matter it asked for
@@ -3076,7 +3085,7 @@ def _session_event(st, ev, data, actions):
             sess.pop("limit_cut")
             go = cut or new_message(st, f"m{ev['seq']}x5", name,
                                     LIMIT_CUT_CODEX_POOL if limit.get("engine") == "codex" else LIMIT_CUT, ts,
-                                    origin=forms.ORIGIN_CORE,
+                                    origin=forms.ORIGIN_CORE, cause=forms.LIMIT,
                                     **({"root": sess["turn_root"]} if sess.get("turn_root") else {}))
             go.update({k: limit[k] for k in ("re", "for_delegation") if limit.get(k)})
             cut, resumes = go, True
@@ -3111,10 +3120,14 @@ def _session_event(st, ev, data, actions):
             # schedule firing's turn. A run outcome the core put into this very turn (_run_into_turn) is none of that
             sess["turn_marker"] = data.get("marker")
         if "run_unread" in sess:
-            # Codex reports each input it takes: what this one names is read. A new turn ends the wait for the rest:
-            # Codex reads a steer within its turn, and one refused at the turn's end starts the next turn itself
+            # Codex reports each input it takes: what this one names is read. A new turn on something else ends the wait
+            # for the rest: Codex reads a steer within its turn, and one refused at the turn's end starts the next turn
+            # itself. A new turn on one of them does not: the host starts it with the first refused one and steers the
+            # others into it (hosts/codex.py _flush), each reported as it is read — until then a stop withdraws them and
+            # a crash brings them back, as within the turn they went into
             read = {data.get("marker"), *(data.get("also") or [])}
-            left = [] if fresh else [m for m in sess["run_unread"] if m not in read]
+            left = [] if fresh and data.get("marker") not in sess["run_unread"] \
+                else [m for m in sess["run_unread"] if m not in read]
             if left:
                 sess["run_unread"] = left
             else:
@@ -3788,7 +3801,7 @@ def _lessons_note(st, ev, sess, late=False, gone=False):
             did, state = open_task
             new_message(st, f"m{ev['seq']}x5", up["name"], board.NOT_HANDED_HEAD.format(
                 name=sess["name"], id=did, state=state, wakers=executors.wakers(sess, up["name"])),
-                        ev["ts"], origin=forms.ORIGIN_CORE)
+                        ev["ts"], origin=forms.ORIGIN_CORE, cause=forms.RESULT)
         return
     kept = sess.pop("lessons", None)
     if not told:
@@ -3831,7 +3844,8 @@ def _lessons_note(st, ev, sess, late=False, gone=False):
         _late_lessons(st, ev, up["name"], sess["name"], text + tail)
         return
     # lessons_of: a note about another session's hand-in, not about a task of the raiser (delegations._service)
-    new_message(st, f"m{ev['seq']}x5", up["name"], text + tail, ev["ts"], origin=forms.ORIGIN_CORE, lessons_of=sess["name"])
+    new_message(st, f"m{ev['seq']}x5", up["name"], text + tail, ev["ts"], origin=forms.ORIGIN_CORE, lessons_of=sess["name"],
+                cause=forms.RESULT)
 
 
 def _lessons_agent(up):
@@ -3877,7 +3891,7 @@ def _late_lessons(st, ev, up, name, text):
                 and not m.get("attempt") and "late_names" in m), None)
     if msg is None:
         new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, lessons_of=name, late_note=True,
-                    late_names=[name])
+                    late_names=[name], cause=forms.RESULT)
         return
     if len(msg["late_names"]) < LATE_NOTES:
         coretext.append(msg, coretext.join("\n\n", text))
@@ -3909,14 +3923,15 @@ def _late_note(st, ev, up, name, text):
     aside = [m for m in st["messages"].values() if m.get("late_note") and m["state"] == "aside" and m["session"] == at]
     more = next((m for m in aside if "late_count" in m and not m.get("with")), None)
     if more is None and sum("late_count" not in m for m in aside) < LATE_NOTES:
-        new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True, late_note=True)
+        new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True, late_note=True,
+                    cause=forms.RESULT)
         return
     names, n = ((more["late_more"], more["late_count"]) if more else ([], 0))
     names, n = (names + [name])[:LATE_NAMES], n + 1   # the names it spells out, the rest only counted
     text = _late_line(n, names)
     if more is None:
         new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True, late_note=True,
-                    late_more=names, late_count=n)
+                    late_more=names, late_count=n, cause=forms.RESULT)
     else:   # the line is rewritten whole: its marks with it
         more.update(text=str(text), l10n=coretext.marks(text), late_more=names, late_count=n)
 
@@ -6702,6 +6717,18 @@ def _card_results(st, name, data):
     return {"results": got} if got else {}
 
 
+def turn_cause(st, name, marker):
+    """The cause code (core/forms.CAUSES) of the turn.started session name is about to get with marker, when the hub
+    itself raised a new turn: what the message the label names says (forms.turn_cause). A message inserted mid-turn
+    (`--now`, a watchdog, a run outcome put into the running turn) is the same turn, as the fold takes it below
+    (fresh): no cause. None also for someone's words, an unknown or no marker."""
+    msg = st["messages"].get(marker) if isinstance(marker, str) else None
+    sess = st["sessions"].get(name) if isinstance(name, str) else None
+    if not msg or (msg.get("injected") and sess and sess["state"] in chain.BUSY):
+        return None
+    return forms.turn_cause(msg)
+
+
 def new_message(st, mid, name, text, ts, origin="", frm=None, **extra):
     """A message to a session: into the queue; for a closed/crashed one, not delivered; a sleeping one is woken. origin
     is the mark for the session as text, frm the same as a field (from: core/forms.py); for a mark with no tails
@@ -8111,6 +8138,7 @@ def _continue_cut(st, ev, sess, text=LIMIT_CUT_SEAMLESS, mark="limit_cut"):
     answers again (_net_resume)."""
     limit = sess.pop(mark)
     go = new_message(st, f"m{ev['seq']}x5-{sess['name']}", sess["name"], text, ev["ts"], origin=forms.ORIGIN_CORE,
+                     cause=forms.NETWORK if mark == "net_cut" else forms.LIMIT,
                      **({"root": sess["turn_root"]} if sess.get("turn_root") else {}))
     go.update({k: limit[k] for k in ("re", "for_delegation") if limit.get(k)})
     sess["resume"] = go["id"]
@@ -8259,7 +8287,7 @@ def _core_wake(st, ev, sess, did, cut, text=LIMIT_RESET):
     name = sess["name"]
     sess["state"] = step(SESSION, "retired", "_unretire")[0]
     delegations.trail(st, did, delegations.BY_CORE, (TRAIL_WOKEN_POOL if _woken_elsewhere(text) else TRAIL_WOKEN_RESET).format(name=name))
-    go = new_message(st, f"m{ev['seq']}x5-{name}", name, text, ev["ts"], origin=forms.ORIGIN_CORE,
+    go = new_message(st, f"m{ev['seq']}x5-{name}", name, text, ev["ts"], origin=forms.ORIGIN_CORE, cause=forms.LIMIT,
                      **({"root": sess["turn_root"]} if sess.get("turn_root") else {}))
     go.update({k: cut[k] for k in ("re", "for_delegation") if cut.get(k)})
     delegations.continued(st, name, go["id"], ev, did)
@@ -9004,7 +9032,7 @@ def _watch_promise(st, ev, data):
     box[name] = {"of": data.get("of"), "at": ev["ts"]}
     what = " ".join(str(data.get("what") or "").split())[:200] or PROMISE_DEFAULT
     new_message(st, f"m{ev['seq']}", name, PROMISE_NUDGE.format(what=what), ev["ts"], origin=forms.ORIGIN_CORE,
-                **({"root": sess["turn_root"]} if sess.get("turn_root") else {}))
+                cause=forms.REMIND, **({"root": sess["turn_root"]} if sess.get("turn_root") else {}))
 
 
 def _bg_model(task):
@@ -9385,6 +9413,66 @@ def _run_into_turn(st, msg, run, ts, actions):
     _unread(st, msg)
     sess["run_unread"] = [*(sess.get("run_unread") or ()), msg["id"]]
     _typed(msg, ts, actions, note=MID_TURN)
+
+
+STOPPED_RUNS = T("core.msg.stopped_runs",
+                 "(This was for executor {name} — it was stopped.) The outcomes of its hub run that waited for it in the "
+                 "queue, for your information (the last lines of each are in its log):")
+STOPPED_RUNS_MORE = T("core.msg.stopped_runs_more", "and earlier: {runs}")
+# the note's list: the latest outcomes in full that fit, then the earlier ones by their run, as many as fit again
+STOPPED_RUNS_CHARS = 4000
+
+
+def _stopped_runs(st, ev, name, up, held):
+    """The outcomes of `hub run` that waited in the queue of an executor that was stopped go to whoever raised it as one
+    note "for your information": it starts no turn and wakes nothing, it rides with the raiser's next message (_ride).
+    Each was a message of its own, and the raiser took a turn on each to say "a late notice, nothing to do" (journal
+    14.12: 180 outcomes of one executor, a turn each). The note lists the phrase that opens each outcome as one line
+    (which run, how it ended, its log): the latest that fit, in the order they ended, and the earlier ones by their run while they fit
+    too. The outcomes themselves stay in the record as not delivered, naming the note, until the state prunes them as
+    any message."""
+    held = sorted(held, key=lambda m: (m["created"], m["id"]))
+    lines, size = [], 0
+    for m in reversed(held):
+        text = coretext.restore(m["text"], m.get("l10n"))
+        # up to the end of its hubrun.ENDED phrase (a launch error in it may hold a line break; an earlier core's
+        # forwarding put a head before it), as one line of the list; without its mark — the first line
+        end = next((a + n for a, n, key, _ in getattr(text, "spans", ()) if key == hubrun.ENDED.key),
+                   (str(text) + "\n").index("\n"))
+        line = coretext.cut(text, end)
+        line = coretext.restore(str(line).replace("\n", " "), coretext.marks(line))   # same length: the marks hold
+        if lines and size + len(line) > STOPPED_RUNS_CHARS:
+            break
+        lines.insert(0, coretext.join("\n— ", line))
+        size += len(line) + 3
+    note = coretext.join(STOPPED_RUNS.format(name=name), *lines)
+    earlier, runs, size = held[:len(held) - len(lines)], [], 0
+    for m in reversed(earlier):
+        if size + len(str(m["hub_run"])) + 3 > STOPPED_RUNS_CHARS:   # with its ", " and room for "…"
+            runs.insert(0, "…")
+            break
+        runs.insert(0, str(m["hub_run"]))
+        size += len(runs[0]) + 2
+    if earlier:
+        note = coretext.join(note, "\n— ", STOPPED_RUNS_MORE.format(runs=", ".join(runs)))
+    msg = new_message(st, f"m{ev['seq']}", up, note, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True)
+    for m in held:
+        _msg_move(m, "_fail", ev["ts"])
+        m["reason"] = f"executor stopped: passed on to {msg['session']} in {msg['id']}"
+
+
+def _runs_into_turn(st, sess, ts, actions):
+    """A compaction is over: the run outcomes it held in the queue go into the turn now, on the same terms as when their
+    run ended (_run_into_turn). A Codex turn runs for hours and compacts itself every few dozen minutes, for minutes
+    each time: an outcome that ended meanwhile waited for the end of the turn (journal 13-14.12: 28 of 310 outcomes of
+    one executor held by a compaction alone, in two turns of about 10 h). One of an earlier turn, or of a chain the turn
+    left, still waits."""
+    held = sorted((m for m in st["messages"].values() if m["session"] == sess.get("name") and m["state"] == "queued"
+                   and m.get("hub_run")), key=lambda m: (m["created"], m["id"]))
+    for m in held:
+        run = hubrun.runs(st).get(m["hub_run"])
+        if run and run["session"] == m["session"]:
+            _run_into_turn(st, m, run, ts, actions)
 
 
 def _run_outcomes_back(st, sess, ts):

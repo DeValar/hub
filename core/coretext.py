@@ -174,6 +174,12 @@ def prepend(msg, head):
         msg["l10n"] = marks(head) + moved
 
 
+def cut(text, end):
+    """The text up to end, with the marks that lie wholly before it."""
+    return _text(str(text)[:end], [s for s in getattr(text, "spans", ()) if s[0] + s[1] <= end]) \
+        if getattr(text, "spans", ()) else str(text)[:end]
+
+
 def restore(text, saved):
     """A text with its marks kept as data (l10n of the state) — as a text the core builds on again; no marks — as is."""
     try:
