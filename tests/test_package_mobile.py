@@ -446,6 +446,15 @@ class LoadingScreen(unittest.TestCase):
         layout = self.body(swift, "override func viewDidLayoutSubviews()")
         self.assertIn("cover?.top = view.safeAreaInsets.top", layout)
         self.assertIn("cover?.bottomInset = view.safeAreaInsets.bottom", layout)
+        # ... and so does the launch screen before it: its fade ends at the safe area's bottom, its plates are cut there
+        story = self.read("ios", "App", "App", "Base.lproj", "LaunchScreen.storyboard")
+        self.assertIn('<constraint firstItem="Bcu-3y-fUS" firstAttribute="bottom" secondItem="sk3-Fa-de0" '
+                      'secondAttribute="bottom" id="c07-fa-bot"/>', story)
+        for pic in ("sk1-St-art", "sk2-En-d00"):
+            self.assertIn(f'<constraint firstItem="Bcu-3y-fUS" firstAttribute="bottom" relation="greaterThanOrEqual" '
+                          f'secondItem="{pic}" secondAttribute="bottom"', story)
+            view = next(v for v in story.split("<imageView ")[1:] if f'id="{pic}"' in v.split(">")[0])
+            self.assertIn('clipsSubviews="YES"', view.split(">")[0])
 
     def test_the_android_loading_screen_takes_touches_without_being_a_button(self):
         # TalkBack: a clickable view with a description is offered as "double-tap to activate"; the screen does nothing on a
