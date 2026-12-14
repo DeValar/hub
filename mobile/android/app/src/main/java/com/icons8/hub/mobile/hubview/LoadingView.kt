@@ -1,11 +1,13 @@
 package com.icons8.hub.mobile.hubview
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.Button
@@ -53,7 +55,6 @@ class LoadingView(context: Context, private val name: String, private val dark: 
 
     init {
         setBackgroundColor(ground)
-        isClickable = true   // over the page while it shows: nothing reaches the page under it
         addView(skeleton, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         body.orientation = LinearLayout.VERTICAL
         body.gravity = Gravity.CENTER_HORIZONTAL
@@ -83,6 +84,11 @@ class LoadingView(context: Context, private val name: String, private val dark: 
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         connecting()
     }
+
+    /** Over the page while it shows: nothing reaches the page under it (its buttons take theirs first). Taken here, not by
+     *  isClickable: TalkBack would offer "double-tap to activate" on a screen that does nothing. */
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean = true
 
     /** The skeleton over the page. A wait under way goes on (its words, once they came, stay and follow the stage); a new one —
      *  at the open, after a failure ("Try again"), after the screen went — counts its LATE again. */

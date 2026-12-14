@@ -415,6 +415,13 @@ class LoadingScreen(unittest.TestCase):
         self.assertIn("cover?.top = view.safeAreaInsets.top", layout)
         self.assertIn("cover?.bottomInset = view.safeAreaInsets.bottom", layout)
 
+    def test_the_android_loading_screen_takes_touches_without_being_a_button(self):
+        # TalkBack: a clickable view with a description is offered as "double-tap to activate"; the screen does nothing on a
+        # tap, it only keeps the page under it from getting one
+        kt = self.read(self.HUB, "LoadingView.kt")
+        self.assertNotIn("isClickable = true", kt)
+        self.assertIn("override fun onTouchEvent(event: MotionEvent): Boolean = true", kt)
+
 
 if __name__ == "__main__":
     unittest.main()
