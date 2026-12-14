@@ -64,9 +64,12 @@ class Measure(unittest.TestCase):
     def test_js_block_comments_are_not_code_lines(self):
         text = "/* a\n * b\n */\nlet a = 1;\n// c\n\nlet b = 2; /* d */\n"
         self.assertEqual(code_size._code_lines(text, "//"), {4, 7})
-        # a comment opened after code, code after a closed one, a pattern in a string, a comment after //
-        text = "init(); /*\n a long note\n*/\n/* why */ let c = 3;\nlet glob = 'src/*.js';\n// see /* here\nlet d;\n"
-        self.assertEqual(code_size._code_lines(text, "//"), {1, 4, 5, 7})
+        # code after a closed comment counts; a /* after code (a regex, a string, a comment) is code, and so are the
+        # lines after it: a count may be too high, never too low
+        text = "/* why */ let c = 3;\nx = s.replace(/\\/*$/, '');\nlet a = 1;\nlet glob = 'src/*.js';\nlet d;\n"
+        self.assertEqual(code_size._code_lines(text, "//"), {1, 2, 3, 4, 5})
+        text = "init(); /*\n a long note\n*/\n// see /* here\nlet e;\n"
+        self.assertEqual(code_size._code_lines(text, "//"), {1, 2, 3, 5})
 
 
 class Ratchet(unittest.TestCase):
@@ -143,6 +146,27 @@ class Ratchet(unittest.TestCase):
         new, why = code_size.lowered(now, was, {"a.py::route": 0})   # gone from a.py: 0 where it was
         self.assertIn("more than left", why)   # 100 - 90 left, plus one: not 40
 
+    def test_a_split_function_that_moved_under_the_threshold_is_found_by_its_name(self):
+        was = base({"a.py::route": [100, 300]})
+        now = tree({"b.py::north": [88, 100]})
+        now["all"] = {"b.py::route": 14, "b.py::north": 88}
+        self.assertEqual(code_size.held("a.py::route", now, was), 14)
+        new, why = code_size.lowered(now, was, {"a.py::route": 14})
+        self.assertIn("more than left", why)   # 86 left, plus one: not 88
+
+    def test_the_glue_of_a_split_is_allowed_where_the_function_went(self):
+        was = base({"a.py::route": [100, 300]}, {"b.py": [1100, 4]})
+        now = tree({"b.py::route": [20, 40], "b.py::north": [50, 100], "b.py::south": [30, 100]}, {"b.py": [1104, 6]})
+        new, why = code_size.lowered(now, was, {"a.py::route": 0})
+        self.assertIsNone(why)
+        self.assertEqual(new["files"]["b.py"], [1104, 6])
+
+    def test_a_file_not_in_git_yet_is_named_so(self):
+        now = tree({"core/fresh.py::route": [16, 10]}, {"core/fresh.py": [1001, 1]})
+        now["new"] = ["core/fresh.py"]
+        got = code_size.compare(now, base())
+        self.assertTrue(all("core/fresh.py (not in git yet" in line for line in got), got)
+
     def test_deleted_functions_do_not_pay_for_a_later_split(self):
         new, _ = code_size.lowered(tree(files={"a.py": [1150, 0]}), base(files={"a.py": [1200, 10]}))
         self.assertEqual(new["files"]["a.py"], [1150, 10])
@@ -155,13 +179,14 @@ class Ratchet(unittest.TestCase):
             was = base({"a.py::route": [100, 300]})
             code_size.save(was, path)
             split = tree({"a.py::route": [20, 40], "a.py::north": [45, 100], "a.py::south": [35, 100]})
+            split["all"] = {"a.py::route": 20, "a.py::north": 45, "a.py::south": 35}
             with mock.patch.object(code_size, "BASELINE", path), mock.patch.object(code_size, "measure",
                                                                                    return_value=split), \
-                    mock.patch("builtins.print"):
+                    mock.patch("builtins.print") as said:
                 self.assertEqual(code_size.main(["--update"]), 1)
                 self.assertEqual(code_size.load(path), was)
-                with mock.patch.object(code_size, "complexity_of", return_value=20):
-                    self.assertEqual(code_size.main(["--update", "--split", "a.py::route"]), 0)
+                self.assertIn("a.py: north — a new function", str(said.call_args_list))   # what to fix, named
+                self.assertEqual(code_size.main(["--update", "--split", "a.py::route"]), 0)
             self.assertEqual(sorted(code_size.load(path)["functions"]), ["a.py::north", "a.py::route", "a.py::south"])
 
 

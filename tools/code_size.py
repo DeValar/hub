@@ -40,6 +40,7 @@ SPLIT_GLUE = 2       # code lines a split may add to its file for each new funct
 SCOPE = ("core/", "bin/", "modules/", "tools/", "hosts/", "platforms/", "relay/", "connect/", "mobile/")
 OTHER_SOURCE = (".js", ".mjs", ".swift", ".kt")   # measured by file length only
 SKIP = ("*/vendor/*", "*.min.js")   # someone else's code (the embeds and the delivery server are outside SCOPE)
+UNTRACKED = " (not in git yet: if it is no code of the hub, delete it or ignore it in .gitignore)"
 SPLIT_HOW = ("split it: move a branch or a family of cases into a function of its own (a dispatch table by kind keeps "
              "the order of a long if-chain), or move helpers into a module; then lower the baseline with "
              "`python3 tools/code_size.py --update`")
@@ -57,28 +58,34 @@ def _python(rel, path):
         return False
 
 
+def _git_files(root, *which):
+    out = subprocess.run(["git", "-C", root, "ls-files", "-z", *which, "--", *SCOPE], capture_output=True, timeout=60,
+                         check=True).stdout.decode()
+    return {r for r in out.split("\0") if r}
+
+
 def files(root=ROOT):
-    """(relative path, "py" | "other") of the measured files: git's list where there is one (with the new files not
-    yet added: the tests run before a commit), a walk otherwise."""
+    """(relative path, "py" | "other", not in git yet) of the measured files: git's list where there is one, with
+    the new files not yet added (the tests run before a commit); a walk otherwise."""
     try:
-        out = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
-                              *SCOPE], capture_output=True, timeout=60, check=True).stdout.decode()
-        rels = [r for r in out.split("\0") if r]
+        tracked = _git_files(root, "--cached")
+        rels = tracked | _git_files(root, "--others", "--exclude-standard")
     except (OSError, subprocess.SubprocessError):
-        rels = []
+        rels = set()
         for top in SCOPE:
             for d, subdirs, names in os.walk(os.path.join(root, top)):
                 subdirs[:] = [s for s in subdirs if s not in ("node_modules", "__pycache__", "build", ".gradle", "Pods")]
-                rels += [os.path.relpath(os.path.join(d, n), root).replace(os.sep, "/") for n in names]
+                rels |= {os.path.relpath(os.path.join(d, n), root).replace(os.sep, "/") for n in names}
+        tracked = rels
     found = []
     for rel in sorted(rels):
         path = os.path.join(root, rel)
         if any(fnmatch.fnmatch(rel, p) for p in SKIP) or not os.path.isfile(path):
             continue
         if _python(rel, path):
-            found.append((rel, "py"))
+            found.append((rel, "py", rel not in tracked))
         elif rel.endswith(OTHER_SOURCE):
-            found.append((rel, "other"))
+            found.append((rel, "other", rel not in tracked))
     return found
 
 
@@ -95,31 +102,19 @@ def _code_lines(text, comment):
     return out
 
 
-def _block_start(s):
-    """Where a /* comment opens in a line, -1 when it does not: not after //, not inside a quote (an odd count of a
-    quote before it — a path pattern in a string is not a comment)."""
-    at = s.find("/*")
-    while at >= 0:
-        before = s[:at]
-        if "//" not in before and all(before.count(q) % 2 == 0 for q in "'\"`"):
-            return at
-        at = s.find("/*", at + 2)
-    return -1
-
-
 def _outside_blocks(s, in_block):
-    """The part of a line outside /* */ comments, and whether a comment is still open at its end."""
-    kept = ""
+    """The code of a line outside the /* */ comments that open at its start, and whether one is still open at its end.
+    A /* after code is read as code, as are the lines after it: a /* in a regex or a string must not hide the code
+    below (a count may be too high, never too low)."""
     while True:
         if in_block:
             end = s.find("*/")
             if end < 0:
-                return kept.strip(), True
-            s, in_block = s[end + 2:], False
-        start = _block_start(s)
-        if start < 0:
-            return (kept + s).strip(), False
-        kept, s, in_block = kept + s[:start], s[start + 2:], True
+                return "", True
+            s, in_block = s[end + 2:].strip(), False
+        if not s.startswith("/*"):
+            return s, False
+        s, in_block = s[2:], True
 
 
 def complexity(node):
@@ -184,19 +179,23 @@ def python_file(rel, text):
 
 
 def measure(root=ROOT):
-    """{"functions": {key: [ccn, lines]}, "files": {path: [code lines, functions]}} of what is over its threshold."""
-    funcs, sizes = {}, {}
-    for rel, kind in files(root):
+    """{"functions": {key: [ccn, lines]}, "files": {path: [code lines, functions]}} of what is over its threshold;
+    "all": {key: ccn} of every function, "new": the files not in git yet."""
+    funcs, sizes, every, new = {}, {}, {}, []
+    for rel, kind, untracked in files(root):
         with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
             text = f.read()
+        if untracked:
+            new.append(rel)
         if kind == "py":
             found, n, count = python_file(rel, text)
+            every.update({key: ccn for key, (ccn, _) in found.items()})
             funcs.update({key: [ccn, lines] for key, (ccn, lines) in found.items() if ccn > FUNC_CCN})
         else:
             n, count = len(_code_lines(text, "//")), 0
         if n > FILE_LINES:
             sizes[rel] = [n, count]
-    return {"functions": funcs, "files": sizes}
+    return {"functions": funcs, "files": sizes, "all": every, "new": new}
 
 
 def load(path=None):
@@ -245,6 +244,7 @@ def compare(now, base):
     for key, (ccn, lines) in sorted(nf.items()):
         was = bf.get(key) or bf.get(move.get(key, ""))
         path, qual = key.split("::", 1)
+        path += UNTRACKED if path in now.get("new", ()) else ""
         if was is None:
             problems.append(f"{path}: {qual} — a new function with complexity {ccn} (over {FUNC_CCN}); {SPLIT_HOW}. If "
                             "it is a part of a recorded function you split: `python3 tools/code_size.py --update "
@@ -255,21 +255,22 @@ def compare(now, base):
     for rel, (n, _) in sorted(now["files"].items()):
         was = base["files"].get(rel)
         if was is None:
-            problems.append(f"{rel}: {n} code lines, over {FILE_LINES}; move a part into a module of its own")
+            shown = rel + (UNTRACKED if rel in now.get("new", ()) else "")
+            problems.append(f"{shown}: {n} code lines, over {FILE_LINES}; move a part into a module of its own")
         elif n > was[0]:
             problems.append(f"{rel} grew — code lines {was[0]} → {n}; move a part into a module of its own, then "
                             "`python3 tools/code_size.py --update` (after a split of a function in it: --split)")
     return problems
 
 
-def complexity_of(key, root=ROOT):
-    """The complexity a function has now, under the threshold too; 0 when it is gone."""
-    rel = key.split("::", 1)[0]
-    try:
-        with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
-            return (python_file(rel, f.read())[0].get(key) or (0, 0))[0]
-    except (OSError, SyntaxError):
-        return 0
+def held(key, now, base):
+    """The complexity a split function holds now, under the threshold too: where it was, or where it went under the
+    same Outer.name (the most of such, the least credit); 0 when it is gone."""
+    every = now.get("all") or {}
+    if key in every:
+        return every[key]
+    went = [ccn for k, ccn in every.items() if _qual(k) == _qual(key) and k not in base["functions"]]
+    return max(went, default=0)
 
 
 def lowered(now, base, splits=None):
@@ -291,18 +292,25 @@ def lowered(now, base, splits=None):
         else:
             parts[key] = [ccn, lines]
     why = _split_refusal(bf, parts, splits)
-    if splits and not why:
+    split_files = set()
+    if splits and not why:   # a split function's file, and the one it moved to
         funcs.update(parts)
-    split_files = {s.split("::", 1)[0] for s in splits} if not why else set()
+        split_files = {s.split("::", 1)[0] for s in splits} | {k.split("::", 1)[0] for k, old in move.items()
+                                                                if old in splits}
+    return {"thresholds": base["thresholds"], "functions": funcs, "files": _lowered_files(now, base, split_files)}, why
+
+
+def _lowered_files(now, base, split_files):
+    """The files' records after a shrink; a file of a split may grow by the glue of the functions it gained. The count
+    of functions only grows between splits: deleted helpers do not pay for the glue of later ones."""
     sizes = {}
     for rel, (n, count) in now["files"].items():
         if rel in base["files"]:
             was, was_count = base["files"][rel]
-            # the count of functions only grows between splits: deleted helpers do not pay for the glue of later ones
             split = rel in split_files
             glue = SPLIT_GLUE * max(0, count - was_count) if split else 0
             sizes[rel] = [min(n, was + glue), count if split else max(count, was_count)]
-    return {"thresholds": base["thresholds"], "functions": funcs, "files": sizes}, why
+    return sizes
 
 
 def _split_refusal(bf, parts, splits):
@@ -344,9 +352,12 @@ def main(argv=None):
     if a.split and not a.update:
         p.error("--split goes with --update")
     if a.update:
-        new, why = lowered(now, load(), {s: complexity_of(s) for s in a.split})
+        base = load()
+        new, why = lowered(now, base, {s: held(s, now, base) for s in a.split})
         if why:   # not saved: a lowered record of a split function would take the credit of its split away
             print(f"the baseline is left as it was: {why}")
+            for line in compare(now, base):
+                print(line)
             return 1
         save(new)
         print(f"baseline: {len(new['functions'])} functions, {len(new['files'])} files")
