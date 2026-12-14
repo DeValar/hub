@@ -9,5 +9,10 @@
   "ios": {
     "webContentsDebuggingEnabled": false,
     "handleApplicationNotifications": false
+  },
+  "plugins": {
+    "SystemBars": {
+      "initialViewportFitValueHint": "cover"
+    }
   }
 }

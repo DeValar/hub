@@ -356,8 +356,26 @@ class LoadingScreen(unittest.TestCase):
         types = "WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()"
         cover = main[main.index("private fun cover()"):]
         cover = cover[:cover.index("\n    }\n")]
-        self.assertIn(f"val bars = insets.getInsets({types})", cover)
-        self.assertIn("c.contentTop = bars.top", cover)
+        # the cover's plates are placed in every frame from where it stands in the window against the window's own bars, not
+        # from the insets handed down to it: Capacitor's SystemBars switches from padding the window by the bars to handing
+        # the bars down when the shell's page reports viewport-fit=cover, and that frame is drawn before it is laid out —
+        # contentTop from the new insets drew the plates at the old place plus the status bar (136 px lower) for one frame
+        self.assertNotIn("setOnApplyWindowInsetsListener(c)", cover)
+        # ... and the switch itself does not come: SystemBars is told the shell's viewport-fit (cover) from the start, the
+        # value shell/index.html has
+        import json
+        config = json.loads(self.read("capacitor.config.json"))
+        self.assertEqual(config.get("plugins", {}).get("SystemBars", {}).get("initialViewportFitValueHint"), "cover")
+        self.assertIn("viewport-fit=cover", self.read("shell", "index.html"))
+        self.assertIn("ViewTreeObserver.OnPreDrawListener { placePlates(c); true }", cover)
+        self.assertIn("v.viewTreeObserver.addOnPreDrawListener(eachFrame)", cover)
+        self.assertIn("v.viewTreeObserver.removeOnPreDrawListener(eachFrame)", cover)
+        place = self.body(main, "private fun placePlates(c: SkeletonView)")
+        self.assertIn(f"ViewCompat.getRootWindowInsets(c)\n            ?.getInsets({types})", place)
+        self.assertIn("c.getLocationInWindow(at)", place)
+        self.assertIn("c.contentTop = SkeletonView.under(bars.top, at[1])", place)
+        self.assertIn("c.bottomInset = SkeletonView.under(bars.bottom, c.rootView.height - at[1] - c.height)", place)
+        self.assertIn("fun under(bar: Int, edge: Int): Int = (bar - edge).coerceAtLeast(0)", self.read(self.HUB, "SkeletonView.kt"))
         self.assertIn(f"bars = insets.getInsets({types})", kt)
         self.assertIn("container.setPadding(bars.left, bars.top, bars.right, bottom)", kt)
         self.assertIn("loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)", kt)

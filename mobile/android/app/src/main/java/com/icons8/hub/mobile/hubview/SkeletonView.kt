@@ -170,6 +170,10 @@ class SkeletonView(context: Context, private val dark: Boolean) : View(context) 
          *  (js/skeleton.js alignListBand) — two skeletons on one phone show one band. */
         fun phase(nowMs: Long, sweepMs: Long): Double = Math.floorMod(nowMs, sweepMs).toDouble() / sweepMs
 
+        /** How far a system bar (`bar`: its inset from an edge of the window) reaches into a view whose own edge stands
+         *  `edge` from the same edge of the window, px: what the view must leave free (none when its parent already did). */
+        fun under(bar: Int, edge: Int): Int = (bar - edge).coerceAtLeast(0)
+
         /** [r, g, b, a] — 0…255 and an alpha 0…1, as the page's CSS has it. */
         fun color(a: JSONArray): Int = (Math.round(a.getDouble(3) * 255).toInt() shl 24) or (a.getInt(0) shl 16) or
             (a.getInt(1) shl 8) or a.getInt(2)   // Color.argb, without the framework (the JVM tests)

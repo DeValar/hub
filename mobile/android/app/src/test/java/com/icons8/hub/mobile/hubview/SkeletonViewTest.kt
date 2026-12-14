@@ -48,6 +48,18 @@ class SkeletonViewTest {
     }
 
     @Test
+    fun theBarIsLeftFreeOnlyWhereTheViewReachesUnderIt() {
+        // the launch's cover takes its plates' top from where it stands in the window: edge to edge it leaves the whole
+        // status bar free; inside a window padded by the bars (Capacitor's SystemBars before viewport-fit=cover), nothing —
+        // also in the frame that changes one to the other, drawn before it is laid out
+        assertEquals(136, SkeletonView.under(136, 0))
+        assertEquals(0, SkeletonView.under(136, 136))
+        assertEquals(36, SkeletonView.under(136, 100))
+        assertEquals(0, SkeletonView.under(136, 200))
+        assertEquals(0, SkeletonView.under(0, 0))
+    }
+
+    @Test
     fun aBandOtherThanALinearSweepIsNotDrawn() {
         val base = "{\"light\": [255, 255, 255, 0.5], \"dark\": [255, 255, 255, 0.06], \"width\": 0.4, \"from\": -1, \"to\": 2.5, \"ms\": 1400"
         assertNotNull(SkeletonView.shine(org.json.JSONObject("$base, \"easing\": \"linear\"}")))

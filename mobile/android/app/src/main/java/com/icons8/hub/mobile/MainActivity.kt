@@ -7,7 +7,9 @@ import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.animation.DecelerateInterpolator
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -76,16 +78,32 @@ class MainActivity : BridgeActivity() {
         c.isClickable = true
         findViewById<ViewGroup>(android.R.id.content).addView(c, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT))
-        // the page of the hub lives inside the system's bars (HubWindow pads its window by them): the plates too
-        ViewCompat.setOnApplyWindowInsetsListener(c) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            c.contentTop = bars.top
-            c.bottomInset = bars.bottom
-            insets
-        }
+        // the page of the hub lives inside the system's bars (HubWindow pads its window by them): the plates too. Taken in
+        // every frame from the cover's own place in the window against the window's bars, not from the insets handed down
+        // to it: Capacitor's SystemBars pads the window by the bars until the shell's page reports viewport-fit=cover, then
+        // hands the bars down instead — and the frame of that switch was drawn before it was laid out: a contentTop from the
+        // new insets drew the plates at the old place plus the bar, one frame a status bar lower. The shell tells SystemBars
+        // its viewport-fit from the start (capacitor.config.json, initialViewportFitValueHint), so on a WebView that hands
+        // the bars down there is no switch; on an older one the window stays padded. Either way the cover stands right
+        val eachFrame = ViewTreeObserver.OnPreDrawListener { placePlates(c); true }
+        c.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = v.viewTreeObserver.addOnPreDrawListener(eachFrame)
+            override fun onViewDetachedFromWindow(v: View) = v.viewTreeObserver.removeOnPreDrawListener(eachFrame)
+        })
         cover = c
         paintBackground()   // the window's own ground is the cover's while it shows: the system's bars show no other colour
         c.postDelayed({ uncover(true) }, COVER_LIMIT)
+    }
+
+    private val at = IntArray(2)
+
+    /** The cover's plates under the window's own bars (its root insets), from where the cover stands in this frame. */
+    private fun placePlates(c: SkeletonView) {
+        val bars = ViewCompat.getRootWindowInsets(c)
+            ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()) ?: return
+        c.getLocationInWindow(at)
+        c.contentTop = SkeletonView.under(bars.top, at[1])
+        c.bottomInset = SkeletonView.under(bars.bottom, c.rootView.height - at[1] - c.height)
     }
 
     /** The launch's skeleton goes: at once under a hub's window, by a short fade over the shell's own screen. */
