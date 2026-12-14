@@ -516,9 +516,11 @@ class HubWindow(
         /** The loading screen stays until the page shows the hub's state, not only its files; in STATE_FOR — why not. */
         private fun waitForState(view: WebView, since: Long) {
             if (loading.stage != LoadingView.Stage.STATE) return
-            view.evaluateJavascript(STATE_PROBE) { v ->
+            view.evaluateJavascript("[$STATE_PROBE, $DRAWN_PROBE].join(',')") { v ->
                 if (loading.stage != LoadingView.Stage.STATE) return@evaluateJavascript
-                val s = v?.trim('"') ?: ""
+                val a = (v?.trim('"') ?: "").split(',')
+                val s = a.getOrNull(0) ?: ""
+                if (a.getOrNull(1) == "true") loading.drawn()   // the page's first screen is there: the ground goes
                 val took = SystemClock.elapsedRealtime() - since
                 when {
                     s == "ok" || s == "old" || s == "cached" || s == "signin" -> {
@@ -532,7 +534,8 @@ class HubWindow(
                         Log.w(TAG, "state not in ${STATE_FOR / 1000} s ($s)")
                         loading.failed("state")
                     }
-                    else -> view.postDelayed({ waitForState(view, since) }, 250)
+                    // looked at often until the first screen is drawn (the ground is over it), then as before
+                    else -> view.postDelayed({ waitForState(view, since) }, if (loading.visibility == View.VISIBLE) 50L else 250L)
                 }
             }
         }
@@ -695,6 +698,10 @@ class HubWindow(
             " const s = d.dataset.s || 'wait', r = document.documentElement;" +
             " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;" +
             " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()"
+        /** The page has drawn its first screen: its scripts run (html[data-snap] on) and, where it takes the switcher of hubs
+         *  (html.app-switch), its "Hub ▾" header is there — before it the window's ground covers a header without its row. */
+        const val DRAWN_PROBE = "(() => { const r = document.documentElement; return r.hasAttribute('data-snap')" +
+            " && (!r.classList.contains('app-switch') || !!document.getElementById('hub-switch-row')); })()"
         val TO = Regex("^s/[A-Za-z0-9._-]{1,80}(/q\\d{1,9})?$")
 
         /** The hub's own WebView profile (its cookies, storage, cache), deleted when the hub is forgotten. */

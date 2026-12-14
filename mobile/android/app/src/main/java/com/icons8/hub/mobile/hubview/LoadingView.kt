@@ -78,10 +78,31 @@ class LoadingView(context: Context, name: String, private val dark: Boolean,
         body.addView(bar, LinearLayout.LayoutParams(dp(220), dp(4)).apply { topMargin = dp(20) })
         body.addView(actions, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(24) })
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        // on the way only the bare ground (the owner, 14.12: a launch screen, then the page's skeleton at once — no words, no
+        // bar, no spinner); it goes when the page has drawn its first screen (drawn), a failure gets the words and buttons
         connecting()
-        // nothing of its own while the hub is on its way (the owner, 14.12: a launch screen, then the page's skeleton at
-        // once — no bar, no spinner): only a failure shows this screen
-        visibility = View.GONE
+    }
+
+    /** The bare ground over the page (again after "Try again": the failure's words go). */
+    private fun ground() {
+        animate().cancel()
+        body.alpha = 0f
+        visibility = View.VISIBLE
+        alpha = 1f
+    }
+
+    /** The screen goes, the page under it shows (faded: the ground and the page's skeleton are one colour). */
+    private fun away() {
+        if (visibility != View.VISIBLE) return
+        animate().alpha(0f).setDuration(FADE).withEndAction {
+            if (stage == Stage.STATE || stage == Stage.READY) visibility = View.GONE
+            alpha = 1f
+        }.start()
+    }
+
+    /** The page has drawn its first screen (its header and the skeleton of the list): the ground goes, the watch goes on. */
+    fun drawn() {
+        if (stage == Stage.STATE) away()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -121,38 +142,26 @@ class LoadingView(context: Context, name: String, private val dark: Boolean,
     /** The hub's hello on its way (again after "Try again"). */
     fun connecting() {
         stage = Stage.CONNECTING
-        status.setText(R.string.loading_connecting)
         bar.visibility = View.GONE
-        spinner.visibility = View.VISIBLE
+        spinner.visibility = View.GONE
         actions.visibility = View.GONE
+        ground()
     }
 
-    /** The page on its way: expected — the files of this hub's page last time (0 — never opened: it takes longer). */
+    /** The page on its way (expected — the files of this hub's page last time: no bar to fill any more, kept for the callers). */
     fun loading(expected: Int) {
         stage = Stage.LOADING
         this.expected = if (expected > 0) expected else FIRST_GUESS
         firstTime = expected <= 0
-        status.setText(if (firstTime) R.string.loading_first else R.string.loading_page)
-        spinner.visibility = View.GONE
-        bar.visibility = View.VISIBLE
-        bar.progress = 0
-        actions.visibility = View.GONE
+        ground()
     }
 
-    /** n files of the page have come: the bar by them, never full before the page is there. */
-    fun progress(n: Int) {
-        if (stage != Stage.LOADING) return
-        bar.setProgress((minOf(0.95, n.toDouble() / expected) * 1000).toInt(), true)
-    }
+    /** n files of the page have come: nothing is drawn by them. */
+    fun progress(n: Int) {}
 
-    /** The page's files are in, the hub's state on its way by the page's stream (a big hub's is megabytes): the screen
-     *  stays, with a spinner — how much of it has come the page does not say. */
+    /** The page's document is in, the hub's state on its way by the page's stream: the ground stays until drawn(). */
     fun waitingState() {
         stage = Stage.STATE
-        status.setText(R.string.loading_state)
-        bar.visibility = View.GONE
-        spinner.visibility = View.VISIBLE
-        actions.visibility = View.GONE
     }
 
     /** It stopped: the reason in words, "Try again", "Back to hubs"; shown at once (no delay for a failure). */
@@ -176,8 +185,7 @@ class LoadingView(context: Context, name: String, private val dark: Boolean,
     /** The page is there: the screen goes (faded when it was seen). */
     fun ready() {
         stage = Stage.READY
-        if (visibility != View.VISIBLE) return
-        animate().alpha(0f).setDuration(FADE).withEndAction { if (stage == Stage.READY) { visibility = View.GONE; alpha = 1f } }.start()
+        away()
     }
 
     companion object {

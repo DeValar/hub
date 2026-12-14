@@ -1,10 +1,11 @@
 import UIKit
 
-/// The window's own screen for a hub that could not open: the hub's name, why it stopped, "Try again" and "Back to hubs".
-/// While the hub is on its way (connecting, the page's files, its first state) the window shows no screen of its own —
-/// no title, no bar, no spinner: the launch screen goes straight to the page, which draws its own skeleton of the list
-/// until the hub's first snapshot, as the big apps do (the owner, 14.12). The stages are still kept here, since the
-/// window's gestures and its watch of the page go by them. The same screen as the Android LoadingView.
+/// The window's own screen. While the hub is on its way — connecting, the page's files — it is the bare ground of the
+/// launch screen, no title, no bar, no spinner: a half-built page (its stylesheets in, its scripts not yet) is never
+/// seen. Once the page's document is in, the screen goes and the page's own skeleton of the list stands until the hub's
+/// first snapshot, as the big apps open (the owner, 14.12: "a launch screen, then the skeleton at once"). A hub that
+/// could not open gets the hub's name, why it stopped, "Try again" and "Back to hubs". The stages are kept: the window's
+/// gestures and its watch of the page go by them. The same screen as the Android LoadingView.
 final class LoadingView: UIView {
     enum Stage { case connecting, loading, state, failed, ready }
 
@@ -30,7 +31,8 @@ final class LoadingView: UIView {
     init(name: String, background: UIColor) {
         super.init(frame: .zero)
         backgroundColor = background
-        isHidden = true   // nothing of its own while the hub is on its way: the page under it shows its skeleton
+        isUserInteractionEnabled = true   // the page below is not there yet: nothing reaches it
+        body.isHidden = true   // the bare ground until a failure has words to say
         body.axis = .vertical
         body.alignment = .center
         body.spacing = 8
@@ -86,23 +88,33 @@ final class LoadingView: UIView {
         return b
     }
 
-    /// The screen of a failure goes when the hub is tried again; on the way nothing of its own shows.
-    private func away() {
+    /// The bare ground over the page (again after "Try again": the failure's words go).
+    private func ground() {
         layer.removeAllAnimations()
-        isHidden = true
+        body.isHidden = true
+        isHidden = false
         alpha = 1
+    }
+
+    /// The screen goes, the page under it shows (faded: the ground and the page's skeleton are one colour, nothing jumps).
+    private func away() {
+        guard !isHidden else { return }
+        UIView.animate(withDuration: Self.fade, animations: { self.alpha = 0 }, completion: { _ in
+            if self.stage == .state || self.stage == .ready { self.isHidden = true }
+            self.alpha = 1
+        })
     }
 
     /// The hub's hello on its way (again after "Try again").
     func connecting() {
         stage = .connecting
-        away()
+        ground()
     }
 
     /// The page on its way (expected — its files last time: no bar to fill any more, kept for the callers).
     func loading(expected: Int) {
         stage = .loading
-        away()
+        ground()
     }
 
     /// The page anew in a window already shown (iOS took its process): as at the open.
@@ -113,9 +125,17 @@ final class LoadingView: UIView {
     /// n files of the page have come: nothing is drawn by them.
     func progress(_ n: Int) {}
 
-    /// The page's files are in, the hub's state on its way by the page's stream: the page shows its skeleton meanwhile.
+    /// The page's document is in, the hub's state on its way by the page's stream; the ground stays until the page has
+    /// drawn its first screen (drawn()), then the page's skeleton shows.
     func waitingState() {
         stage = .state
+    }
+
+    /// The page has drawn its first screen — the header and the skeleton of the list: the ground goes, the watch of the
+    /// hub's state goes on (a failure still comes over the page).
+    func drawn() {
+        guard stage == .state else { return }
+        away()
     }
 
     /// It stopped: the reason in words, "Try again", "Back to hubs", over the page; shown at once.
@@ -125,17 +145,15 @@ final class LoadingView: UIView {
                                 : reason == "unreachable" ? "loading_err_unreachable"
                                 : reason == "state" ? "loading_err_state" : "loading_err_channel")
         layer.removeAllAnimations()
+        body.isHidden = false
         isHidden = false
         alpha = 1
         UIAccessibility.post(notification: .screenChanged, argument: status)   // VoiceOver reads why, then the buttons
     }
 
-    /// The page is there: the screen goes (faded when a failure was on it).
+    /// The page is there: the screen goes.
     func ready() {
         stage = .ready
-        if isHidden { return }
-        UIView.animate(withDuration: Self.fade, animations: { self.alpha = 0 }, completion: { _ in
-            if self.stage == .ready { self.isHidden = true; self.alpha = 1 }
-        })
+        away()
     }
 }

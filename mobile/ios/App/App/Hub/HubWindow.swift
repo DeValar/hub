@@ -425,12 +425,21 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         + " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;"
         + " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()"
 
-    /// The loading screen stays until the page shows the hub's state, not only its files; in stateFor — why not.
+    /// The page has drawn its first screen: its scripts run (html[data-snap] is on, empty until the first snapshot) and,
+    /// in a window that takes the hub's switcher from the page (html.app-switch), its "Hub ▾" header is there. Before
+    /// it the page is its stylesheets only — a header without its row; the window's ground covers that.
+    static let drawnProbe = "(() => { const r = document.documentElement; return r.hasAttribute('data-snap')"
+        + " && (!r.classList.contains('app-switch') || !!document.getElementById('hub-switch-row')); })()"
+
+    /// The window's ground stays until the page has drawn its first screen (then the page's skeleton shows), the watch
+    /// until the page shows the hub's state, not only its files; in stateFor — why not.
     private func waitForState(since: Date) {
         guard loading.stage == .state else { return }
-        web.evaluateJavaScript(Self.stateProbe) { [weak self] v, _ in
+        web.evaluateJavaScript("[" + Self.stateProbe + ", " + Self.drawnProbe + "]") { [weak self] v, _ in
             guard let self, self.loading.stage == .state else { return }
-            let s = v as? String ?? ""
+            let a = v as? [Any] ?? []
+            let s = a.first as? String ?? ""
+            if a.count > 1, a[1] as? Bool == true { self.loading.drawn() }
             // "cached": the hub as last seen, drawn from the page's own store while its stream is on its way (appcache.js)
             // "signin": the hub's own sign-in form (its page's password) — shown, nothing to wait for
             if s == "ok" || s == "old" || s == "cached" || s == "signin" {
@@ -456,7 +465,9 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
                 NSLog("HubWindow state not in %d s (%@)", Int(Self.stateFor), s)
                 self.loading.failed("state")
             } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.waitForState(since: since) }
+                // looked at often until the first screen is drawn (the ground is over it), then as before
+                let next: TimeInterval = self.loading.isHidden ? 0.25 : 0.05
+                DispatchQueue.main.asyncAfter(deadline: .now() + next) { [weak self] in self?.waitForState(since: since) }
             }
         }
     }
