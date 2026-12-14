@@ -1,5 +1,6 @@
 package com.icons8.hub.mobile
 
+import android.animation.ArgbEvaluator
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -72,8 +73,7 @@ class MainActivity : BridgeActivity() {
      *  never says so has it fade after a while — never a skeleton for ever. Not when the activity is made again (a day/night
      *  switch keeps it, a recreation after the system took the process has the shell's state to show). */
     private fun cover() {
-        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val c = SkeletonView(this, night)
+        val c = SkeletonView(this, night())
         // it takes the touches: the shell's list under it is not seen, a tap on the plates must not open a hub or the scanner
         c.isClickable = true
         findViewById<ViewGroup>(android.R.id.content).addView(c, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -112,7 +112,13 @@ class MainActivity : BridgeActivity() {
         cover = null
         val gone = { (c.parent as? ViewGroup)?.removeView(c); paintBackground() }
         if (!fade) { gone(); return }
-        c.animate().alpha(0f).setDuration(LoadingView.FADE).setInterpolator(DecelerateInterpolator()).withEndAction { gone() }.start()
+        // over the shell's own screen the window's ground goes from the cover's to the shell's with the fade, the bars too:
+        // not at its end at once
+        val from = c.ground
+        val to = getColor(R.color.hub_launch_background)
+        c.animate().alpha(0f).setDuration(LoadingView.FADE).setInterpolator(DecelerateInterpolator())
+            .setUpdateListener { a -> if (from != null) windowGround.color = ArgbEvaluator().evaluate(a.animatedFraction, from, to) as Int }
+            .withEndAction { gone() }.start()
     }
 
     companion object {
@@ -123,15 +129,22 @@ class MainActivity : BridgeActivity() {
     // bridge's SystemBars, which paints the theme's ground in super's call)
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        cover?.dark = night()   // the launch's cover shown through the switch takes the new ground and plates
         paintBackground()
     }
+
+    private fun night() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    /** The window's own ground: one drawable, its colour changed (also frame by frame in the cover's fade). */
+    private val windowGround = ColorDrawable()
 
     /** the shell's own background (the splash's colour, white or dark at night): no white flash between the splash and the
      *  shell. While the launch's cover shows, the window's own ground is the cover's (the hub's ground): the status bar's and
      *  the gesture bar's places show it whatever lays the content out inside them, as the hub's window shows its own */
     private fun paintBackground() {
         val background = getColor(R.color.hub_launch_background)
-        window.setBackgroundDrawable(ColorDrawable(cover?.ground ?: background))
+        windowGround.color = cover?.ground ?: background
+        window.setBackgroundDrawable(windowGround)
         bridge?.webView?.setBackgroundColor(background)
     }
 

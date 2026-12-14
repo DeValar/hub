@@ -26,7 +26,7 @@ import org.json.JSONObject
  * none when the system's animations are off (the page's reduced motion follows the same switch). The same view as the iOS
  * SkeletonView.
  */
-class SkeletonView(context: Context, private val dark: Boolean) : View(context) {
+class SkeletonView(context: Context, dark: Boolean) : View(context) {
     class Plate(val x: Float?, val end: Float?, val y: Float, val w: Float, val h: Float, val r: Float)
     /** The band of light: `width` a part of the list's, sweeping from `from` to `to` band widths in `ms`, linear, endless. */
     class Shine(val light: Int, val dark: Int, val width: Float, val from: Float, val to: Float, val ms: Long)
@@ -43,7 +43,16 @@ class SkeletonView(context: Context, private val dark: Boolean) : View(context) 
 
     private val spec = load(context)
     /** The ground the plates lie on (the page's own, from the file); null — no file. */
-    val ground: Int? = spec?.let { if (dark) it.groundDark else it.groundLight }
+    val ground: Int? get() = spec?.let { if (dark) it.groundDark else it.groundLight }
+    /** The night's colours or the day's: a day/night switch while the view shows (the activity is kept through it) takes
+     *  the new ones. */
+    var dark = dark
+        set(v) {
+            if (field == v) return
+            field = v
+            ground?.let { setBackgroundColor(it) }
+            invalidate()
+        }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fade = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
     private val light = Paint()

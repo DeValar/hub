@@ -407,7 +407,8 @@ class LoadingScreen(unittest.TestCase):
         # shell's again when the cover goes
         main = self.read("android", "app", "src", "main", "java", "com", "icons8", "hub", "mobile", "MainActivity.kt")
         paint = self.body(main, "private fun paintBackground()")
-        self.assertIn("window.setBackgroundDrawable(ColorDrawable(cover?.ground ?: background))", paint)
+        self.assertIn("windowGround.color = cover?.ground ?: background", paint)
+        self.assertIn("window.setBackgroundDrawable(windowGround)", paint)
         cover = main[main.index("private fun cover()"):]
         cover = cover[:cover.index("\n    }\n")]
         self.assertLess(cover.index("cover = c"), cover.index("paintBackground()"))
@@ -419,6 +420,24 @@ class LoadingScreen(unittest.TestCase):
         create = self.body(main, "override fun onCreate(savedInstanceState: Bundle?)")
         self.assertIn("bridge?.executeOnMainThread { paintBackground() }", create)
         self.assertLess(create.index("super.onCreate(savedInstanceState)"), create.index("executeOnMainThread"))
+
+    def test_the_launch_covers_ground_follows_its_fade_and_the_night(self):
+        # Android: over the shell's own screen the window's ground (the bars' places) goes from the cover's to the shell's
+        # with the cover's fade, frame by frame, not at its end; a day/night switch while the cover shows (the activity is
+        # kept through it) gives the cover and the window the night's ground or the day's
+        main = self.read("android", "app", "src", "main", "java", "com", "icons8", "hub", "mobile", "MainActivity.kt")
+        uncover = self.body(main, "fun uncover(fade: Boolean)")
+        fade = uncover[uncover.index("c.animate()"):]
+        self.assertIn("windowGround.color = ArgbEvaluator().evaluate(a.animatedFraction, from, to) as Int", fade)
+        self.assertLess(fade.index(".setUpdateListener"), fade.index(".withEndAction { gone() }"))
+        changed = self.body(main, "override fun onConfigurationChanged(newConfig: Configuration)")
+        self.assertLess(changed.index("cover?.dark = night()"), changed.index("paintBackground()"))
+        sk = self.read(self.HUB, "SkeletonView.kt")
+        self.assertIn("val ground: Int? get() = spec?.let { if (dark) it.groundDark else it.groundLight }", sk)
+        setter = sk[sk.index("    var dark = dark\n"):]
+        setter = setter[:setter.index("\n        }\n")]
+        self.assertIn("ground?.let { setBackgroundColor(it) }", setter)
+        self.assertIn("invalidate()", setter)
 
     def test_the_ios_launch_screen_is_mirrored_in_a_right_to_left_language_as_the_cover(self):
         # in Arabic the launch cover (SkeletonView, rtl) and the page mirror the plates: the launch screen's pictures are
