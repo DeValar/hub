@@ -16,7 +16,7 @@
     </style>
 
 
-    <!-- the launch: the app's icon in the middle of the hub's ground (Clean's --c-shell, dark at night — values-night), the
+    <!-- the launch: the app's icon in the middle of the hub's ground (Clean's c-shell colour, dark at night — values-night), the
          system's splash on Android 12+, the library's copy before it (it can hold only an icon and a colour); the activity's
          first frame is the list's skeleton on the same ground (MainActivity.cover); BridgeActivity switches to NoActionBar -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">

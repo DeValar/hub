@@ -2,6 +2,6 @@
 <resources>
     <!-- the shell's own background on Android (the bg variable of :root.android in shell/index.html): its screens' ground -->
     <color name="hub_launch_background">#FFFFFFFF</color>
-    <!-- the hub's ground (Clean's --c-shell, shell/skeleton.json): the system's splash and the list's skeleton after it -->
+    <!-- the hub's ground (Clean's c-shell colour, shell/skeleton.json): the system's splash and the list's skeleton after it -->
     <color name="hub_ground">#FFF1F1F3</color>
 </resources>

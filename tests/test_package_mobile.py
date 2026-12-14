@@ -74,6 +74,22 @@ class LaunchColour(unittest.TestCase):
                                                     "LaunchBackground.colorset", "Contents.json")))
 
 
+class AndroidResources(unittest.TestCase):
+    def test_no_xml_comment_holds_a_double_hyphen(self):
+        # aapt refuses "--" inside a comment (packageDebugResources fails): a CSS variable named in a comment breaks the build
+        import re
+        bad = []
+        for root, _, files in os.walk(os.path.join(mobile.ANDROID, "app", "src")):
+            for name in files:
+                if not name.endswith(".xml"):
+                    continue
+                path = os.path.join(root, name)
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+                bad += [path for c in re.findall(r"<!--(.*?)-->", text, re.S) if "--" in c]
+        self.assertEqual(bad, [])
+
+
 class LaunchSkeleton(unittest.TestCase):
     """The app opens on the list's skeleton (the owner, 14.12: no empty window). One source: shell/skeleton.json, measured
     from the page's own skeleton (mobile/tools/skeleton.py; tests/test_web_e2e.py checks it still agrees with the page).
