@@ -54,9 +54,9 @@ BG_HOLD = 30 * 60
 # The task states whose turn result may be held for its background (_bg_hold): in work, and a handed-in task going on
 # (an addition after its first reply: the plan went, the work and its waits came in the continuation; journal 13.12)
 BG_HOLDING = ("working", "replied", "stopped")
-# The held results a reply carries at most (_held_lines): the latest ones; the earlier ones give way to one "[…]" line
-# (each is in the task's record as an interim result): a session that waited fifteen times in a row is one message,
-# not fifteen "waiting…" paragraphs
+# The held results a reply carries at most (_held_lines): the first and the latest; the middle gives way to one "[…]"
+# line (each is in the task's record as an interim result): a session that waited fifteen times in a row is one
+# message, not fifteen "waiting…" paragraphs
 HELD_LINES = 10
 HELD_MORE = "[…]"
 # Archive (core.archived, spec deleg-archive): a handed-in task of a removed executor after ARCHIVE_AFTER keeps only
@@ -222,20 +222,22 @@ def brief_of(msg):
     return [units(a), units(b)]
 
 
-def move(st, d, event, ev, ctx, first=False, said=None):
+def move(st, d, event, ev, ctx, first=False, said=None, held=""):
     """A transition by the DELEGATION table and its actions. ctx: new_message, notify. first: the first real result
     after a silent "—", or the answer to the core's "open" reminder (it goes to the hub as a result, not as a
     continuation). said: the turn's own text, when the reply also carries the lines held before it (_with_held): what
-    the session gave the setter itself in this turn (`hub send`, got_result) is weighed against it, not against them."""
+    the session gave the setter itself in this turn (`hub send`, got_result) is weighed against it, not against them;
+    "" — no turn's text (a release by the timer). held: those lines without the turn's text, what goes if it did."""
     to, todo, why = decide(DELEGATION, d["state"], event, checker(st, d))
     if to is None:
         raise Rejected(why)
     if d["state"] != to:
         d["since"] = ev["ts"]
     d["state"] = to
-    if to not in ("working", "replied"):
-        # closed, broken off, archived: the held result is stale, a rework must not send it as its reply. A handed-in
-        # task keeps it (a released monitor line goes out on its own, the held lines go with the next reply)
+    if to not in BG_HOLDING:
+        # closed, archived, at the owner's question: the held result is stale, a rework must not send it as its reply.
+        # A handed-in task keeps it (a released monitor line goes out on its own, the held lines go with the next
+        # reply), and one broken off too: the report it held still goes, on the timer or with its next result
         d.pop("bg_held", None)
     name = d["session"]
     if to in ENDED:
@@ -258,12 +260,16 @@ def move(st, d, event, ev, ctx, first=False, said=None):
             sent = False   # whether the full result was sent to the recipient in this turn
             peer = closes_itself(st, d, me)
             # it wrote to it itself in this turn (`hub send`): the same result is not needed a second time (analysis
-            # 2026-10-07: 22 of 101)
+            # 2026-10-07: 22 of 101); the lines held before it still go, alone (held). A release with no turn of its
+            # own (said "") is no such case: the session's marks of what it sent are of another turn
+            told = bool(own.strip()) and bool(d.get("for_session")) and got_result(me, d["for_session"], own)
+            if told and held.strip():
+                text, told = held, False
             # «—» (passed it on, a check with nothing new) is not a result: it only woke the assigning session with an
             # empty line; the state still moves, and the first real result after it goes out (owner 02.11). The raiser
             # of a mini-hub executor (minihub.boss: the mini-hub, or an executor that ran a subtask) gets no REPLIED for
             # it (_notify_hub): the "—" is how it learns the executor is done
-            if d.get("for_session") and not got_result(me, d["for_session"], own) \
+            if d.get("for_session") and not told \
                     and (text.strip() != "—" or minihub.boss(st, me) == d["for_session"]):
                 if up.get("kind") == "hub" and minihub.runner(me) and not d.get("onboarded"):
                     from core.executors import ONBOARD   # hub executor: onboarding of the direction (2026-10-04), once
@@ -285,7 +291,7 @@ def move(st, d, event, ev, ctx, first=False, said=None):
             if peer:
                 # a "—" after it gave the setter the result itself (`hub send`) still carries the line on closing it:
                 # the hub gets no REPLIED here, so without it nobody would close the task (review of PR #31)
-                if not sent and (text.strip() != "—" or got_result(me, d["for_session"], own)):
+                if not sent and (text.strip() != "—" or told):
                     ctx["new_message"](st, f"m{ev['seq']}x1", d["for_session"], CLOSE_IT.format(id=d["id"]), ev["ts"],
                                        origin=forms.ORIGIN_CORE, task=d["id"])
                 continue
@@ -1069,8 +1075,11 @@ def _held_lines(held, text=None):
     t = (text or "").strip()
     if t and t != "—" and t not in (x.strip() for x in lines):
         lines.append(text)
-    if len(lines) > HELD_LINES:   # the latest ones; "[…]" in place of the earlier ones (they are in the task's record)
-        lines = [HELD_MORE] + [x for x in lines if x != HELD_MORE][-(HELD_LINES - 1):]
+    if len(lines) > HELD_LINES:
+        # the first one (what began the wait, often the report) and the latest ones; "[…]" in place of the middle
+        # (each is in the task's record)
+        rest = [x for x in lines[1:] if x != HELD_MORE]
+        lines = [lines[0], HELD_MORE] + rest[-(HELD_LINES - 2):]
     return lines
 
 
@@ -1126,8 +1135,10 @@ def _answered(st, sess, did, ev, data, ctx, aside=False):
     d.pop("held", None)   # an ordinary result is newer than the held one: it goes out
     # what it held for its background goes out with it, before it (journal 14.12: a held report behind "the report
     # above stands" reached nobody); a "—" after a held report is the report
-    first = _reply_out(st, d, _with_held(d.pop("bg_held", None), data.get("text")), ev, later)
-    move(st, d, "_followup" if later else "_answered", ev, ctx, first=first, said=data.get("text") or "")
+    bg, said = d.pop("bg_held", None), data.get("text") or ""
+    held = "\n\n".join(x for x in _held_lines(bg) if x.strip() != said.strip())
+    first = _reply_out(st, d, _with_held(bg, said), ev, later)
+    move(st, d, "_followup" if later else "_answered", ev, ctx, first=first, said=said, held=held)
 
 
 def _reply_out(st, d, reply, ev, later):
@@ -1198,13 +1209,16 @@ def _bg_hold(st, sess, d, ev, data, pin=True):
     first = d.get("bg_held")
     # bg: the waits it holds for — the turn on the end of one of them is the task's (on_turn). lines: every held result
     # in order, reply: them joined — what goes out (the reply after the hold, or the release), none of them lost
-    lines = _held_lines(first, data.get("text"))
+    # a line it gave the setter itself in this turn (`hub send`, got_result) is held no more: it has it
+    sent = bool(d.get("for_session")) and got_result(sess, d["for_session"], data.get("text"))
+    lines = _held_lines(first, None if sent else data.get("text"))
     bg = sorted(b["id"] for b in own)
-    # ts: BG_HOLD counts from the first held result, and again from a result that holds for a wait it started anew (the
-    # run after a fix): the waits went on and ended, so none of them was left up (journal 10.12: "waiting for the run",
-    # "waiting for run #2", released mid-run by the timer, then the next "waiting…" went at once: three messages, not one)
-    anew = not first or set(bg) - set(first.get("bg") or ())
-    d["bg_held"] = {"reply": "\n\n".join(lines) or data.get("text") or "", "lines": lines, "seq": ev["seq"],
+    # ts: BG_HOLD counts from the first held result, and again from a result that holds only for waits started after
+    # the earlier ones ended (the run after a fix): none of them was left up (journal 10.12: "waiting for the run",
+    # "waiting for run #2", released mid-run by the timer, then the next "waiting…" went at once: three messages, not
+    # one). A wait still running from before keeps the clock: a stand left up is released BG_HOLD after its line
+    anew = not first or not set(bg) & set(first.get("bg") or ())
+    d["bg_held"] = {"reply": "\n\n".join(lines) or "—", "lines": lines, "seq": ev["seq"],
                     "ts": ev["ts"] if anew else first["ts"], "bg": bg}
     d["passed_seq"] = ev["seq"]   # interim: not in "Done" and not in Telegram, like a mini-hub's (reducer)
     d["deadline"] = max(d["deadline"], ev["ts"] + TIMEOUT_SECONDS)
@@ -1590,7 +1604,8 @@ def timeout(st, ev, ctx):
             # handed-in task, its continuation). It reaches whoever set it now: quiet counts from here, and the reply is
             # this event's (replied_seq) — the owner's page and Telegram show it as his task's reply (core/views.py)
             later = d["state"] != "working"
-            move(st, d, "_followup" if later else "_answered", ev, ctx, first=_reply_out(st, d, bg["reply"], ev, later))
+            move(st, d, "_followup" if later else "_answered", ev, ctx, first=_reply_out(st, d, bg["reply"], ev, later),
+                 said="")
             return
     held = d.get("held")
     if held and held["ts"] + MONITOR_HOLD <= ev["ts"]:

@@ -1185,8 +1185,9 @@ def task_reply_text(d, text):
     """What the owner reads as an executor's reply to his task: the reply as the core sent it — the lines held for the
     task's background, then the turn's own text (delegations._with_held) — or the turn's text when the record keeps
     only the beginning of the reply (archived, trim)."""
-    reply = d.get("reply") or ""
-    return reducer.shown_text(text if d.get("trimmed") or not reply.strip() else reply)
+    reply, text = d.get("reply") or "", text or ""
+    trimmed = d.get("trimmed") and text.strip()   # (a release by the timer has no turn's text: the beginning then)
+    return reducer.shown_text(text if trimmed or not reply.strip() else reply)
 
 
 def _task_reply(st, d, base, name, text):

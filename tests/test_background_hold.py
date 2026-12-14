@@ -572,7 +572,45 @@ class Sent(Waiting):
         self.ev("turn.stopped", "notes-ci")
         got = [m["text"] for m in self.to("notes", since)]
         self.assertEqual(sum(REPORT in t for t in got), 1, got)
+        # the line held before it is not in its message: it still goes, alone
+        self.assertEqual(sum("layout ready, waiting for the photos" in t for t in got), 1, got)
         self.assertEqual(self.st["delegations"][self.sub["id"]]["state"], "replied")
+
+    def test_a_held_report_the_executor_sent_itself_goes_once(self):
+        self.ev("turn.started", "notes-ci", marker=self.sub["message"])
+        self.ev("session.background", "notes-ci", **WAIT)
+        self.ev("message.received", None, to="notes", text=REPORT, **by("notes-ci"))
+        self.ev("turn.result", "notes-ci", text=REPORT)
+        self.ev("turn.stopped", "notes-ci")
+        self.background_ends("done")
+        got = [m["text"] for m in self.to("notes")]
+        self.assertEqual(sum(REPORT in t for t in got), 1, got)
+
+    def test_a_short_last_line_it_sent_itself_still_brings_the_held_report(self):
+        self.executor_waits(REPORT)
+        since = self.seq
+        self.ev("session.background", "notes-ci", tasks=[])
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw1"]})
+        self.ev("message.received", None, to="notes", text="the report above stands", **by("notes-ci"))
+        self.ev("turn.result", "notes-ci", text="the report above stands")
+        self.ev("turn.stopped", "notes-ci")
+        got = [m["text"] for m in self.to("notes", since)]
+        self.assertEqual(sum(REPORT in t for t in got), 1, got)
+        self.assertEqual(sum("the report above stands" in t for t in got), 1, got)
+
+    def test_the_timer_release_is_not_taken_for_a_message_of_another_turn(self):
+        # the release has no turn of its own: what the session sent the setter in its latest turn is another matter
+        self.executor_waits("layout ready, waiting for the photos")
+        t0 = self.st["delegations"][self.sub["id"]]["bg_held"]["ts"]
+        self.ev("message.received", None, to="notes-ci", text="which folder?", **by("api-x"))
+        self.ev("turn.started", "notes-ci", marker=f"m{self.seq}")
+        self.ev("message.received", None, to="notes", text="a long note on another matter " * 5, **by("notes-ci"))
+        self.ev("turn.result", "notes-ci", text="/x/out")
+        self.ev("turn.stopped", "notes-ci")
+        since = self.seq
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
+        got = [m["text"] for m in self.to("notes", since)]
+        self.assertEqual(sum("layout ready, waiting for the photos" in t for t in got), 1, got)
 
 
 class NotDropped(Waiting):
@@ -637,14 +675,37 @@ class Clock(Waiting):
         self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
         self.assertEqual(self.to("notes", since), [])
 
-    def test_the_held_lines_are_the_latest_ones(self):
+    def test_a_wait_still_running_keeps_the_clock(self):
+        # a stand left up (bw1) and a test run started next to it: the stand's line still goes BG_HOLD after it
+        self.executor_waits("stand on :8801 is up")
+        t0 = self.st["delegations"][self.sub["id"]]["bg_held"]["ts"]
+        self.ev("turn.started", "notes-ci", marker=None, ts=t0 + 601)
+        self.ev("session.background", "notes-ci", **dict(WAIT, id="bw2"), ts=t0 + 602)
+        self.ev("turn.result", "notes-ci", text="tests started, waiting", ts=t0 + 603)
+        self.ev("turn.stopped", "notes-ci", ts=t0 + 604)
+        held = self.st["delegations"][self.sub["id"]]["bg_held"]
+        self.assertEqual((held["bg"], held["ts"]), (["bw1", "bw2"], t0))
+
+    def test_the_held_lines_are_the_first_and_the_latest(self):
         held = None
         for i in range(delegations.HELD_LINES + 3):
-            held = delegations._held_lines(held and {"lines": held}, f"waiting for run #{i}")
+            held = delegations._held_lines(held and {"lines": held}, REPORT if i == 0 else f"waiting for run #{i}")
         self.assertEqual(len(held), delegations.HELD_LINES)
-        self.assertEqual(held[0], delegations.HELD_MORE)
+        self.assertEqual(held[:3], [REPORT, delegations.HELD_MORE, "waiting for run #5"])
         self.assertEqual(held[-1], f"waiting for run #{delegations.HELD_LINES + 2}")
-        self.assertEqual(held[1], "waiting for run #4")
+
+    def test_a_broken_off_task_keeps_its_held_report(self):
+        # the wake turn ends in an error: the task broke off, the report it held still reaches the setter on the timer
+        self.executor_waits(REPORT)
+        t0 = self.st["delegations"][self.sub["id"]]["bg_held"]["ts"]
+        self.ev("session.background", "notes-ci", tasks=[])
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw1"]})
+        self.ev("turn.result", "notes-ci", text="API Error: overloaded", is_error=True)
+        self.ev("turn.stopped", "notes-ci")
+        self.assertEqual(self.st["delegations"][self.sub["id"]]["state"], "stopped")
+        since = self.seq
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
+        self.assertTrue([m for m in self.to("notes", since) if REPORT in m["text"]])
 
 
 class OwnersTask(unittest.TestCase):
@@ -719,6 +780,13 @@ class OwnersTask(unittest.TestCase):
         self.wake_says("—")
         self.assertEqual(self.texts(), [(f"<b>w</b>, on the task “fix the feed”:\n{REPORT}", None)])
         self.assertEqual(self.page()[-1], REPORT)
+
+    def test_an_archived_release_shows_the_beginning_of_its_reply(self):
+        # the record of an archived task keeps the beginning of its reply (trim); a release has no turn's text
+        from core import views
+        d = {"reply": "MR !31 open, waiting…", "trimmed": True}
+        self.assertEqual(views.task_reply_text(d, ""), "MR !31 open, waiting…")
+        self.assertEqual(views.task_reply_text(d, "MR !31 open, waiting for its CI"), "MR !31 open, waiting for its CI")
 
     def test_the_first_real_result_after_a_silent_dash_is_replied_on_the_timer(self):
         web = self.from_web("fix the feed")
