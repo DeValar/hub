@@ -1,12 +1,14 @@
 import UIKit
 
 /// The window's own screen. While the hub is on its way — connecting, the page's files — it is the list's skeleton, the
-/// page's own plates at the page's places (SkeletonView), as the launch screen before it: no empty window, no title, no
-/// bar, no spinner (the owner, 14.12: "why can't we show the skeleton at once?"); a half-built page (its stylesheets in,
-/// its scripts not yet) is never seen. Once the page has drawn its first screen — its head and the same skeleton — this one
-/// fades out over it and nothing moves. A hub that could not open gets the hub's name, why it stopped, "Try again" and
-/// "Back to hubs" on the bare ground. The stages are kept: the window's gestures and its watch of the page go by them. The
-/// same screen as the Android LoadingView.
+/// page's own plates at the page's places (SkeletonView), as the launch screen before it, so the app goes from its launch
+/// to the page with one picture; a half-built page (its stylesheets in, its scripts not yet) is never seen. Once the page
+/// has drawn its first screen — its head and the same skeleton — this one fades out over it and nothing moves. A wait
+/// longer than `late` gets the hub's name and what it waits for ("Connecting…", "Loading the hub…"), coming in quietly
+/// over the plates: a slow hub is told from a hung one, and which hub it is. For VoiceOver it is one element the whole
+/// wait (the plates): the hub's name and "Loading the hub…". A hub that could not open gets the hub's name, why it stopped, "Try again"
+/// and "Back to hubs" on the bare ground. The stages are kept: the window's gestures and its watch of the page go by them.
+/// The same screen as the Android LoadingView.
 final class LoadingView: UIView {
     enum Stage { case connecting, loading, state, failed, ready }
 
@@ -39,7 +41,7 @@ final class LoadingView: UIView {
         skeleton.frame = bounds
         skeleton.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(skeleton)
-        body.isHidden = true   // the skeleton until a failure has words to say
+        body.isHidden = true   // the skeleton until a long wait or a failure has words to say
         body.axis = .vertical
         body.alignment = .center
         body.spacing = 8
@@ -104,7 +106,6 @@ final class LoadingView: UIView {
     private func ground() {
         going = false   // first: the fade's completion, called by the removal below, then leaves the screen as it is
         layer.removeAllAnimations()
-        body.isHidden = true
         skeleton.isHidden = false
         isHidden = false
         alpha = 1
@@ -122,6 +123,7 @@ final class LoadingView: UIView {
     private func away() {
         guard covering else { return }
         going = true
+        waited()
         let gone = {
             guard self.going else { return }   // stopped by ground() or failed(): the screen they set stays
             self.going = false
@@ -133,25 +135,59 @@ final class LoadingView: UIView {
                        animations: { self.alpha = 0 }, completion: { _ in gone() })
     }
 
+    /// A wait is counted (since the open, "Try again" or the screen's return): its words are on their way or there.
+    private var late: DispatchWorkItem?
+
+    /// The wait's words follow its stage; a wait not counted yet starts its count: after `late` seconds the hub's name and
+    /// what it waits for come in over the plates (ease out; at once with Reduce Motion).
+    private func waitWords() {
+        status.text = Self.text(stage == .connecting ? "loading_connecting" : "loading_page")
+        actions.isHidden = true
+        // one element for VoiceOver, the whole wait: the plates, named by the hub's name and that it loads (the words
+        // over them say the same and are not read twice)
+        skeleton.isAccessibilityElement = true
+        skeleton.accessibilityElementsHidden = false
+        skeleton.accessibilityLabel = (title.text ?? "") + ", " + Self.text("loading_page")
+        body.accessibilityElementsHidden = true
+        guard late == nil else { return }
+        body.alpha = 0
+        body.isHidden = false
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, self.covering, self.stage != .failed, self.stage != .ready else { return }
+            if UIAccessibility.isReduceMotionEnabled { self.body.alpha = 1; return }
+            UIView.animate(withDuration: Self.wordsFade, delay: 0, options: [.curveEaseOut], animations: { self.body.alpha = 1 })
+        }
+        late = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.late, execute: w)
+    }
+
+    /// The wait's count ends (the screen goes, or it failed): the next one counts anew.
+    private func waited() {
+        late?.cancel()
+        late = nil
+    }
+
+    static let late: TimeInterval = 3        // a wait before the hub's name and what it waits for come in
+    static let wordsFade: TimeInterval = 0.3   // their fade in: quiet, they come over plates already there
+
     /// The hub's hello on its way (again after "Try again").
     func connecting() {
         stage = .connecting
         ground()
+        waitWords()
     }
 
-    /// The page on its way (expected — its files last time: no bar to fill any more, kept for the callers).
-    func loading(expected: Int) {
+    /// The page on its way.
+    func loading() {
         stage = .loading
         ground()
+        waitWords()
     }
 
     /// The page anew in a window already shown (iOS took its process): as at the open.
-    func again(expected: Int) {
-        loading(expected: expected)
+    func again() {
+        loading()
     }
-
-    /// n files of the page have come: nothing is drawn by them.
-    func progress(_ n: Int) {}
 
     /// The page's document is in, the hub's state on its way by the page's stream; the ground stays until the page has
     /// drawn its first screen (drawn()), then the page's skeleton shows.
@@ -173,9 +209,14 @@ final class LoadingView: UIView {
                                 : reason == "unreachable" ? "loading_err_unreachable"
                                 : reason == "state" ? "loading_err_state" : "loading_err_channel")
         going = false
+        waited()
         layer.removeAllAnimations()
+        body.layer.removeAllAnimations()
         skeleton.isHidden = true   // the words on the bare ground: plates under them would read as a list that is there
+        actions.isHidden = false
         body.isHidden = false
+        body.alpha = 1
+        body.accessibilityElementsHidden = false   // the name, why and the buttons, each its own element for VoiceOver
         isHidden = false
         alpha = 1
         UIAccessibility.post(notification: .screenChanged, argument: status)   // VoiceOver reads why, then the buttons

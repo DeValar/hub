@@ -226,6 +226,34 @@ class LoadingScreen(unittest.TestCase):
         self.assertIn("loading.covering) 50L else 250L", self.read(self.HUB, "HubWindow.kt"))
         self.assertIn("self.loading.covering ? 0.05 : 0.25", self.read("ios", "App", "App", "Hub", "HubWindow.swift"))
 
+    def test_a_long_wait_names_the_hub_and_its_step_and_a_screen_reader_hears_one_label(self):
+        # a hub that takes the connection and stays silent: not bare plates for ever — after a few seconds the hub's name and
+        # "Connecting…" (the hello) or "Loading the hub…" (the page) come in over them; for a screen reader the wait is one
+        # element, the hub's name and "Loading the hub…" (the plates say nothing)
+        kt = self.read(self.HUB, "LoadingView.kt")
+        swift = self.read("ios", "App", "App", "Hub", "LoadingView.swift")
+        self.assertIn("const val LATE = 3000L", kt)
+        self.assertIn("static let late: TimeInterval = 3", swift)
+        self.assertIn("R.string.loading_connecting else R.string.loading_page", kt)
+        self.assertIn('stage == .connecting ? "loading_connecting" : "loading_page"', swift)
+        self.assertIn('contentDescription = context.getString(R.string.loading_page).let { "$name, $it" }', kt)
+        self.assertIn('skeleton.accessibilityLabel = (title.text ?? "") + ", " + Self.text("loading_page")', swift)
+
+    def test_every_word_of_the_loading_screen_is_shown_by_both_windows(self):
+        # the catalog keeps only the loading screen's words the windows say (no dead text in every language)
+        import json
+        with open(os.path.join(mobile.ROOT, "i18n", "en.json"), encoding="utf-8") as f:
+            keys = [k.split(".")[-1] for k in json.load(f) if k.startswith("mobile.native.loading_")]
+        kt = self.read(self.HUB, "LoadingView.kt")
+        swift = self.read("ios", "App", "App", "Hub", "LoadingView.swift")
+        self.assertGreater(len(keys), 5)
+        for k in keys:
+            self.assertIn(f"R.string.{k}", kt)
+            self.assertIn(f'"{k}"', swift)
+        for code in (kt, swift):
+            for dead in ("fun progress", "func progress", "FIRST_GUESS", "firstTime", "expected"):
+                self.assertNotIn(dead, code)
+
     def test_a_failure_during_the_fade_out_stops_the_fade(self):
         kt = self.body(self.read(self.HUB, "LoadingView.kt"), "fun failed(reason: String)")
         self.assertIn("\n        animate().cancel()", kt)

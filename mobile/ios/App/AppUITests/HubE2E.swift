@@ -590,10 +590,10 @@ final class HubE2E: XCTestCase {
         back()
     }
 
-    /// No words of its own while the hub is on its way (the owner, 14.12: "a launch screen, then the skeleton at once — no
-    /// bar, no spinner"; then: "the person waits in an empty window, may think it hung — why not the skeleton at once?"):
-    /// the window is the list's skeleton from its first frame (the page's plates, shell/skeleton.json) until the page has
-    /// drawn its own, whose skeleton stands until the hub's first state. Only a failure has a screen, with no plates: the
+    /// No bar or spinner while the hub is on its way, and no empty window: the window is the list's skeleton from its first
+    /// frame (the page's plates, shell/skeleton.json) until the page has drawn its own, whose skeleton stands until the
+    /// hub's first state; a long wait gets the hub's name and its step over the plates (the shots), read by VoiceOver as the
+    /// plates' one label. Only a failure has a screen, with no plates: the
     /// hub out of reach with "Try again" that opens it once it answers again. The steps are shot for the design pass
     /// (HUB_E2E_THEME names the shots).
     func test46LoadingScreen() throws {
@@ -603,8 +603,9 @@ final class HubE2E: XCTestCase {
         func unmark(_ m: String) { try? FileManager.default.removeItem(atPath: "\(dir)/\(m)") }
         let steps = NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@",
                                 "Connecting", "Loading the hub", "Getting the hub's sessions")
+        // the words that come over the plates after a few seconds are not read as their own: the plates carry one label
         func noSteps(_ what: String) {
-            XCTAssertFalse(app.descendants(matching: .any).matching(steps).firstMatch.exists, what)
+            XCTAssertFalse(app.staticTexts.matching(steps).firstMatch.exists, what)
             XCTAssertFalse(app.progressIndicators.firstMatch.exists, "\(what): no bar, no spinner")
         }
         // the window as before anything was kept: its hello first; left, it ends (opened again: anew)
@@ -613,6 +614,7 @@ final class HubE2E: XCTestCase {
         openHub()
         let plates = app.otherElements["hub-skeleton"]   // the window's own skeleton (a debug build names it)
         XCTAssertTrue(plates.waitForExistence(timeout: 5), "the skeleton at once, not an empty window")
+        XCTAssertTrue(plates.label.contains("Loading the hub"), "one label for VoiceOver, the hub and that it loads: \(plates.label)")
         Thread.sleep(forTimeInterval: 2)
         noSteps("the hello on its way")
         XCTAssertTrue(plates.exists, "the skeleton while the hello is on its way")

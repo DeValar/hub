@@ -487,8 +487,10 @@ test("a slow first state: no screen over the page's skeleton until the list is d
   fs.writeFileSync(path.join(tmp, "slow-stream"), "8");   // the stand holds the page's stream this long
   try { await nothingKept(async () => {
     await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
-    assert.ok(await until("the window's own skeleton", () => /hub-skeleton/.test(screen()), 5000), "the skeleton at once, not an empty window");
-    assert.ok(!/Getting the hub's sessions|Loading the hub|Connecting/.test(screen()), "no words over the skeleton");
+    const first = await until("the window's own skeleton", () => { const x = screen(); return /hub-skeleton/.test(x) && x; }, 5000);
+    assert.ok(first, "the skeleton at once, not an empty window");
+    assert.ok(!words(first), "no words over the skeleton in its first seconds");
+    assert.match(first, /content-desc="Stand hub, Loading the hub…"/, "one label for a screen reader: the hub and that it loads");
     const port = await until("the window", async () => {
       const t = await (await fetch(`http://127.0.0.1:${devtools}/json`)).json();
       return t.map((x) => x.url).find((u) => u.startsWith("http://127.0.0.1:"))?.split(":")[2].replace(/\D.*$/, "");
@@ -498,7 +500,7 @@ test("a slow first state: no screen over the page's skeleton until the list is d
       return p?.sheets > 5 && p.s === "wait" && p;
     }, 20000);
     assert.ok(waiting, "the page's files in, no state yet");
-    assert.ok(!/Getting the hub's sessions|Loading the hub|Connecting/.test(screen()), "no screen of the window's own over the skeleton");
+    assert.ok(!words(screen()), "no screen of the window's own over the skeleton");
     await until("the state came", async () => ["ok", "warn"].includes(await cdp(`127.0.0.1:${port}`, "document.querySelector('#conn .dot')?.dataset.s")), 30000);
   }); } finally {
     fs.rmSync(path.join(tmp, "slow-stream"), { force: true });
@@ -524,7 +526,7 @@ test("a stream opened, its first snapshot late: no screen over the skeleton unti
     }, 20000);
     assert.equal(waiting.snap, "", `the connection mark is on, the first snapshot is not: ${JSON.stringify(waiting)}`);
     await sleep(2000);
-    assert.ok(!/Getting the hub's sessions|Loading the hub|Connecting/.test(screen()), "no screen over the skeleton while the list is not drawn");
+    assert.ok(!words(screen()), "no screen over the skeleton while the list is not drawn");
     const p = await until("the list drawn", async () => {
       const x = await cdp(`127.0.0.1:${port}`, "({ snap: document.documentElement.dataset.snap, rows: document.querySelectorAll('[data-session], .srow, .feed [data-key]').length })");
       return x?.snap === "1" && x;
@@ -662,6 +664,9 @@ function screen() {
   adb("shell", "uiautomator", "dump", "/sdcard/hub-ui.xml");
   return adb("shell", "cat", "/sdcard/hub-ui.xml");
 }
+
+// the loading screen's words shown as text (its one label for a screen reader, content-desc, names the same the whole wait)
+const words = (xml) => /text="[^"]*(Getting the hub's sessions|Loading the hub|Connecting)/.test(xml);
 
 function tapText(xml, text) {
   const m = new RegExp(`text="${text}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`).exec(xml);

@@ -43,7 +43,6 @@ class HubViewPlugin : Plugin() {
         val id get() = window.hub.id
         var pending: PluginCall? = null
         var retry: (() -> Unit)? = null
-        val brought = java.util.concurrent.atomic.AtomicInteger()
         val ready get() = window.loading.stage == LoadingView.Stage.READY
         /** the window's refusal ("revoked", a changed key) is said once: the hello, the kept files' ask and the page's
          *  own requests may all meet it */
@@ -197,11 +196,6 @@ class HubViewPlugin : Plugin() {
             }
             override fun revoked() { me?.let { tell(it, "revoked") } }
             override fun signedIn() { me?.let { signedIn(it, hubPaths, channel.webBase) } }
-            override fun answered() {
-                val e = me ?: return
-                val n = e.brought.incrementAndGet()
-                activity.runOnUiThread { if (live[route] === e) e.window.loading.progress(n) }
-            }
         }
         // the proxy and the window at once — the person sees the hub's name and "Connecting…" — then the hub's hello:
         // a hub too old, a phone unpaired, a changed key go back to the list; no network or no hub — the window says
@@ -383,10 +377,7 @@ class HubViewPlugin : Plugin() {
         pendingDone(e, call) { it.resolve(answer(e, updateApp)) }
     }
 
-    private fun startPage(e: Live) {
-        e.brought.set(0)
-        e.window.start(pages().getInt(e.id, 0))
-    }
+    private fun startPage(e: Live) = e.window.start()
 
     // ---- the open call: answered once — when the page starts, or with why not (the window closed first: "closed")
 
@@ -399,9 +390,6 @@ class HubViewPlugin : Plugin() {
         }
         answer(call)
     }
-
-    /** How many files each hub's page took last time (the loading bar's whole). */
-    private fun pages() = context.getSharedPreferences("hub-pages", android.content.Context.MODE_PRIVATE)
 
     private fun appVersion(): String = try {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0"
@@ -419,7 +407,7 @@ class HubViewPlugin : Plugin() {
         var made: Live? = null
         val build = {
             live[hub.id]?.let { end(it, "replaced") }
-            val w = HubWindow(activity, activity.windowHost(::closed, { id -> live[id]?.retry?.invoke() }, ::ready, ::gone),
+            val w = HubWindow(activity, activity.windowHost(::closed, { id -> live[id]?.retry?.invoke() }, ::gone),
                 // the page keeps its first screen only in a store of the hub's own (a profile): a WebView without them
                 // shares one store, whose hub's storage could not be told apart and deleted alone
                 hub.copy(hubs = hubsOf(call)), keeps = !keepsNothing() && profilesIsolated())
@@ -470,11 +458,6 @@ class HubViewPlugin : Plugin() {
             val id = o.optString("id")
             if (id.isEmpty()) null else HubWindow.Entry(id, o.optString("name").take(80), HubColor.parse(o.optString("color", null)))
         }
-    }
-
-    private fun ready(id: String) {
-        val e = live[id] ?: return
-        pages().edit().putInt(id, e.brought.get()).apply()
     }
 
     /**

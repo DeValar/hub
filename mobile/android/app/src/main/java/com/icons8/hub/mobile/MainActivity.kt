@@ -115,12 +115,9 @@ class MainActivity : BridgeActivity() {
         }
     }
 
-    fun windowHost(closed: (String, String) -> Unit, retry: (String) -> Unit = {}, ready: (String) -> Unit = {},
-                   gone: (String) -> Unit = {}) =
+    fun windowHost(closed: (String, String) -> Unit, retry: (String) -> Unit = {}, gone: (String) -> Unit = {}) =
         object : HubWindow.Host {
         override fun retry(id: String) = retry(id)
-
-        override fun ready(id: String) = ready(id)
 
         override fun gone(id: String) = gone(id)
 

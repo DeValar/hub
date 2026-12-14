@@ -43,7 +43,6 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         let sig: String
         var pending: CAPPluginCall?
         var retry: (() -> Void)?
-        var brought = 0
         /// the window's refusal ("revoked", a changed key) is said once: the hello, the kept files' ask and the page's own
         /// requests may all meet it
         var told = false
@@ -76,13 +75,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
 
-        func answered() {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, let p = self.plugin, p.isLive(self) else { return }
-                self.brought += 1
-                self.window.loading.progress(self.brought)
-            }
-        }
+        func answered() {}
 
         func lost(_ proxy: LoopbackProxy) { plugin?.lost(proxy) }
 
@@ -434,8 +427,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func startPage(_ e: Live) {
-        e.brought = 0
-        e.window.start(expected: UserDefaults.standard.integer(forKey: "hub.pages.\(e.id)"))
+        e.window.start()
     }
 
     // ---- the open call: answered once — when the page starts, or with why not (the window closed first: "closed").
@@ -487,10 +479,6 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         w.onClosed = { [weak self] id, why in self?.closed(id, why) }
         w.onRetry = { [weak self] id in self?.live[id]?.retry?() }
         w.onGone = { [weak self] id in self?.gone(id) }
-        w.onReady = { [weak self] id in
-            guard let e = self?.live[id] else { return }
-            UserDefaults.standard.set(e.brought, forKey: "hub.pages.\(id)")
-        }
         live[hub.id] = e
         bringUp(e, in: host, hubs: nil)
         guard let then else {

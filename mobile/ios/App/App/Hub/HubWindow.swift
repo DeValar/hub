@@ -375,7 +375,6 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         didSet { if let s = stripSeen, isViewLoaded { strip(pageHasHubs: s.hubs, pageSwitches: s.switches) } }
     }
     private var stripSeen: (hubs: Bool, switches: Bool)?
-    var onReady: ((String) -> Void)?
 
     /// The page is there when its own document finished with its styles in (not a page the proxy answered with an
     /// error, not a blank one): the loading screen goes. A debug build also logs how fast it came (the e2e measures the
@@ -457,9 +456,6 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
                 NSLog("HubTiming state %d ms", Int(Date().timeIntervalSince(since) * 1000))
                 self.loading.ready()
                 self.refreshEdge()
-                // the page's files counted for the next open's bar: not when it came from the phone (a few), not the
-                // sign-in form's one
-                if s != "cached" && s != "signin" { self.onReady?(self.hub.id) }
                 #if DEBUG
                 // e2e (HUB_E2E_FILES_LINK): a link into Files as the page makes them (target=_blank), big and on top —
                 // the test presses it whatever a theme does with the page's own small ones
@@ -527,9 +523,9 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         return q
     }
 
-    /// The page: loaded (again after "Try again"); expected — its files last time, for the loading bar.
-    func start(expected: Int) {
-        loading.loading(expected: expected)
+    /// The page: loaded (again after "Try again").
+    func start() {
+        loading.loading()
         guard let secret = hub.launchSecret else {
             load(hub.start)
             return
@@ -975,7 +971,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         // a white window for seconds), and the page where it was — a reload alone opened the hub's start, its view lost
         if w === web, let page = lastPage {
             if loading.stage == .ready {
-                loading.again(expected: UserDefaults.standard.integer(forKey: "hub.pages.\(hub.id)"))
+                loading.again()
                 backGen += 1
                 backWatching = true
                 backWatch(gen: backGen)
@@ -984,7 +980,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         } else if w.url != nil {
             w.reload()
         } else if w === web {   // a web view that lost its process before its first page has nothing to reload
-            start(expected: UserDefaults.standard.integer(forKey: "hub.pages.\(hub.id)"))   // as at the open: its cookie, its loading state
+            start()   // as at the open: its cookie, its loading state
         }
     }
 

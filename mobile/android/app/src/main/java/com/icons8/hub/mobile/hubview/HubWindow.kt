@@ -80,8 +80,6 @@ class HubWindow(
         fun closed(id: String, why: String)
         /** "Try again" on the window's loading screen. */
         fun retry(id: String) {}
-        /** The page is there (the plugin keeps how many files it took: the next open's bar goes by them). */
-        fun ready(id: String) {}
         /** The page's process is gone (the system took it for memory, or it crashed): this window can show nothing more. */
         fun gone(id: String) {}
         /** The window is on the screen, its own skeleton over it: the launch's skeleton under it can go. */
@@ -411,9 +409,9 @@ class HubWindow(
         if (TO.matches(to)) web.evaluateJavascript("location.hash = ${PageScript.string("#/$to")}", null)
     }
 
-    /** The page: loaded (again after "Try again"); expected — its files last time, for the bar. */
-    fun start(expected: Int) {
-        loading.loading(expected)
+    /** The page: loaded (again after "Try again"). */
+    fun start() {
+        loading.loading()
         val secret = hub.launchSecret
         if (secret == null) {
             web.loadUrl(hub.start)
@@ -532,9 +530,6 @@ class HubWindow(
                     s == "ok" || s == "old" || s == "cached" || s == "signin" -> {
                         Log.i(TAG, "state ($s) in $took ms")
                         loading.ready()
-                        // the page's files counted for the next open's bar: not when it came from the phone (a few), not
-                        // the sign-in form's one
-                        if (s != "cached" && s != "signin") host.ready(hub.id)
                     }
                     took > STATE_FOR -> {
                         Log.w(TAG, "state not in ${STATE_FOR / 1000} s ($s)")
