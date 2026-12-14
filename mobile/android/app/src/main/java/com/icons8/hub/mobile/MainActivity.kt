@@ -79,6 +79,7 @@ class MainActivity : BridgeActivity() {
             insets
         }
         cover = c
+        paintBackground()   // the window's own ground is the cover's while it shows: the system's bars show no other colour
         c.postDelayed({ uncover(true) }, COVER_LIMIT)
     }
 
@@ -86,7 +87,7 @@ class MainActivity : BridgeActivity() {
     fun uncover(fade: Boolean) {
         val c = cover ?: return
         cover = null
-        val gone = { (c.parent as? ViewGroup)?.removeView(c) }
+        val gone = { (c.parent as? ViewGroup)?.removeView(c); paintBackground() }
         if (!fade) { gone(); return }
         c.animate().alpha(0f).setDuration(LoadingView.FADE).setInterpolator(DecelerateInterpolator()).withEndAction { gone() }.start()
     }
@@ -101,10 +102,12 @@ class MainActivity : BridgeActivity() {
         paintBackground()
     }
 
-    /** the shell's own background (the splash's colour, white or dark at night): no white flash between the splash and the shell */
+    /** the shell's own background (the splash's colour, white or dark at night): no white flash between the splash and the
+     *  shell. While the launch's cover shows, the window's own ground is the cover's (the hub's ground): the status bar's and
+     *  the gesture bar's places show it whatever lays the content out inside them, as the hub's window shows its own */
     private fun paintBackground() {
         val background = getColor(R.color.hub_launch_background)
-        window.setBackgroundDrawable(ColorDrawable(background))
+        window.setBackgroundDrawable(ColorDrawable(cover?.ground ?: background))
         bridge?.webView?.setBackgroundColor(background)
     }
 

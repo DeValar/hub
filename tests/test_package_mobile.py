@@ -375,6 +375,19 @@ class LoadingScreen(unittest.TestCase):
         swift = self.read("ios", "App", "App", "Hub", "HubWindow.swift")
         self.assertIn("let strip = stripSeen == nil ? (Self.pageMenus ? 0 : Self.switcherHeight) : barHeight.constant", swift)
 
+    def test_the_launch_covers_bars_show_the_hubs_ground(self):
+        # Android: while the launch's cover shows, the status bar's and the gesture bar's places show the hub's ground (as the
+        # hub's window's), not the shell's white or dark grey: the activity's own window takes the cover's ground, and the
+        # shell's again when the cover goes
+        main = self.read("android", "app", "src", "main", "java", "com", "icons8", "hub", "mobile", "MainActivity.kt")
+        paint = self.body(main, "private fun paintBackground()")
+        self.assertIn("window.setBackgroundDrawable(ColorDrawable(cover?.ground ?: background))", paint)
+        cover = main[main.index("private fun cover()"):]
+        cover = cover[:cover.index("\n    }\n")]
+        self.assertLess(cover.index("cover = c"), cover.index("paintBackground()"))
+        uncover = self.body(main, "fun uncover(fade: Boolean)")
+        self.assertLess(uncover.index("cover = null"), uncover.index("paintBackground()"))
+
 
 if __name__ == "__main__":
     unittest.main()
