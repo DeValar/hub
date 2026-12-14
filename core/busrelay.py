@@ -46,11 +46,12 @@ UNSIGNED = {411: "too_big", 413: "too_big", 429: "rate", 500: "error", 502: "una
 
 class Error(Exception):
     """A refusal of the relay or of the way to it: code (the relay's code, or `network`, `not_relay`, `bad_answer`),
-    status (HTTP, 0 without an answer)."""
+    status (HTTP, 0 without an answer); unsigned — the answer came without the relay's signature (the relay's limits
+    before any check, or a proxy in front of it answered for it)."""
 
-    def __init__(self, code, text="", status=0):
+    def __init__(self, code, text="", status=0, unsigned=False):
         super().__init__(text or code)
-        self.code, self.status = code, status
+        self.code, self.status, self.unsigned = code, status, unsigned
 
 
 # --- lines that are signed -------------------------------------------------------------------------------------------
@@ -268,9 +269,9 @@ class Client:
             sig_text = ""
         if not (sig_text and bus.ssh_verify(self.relay_pub, response_line(nonce, status, got, mine), sig_text, NS)):
             if status in UNSIGNED:   # a limit or a proxy in front of the relay: a refusal to try later, never a success
-                raise Error(UNSIGNED[status], f"the relay or its proxy answered {status}", status)
+                raise Error(UNSIGNED[status], f"the relay or its proxy answered {status}", status, unsigned=True)
             raise Error("not_relay", f"the answer ({status}) is not signed by the relay's key from the invitation",
-                        status)
+                        status, unsigned=True)
         try:
             data = json.loads(got.decode("utf-8")) if got else {}
         except (UnicodeDecodeError, ValueError):
@@ -412,7 +413,8 @@ class Client:
         if not (sig_text and head.isascii() and bus.ssh_verify(self.relay_pub, pipe_line(nonce, 200, head, mine),
                                                                sig_text, NS)):
             conn.close()
-            raise Error("not_relay", "the pipe's answer is not signed by the relay's key from the invitation", 200)
+            raise Error("not_relay", "the pipe's answer is not signed by the relay's key from the invitation", 200,
+                        unsigned=True)
         if not (len(words) == 6 and words[:5] == [frm, self.fp, fid, str(int(at)), str(int(attempt))]
                 and words[5].isdigit() and resp.length in (None, int(words[5]))
                 and (resp.headers.get("Content-Encoding") or "identity").strip().lower() == "identity"):

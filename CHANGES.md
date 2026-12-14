@@ -26,6 +26,13 @@ attaches to each session's next message only what it has not seen yet; the page 
 - iPhone app: when iOS has ended a hub's page in the background, coming back to the app shows the hub's loading screen
   instead of a white window for seconds, and the page opens where it was (a section such as Usage, a chat) instead of
   the hub's start. Comes with the next app build
+- Files over the hub bus larger than 100 MB now arrive through a relay behind Cloudflare. Its upload limit refused the
+  whole file every time, so such a file never came. Now, once the proxy in front of the relay refuses a file by its
+  size, the sending hub sends files in pieces of 64 MB, and the receiving hub keeps each piece and asks for the next; a
+  file's progress counts all its pieces. Both hubs need the update for such files; through a relay without that limit
+  every file still goes in one piece, so an older receiving hub gets it as before. The transport's log (`hub-up.log`)
+  also says when an answer on a file came from a proxy in front of the relay and not from the relay ("502 unsigned — a
+  proxy in front of the relay answered, not the relay"). Takes effect after `hub restart`
 
 ## 2026-12-13
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's
