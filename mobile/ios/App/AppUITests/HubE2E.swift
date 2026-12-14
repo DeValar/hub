@@ -486,6 +486,43 @@ final class HubE2E: XCTestCase {
         back()
     }
 
+    /// The page brought back under the loading screen whose document the hub does not answer (its page server hangs, the
+    /// channel open and silent): the window says so with "Try again" in 45 s, not a loading screen for good.
+    func test4kAPageBroughtBackWithNoDocumentSaysSo() throws {
+        let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
+        try? FileManager.default.removeItem(atPath: "\(dir)/web-killed")
+        app.launchEnvironment["HUB_E2E_KILL_PAGE"] = dir
+        app.launchEnvironment["HUB_E2E_NOTHING_KEPT"] = "1"
+        defer {
+            app.launchEnvironment["HUB_E2E_KILL_PAGE"] = nil
+            app.launchEnvironment["HUB_E2E_NOTHING_KEPT"] = nil
+            try? FileManager.default.removeItem(atPath: "\(dir)/hold-page")
+        }
+        launch()
+        openHub()
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 60), "the page drawn")
+        Thread.sleep(forTimeInterval: 3)
+        XCUIDevice.shared.press(.home)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCTAssertTrue(springboard.wait(for: .runningForeground, timeout: 10), "the home screen")
+        try "".write(toFile: "\(dir)/hold-page", atomically: true, encoding: .utf8)
+        let t0 = Date()
+        while !FileManager.default.fileExists(atPath: "\(dir)/web-killed"), Date().timeIntervalSince(t0) < 30 {
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: "\(dir)/web-killed"), "the page's process ended")
+        Thread.sleep(forTimeInterval: 2)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "the app in front again")
+        let retry = app.buttons["Try again"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 70), "no document in 45 s: the window says so")
+        shot("back-no-document")
+        try? FileManager.default.removeItem(atPath: "\(dir)/hold-page")
+        retry.tap()
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 60), "Try again brought the page")
+        back()
+    }
+
     /// Files over the page (the owner, 08.12: from Files there was no way back): the session folder's link opens a sheet
     /// titled "Files" with a close button; closing it shows the same session, the page not loaded again (no loading
     /// screen comes back). Shot for the design pass (HUB_E2E_THEME).

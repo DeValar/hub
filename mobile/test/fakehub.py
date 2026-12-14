@@ -376,6 +376,12 @@ def one(conn, head, rest, port, ports, pairing, d, fixed, direct):
     stream = port == ports["web"] and lines[0].startswith(b"GET /api/stream")
     if stream and os.path.exists(slow):
         time.sleep(float(open(slow).read().strip() or 6))
+    # <dir>/hold-page: the page's document is not answered while the mark is there (a hub whose page server hangs: the
+    # channel stays open and says nothing)
+    hold = os.path.join(d, "hold-page")
+    if port == ports["web"] and re.match(rb"^GET /(\?\S*)? HTTP", lines[0]):
+        while os.path.exists(hold):
+            time.sleep(0.25)
     up = socket.create_connection(("127.0.0.1", port))
     try:
         up.sendall(head + b"\r\n\r\n" + rest)
