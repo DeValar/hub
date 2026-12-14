@@ -9402,8 +9402,9 @@ def _run_into_turn(st, msg, run, ts, actions):
 STOPPED_RUNS = T("core.msg.stopped_runs",
                  "(This was for executor {name} — it was stopped.) The outcomes of its hub run that waited for it in the "
                  "queue, for your information (the last lines of each are in its log):")
-STOPPED_RUNS_MORE = T("core.msg.stopped_runs_more", "and {n} earlier ones: {runs}")
-STOPPED_RUNS_CHARS = 4000   # the note's list: the latest outcomes in full that fit, the earlier ones by their run
+STOPPED_RUNS_MORE = T("core.msg.stopped_runs_more", "and earlier: {runs}")
+# the note's list: the latest outcomes in full that fit, then the earlier ones by their run, as many as fit again
+STOPPED_RUNS_CHARS = 4000
 
 
 def _stopped_runs(st, ev, name, up, held):
@@ -9411,22 +9412,32 @@ def _stopped_runs(st, ev, name, up, held):
     note "for your information": it starts no turn and wakes nothing, it rides with the raiser's next message (_ride).
     Each was a message of its own, and the raiser took a turn on each to say "a late notice, nothing to do" (journal
     14.12: 180 outcomes of one executor, a turn each). The note lists each outcome's first line (which run, how it
-    ended, its log): the latest that fit, in the order they ended, and the earlier ones by their run. The outcomes
-    themselves stay in the record as not delivered, naming the note, until the state prunes them as any message."""
+    ended, its log): the latest that fit, in the order they ended, and the earlier ones by their run while they fit
+    too. The outcomes themselves stay in the record as not delivered, naming the note, until the state prunes them as
+    any message."""
     held = sorted(held, key=lambda m: (m["created"], m["id"]))
     lines, size = [], 0
     for m in reversed(held):
         text = coretext.restore(m["text"], m.get("l10n"))
-        line = coretext.cut(text, (str(text) + "\n").index("\n"))
+        # the phrase hubrun.ENDED that opens it, whole (a launch error in it may hold a line break); without its mark —
+        # the first line
+        end = next((a + n for a, n, key, _ in getattr(text, "spans", ()) if a == 0 and key == hubrun.ENDED.key),
+                   (str(text) + "\n").index("\n"))
+        line = coretext.cut(text, end)
         if lines and size + len(line) > STOPPED_RUNS_CHARS:
             break
         lines.insert(0, coretext.join("\n— ", line))
         size += len(line) + 3
     note = coretext.join(STOPPED_RUNS.format(name=name), *lines)
-    earlier = held[:len(held) - len(lines)]
+    earlier, runs, size = held[:len(held) - len(lines)], [], 0
+    for m in reversed(earlier):
+        if size + len(str(m["hub_run"])) > STOPPED_RUNS_CHARS:
+            runs.insert(0, "…")
+            break
+        runs.insert(0, str(m["hub_run"]))
+        size += len(runs[0]) + 2
     if earlier:
-        note = coretext.join(note, "\n— ", STOPPED_RUNS_MORE.format(
-            n=len(earlier), runs=", ".join(str(m["hub_run"]) for m in earlier)))
+        note = coretext.join(note, "\n— ", STOPPED_RUNS_MORE.format(runs=", ".join(runs)))
     msg = new_message(st, f"m{ev['seq']}", up, note, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True)
     for m in held:
         _msg_move(m, "_fail", ev["ts"])

@@ -3184,7 +3184,7 @@
  "core.msg.spec_owner_copy": "Sahip, {name} yürütücüsüne doğrudan yazdı ({task} görevi, spesifikasyonu açık) — bilgin olsun, yanıtlaman ya da iletmen gerekmiyor: {text}",
  "core.msg.stopped_idle": "DURDURULDU: {name} — sahip tarafından durduruldu; sürmekte olan görevi yoktu. Yaptıkları — hub show {name}; uyandırmak için — hub session wake {name} {wakers}.",
  "core.msg.stopped_runs": "(Bu, {name} yürütücüsü içindi — durduruldu.) Kuyrukta onu bekleyen hub run çalıştırmalarının sonuçları, bilgin olsun (her birinin son satırları kendi günlüğünde):",
- "core.msg.stopped_runs_more": "ve daha önceki {n} tane daha: {runs}",
+ "core.msg.stopped_runs_more": "ve daha öncekiler: {runs}",
  "core.msg.surrender": "Hub bekçisi: sahibin şüphesine ({id}: \"{text}\") bu turda tartışılan noktayı kontrol etmeden bir taviz ile yanıt verdiniz. Görüşü yalnızca yeni veriler değiştirir: tartışılan noktayı esastan kontrol edin (kod, veri, kaynak) ve ilk satırı sahibin dilinde olacak şekilde yeniden yanıt verin: \"Yeniden kontrol edildi: <neyi kontrol ettim> → korunuyor / değişiyor / kısmen\". Bu yanıt sahibe gider.",
  "core.msg.taken_while_busy": "Siz meşgulken {id} (\"{text}\") yürütücünüz {name} tarafından alındı; sonuç onda (hub show {name}).",
  "core.msg.tool_denied": "{who}, {tool} aracını reddetti{reason}. Beklemeyin: onsuz ya da nedenin söylediği şekilde devam edin.",

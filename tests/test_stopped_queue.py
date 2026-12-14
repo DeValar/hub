@@ -109,8 +109,37 @@ class StoppedQueue(unittest.TestCase):
         self.assertIn(f"hub run {rids[-1]} ended", note["text"])   # the latest in full
         self.assertNotIn(f"hub run {rids[0]} ended", note["text"])
         self.assertTrue(all(rid in note["text"] for rid in rids))   # the earlier ones by their run: none goes unnamed
-        self.assertIn(f"earlier ones: {rids[0]}, ", note["text"])
+        self.assertIn(f"and earlier: {rids[0]}, ", note["text"])
         self.assertEqual(len(self.at("lead")), 1)
+
+    def test_the_list_of_earlier_runs_has_a_ceiling_too(self):
+        real = reducer.STOPPED_RUNS_CHARS
+        reducer.STOPPED_RUNS_CHARS = 150   # one outcome in full, a few runs by name
+        try:
+            self.ok("turn.started", "maps", {})
+            rids = self.runs(40)
+            self.ok("session.stop_requested", "maps", session("lead"))
+        finally:
+            reducer.STOPPED_RUNS_CHARS = real
+        (note,) = self.at("lead", "aside")
+        self.assertLess(len(note["text"]), 2 * 150 + 300)
+        self.assertIn("and earlier: …, ", note["text"])
+        self.assertNotIn(f" {rids[0]},", note["text"])
+        self.assertIn(f"hub run {rids[-1]} ended", note["text"])
+
+    def test_a_launch_error_with_a_line_break_keeps_its_log_path(self):
+        # review: the note took each outcome up to its first line break, and a launch error can hold one
+        self.ok("turn.started", "maps", {})
+        self.ok("run.requested", "maps", {"command": "python3 render.py", "cwd": "/home/x/repo",
+                                          "until_at": T0 + self.seq + 3600, **session("maps")})
+        rid = f"run{self.seq}"
+        self.ok("session.compacting", "maps", {"on": True})
+        self.ok("core.run_ended", rid, {"code": None, "reason": "not_started", "error": "unit failed\nsee the log",
+                                        "log": f"/home/x/runs/{rid}/out.log"})
+        self.ok("session.stop_requested", "maps", session("lead"))
+        (note,) = self.at("lead", "aside")
+        self.assertIn(f"/home/x/runs/{rid}/out.log", note["text"])
+        self.assertTrue(any(mark[2] == "core.hubrun.ended" for mark in note.get("l10n") or ()))
 
     def test_letters_of_sessions_and_people_go_on_one_by_one_as_before(self):
         self.ok("turn.started", "maps", {})

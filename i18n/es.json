@@ -3204,7 +3204,7 @@
  "core.msg.spec_owner_copy": "El titular escribió directamente al ejecutor {name} (tarea {task}, su especificación está abierta). Es solo para que lo sepas, no hace falta responder ni reenviarlo: {text}",
  "core.msg.stopped_idle": "DETENIDA: {name}, detenida por el titular; no tenía ninguna tarea en curso. Lo que logró: hub show {name}; para despertarla: hub session wake {name} {wakers}.",
  "core.msg.stopped_runs": "(Esto era para el ejecutor {name}, que se detuvo.) Los resultados de sus ejecuciones del hub que lo esperaban en la cola, para que lo sepas (las últimas líneas de cada uno están en su registro):",
- "core.msg.stopped_runs_more": "y {n} anteriores: {runs}",
+ "core.msg.stopped_runs_more": "y antes: {runs}",
  "core.msg.surrender": "Vigilancia del hub: ante la duda del titular ({id}: \"{text}\") respondiste cediendo sin comprobar el punto discutido en este turno. Solo los datos nuevos cambian una postura: comprueba el punto en el fondo (código, datos, una fuente) y vuelve a responder, con la primera línea en el idioma del titular: \"Rechecked: <what I checked> → hold / change / partly\". Esta respuesta va al titular.",
  "core.msg.taken_while_busy": "Mientras estabas ocupado, {id} (\"{text}\") lo tomó tu ejecutor {name}; el resultado lo tiene él (hub show {name}).",
  "core.msg.tool_denied": "{who} rechazó {tool}{reason}. No lo esperes: sigue sin ello o como indica el motivo.",

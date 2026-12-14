@@ -3186,7 +3186,7 @@
  "core.msg.spec_owner_copy": "O titular escreveu diretamente ao executor {name} (tarefa {task}, a especificação está aberta) — só para você saber, não precisa responder nem repassar: {text}",
  "core.msg.stopped_idle": "PARADA: {name} — parada pelo titular; não tinha tarefa em andamento. O que conseguiu fazer — hub show {name}; para despertá-la — hub session wake {name} {wakers}.",
  "core.msg.stopped_runs": "(Isto era para o executor {name}, que foi parado.) Os resultados das execuções de hub run dele que aguardavam na fila, para sua informação (as últimas linhas de cada uma estão no log):",
- "core.msg.stopped_runs_more": "e mais {n} anteriores: {runs}",
+ "core.msg.stopped_runs_more": "e antes: {runs}",
  "core.msg.surrender": "Watchdog do hub: à dúvida do titular ({id}: \"{text}\") você respondeu cedendo, sem verificar o ponto em disputa neste turno. Só dados novos mudam uma posição: verifique o ponto em disputa no mérito (código, dados, uma fonte) e responda de novo, com a primeira linha no idioma do titular: \"Reverificado: <o que verifiquei> → mantenho / mudo / em parte\". Esta resposta vai para o titular.",
  "core.msg.taken_while_busy": "Enquanto você estava ocupado, {id} (\"{text}\") foi assumida pelo seu executor {name}; o resultado está com ele (hub show {name}).",
  "core.msg.tool_denied": "{who} recusou {tool}{reason}. Não espere: siga sem isso ou como o motivo indica.",
