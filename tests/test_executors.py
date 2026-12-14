@@ -290,7 +290,8 @@ class Core(unittest.TestCase):
         self.ev("turn.started", "frontend-ci", marker=None, notice={"ended": ["b1"]}, ts=end + 1)
         self.ev("turn.result", "frontend-ci", text="Full run green: 812 passed", ts=end + 60)
         self.ev("turn.stopped", "frontend-ci", ts=end + 60)
-        self.assertEqual(self.st["delegations"][d["id"]]["reply"], "Full run green: 812 passed")
+        self.assertEqual(self.st["delegations"][d["id"]]["reply"],   # the held line goes out before it (_bg_hold)
+                         "Started the full run, ~20 min, I will write the result\n\nFull run green: 812 passed")
         self.assertEqual(executors.retiring(self.st, end + 60 + executors.RETIRE_AFTER - 1), [])
         self.assertEqual(executors.retiring(self.st, end + 60 + executors.RETIRE_AFTER), [("sleep", "frontend-ci")])
 
