@@ -1228,7 +1228,8 @@ def _bg_hold(st, sess, d, ev, data, pin=True):
     # the earlier ones ended (the run after a fix): none of them was left up (journal 10.12: "waiting for the run",
     # "waiting for run #2", released mid-run by the timer, then the next "waiting…" went at once: three messages, not
     # one). A wait still running from before keeps the clock: a stand left up is released BG_HOLD after its line.
-    # since: the first held line — BG_HOLD_MAX from it the lines go out all the same (_bg_due)
+    # since: the timer's ceiling start — the first held line, or the timer that found a turn on the task (timeout);
+    # BG_HOLD_MAX from it the lines go out all the same (_bg_due)
     anew = not first or not set(bg) & set(first.get("bg") or ())
     d["bg_held"] = {"reply": "\n\n".join(lines) or "—", "lines": lines, "seq": ev["seq"],
                     "ts": ev["ts"] if anew else first["ts"], "bg": bg,
