@@ -32,6 +32,12 @@ attaches to each session's next message only what it has not seen yet; the page 
   none. Where the hub's statistics are on (they stay off by default), each report also counts these turns by code and
   the owner's own actions: messages, clicks on cards, sessions read on the page — numbers only. Takes effect after
   `hub restart`
+- Stopping an executor no longer floods the agent that raised it with late `hub run` results. The results that waited
+  in the executor's queue used to go on one by one, and the agent spent a turn on each ("a late notice, nothing to
+  do"), close to a hundred turns at once after one stop. Now they come as one "For your information" note: which run,
+  how it ended and where its log is. Messages from people and sessions still go on as before. A Codex session also gets
+  a `hub run` result that ended while it compacted its conversation as soon as compaction is over, instead of at the
+  end of a turn that can last many hours. Takes effect after `hub restart`
 - An executor that already reported on its task and goes on with it (it sent a plan, you or the session that set the
   task said "yes, do it") no longer sends "waiting for the check, it runs in the background" as the task's next result.
   As with a task still in work, a result while a wait the executor started after its last report still runs is held

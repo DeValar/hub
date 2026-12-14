@@ -3191,6 +3191,8 @@
  "core.msg.spec_on": "Spécifications activées : pour une grosse tâche, {name} lance d'abord l'exécutant avec une spécification (hub task run … --spec). Pour les désactiver : /spec off.",
  "core.msg.spec_owner_copy": "Le propriétaire a écrit directement à l'exécutant {name} (tâche {task}, sa spec est ouverte) — pour info, inutile de répondre ou de transmettre : {text}",
  "core.msg.stopped_idle": "ARRÊTÉE : {name} — arrêtée par le propriétaire ; elle n'avait aucune tâche en cours. Ce qu'elle a fait — hub show {name} ; pour la réveiller — hub session wake {name} {wakers}.",
+ "core.msg.stopped_runs": "(Ceci était destiné à l'exécutant {name} — il a été arrêté.) Pour info, voici les résultats de ses exécutions hub qui l'attendaient dans la file (les dernières lignes de chacune sont dans son journal) :",
+ "core.msg.stopped_runs_more": "et avant : {runs}",
  "core.msg.surrender": "Surveillance du hub : au doute du propriétaire ({id} : « {text} »), vous avez répondu par une concession sans vérifier le point contesté dans ce tour. Seules de nouvelles données changent une position : vérifiez le point contesté sur le fond (code, données, source) et répondez à nouveau, avec en première ligne, dans la langue du propriétaire : « Revérifié : <ce que j'ai vérifié> → je maintiens / je change / en partie ». Cette réponse est envoyée au propriétaire.",
  "core.msg.taken_while_busy": "Pendant que vous étiez occupé, {id} (« {text} ») a été pris par votre exécutant {name} ; le résultat est chez lui (hub show {name}).",
  "core.msg.tool_denied": "{who} a refusé {tool}{reason}. Ne l'attendez pas : continuez sans, ou comme l'indique la raison.",

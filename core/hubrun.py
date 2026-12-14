@@ -174,8 +174,10 @@ def _ended(st, ev, run, data, ctx):
     run["ended_at"] = ev["ts"]
     sess = st["sessions"].get(run["session"])
     if sess is not None and sess["state"] not in GONE and not run.get("quiet"):
+        # hub_run: which run it is the outcome of — a compaction's end puts a held one into its turn, an executor's stop
+        # passes them on to its raiser in one note (reducer._runs_into_turn, _stopped_runs)
         msg = ctx["new_message"](st, f"m{ev['seq']}", run["session"], outcome(run, data, ev["ts"]), ev["ts"],
-                                 origin=forms.ORIGIN_CORE, cause=forms.RUN, **_chain_now(st, run))
+                                 origin=forms.ORIGIN_CORE, cause=forms.RUN, hub_run=run["id"], **_chain_now(st, run))
         if msg and ctx.get("insert"):
             ctx["insert"](msg, run)
     _prune(st, run["session"])

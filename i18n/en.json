@@ -2879,6 +2879,8 @@
  "core.msg.run_queued": "Executor {name} from {by} is in the queue, no. {n}: {wait}. Task: {task}. To raise it now — hub task go {name} (above the budget threshold — with --for <mN|qN> of the owner's word); to cancel — hub task cancel {name}; the whole queue — hub task queue.",
  "core.msg.runs_dropped": "Executor requests are dropped ({names}): {why}.",
  "core.msg.stopped_idle": "STOPPED: {name} — stopped by the owner; it had no task in progress. What it managed — hub show {name}; to wake it — hub session wake {name} {wakers}.",
+ "core.msg.stopped_runs": "(This was for executor {name} — it was stopped.) The outcomes of its hub run that waited for it in the queue, for your information (the last lines of each are in its log):",
+ "core.msg.stopped_runs_more": "and earlier: {runs}",
  "core.msg.surrender": "Hub watchdog: to the owner's doubt ({id}: \"{text}\") you answered with a concession without checking the disputed point in this turn. Only new data changes a position: check the disputed point on the merits (code, data, a source) and answer them again, with the first line in the owner's language: \"Rechecked: <what I checked> → hold / change / partly\". This answer goes to the owner.",
  "core.msg.taken_while_busy": "While you were busy, {id} (\"{text}\") was taken by your executor {name}; the result is with it (hub show {name}).",
  "core.msg.tool_denied": "{who} refused {tool}{reason}. Do not wait for it: go on without it or as the reason says.",
