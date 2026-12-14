@@ -32513,6 +32513,110 @@ class CleanTheme(PageInChrome):
         self.assertGreaterEqual(got[True][6]["eval"]["tall"], 20, got[True][6])   # speech: the bars rise
         self.assertLessEqual(got[False][6]["eval"]["tall"], 5, got[False][6])     # silence: the floor
 
+    # The bottom row of the field (fit.js): buttons a plugin puts in the row itself, after the spacer, with a class of its own
+    # (PR #170). PLUG(n, ghost) puts n of them there and keeps them there on every redraw (the core's composer brings the row
+    # back to its own nodes), as such a plugin does; ghost — a node after the spacer that takes no place in the row:
+    # "absolute" (a popover laid over the row), "hidden" (visibility), "zero" (an empty holder 0 px wide); it goes first, right
+    # after the spacer, so it moves none of the buttons and only fit.js's count can tell it is there
+    PLUG = ("((n, ghost) => { const nodes = []; for (let i = 0; i < n; i++) { const b = document.createElement('button'); b.type = 'button';"
+            " b.className = 'btn round x-plug'; b.textContent = String(i + 1); nodes.push(b); }"
+            " if (ghost) { const g = document.createElement('span'); g.className = 'x-ghost';"
+            " g.style.cssText = ghost === 'absolute' ? 'position:absolute; inset-inline-start:60px; bottom:12px; width:160px; height:32px'"
+            " : ghost === 'hidden' ? 'display:inline-block; visibility:hidden; width:32px; height:32px' : 'display:inline-block; width:0; height:32px';"
+            " nodes.unshift(g); }"
+            " const put = () => { const bar = document.querySelector('form.composer > .bar:not(.reply-bar)'), sp = bar?.querySelector(':scope > .spacer');"
+            " if (sp && !nodes.every((x) => x.parentElement === bar)) sp.after(...nodes); };"
+            " put(); new MutationObserver(put).observe(document.querySelector('.dock-inner'), {childList: true, subtree: true}); return 1; })")
+    # what fit.js decided, the status buttons' widths, and any status button drawn under a plugin button
+    INPUT_ROW = ("(() => { const d = document.querySelector('.dock-inner'), vis = (e) => !!e && e.getClientRects().length > 0;"
+           " const chips = ['par', 'mod', 'eff'].map((k) => d.querySelector(':scope > .status > .stat-' + k)).filter(vis);"
+           " const plugs = [...document.querySelectorAll('form.composer .bar > .x-plug')].filter(vis);"
+           " const cross = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 4;"
+           " const g = document.querySelector('.x-ghost'), mic = document.querySelector('form.composer .bar > :is(.mic, .send)');"
+           " return {fit: d.dataset.fit ?? null, r: d.style.getPropertyValue('--fit-r'), up: d.classList.contains('clean-up'),"
+           " rec: !!document.querySelector('form.composer.rec'), plugs: plugs.length,"
+           " chips: chips.map((c) => c.className.match(/stat-\\w+/)[0] + ':' + Math.round(c.getBoundingClientRect().width)),"
+           " under: chips.flatMap((c) => plugs.filter((p) => cross(c.getBoundingClientRect(), p.getBoundingClientRect())).map(() => c.className)),"
+           " ghostOnRow: !!(g && mic) && (() => { const a = g.getBoundingClientRect(), b = mic.getBoundingClientRect();"
+           " return Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 4; })()}; })()")
+
+    def plug_row_stand(self):
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("session.info", "a", model="claude-opus-5-5", effort="high", mode="bypassPermissions")
+        self.ev("session.requested", "ax", session_id="s-ax", cwd="/w", channel="cli", owner=True, executor=True, raised_by="a")
+        self.ev("session.started", "ax", session_id="s-ax")
+
+    MIC_STUB = ("(() => { navigator.permissions.query = () => Promise.resolve({state: 'granted'});"
+                " navigator.mediaDevices.getUserMedia = () => { const c = new AudioContext({sinkId: {type: 'none'}}),"
+                " d = c.createMediaStreamDestination(); return Promise.resolve(d.stream); }; return 1; })()")
+
+    def plug_row_steps(self, width, n, ghost=None, record=False):
+        settle = {"until": "document.querySelector('.dock-inner')?.dataset.fit != null", "ms": 5000}
+        # reloaded: "go" to the same address only moves the hash and keeps the document with the last run's plugin nodes
+        row = {"eval": self.INPUT_ROW}
+        steps = [{"size": [width, 800]}, self.go("#/s/a"), {"eval": "(location.reload(), 1)"}, {"sleep": 300},
+                 {"until": "!!document.querySelector('.stat-mod')", "ms": 8000}, settle, {"sleep": 300}, row]
+        if n or ghost:
+            steps += [{"eval": f"{self.PLUG}({n}, {json.dumps(ghost)})"}, {"sleep": 400}, row]
+        if record:
+            mic = "form.composer .bar > .btn.round.mic"
+            steps += [{"eval": self.MIC_STUB}, {"mclick": mic}, {"until": "!!document.querySelector('form.composer.rec')", "ms": 5000},
+                      {"sleep": 600}, row, {"mclick": "form.composer .rec-cancel"},
+                      {"until": "!document.querySelector('form.composer.rec')", "ms": 5000}, {"sleep": 600}, row]
+        return steps
+
+    def test_plugin_buttons_in_the_input_row_take_room_from_the_model_and_nothing_else_after_the_spacer_does(self):
+        # PR #170: buttons a plugin put in the row after the spacer were not counted by fit.js, and the model and effort were
+        # drawn under them. Now they are; a node there that takes no place in the row (absolute, hidden, 0 px wide) is not
+        # counted, so it never makes the labels shrink or go into the menu; a recording takes the whole row and gives it back
+        # as it was
+        from unittest import mock
+        self.plug_row_stand()
+        for width in (1440, 390):
+            evals = lambda steps: [s["eval"] for s in steps if isinstance(s.get("eval"), dict)]   # noqa: E731
+            rest, two = evals(self.page(*self.plug_row_steps(width, 2)))
+            self.assertEqual((rest["plugs"], two["plugs"], rest["fit"] is None, two["fit"] is None), (0, 2, False, False), (width, rest, two))
+            self.assertEqual(two["under"], [], (width, two))
+            self.assertGreaterEqual(int(two["fit"]), int(rest["fit"]), (width, rest, two))   # two more buttons never give the labels more room
+            for ghost in ("absolute", "hidden", "zero"):
+                for n in (0, 2):
+                    seen = evals(self.page(*self.plug_row_steps(width, n, ghost)))[-1]
+                    alone = rest if not n else two
+                    if ghost == "absolute":
+                        self.assertTrue(seen["ghostOnRow"], (width, ghost, seen))   # it does lie over the row
+                    self.assertEqual((seen["fit"], seen["r"], seen["up"], seen["chips"]),
+                                     (alone["fit"], alone["r"], alone["up"], alone["chips"]), (width, ghost, n, seen))
+            with mock.patch.dict(os.environ, {"VOICE_CMD": "true"}):
+                got = evals(self.page(*self.plug_row_steps(width, 2, record=True)))
+            before, during, after = got[1], got[2], got[3]
+            self.assertTrue(during["rec"], (width, during))
+            self.assertEqual(during["fit"], None, (width, during))   # recording: fit.js steps aside, the strip takes the row
+            self.assertEqual((after["rec"], after["fit"], after["r"], after["chips"], after["under"]),
+                             (False, before["fit"], before["r"], before["chips"], []), (width, before, after))
+
+    def test_the_input_row_with_plugin_buttons_as_pictures(self):
+        # HUB_TEST_SHOTS: the bottom of the window, Russian, Clean light and dark, 390 and 1440 — at rest, with two plugin
+        # buttons in the row, and recording with them
+        shots = os.environ.get("HUB_TEST_SHOTS")
+        if not shots:
+            self.skipTest("HUB_TEST_SHOTS is not set")
+        from unittest import mock
+        cfg = os.path.join(self.state, "hub-lang.json")
+        with open(cfg, "w") as f:
+            json.dump({"update": {"enabled": False}, "language": "ru"}, f)
+        self.plug_row_stand()
+        with mock.patch.dict(os.environ, {"HUB_CONFIG": cfg, "VOICE_CMD": "true"}):
+            for theme in ("light", "dark"):
+                for width in (390, 1440):
+                    pic = lambda name: {"shot": os.path.join(shots, f"row-{name}-{theme}-{width}.png"), "theme": theme,   # noqa: E731
+                                        "clip": [0, 800 - 170, width, 170], "scale": 2}
+                    steps = self.plug_row_steps(width, 2, record=True)
+                    at = [i for i, s in enumerate(steps) if isinstance(s.get("eval"), str) and s["eval"] == self.INPUT_ROW]
+                    for i, name in reversed(list(zip(at, ("rest", "plugins", "recording", "after")))):
+                        steps.insert(i + 1, pic(name))
+                    self.page({"size": [width, 800], "scheme": theme}, *steps)
+
     def test_the_star_card_is_a_warm_plate_in_both_clean_themes_and_tab_reaches_the_cross_and_the_button(self):
         # Clean: the plate is the star's yellow at 14% (light) / 16% (dark) — the --c-star-soft token; the list's own fade runs under
         # the card, so the card draws no gradient of its own; one key press moves the focus: the cross, then the button

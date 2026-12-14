@@ -51,6 +51,10 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Phone app, Classic: a busy executor's name in the chat header is readable again. "Stop executor" took the header's
   first row and the name was drawn a letter a line; now the name keeps its width and whole words, and the stop buttons
   go to the next row. A short name still shares its row with "Stop". Reload the page — thanks: @GreatMedivack
+- Clean theme: the model and effort labels under the input field are no longer drawn under the buttons that a plugin puts
+  in that row (screen recording, design, examples and the like). The row now makes room for every button between the
+  field and the mic, so the labels move left, shorten or go into the model menu as the width needs. Reload the page
+  — thanks: @Eugenius-S (PR #170)
 - An executor that already reported on its task and goes on with it (it sent a plan, you or the session that set the
   task said "yes, do it") no longer sends "waiting for the check, it runs in the background" as the task's next result.
   As with a task still in work, a result while a wait the executor started after its last report still runs is held
