@@ -454,6 +454,32 @@ class LoadingScreen(unittest.TestCase):
         self.assertNotIn("isClickable = true", kt)
         self.assertIn("override fun onTouchEvent(event: MotionEvent): Boolean = true", kt)
 
+    def test_the_android_window_keeps_its_strip_over_a_page_that_is_not_the_hubs_own(self):
+        # the window starts without the strip where this version's page switches hubs itself; a page that does not (a
+        # sign-in on another origin, the proxy's error page with no styles) gets the strip back: the hub's name and the
+        # way to the other hubs are never gone
+        kt = self.read(self.HUB, "HubWindow.kt")
+        finished = self.body(kt, "override fun onPageFinished(view: WebView, url: String)")
+        other = finished[finished.index("if (origin(url) != origin(hub.web)) {"):]
+        other = other[:other.index("return\n")]
+        self.assertIn("stripFor(false)", other)
+        self.assertLess(other.index("stripFor(false)"), other.index("loading.ready()"))
+        self.assertIn("stripFor(steps.stripGone ?: false)", finished)
+        self.assertNotIn("steps.stripGone?.let { stripFor(it) }", finished)
+
+    def test_an_earlier_hubs_page_that_keeps_the_strip_does_not_step_on_the_screen(self):
+        # an earlier hub's page (several hubs, no switcher of its own) brings the strip back: the page moves 32 lower under
+        # the loading screen, before it goes — also on the kept screen's way, which goes before the load's answer — and the
+        # loading screen's plates, once seen, stay where they are
+        kt = self.read(self.HUB, "HubWindow.kt")
+        kept = self.body(kt, "private fun keptShown(view: WebView, since: Long)")
+        self.assertIn("$STRIP_PROBE", kept)
+        self.assertLess(kept.index(".stripGone?.let { stripFor(it) }"), kept.index("loading.ready()"))
+        strip = self.body(kt, "private fun stripFor(gone: Boolean)")
+        self.assertIn("if (!placed) loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)", strip)
+        placed = self.body(kt, "private fun onScreenWhenPlaced()")
+        self.assertLess(placed.index("placed = true"), placed.index("host.onScreen()"))
+
 
 if __name__ == "__main__":
     unittest.main()

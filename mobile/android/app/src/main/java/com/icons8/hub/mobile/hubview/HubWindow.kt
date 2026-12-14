@@ -205,9 +205,14 @@ class HubWindow(
         strip.visibility = if (gone) View.GONE else View.VISIBLE
         web.layoutParams = (web.layoutParams as FrameLayout.LayoutParams).apply { topMargin = if (gone) 0 else dp(SWITCHER_DP) }
         // the loading screen's plates where the page is: under the strip when it stays (until the page has said so they stand
-        // where its own switcher leaves them, at the top: the page of this hub's version takes the strip away)
-        loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)
+        // where its own switcher leaves them, at the top: the page of this hub's version takes the strip away). Once they are
+        // on the screen they stay: the loading screen covers the strip and the page, so a page that keeps the strip (an
+        // earlier hub's, another origin's) moves under it unseen, and the plates do not step
+        if (!placed) loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)
     }
+
+    /** The window has been drawn in its place (onScreenWhenPlaced): the loading screen's plates are seen. */
+    private var placed = false
 
     /** The hub's origin as the document-start script rules write it: the default port left out (http 80, https 443). */
     private fun ruleOrigin(): String = origin(hub.web)!!.removeSuffix(if (hub.web.startsWith("https:")) ":443" else ":80")
@@ -406,6 +411,7 @@ class HubWindow(
             override fun onPreDraw(): Boolean {
                 if (!insetsIn || container.isLayoutRequested) return true
                 unplaced()
+                placed = true
                 host.onScreen()
                 return true
             }
@@ -524,10 +530,15 @@ class HubWindow(
 
         private fun keptShown(view: WebView, since: Long) {
             if (loading.stage != LoadingView.Stage.LOADING || SystemClock.elapsedRealtime() - since > KEPT_FOR) return
-            view.evaluateJavascript("document.documentElement.classList.contains('from-cache')") { v ->
+            view.evaluateJavascript("document.documentElement.classList.contains('from-cache') + ',' + $STRIP_PROBE") { v ->
                 if (loading.stage != LoadingView.Stage.LOADING) return@evaluateJavascript
-                if (v == "true") {
+                val answer = v?.trim('"') ?: ""
+                if (answer.startsWith("true,")) {
                     Log.i(TAG, "kept screen in ${SystemClock.elapsedRealtime() - since} ms")
+                    // the strip as this page has it, before the loading screen goes: an earlier hub's page that keeps it
+                    // does not move 32 lower on the screen when its load says so
+                    PageProbe.steps(answer.substringAfter(','), false, hubs.size,
+                        WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)).stripGone?.let { stripFor(it) }
                     loading.ready()
                 } else view.postDelayed({ keptShown(view, since) }, 150)
             }
@@ -539,18 +550,20 @@ class HubWindow(
                 view.clearHistory()   // everything before this page: the form and its tries
             }
             if (origin(url) != origin(hub.web)) {
-                // a hub by address: its sign-in page is another origin (Cloudflare Access): the window shows it
+                // a hub by address: its sign-in page is another origin (Cloudflare Access): the window shows it — with the
+                // strip, the hub's name and the way to the other hubs over a page that has neither
+                stripFor(false)
                 if (hub.direct && loading.stage == LoadingView.Stage.LOADING) loading.ready()
                 return
             }
             // "Hubs" in ☰ (class app-switch) and its own switcher of hubs (meta hub-app-switcher "page") decide the strip —
-            // for every document of the hub, also one that comes after a sign-in the window already shows (PageProbe)
-            view.evaluateJavascript("document.styleSheets.length + ',' + document.documentElement.classList.contains('app-switch') + ',' + " +
-                "((document.querySelector('meta[name=hub-app-switcher]') || {}).content || '')") { v ->
+            // for every document of the hub, also one that comes after a sign-in the window already shows (PageProbe); a
+            // document of the hub's origin that is not its page (no styles: the proxy's error page) keeps the strip too
+            view.evaluateJavascript(STRIP_PROBE) { v ->
                 probed = v
                 val steps = PageProbe.steps(v, loading.stage == LoadingView.Stage.LOADING, hubs.size,
                     WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
-                steps.stripGone?.let { stripFor(it) }
+                stripFor(steps.stripGone ?: false)
                 if (steps.waits) {
                     loading.waitingState()
                     waitForState(view, SystemClock.elapsedRealtime())
@@ -726,6 +739,10 @@ class HubWindow(
         const val SWITCHER_DP = 32   // the strip of a phone with several hubs: a line, the whole width is the touch
         const val STATE_FOR = 45_000L   // ms the hub's first state may take after its page (megabytes on a big hub)
         const val KEPT_FOR = 15_000L    // ms the page's kept screen is looked for before its load (then the load decides)
+        /** The page's answer for the strip (PageProbe.steps): its styles, "Hubs" in ☰ (class app-switch) and its own
+         *  switcher of hubs (meta hub-app-switcher "page"). */
+        const val STRIP_PROBE = "document.styleSheets.length + ',' + document.documentElement.classList.contains('app-switch') + ',' + " +
+            "((document.querySelector('meta[name=hub-app-switcher]') || {}).content || '')"
         // the page's own mark of its first state (as the iOS window's): "ok" — the list is drawn from the hub's first
         // snapshot (html[data-snap] is "1"; the connection mark goes on earlier, when the stream opens, seconds before
         // the snapshot on a big hub); a page that has the attribute but not its value yet is still waiting ("wait", or
