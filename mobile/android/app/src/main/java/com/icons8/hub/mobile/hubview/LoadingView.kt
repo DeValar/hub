@@ -44,8 +44,8 @@ class LoadingView(context: Context, name: String, private val dark: Boolean,
     private val track = if (dark) Color.rgb(0x2C, 0x2C, 0x32) else Color.rgb(0xE6, 0xE6, 0xEA)
 
     init {
-        setBackgroundColor(if (dark) Color.rgb(0x12, 0x12, 0x14) else Color.WHITE)
-        isClickable = true   // the page below is not there yet: nothing reaches it
+        setBackgroundColor(if (dark) Color.rgb(0x12, 0x12, 0x14) else Color.rgb(0xF1, 0xF1, 0xF3))   // the hub's ground (Clean's --c-shell)
+        isClickable = true   // over the page when it failed: nothing reaches it
         body.orientation = LinearLayout.VERTICAL
         body.gravity = Gravity.CENTER_HORIZONTAL
         body.alpha = 0f
@@ -79,7 +79,9 @@ class LoadingView(context: Context, name: String, private val dark: Boolean,
         body.addView(actions, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(24) })
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         connecting()
-        ui.postDelayed({ if (stage != Stage.READY) body.animate().alpha(1f).setDuration(FADE).start() }, DELAY)
+        // nothing of its own while the hub is on its way (the owner, 14.12: a launch screen, then the page's skeleton at
+        // once — no bar, no spinner): only a failure shows this screen
+        visibility = View.GONE
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -174,12 +176,8 @@ class LoadingView(context: Context, name: String, private val dark: Boolean,
     /** The page is there: the screen goes (faded when it was seen). */
     fun ready() {
         stage = Stage.READY
-        if (body.alpha == 0f) {
-            visibility = View.GONE
-            return
-        }
-        bar.setProgress(1000, true)
-        animate().alpha(0f).setDuration(FADE).withEndAction { visibility = View.GONE }.start()
+        if (visibility != View.VISIBLE) return
+        animate().alpha(0f).setDuration(FADE).withEndAction { if (stage == Stage.READY) { visibility = View.GONE; alpha = 1f } }.start()
     }
 
     companion object {

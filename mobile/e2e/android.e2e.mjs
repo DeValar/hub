@@ -480,8 +480,9 @@ test("started again with the hub out of reach: the hub as last seen, then live o
 });
 
 // the owner (08.12): the loading screen went with the page's files, the hub's state came long after — an empty list
-// with no sign of loading. Now the screen stays, saying the sessions are on their way, until the page has drawn them
-test("a slow first state: the loading screen stays until the list is drawn", { skip, timeout: 120000 }, async () => {
+// with no sign of loading. Since 14.12 (the owner: "a launch screen, then the skeleton at once") the window has no screen
+// of its own on the way: the page's skeleton stands until it has drawn the list
+test("a slow first state: no screen over the page's skeleton until the list is drawn", { skip, timeout: 120000 }, async () => {
   fs.writeFileSync(path.join(tmp, "slow-stream"), "8");   // the stand holds the page's stream this long
   try { await nothingKept(async () => {
     await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
@@ -489,14 +490,13 @@ test("a slow first state: the loading screen stays until the list is drawn", { s
       const t = await (await fetch(`http://127.0.0.1:${devtools}/json`)).json();
       return t.map((x) => x.url).find((u) => u.startsWith("http://127.0.0.1:"))?.split(":")[2].replace(/\D.*$/, "");
     });
-    const waiting = await until("the screen says the sessions are on their way", async () => {
-      if (!screen().includes("Getting the hub's sessions")) return false;
-      return await cdp(`127.0.0.1:${port}`, "({ sheets: document.styleSheets.length, s: document.querySelector('#conn .dot')?.dataset.s })");
+    const waiting = await until("the page's files in, its state on its way", async () => {
+      const p = await cdp(`127.0.0.1:${port}`, "({ sheets: document.styleSheets.length, s: document.querySelector('#conn .dot')?.dataset.s })");
+      return p?.sheets > 5 && p.s === "wait" && p;
     }, 20000);
-    assert.ok(waiting.sheets > 5 && waiting.s === "wait", `the page's files in, no state yet: ${JSON.stringify(waiting)}`);
-    await until("the screen gone", () => !/Getting the hub's sessions|Loading the hub|Connecting/.test(screen()), 30000);
-    const s = await cdp(`127.0.0.1:${port}`, "document.querySelector('#conn .dot')?.dataset.s");
-    assert.ok(["ok", "warn"].includes(s), `the state there when the screen went: ${s}`);
+    assert.ok(waiting, "the page's files in, no state yet");
+    assert.ok(!/Getting the hub's sessions|Loading the hub|Connecting/.test(screen()), "no screen of the window's own over the skeleton");
+    await until("the state came", async () => ["ok", "warn"].includes(await cdp(`127.0.0.1:${port}`, "document.querySelector('#conn .dot')?.dataset.s")), 30000);
   }); } finally {
     fs.rmSync(path.join(tmp, "slow-stream"), { force: true });
   }
@@ -505,9 +505,9 @@ test("a slow first state: the loading screen stays until the list is drawn", { s
 });
 
 // the owner's recording (11.12): the stream had opened, so the page's connection mark said "ok", and the loading screen
-// went — the first snapshot (the sessions) came many seconds later. Now the screen goes with the list the page draws
-// from the first snapshot (html[data-snap]): the stand opens the stream at once and holds its first snapshot
-test("a stream opened, its first snapshot late: the loading screen stays until the list is drawn", { skip, timeout: 120000 }, async () => {
+// went — the first snapshot (the sessions) came many seconds later. Since 14.12 there is no screen: the page's skeleton
+// stands until its list from the first snapshot (html[data-snap]); the stand opens the stream at once and holds the snapshot
+test("a stream opened, its first snapshot late: no screen over the skeleton until the list is drawn", { skip, timeout: 120000 }, async () => {
   fs.writeFileSync(path.join(tmp, "late-snapshot"), "10");
   try { await nothingKept(async () => {
     await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
@@ -515,17 +515,18 @@ test("a stream opened, its first snapshot late: the loading screen stays until t
       const t = await (await fetch(`http://127.0.0.1:${devtools}/json`)).json();
       return t.map((x) => x.url).find((u) => u.startsWith("http://127.0.0.1:"))?.split(":")[2].replace(/\D.*$/, "");
     });
-    const waiting = await until("the stream open, no snapshot yet, the screen still there", async () => {
-      if (!screen().includes("Getting the hub's sessions")) return false;
+    const waiting = await until("the stream open, no snapshot yet", async () => {
       const p = await cdp(`127.0.0.1:${port}`, "({ s: document.querySelector('#conn .dot')?.dataset.s, snap: document.documentElement.getAttribute('data-snap') })");
-      return p.s === "ok" && p;
+      return p?.s === "ok" && p;
     }, 20000);
     assert.equal(waiting.snap, "", `the connection mark is on, the first snapshot is not: ${JSON.stringify(waiting)}`);
     await sleep(2000);
-    assert.ok(screen().includes("Getting the hub's sessions"), "the screen holds while the connection mark is on and the list is not");
-    await until("the screen gone", () => !/Getting the hub's sessions|Loading the hub|Connecting/.test(screen()), 30000);
-    const p = await cdp(`127.0.0.1:${port}`, "({ snap: document.documentElement.dataset.snap, rows: document.querySelectorAll('[data-session], .srow, .feed [data-key]').length })");
-    assert.equal(p.snap, "1", `the list was there when the screen went: ${JSON.stringify(p)}`);
+    assert.ok(!/Getting the hub's sessions|Loading the hub|Connecting/.test(screen()), "no screen over the skeleton while the list is not drawn");
+    const p = await until("the list drawn", async () => {
+      const x = await cdp(`127.0.0.1:${port}`, "({ snap: document.documentElement.dataset.snap, rows: document.querySelectorAll('[data-session], .srow, .feed [data-key]').length })");
+      return x?.snap === "1" && x;
+    }, 30000);
+    assert.equal(p.snap, "1", `the list came after the snapshot: ${JSON.stringify(p)}`);
   }); } finally {
     fs.rmSync(path.join(tmp, "late-snapshot"), { force: true });
   }

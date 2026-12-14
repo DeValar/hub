@@ -33749,9 +33749,22 @@ class CleanTheme(PageInChrome):
             self.assertEqual((early["bg"], early["img"], early["blur"], early["shadow"]), ("rgba(0, 0, 0, 0)", "none", "none", "none"), (theme, early))
             self.assertEqual(early["chips"], late["chips"], (theme, early, late))   # the same x and width, not 3 px narrower
 
-    def test_the_phone_list_shows_plates_after_300_ms_and_swaps_to_the_rows_without_a_shift(self):
+    def test_a_narrow_browser_shows_the_list_plates_after_300_ms(self):
+        # a phone's browser (not the app): an answer that comes quickly never flashes the plates — nothing before 300 ms, then a fade
+        with self.sk_stream_held():
+            got = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank"},
+                            {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
+                            {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None},
+                            {"until": "!!document.getElementById('sk-list')", "ms": 8000}, {"eval": self.sk_gate("#sk-list")}, {"touch": False})
+        self.assertTrue(got[5]["until"])
+        self.assertIsNotNone(got[6]["eval"], "no wait in a browser")
+        delay, fade, before, during, after = got[6]["eval"]
+        self.assertEqual((delay, fade, before, after), (300, 200, 0, 1))   # not before 300 ms, in by 500
+        self.assertTrue(0 < during < 1, during)                       # faded in, not one frame from nothing to all
+
+    def test_the_phone_app_list_shows_plates_at_once_and_swaps_to_the_rows_without_a_shift(self):
         # until the first snapshot the list is plates (a heading, rows 64 high, the limits), not an
-        # empty list; nothing before 300 ms; one band moves over them; the rows then take the place the plates stood in, nothing moves
+        # empty list; in the app from the first frame; one band moves over them; the rows then take the place the plates stood in, nothing moves
         shown = ("[...document.querySelectorAll('#list .sk-row')].length, [...document.querySelectorAll('#list .sk-gh')].length,"
                  " document.querySelectorAll('#list .srow').length, getComputedStyle(document.getElementById('sk-list')).opacity,"
                  " Math.round(document.querySelector('#list .sk-row').getBoundingClientRect().height),"
@@ -33778,10 +33791,10 @@ class CleanTheme(PageInChrome):
         self.assertEqual(opacity, "1")                                # shown by now
         self.assertEqual((name, dur, ease, loop, bands), ("sk-shine", "1.4s", "linear", "infinite", 1))   # one band for the whole list
         self.assertTrue(lim and tabs)
-        delay, fade, before, during, after = got[6]["eval"]
+        # the phone app: its launch screen goes straight to the plates, in the first frame, no wait and no fade (the owner: "a launch
+        # screen, then the skeleton at once"); a narrow browser keeps the wait (the test above)
+        self.assertIsNone(got[6]["eval"], "the app's list plates wait or fade in")
         track_before = got[9]["eval"]
-        self.assertEqual((delay, fade, before, after), (300, 200, 0, 1))   # not before 300 ms, in by 500
-        self.assertTrue(0 < during < 1, during)                       # faded in, not one frame from nothing to all
         self.assertTrue(got[12]["until"])
         # the live list starts with a row that has no heading (the hub's own), as the plates do: the first plate stands where it is,
         # and the first heading after it where the first plate heading is
@@ -33969,7 +33982,7 @@ class CleanTheme(PageInChrome):
                             {"until": "getComputedStyle(document.getElementById('sk-list')).opacity === '1'", "ms": 3000},
                             {"sleep": 100}, {"eval": flip}, {"touch": False})
         self.assertTrue(got[6]["until"])
-        self.assertEqual(got[-2]["eval"], [False, "1"])
+        self.assertEqual(got[-2]["eval"][1], "1")   # shown at once (in the app the plates never wait: no animation to end, the class stays)
 
     def test_a_phone_chat_counts_its_300_ms_from_the_first_wait_and_again_for_the_next(self):
         # the page rebuilds the feed on every snapshot: a rebuilt plate that has waited its 300 ms shows at once, one that has not

@@ -1,15 +1,14 @@
 import UIKit
 
-/// The window's own screen while the hub's page is not there yet (it covers the WebView, in the window's colours): the
-/// hub's name, what is happening — connecting, then loading the page with a bar by the files the proxy has brought —
-/// or why it stopped, with "Try again" and "Back to hubs". It shows only after a moment (delay): a page that comes
-/// fast — a hub opened again, its files cached — never flashes it. The same screen as the Android LoadingView.
+/// The window's own screen for a hub that could not open: the hub's name, why it stopped, "Try again" and "Back to hubs".
+/// While the hub is on its way (connecting, the page's files, its first state) the window shows no screen of its own —
+/// no title, no bar, no spinner: the launch screen goes straight to the page, which draws its own skeleton of the list
+/// until the hub's first snapshot, as the big apps do (the owner, 14.12). The stages are still kept here, since the
+/// window's gestures and its watch of the page go by them. The same screen as the Android LoadingView.
 final class LoadingView: UIView {
     enum Stage { case connecting, loading, state, failed, ready }
 
-    static let delay: TimeInterval = 0.3   // a page faster than this never shows the screen
     static let fade: TimeInterval = 0.18
-    static let firstGuess = 110            // the files of a hub's page, when this phone has never opened it
 
     private(set) var stage = Stage.connecting
     var onRetry: (() -> Void)?
@@ -17,15 +16,12 @@ final class LoadingView: UIView {
     private let body = UIStackView()
     private let title = UILabel()
     private let status = UILabel()
-    private let bar = UIProgressView(progressViewStyle: .default)
-    private let spinner = UIActivityIndicatorView(style: .medium)
     private let actions = UIStackView()
-    private var expected = 0
 
     static func text(_ key: String) -> String { NSLocalizedString(key, tableName: "HubStrings", comment: "") }
 
-    // the same blues as the Android screen: text and the bar in the accent of the theme (4.6:1 on white, 6.8:1 on the
-    // dark ground), the filled button one blue in both themes (white on it 4.6:1; on the system's dark blue 3.7:1)
+    // the same blues as the Android screen: text in the accent of the theme (4.6:1 on white, 6.8:1 on the dark ground),
+    // the filled button one blue in both themes (white on it 4.6:1; on the system's dark blue 3.7:1)
     static let accent = UIColor { t in t.userInterfaceStyle == .dark
         ? UIColor(red: 0x5E / 255, green: 0x9B / 255, blue: 0xFF / 255, alpha: 1)
         : UIColor(red: 0x1F / 255, green: 0x6F / 255, blue: 0xEB / 255, alpha: 1) }
@@ -34,11 +30,10 @@ final class LoadingView: UIView {
     init(name: String, background: UIColor) {
         super.init(frame: .zero)
         backgroundColor = background
-        isUserInteractionEnabled = true   // the page below is not there yet: nothing reaches it
+        isHidden = true   // nothing of its own while the hub is on its way: the page under it shows its skeleton
         body.axis = .vertical
         body.alignment = .center
         body.spacing = 8
-        body.alpha = 0
         body.translatesAutoresizingMaskIntoConstraints = false
         title.text = name
         title.font = .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .title2).pointSize, weight: .bold)
@@ -51,38 +46,21 @@ final class LoadingView: UIView {
         status.textColor = .secondaryLabel
         status.textAlignment = .center
         status.numberOfLines = 0
-        bar.progressTintColor = Self.accent
-        spinner.color = Self.accent
-        bar.trackTintColor = .tertiarySystemFill
-        bar.layer.cornerRadius = 2
-        bar.clipsToBounds = true
-        bar.translatesAutoresizingMaskIntoConstraints = false
         actions.axis = .vertical
         actions.spacing = 8
-        actions.isHidden = true
         actions.addArrangedSubview(button(Self.text("loading_retry"), primary: true) { [weak self] in self?.onRetry?() })
         actions.addArrangedSubview(button(Self.text("loading_back"), primary: false) { [weak self] in self?.onBack?() })
         body.addArrangedSubview(title)
         body.addArrangedSubview(status)
-        body.setCustomSpacing(20, after: status)
-        body.addArrangedSubview(spinner)
-        body.addArrangedSubview(bar)
-        body.setCustomSpacing(24, after: bar)
+        body.setCustomSpacing(24, after: status)
         body.addArrangedSubview(actions)
         addSubview(body)
         NSLayoutConstraint.activate([
             body.centerYAnchor.constraint(equalTo: centerYAnchor),
             body.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 32),
             body.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -32),
-            bar.widthAnchor.constraint(equalToConstant: 220),
-            bar.heightAnchor.constraint(equalToConstant: 4),
             actions.widthAnchor.constraint(equalToConstant: 220),
         ])
-        connecting()
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.delay) { [weak self] in
-            guard let self, self.stage != .ready else { return }
-            UIView.animate(withDuration: Self.fade) { self.body.alpha = 1 }
-        }
     }
 
     required init?(coder: NSCoder) { fatalError("not from a storyboard") }
@@ -108,88 +86,56 @@ final class LoadingView: UIView {
         return b
     }
 
+    /// The screen of a failure goes when the hub is tried again; on the way nothing of its own shows.
+    private func away() {
+        layer.removeAllAnimations()
+        isHidden = true
+        alpha = 1
+    }
+
     /// The hub's hello on its way (again after "Try again").
     func connecting() {
         stage = .connecting
-        status.text = Self.text("loading_connecting")
-        status.accessibilityTraits = .updatesFrequently   // VoiceOver follows the status as it changes
-        bar.isHidden = true
-        spinner.isHidden = false
-        spinner.startAnimating()
-        actions.isHidden = true
+        away()
     }
 
-    /// The page on its way: expected — the files of this hub's page last time (0 — never opened: it takes longer).
+    /// The page on its way (expected — its files last time: no bar to fill any more, kept for the callers).
     func loading(expected: Int) {
         stage = .loading
-        self.expected = expected > 0 ? expected : Self.firstGuess
-        status.text = Self.text(expected > 0 ? "loading_page" : "loading_first")
-        spinner.stopAnimating()
-        spinner.isHidden = true
-        bar.isHidden = false
-        bar.setProgress(0, animated: false)
-        actions.isHidden = true
+        away()
     }
 
-    /// The page anew in a window already shown (iOS took its process): the screen over it again, after a moment, as at
-    /// the open — a page back fast never shows it.
+    /// The page anew in a window already shown (iOS took its process): as at the open.
     func again(expected: Int) {
         loading(expected: expected)
-        body.layer.removeAllAnimations()
-        layer.removeAllAnimations()
-        body.alpha = 0
-        alpha = 1
-        isHidden = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.delay) { [weak self] in
-            guard let self, self.stage != .ready else { return }
-            UIView.animate(withDuration: Self.fade) { self.body.alpha = 1 }
-        }
     }
 
-    /// n files of the page have come: the bar by them, never full before the page is there.
-    func progress(_ n: Int) {
-        guard stage == .loading else { return }
-        bar.setProgress(Float(min(0.95, Double(n) / Double(expected))), animated: true)
-    }
+    /// n files of the page have come: nothing is drawn by them.
+    func progress(_ n: Int) {}
 
-    /// The page's files are in, the hub's state on its way by the page's stream (a big hub's is megabytes): the screen
-    /// stays, with a spinner — how much of it has come the page does not say.
+    /// The page's files are in, the hub's state on its way by the page's stream: the page shows its skeleton meanwhile.
     func waitingState() {
         stage = .state
-        status.text = Self.text("loading_state")
-        bar.isHidden = true
-        spinner.isHidden = false
-        spinner.startAnimating()
-        actions.isHidden = true
     }
 
-    /// It stopped: the reason in words, "Try again", "Back to hubs"; shown at once (no delay for a failure).
+    /// It stopped: the reason in words, "Try again", "Back to hubs", over the page; shown at once.
     func failed(_ reason: String) {
         stage = .failed
         status.text = Self.text(reason == "offline" ? "loading_err_offline"
                                 : reason == "unreachable" ? "loading_err_unreachable"
                                 : reason == "state" ? "loading_err_state" : "loading_err_channel")
-        spinner.stopAnimating()
-        spinner.isHidden = true
-        bar.isHidden = true
-        actions.isHidden = false
-        body.layer.removeAllAnimations()
-        body.alpha = 1
+        layer.removeAllAnimations()
         isHidden = false
         alpha = 1
         UIAccessibility.post(notification: .screenChanged, argument: status)   // VoiceOver reads why, then the buttons
     }
 
-    /// The page is there: the screen goes (faded when it was seen).
+    /// The page is there: the screen goes (faded when a failure was on it).
     func ready() {
         stage = .ready
-        if body.alpha == 0 {
-            isHidden = true
-            return
-        }
-        bar.setProgress(1, animated: true)
+        if isHidden { return }
         UIView.animate(withDuration: Self.fade, animations: { self.alpha = 0 }, completion: { _ in
-            if self.stage == .ready { self.isHidden = true }
+            if self.stage == .ready { self.isHidden = true; self.alpha = 1 }
         })
     }
 }
