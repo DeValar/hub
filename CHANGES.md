@@ -5,6 +5,15 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
+## 2026-12-14
+- An executor that already reported on its task and goes on with it (it sent a plan, you or the session that set the
+  task said "yes, do it") no longer sends "waiting for the check, it runs in the background" as the task's next result.
+  As with a task still in work, a result while a wait the executor started after its last report still runs is held
+  in the task's record, and whoever set the task gets the result of the turn that comes when the wait ends; a wait that
+  never ends releases the held line after 30 minutes. A wait already running at the last report does not hold the
+  answer to a later question. Before, every such line woke the session that set the task. Nothing to enable: restart the
+  hub (`hub restart`)
+
 ## 2026-12-13
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's
   update check no longer removes its own code before the hub restarts. It used to fail with an import error, and its

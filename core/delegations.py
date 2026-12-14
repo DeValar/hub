@@ -51,6 +51,9 @@ MONITOR_HOLD = 5 * 60
 # up for a reviewer) releases the held result as the reply after this long: the wait from such a result to the end of
 # its background was 3 min at the median and 27 min at p90 (387 such results in one hub's journal)
 BG_HOLD = 30 * 60
+# The task states whose turn result may be held for its background (_bg_hold): in work, and a handed-in task going on
+# (an addition after its first reply: the plan went, the work and its waits came in the continuation; journal 13.12)
+BG_HOLDING = ("working", "replied", "stopped")
 # Archive (core.archived, spec deleg-archive): a handed-in task of a removed executor after ARCHIVE_AFTER keeps only
 # the beginnings of its texts in the record (full context in tasks/<id>.md, full reply in the journal and the
 # transcript). 600 is the longest reader of the result (a departed executor's "last result" is last[:600]); 2 days
@@ -677,7 +680,7 @@ def _woke(st, sess, ended, held=True):
     reached nobody). A turn on the end of a job of other work (a neighbour's letter: no mark) is no task's."""
     name = sess["name"]
     woke = [x["id"] for x in st["delegations"].values()
-            if x.get("bg_held") and x["session"] == name and x["state"] == "working"
+            if x.get("bg_held") and x["session"] == name and x["state"] in BG_HOLDING
             and ((held and sess.get("last_task") == x["id"]) or set(ended or ()) & set(x["bg_held"].get("bg") or ()))]
     marks = {**(sess.get("bg_task") or {}),
              **{tid: b["task"] for tid, b in (sess.get("background") or {}).items() if b.get("task")}}
@@ -1026,18 +1029,31 @@ def _bg_own(sess, d, now):
     return [b for b in (sess.get("background") or {}).values() if b.get("task") == d["id"] and not service(b, now)]
 
 
+def _bg_holding(sess, d, now):
+    """The background a result of this session on task d waits for (_bg_hold): its own task in work or handed in and
+    going on (BG_HOLDING), not in spec mode (its card waits for the background itself, specmode.awaiting), with
+    background work of its own (_bg_own). For a handed-in task only a job started after its last reply went out: a wait
+    or a stand the assigner already knew of at that reply does not hold the answer to its next letter (it would wait
+    BG_HOLD); the end of such a job still brings its turn to the task (_woke)."""
+    if not d or d["state"] not in BG_HOLDING or d["session"] != sess["name"] \
+            or (d.get("spec") or {}).get("state") == "open":
+        return []
+    own = _bg_own(sess, d, now)
+    if d["state"] != "working":
+        own = [b for b in own if (b.get("since") or 0) > (d.get("answered_at") or 0)]
+    return own
+
+
 def bg_holds(sess, d, now):
-    """Is a result of this session on task d interim, held until its background ends (_bg_hold)? Its own task in work,
-    not in spec mode (its card waits for the background itself, specmode.awaiting), with background work of its own."""
-    return bool(d) and d["state"] == "working" and d["session"] == sess["name"] \
-        and (d.get("spec") or {}).get("state") != "open" and bool(_bg_own(sess, d, now))
+    """Is a result of this session on task d interim, held until its background ends (_bg_hold)?"""
+    return bool(_bg_holding(sess, d, now))
 
 
 def bg_waiting(st, name):
     """A task of this session holds its result until its background ends (_bg_hold): the turn on that end is the
     task's, so meanwhile the reducer neither asks for lessons (owed till after the hold) nor checks the CLAUDE.md size
     at a turn's end — such a turn would take that end and its line would go out as the task's reply (journal 09.12)."""
-    return any(d.get("bg_held") and d["session"] == name and d["state"] == "working"
+    return any(d.get("bg_held") and d["session"] == name and d["state"] in BG_HOLDING
                for d in st["delegations"].values())
 
 
@@ -1072,8 +1088,10 @@ def _answered(st, sess, did, ev, data, ctx, aside=False):
         else:
             d["held"] = {"reply": data.get("text") or "", "seq": ev["seq"], "ts": ev["ts"]}
         return
-    if not later and d["session"] == sess["name"] and (_passed_on(st, sess, d, ev, data, ctx)
-                                                       or _bg_hold(st, sess, d, ev, data, pin=not aside)):
+    # a continuation of a handed-in task waits for its own background too (journal 13.12: "waiting for the check and the
+    # night run", four times, each went to the assigner as the task's reply and woke it)
+    if d["session"] == sess["name"] and ((not later and _passed_on(st, sess, d, ev, data, ctx))
+                                         or _bg_hold(st, sess, d, ev, data, pin=not aside)):
         return
     d.pop("held", None)   # an ordinary result is newer than the held one: it goes out
     d.pop("bg_held", None)
@@ -1127,13 +1145,13 @@ def _passed_on(st, sess, d, ev, data, ctx):
 
 def _bg_hold(st, sess, d, ev, data, pin=True):
     """The session's own background work for the task still runs (bg_holds): the turn result is interim, into the task's
-    record; nobody is told, the task stays in work. The turn Claude Code starts when the background ends attaches the
-    task again (on_turn) and its result is the reply. The latest interim result is held (bg_held): with no such turn
-    it goes out as the reply BG_HOLD after the first one (timeout). An interim report is a report: the 90-minute
-    TIMEOUT counts from it, so a hold never ends in "worked longer than 90 minutes". pin: the task is the one the
-    session works on now (last_task), not when the turn was on other work (bg_also): a later turn of that work, on the
-    end of its own job, is not the task's."""
-    own = bg_holds(sess, d, ev["ts"]) and _bg_own(sess, d, ev["ts"])
+    record; nobody is told, the task stays in work (a handed-in one stays replied). The turn Claude Code starts when the
+    background ends attaches the task again (on_turn) and its result is the reply (the continuation). The latest interim
+    result is held (bg_held): with no such turn it goes out as the reply BG_HOLD after the first one (timeout). An
+    interim report is a report: the 90-minute TIMEOUT counts from it, so a hold never ends in "worked longer than 90
+    minutes". pin: the task is the one the session works on now (last_task), not when the turn was on other work
+    (bg_also): a later turn of that work, on the end of its own job, is not the task's."""
+    own = _bg_holding(sess, d, ev["ts"])
     if not own:
         return False
     first = d.get("bg_held")
@@ -1508,23 +1526,24 @@ def timeout(st, ev, ctx):
     if not d:
         return
     bg = d.get("bg_held")
-    if bg and (d["state"] != "working" or bg["ts"] + BG_HOLD <= ev["ts"]):
+    if bg and (d["state"] not in BG_HOLDING or bg["ts"] + BG_HOLD <= ev["ts"]):
         d.pop("bg_held")
         sess = st["sessions"].get(d["session"]) or {}
         # (a turn on other work that took the end of its background, bg_also, is not on it: its result may be no text,
         # which leaves the task as it was, so the held line goes out now and that turn's text, if any, follows it)
         on_it = sess.get("state") in ("busy", "dialog") and d["id"] in (sess.get("delegation"), *sess.get("also_tasks", []))
-        if d["state"] == "working" and not on_it:
-            # no turn on it (a stand left up, or the wake turn never came): the held result is the reply. A turn on it
-            # is running (its background has just ended): that turn's result is the reply, not the older line
+        if d["state"] in BG_HOLDING and not on_it:
+            # no turn on it (a stand left up, or the wake turn never came): the held result is the reply (for a
+            # handed-in task, its continuation). A turn on it is running (its background has just ended): that turn's
+            # result is the reply, not the older line
             d["reply"], d["replied_seq"] = bg["reply"], bg["seq"]
             if d["reply"].strip() != "—":
                 d["answered_at"] = d["quiet_mark"] = ev["ts"]   # it reaches whoever set it now: quiet counts from here
                 d["replies"] = d.get("replies", 0) + 1
             trail(st, d["id"], d["session"], RESULT + d["reply"])
-            move(st, d, "_answered", ev, ctx)
+            move(st, d, "_answered" if d["state"] == "working" else "_followup", ev, ctx)
             return
-        if d["state"] == "working":
+        if d["state"] in BG_HOLDING:
             return
     held = d.get("held")
     if held and held["ts"] + MONITOR_HOLD <= ev["ts"]:
@@ -1567,20 +1586,22 @@ def pending(st, now=None):
     nudged_at = last_nudged(st)
     out = []
     for d in st["delegations"].values():
-        if d.get("held") and d["state"] == "stopped":
-            out.append((d["held"]["ts"] + MONITOR_HOLD, d["id"], None))
+        bg = d["bg_held"]["ts"] + BG_HOLD if d.get("bg_held") else None   # a handed-in task's too (_bg_hold)
+        held = d["held"]["ts"] + MONITOR_HOLD if d.get("held") else None
+        if d["state"] == "stopped":
+            if held or bg:
+                out.append((min(x for x in (held, bg) if x is not None), d["id"], None))
             continue
         if d["state"] == "replied":
             q = quiet(st, d, queued, now=now, kids=kids, nudged_at=nudged_at)
-            at = [x for x in (q[0] if q else None, d["held"]["ts"] + MONITOR_HOLD if d.get("held") else None)
-                  if x is not None]
+            at = [x for x in (q[0] if q else None, held, bg) if x is not None]
             if at:
                 out.append((min(at), d["id"], None))
             continue
         if d["state"] not in ("working", "waiting-owner"):
             continue
-        at = [x for x in (None if d["timed_out"] else d["deadline"], nudge_at(st, d, queued, now=now, kids=kids),
-                          d["bg_held"]["ts"] + BG_HOLD if d.get("bg_held") else None) if x is not None]
+        at = [x for x in (None if d["timed_out"] else d["deadline"], nudge_at(st, d, queued, now=now, kids=kids), bg)
+              if x is not None]
         if at:
             out.append((min(at), d["id"], None))
     return out

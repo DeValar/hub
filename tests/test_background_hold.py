@@ -18,7 +18,9 @@ from tests.test_minihub import Delegating, by
 WAIT = {"id": "bw1", "kind": "bash", "title": "wait for the five photos"}
 
 
-class Held(Delegating):
+class Waiting(Delegating):
+    """Helpers: an executor of a mini-hub's task (no tests — subclasses do not inherit them)."""
+
     def setUp(self):
         super().setUp()
         self.minihub()
@@ -43,6 +45,8 @@ class Held(Delegating):
         self.ev("turn.stopped", "notes-ci")
         return res
 
+
+class Held(Waiting):
     def test_a_result_with_background_open_is_interim(self):
         since = self.seq
         res = self.executor_waits()
@@ -289,6 +293,73 @@ class Held(Delegating):
         self.ev("turn.stopped", "notes-ci", ts=late)
         due = min(at for at, did, _ in delegations.pending(self.st, late) if did == self.sub["id"])
         self.assertEqual(due, late + delegations.BG_HOLD)
+
+
+class Continued(Waiting):
+    """A handed-in task goes on (journal 13.12): the executor's first reply was its plan, the assigner's "yes, do it"
+    came as an addition to the task, and the work with its background waits was all in that continuation. Every turn
+    there ended with "waiting for the check and the night run, both waits are in the background", and each such line
+    went to the assigner as the task's reply and woke it: the hold covered only a task still in work. Now a continuation
+    waits for a background it started too; a wait the assigner already knew of at the last reply does not hold."""
+
+    def plan_then_go(self):
+        self.executor_done("notes-ci", "the plan: three steps, ok?")
+        self.ev("message.received", None, to="notes-ci", text="yes, do it", about=self.sub["id"], **by("notes"))
+        (m,) = [x for x in self.to("notes-ci") if x["text"] == "yes, do it"]
+        return m
+
+    def continuation_waits(self, marker, text="check started, waiting for it"):
+        self.ev("turn.started", "notes-ci", marker=marker)
+        self.ev("session.background", "notes-ci", **WAIT)
+        self.ev("turn.result", "notes-ci", text=text)
+        res = self.seq
+        self.ev("turn.stopped", "notes-ci")
+        return res
+
+    def test_a_continuation_waiting_for_its_background_is_interim(self):
+        m = self.plan_then_go()
+        first = self.st["delegations"][self.sub["id"]]["replied_seq"]
+        since = self.seq
+        res = self.continuation_waits(m["id"])
+        sub = self.st["delegations"][self.sub["id"]]
+        self.assertEqual((sub["state"], sub["replied_seq"], sub["passed_seq"]), ("replied", first, res))
+        self.assertEqual(self.to("notes", since), [])
+        end = self.background_ends("check green, MR !2 merged")
+        sub = self.st["delegations"][self.sub["id"]]
+        self.assertEqual((sub["state"], sub["replied_seq"], sub["reply"]), ("replied", end, "check green, MR !2 merged"))
+        self.assertNotIn("bg_held", sub)
+        self.assertEqual(len(self.to("notes", since)), 1)
+
+    def test_a_continuation_whose_wait_never_ends_releases_its_line(self):
+        m = self.plan_then_go()
+        res = self.continuation_waits(m["id"], "stand on :8801 is up for the review")
+        held = self.st["delegations"][self.sub["id"]]["bg_held"]
+        self.assertIn(held["ts"] + delegations.BG_HOLD,
+                      [at for at, did, _ in delegations.pending(self.st) if did == self.sub["id"]])
+        since = self.seq
+        self.ev("timer.fired", self.sub["id"], ts=held["ts"] + delegations.BG_HOLD, src="core", channel="core")
+        sub = self.st["delegations"][self.sub["id"]]
+        self.assertEqual((sub["state"], sub["replied_seq"], sub["reply"]),
+                         ("replied", res, "stand on :8801 is up for the review"))
+        self.assertEqual(len(self.to("notes", since)), 1)
+
+    def test_a_wait_known_at_the_last_reply_does_not_hold_the_next_answer(self):
+        # the held line went out after BG_HOLD with its wait still running: the assigner's question about the task is
+        # answered at once, not held for that wait again
+        self.executor_waits()
+        t = self.st["delegations"][self.sub["id"]]["bg_held"]["ts"] + delegations.BG_HOLD
+        self.ev("timer.fired", self.sub["id"], ts=t, src="core", channel="core")
+        self.ev("message.received", None, to="notes-ci", text="which folder?", about=self.sub["id"], ts=t + 1,
+                **by("notes"))
+        (m,) = [x for x in self.to("notes-ci") if x["text"] == "which folder?"]
+        since = self.seq
+        self.ev("turn.started", "notes-ci", marker=m["id"], ts=t + 2)
+        self.ev("turn.result", "notes-ci", text="/x/out, the photos are still on their way", ts=t + 3)
+        res = self.seq
+        self.ev("turn.stopped", "notes-ci", ts=t + 4)
+        sub = self.st["delegations"][self.sub["id"]]
+        self.assertEqual((sub["replied_seq"], sub.get("bg_held")), (res, None))
+        self.assertEqual(len(self.to("notes", since)), 1)
 
 
 class Earlier(Delegating):
