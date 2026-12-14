@@ -33800,6 +33800,49 @@ class CleanTheme(PageInChrome):
             self.assertEqual((early["bg"], early["img"], early["blur"], early["shadow"]), ("rgba(0, 0, 0, 0)", "none", "none", "none"), (theme, early))
             self.assertEqual(early["chips"], late["chips"], (theme, early, late))   # the same x and width, not 3 px narrower
 
+    @staticmethod
+    def app_drawn_probes():
+        # the phone app's windows ask the page "drawn?" (DRAWN_PROBE, Android; drawnProbe, iOS): the JS strings from their code
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        probes = []
+        for path, head, end in ((("android", "app", "src", "main", "java", "com", "icons8", "hub", "mobile", "hubview", "HubWindow.kt"),
+                                 "const val DRAWN_PROBE = ", "\n        val "),
+                                (("ios", "App", "App", "Hub", "HubWindow.swift"), "static let drawnProbe = ", "\n\n")):
+            with open(os.path.join(root, "mobile", *path), encoding="utf-8") as f:
+                code = f.read()
+            start = code.index(head)
+            part = code[start:code.index(end, start)]
+            probes.append("".join(json.loads('"' + s + '"') for s in re.findall(r'"((?:[^"\\]|\\.)*)"', part)))
+        return probes
+
+    def test_the_app_window_goes_when_the_list_shows_something_in_either_theme_and_width(self):
+        # the app's window covers the page until it has drawn its first screen. A page with the list's skeleton (Clean, up to 760
+        # wide) shows plates before the first snapshot: the window may go then. A page without one (Classic, or a wider window)
+        # has an empty list until the first snapshot: the window stays until the list is drawn (data-snap "1") — not an empty
+        # list with no sign of loading. (A window that takes the hub's switcher from the page waits for its "Hub ▾" row too,
+        # which comes with the first snapshot: the app's window here is one without it.)
+        app = ("{ const u = navigator.userAgent + ' AgentsHub/1.0 (iOS)';"
+               " Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => u }); }")
+        probes = self.app_drawn_probes()
+        self.assertEqual(len(probes), 2)
+        ask = "[" + ", ".join(probes) + "]"
+        ready = "document.documentElement.hasAttribute('data-snap')"
+        for theme, width, early in (("core:clean-light", 390, True), ("core:classic", 390, False), ("core:clean-light", 900, False)):
+            with self.subTest(theme=theme, width=width), self.sk_stream_held(seconds=4):
+                r = self.page({"size": [width, 741]}, {"touch": True}, {"go": "about:blank"},
+                              {"local": {"hub.theme": json.dumps({"id": theme})}},
+                              {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": app},
+                              {"until": ready, "ms": 8000}, {"sleep": 300},
+                              {"eval": "[document.documentElement.dataset.snap, " + ask + "]"},
+                              {"until": "document.documentElement.dataset.snap === '1'", "ms": 15000},
+                              {"eval": ask}, {"touch": False})
+                self.assertTrue(r[5]["until"], "the page's scripts did not run")
+                snap, before = r[7]["eval"]
+                self.assertEqual(snap, "", "the first snapshot came before the look: the stand did not hold it")
+                self.assertEqual(before, [early, early], "before the first snapshot: Android, iOS")
+                self.assertTrue(r[8]["until"], "no first snapshot")
+                self.assertEqual(r[9]["eval"], [True, True], "the list drawn: Android, iOS")
+
     def test_a_narrow_browser_shows_the_list_plates_after_300_ms(self):
         # a phone's browser (not the app): an answer that comes quickly never flashes the plates — nothing before 300 ms, then a fade
         with self.sk_stream_held():

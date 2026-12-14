@@ -436,11 +436,15 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         + " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;"
         + " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()"
 
-    /// The page has drawn its first screen: its scripts run (html[data-snap] is on, empty until the first snapshot) and,
-    /// in a window that takes the hub's switcher from the page (html.app-switch), its "Hub ▾" header is there. Before
-    /// it the page is its stylesheets only — a header without its row; the window's ground covers that.
-    static let drawnProbe = "(() => { const r = document.documentElement; return r.hasAttribute('data-snap')"
-        + " && (!r.classList.contains('app-switch') || !!document.getElementById('hub-switch-row')); })()"
+    /// The page has drawn its first screen: its scripts run (html[data-snap] is on, empty until the first snapshot), in a
+    /// window that takes the hub's switcher from the page (html.app-switch) its "Hub ▾" header is there, and its list
+    /// shows something: the list's skeleton (#sk-list displayed — Clean in a window up to 760) or, a page without one
+    /// (Classic, a wider window), the list from the first snapshot (data-snap "1"). Before it the window's ground covers
+    /// a header without its row, or an empty list with no sign of loading. As the Android window's DRAWN_PROBE.
+    static let drawnProbe = "(() => { const r = document.documentElement; if (!r.hasAttribute('data-snap')) return false;"
+        + " if (r.classList.contains('app-switch') && !document.getElementById('hub-switch-row')) return false;"
+        + " if (r.dataset.snap === '1') return true; const k = document.getElementById('sk-list');"
+        + " return !!k && getComputedStyle(k).display !== 'none'; })()"
 
     /// The window's ground stays until the page has drawn its first screen (then the page's skeleton shows), the watch
     /// until the page shows the hub's state, not only its files; in stateFor — why not.

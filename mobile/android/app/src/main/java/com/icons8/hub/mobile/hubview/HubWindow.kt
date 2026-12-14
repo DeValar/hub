@@ -702,10 +702,15 @@ class HubWindow(
             " const s = d.dataset.s || 'wait', r = document.documentElement;" +
             " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;" +
             " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()"
-        /** The page has drawn its first screen: its scripts run (html[data-snap] on) and, where it takes the switcher of hubs
-         *  (html.app-switch), its "Hub ▾" header is there — before it the window's ground covers a header without its row. */
-        const val DRAWN_PROBE = "(() => { const r = document.documentElement; return r.hasAttribute('data-snap')" +
-            " && (!r.classList.contains('app-switch') || !!document.getElementById('hub-switch-row')); })()"
+        /** The page has drawn its first screen: its scripts run (html[data-snap] on), where it takes the switcher of hubs
+         *  (html.app-switch) its "Hub ▾" header is there, and its list shows something: the list's skeleton (#sk-list
+         *  displayed — Clean in a window up to 760) or, a page without one (Classic, a wider window), the list from the first
+         *  snapshot (data-snap "1"). Before it the window's ground covers a header without its row, or an empty list with no
+         *  sign of loading. As the iOS window's drawnProbe. */
+        const val DRAWN_PROBE = "(() => { const r = document.documentElement; if (!r.hasAttribute('data-snap')) return false;" +
+            " if (r.classList.contains('app-switch') && !document.getElementById('hub-switch-row')) return false;" +
+            " if (r.dataset.snap === '1') return true; const k = document.getElementById('sk-list');" +
+            " return !!k && getComputedStyle(k).display !== 'none'; })()"
         val TO = Regex("^s/[A-Za-z0-9._-]{1,80}(/q\\d{1,9})?$")
 
         /** The hub's own WebView profile (its cookies, storage, cache), deleted when the hub is forgotten. */
