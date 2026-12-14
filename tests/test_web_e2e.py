@@ -33331,11 +33331,14 @@ class CleanTheme(PageInChrome):
         # not laid out as a flex item there and reads as its own inline-flex
         shown = "(getComputedStyle(document.getElementById('wpill')).display === 'none' ? 'none' : 'shown')"
         got = self.page({"go": "about:blank", "look": None}, {"local": {"hub.settingsTab": "theme", "hub.opt.core:clean": "{}"}},
-                        self.go("#/settings"), {"wait": "Waiting for you square"}, {"sleep": 800}, {"eval": f"({check}).click(), 1"},
+                        self.go("#/settings"), {"wait": "Waiting for you square"},
+                        # the square is [hidden] until the snapshot names the waiting session (a fixed pause did not
+                        # always cover it on a loaded machine: read "none" with the class already on)
+                        {"until": "!document.getElementById('wpill').hidden", "ms": 8000}, {"eval": f"({check}).click(), 1"},
                         {"until": "document.documentElement.classList.contains('th-clean-waitbox')", "ms": 8000}, {"eval": shown},
                         {"eval": f"({check}).click(), 1"},
                         {"until": "!document.documentElement.classList.contains('th-clean-waitbox')", "ms": 8000}, {"eval": shown})
-        self.assertTrue(got[6]["until"] and got[9]["until"], got)
+        self.assertTrue(got[4]["until"] and got[6]["until"] and got[9]["until"], got)
         self.assertEqual((got[7]["eval"], got[10]["eval"]), ("shown", "none"), got)
 
     def test_the_clean_options_sit_under_the_chosen_clean_row_and_nowhere_else(self):
