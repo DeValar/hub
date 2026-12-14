@@ -2142,7 +2142,7 @@ def _apply(st, ev, actions):
                 d = st["delegations"].get(sess.get("delegation") or sess.get("last_task") or "") or {}
                 task = d["id"] if d.get("session") == name and d.get("state") in ("working", "replied", "stopped") else None
                 new_message(st, f"m{ev['seq']}x6", name, RESTART_ASKED, ev["ts"], origin=forms.ORIGIN_CORE,
-                            **({"root": sess["turn_root"]} if sess.get("turn_root") else {}),
+                            cause=forms.RESTART, **({"root": sess["turn_root"]} if sess.get("turn_root") else {}),
                             **_continues(st, _head(sess), task))
         return restart.started(st, ev, ctx)
     if kind == "turn.tool" and ev.get("entity") in st["sessions"]:  # steps in a turn measure "big work"
@@ -3879,7 +3879,7 @@ def _late_lessons(st, ev, up, name, text):
                 and not m.get("attempt") and "late_names" in m), None)
     if msg is None:
         new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, lessons_of=name, late_note=True,
-                    late_names=[name])
+                    late_names=[name], cause=forms.RESULT)
         return
     if len(msg["late_names"]) < LATE_NOTES:
         coretext.append(msg, coretext.join("\n\n", text))
@@ -3911,14 +3911,15 @@ def _late_note(st, ev, up, name, text):
     aside = [m for m in st["messages"].values() if m.get("late_note") and m["state"] == "aside" and m["session"] == at]
     more = next((m for m in aside if "late_count" in m and not m.get("with")), None)
     if more is None and sum("late_count" not in m for m in aside) < LATE_NOTES:
-        new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True, late_note=True)
+        new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True, late_note=True,
+                    cause=forms.RESULT)
         return
     names, n = ((more["late_more"], more["late_count"]) if more else ([], 0))
     names, n = (names + [name])[:LATE_NAMES], n + 1   # the names it spells out, the rest only counted
     text = _late_line(n, names)
     if more is None:
         new_message(st, f"m{ev['seq']}x5", up, text, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True, late_note=True,
-                    late_more=names, late_count=n)
+                    late_more=names, late_count=n, cause=forms.RESULT)
     else:   # the line is rewritten whole: its marks with it
         more.update(text=str(text), l10n=coretext.marks(text), late_more=names, late_count=n)
 
@@ -6702,6 +6703,18 @@ def _card_results(st, name, data):
         return {}
     got = cardresults.of_card(st, name, (data.get("input") or {}).get("questions"))
     return {"results": got} if got else {}
+
+
+def turn_cause(st, name, marker):
+    """The cause code (core/forms.CAUSES) of the turn.started session name is about to get with marker, when the hub
+    itself raised a new turn: what the message the label names says (forms.turn_cause). A message inserted mid-turn
+    (`--now`, a watchdog, a run outcome put into the running turn) is the same turn, as the fold takes it below
+    (fresh): no cause. None also for someone's words, an unknown or no marker."""
+    msg = st["messages"].get(marker) if isinstance(marker, str) else None
+    sess = st["sessions"].get(name) if isinstance(name, str) else None
+    if not msg or (msg.get("injected") and sess and sess["state"] in chain.BUSY):
+        return None
+    return forms.turn_cause(msg)
 
 
 def new_message(st, mid, name, text, ts, origin="", frm=None, **extra):

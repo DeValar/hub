@@ -139,7 +139,7 @@ def turn_cause(msg):
     """The cause code of a turn on message msg when the hub raised it itself: the message's cause field; without it a
     core note is other and a schedule job's message schedule. None: someone wrote it (the owner, a session, a module,
     a plugin) or there is no such message."""
-    if not isinstance(msg, dict):
+    if not isinstance(msg, dict) or msg.get("fyi_now"):   # the core's note on the owner's "Send now": his turn
         return None
     if msg.get("cause") in CAUSES:
         return msg["cause"]

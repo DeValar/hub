@@ -139,6 +139,33 @@ class Daemon(unittest.TestCase):
         ev = self.h.record("turn.started", "maps", {"marker": None, "cause": "restart"}, src="hook")
         self.assertNotIn("cause", ev["data"])
 
+    def test_a_start_from_any_writer_gets_the_cores_cause_only(self):
+        # an inbox file of another src, a module's fact: the cause is the core's, not the writer's
+        self.h.record("message.received", None, {"to": "maps", "text": "do it", "channel": "web", "owner": True})
+        mid = [m for m in self.h.state["messages"].values() if m["session"] == "maps"][-1]["id"]
+        self.assertNotIn("cause", self.h.record("turn.started", "maps", {"marker": mid, "cause": "limit"},
+                                                src="spool")["data"])
+        self.h.record("turn.result", "maps", {"text": "done"})
+        run = self.core_message()
+        self.assertEqual(self.h.record("turn.started", "maps", {"marker": run, "cause": "limit"}, src="mod:x")["data"]
+                         ["cause"], "run")
+
+    def test_a_message_inserted_into_the_running_turn_is_not_a_turn_of_the_hub(self):
+        # the run outcome put into the turn that runs (or a watchdog's insertion): Codex reports a start for it, the
+        # fold keeps it the same turn — no cause, or one long turn would count every inserted outcome
+        self.h.record("message.received", None, {"to": "maps", "text": "do it", "channel": "web", "owner": True})
+        mid = [m for m in self.h.state["messages"].values() if m["session"] == "maps"][-1]["id"]
+        self.h.record("turn.started", "maps", {"marker": mid}, src="host")
+        run = self.core_message()
+        self.h.state["messages"][run]["injected"] = True   # as _run_into_turn marks it (reducer._msg_move _inject)
+        self.assertNotIn("cause", self.h.record("turn.started", "maps", {"marker": run}, src="host")["data"])
+        self.h.record("turn.result", "maps", {"text": "done"})
+        # the same message starting a turn of a free session is the hub's turn
+        self.assertEqual(self.h.record("turn.started", "maps", {"marker": run}, src="host")["data"]["cause"], "run")
+
+    def test_the_owners_send_now_note_is_his_turn(self):
+        self.assertIsNone(forms.turn_cause({"origin": forms.ORIGIN_CORE, "from": {"kind": "core"}, "fyi_now": True}))
+
 
 if __name__ == "__main__":
     unittest.main()
