@@ -12,6 +12,20 @@ attaches to each session's next message only what it has not seen yet; the page 
   length is taken from the relay's signed line and a length the proxy did send must match it. It is the receiving hub
   that needs the update; files already waiting arrive by themselves after it. Nothing to enable: update the hub and
   restart it (`hub restart`)
+- "Usage", spend by day: on a phone the labels under the bars no longer run into each other ("yesterday" over "today",
+  the dates at a large text size). A narrow chart shows the weekdays (Mon … Sun, today's in bold), and where even those
+  do not fit their columns (Arabic at a large text size), one letter each. A wide chart keeps the dates. Reload the page
+  — thanks: @visualpharm (PR #166)
+- The "For your information" rows above the message field have a "Send now" button (on a phone, on the folded row): one
+  press gives the session everything waiting there at once. A free or sleeping session takes it in a new turn, a busy
+  one reads it in its current turn. Takes effect after `hub restart`
+- The lessons note about an executor removed long after it fell asleep now wakes the agent that raised it, like a
+  hand-in note. It used to wait in "For your information" while saying "record this in this turn", so it was often
+  never read. A cleanup that removes many executors gives the agent one message, with the first five notes in full and
+  the rest listed by name. An agent that was stopped or removed is not woken. Takes effect after `hub restart`
+- iPhone app: when iOS has ended a hub's page in the background, coming back to the app shows the hub's loading screen
+  instead of a white window for seconds, and the page opens where it was (a section such as Usage, a chat) instead of
+  the hub's start. Comes with the next app build
 
 ## 2026-12-13
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's
@@ -67,20 +81,6 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Clean in the phone app: a tap a few pixels beside the round "back" of a chat's header (its corners, the strip to the
   screen's edge) now goes back instead of opening the line that had scrolled under the header. The button looks the
   same. Reload the page — thanks: @visualpharm (PR #165)
-- "Usage", spend by day: on a phone the labels under the bars no longer run into each other ("yesterday" over "today",
-  the dates at a large text size). A narrow chart shows the weekdays (Mon … Sun, today's in bold), and where even those
-  do not fit their columns (Arabic at a large text size), one letter each. A wide chart keeps the dates. Reload the page
-  — thanks: @visualpharm (PR #166)
-- The "For your information" rows above the message field have a "Send now" button (on a phone, on the folded row): one
-  press gives the session everything waiting there at once. A free or sleeping session takes it in a new turn, a busy
-  one reads it in its current turn. Takes effect after `hub restart`
-- The lessons note about an executor removed long after it fell asleep now wakes the agent that raised it, like a
-  hand-in note. It used to wait in "For your information" while saying "record this in this turn", so it was often
-  never read. A cleanup that removes many executors gives the agent one message, with the first five notes in full and
-  the rest listed by name. An agent that was stopped or removed is not woken. Takes effect after `hub restart`
-- iPhone app: when iOS has ended a hub's page in the background, coming back to the app shows the hub's loading screen
-  instead of a white window for seconds, and the page opens where it was (a section such as Usage, a chat) instead of
-  the hub's start. Comes with the next app build
 
 ### For sessions
 - On Codex a short command (a test, `hub critic`) runs right in the shell; `hub run` is for work over ~5 minutes (and,
