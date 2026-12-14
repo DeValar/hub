@@ -13,7 +13,7 @@ import tests  # noqa: F401 — do not see the machine's settings
 import unittest
 
 from core import delegations, journal
-from tests.test_minihub import Delegating, by
+from tests.test_minihub import OWNER, Delegating, by
 
 WAIT = {"id": "bw1", "kind": "bash", "title": "wait for the five photos"}
 
@@ -609,6 +609,42 @@ class Sent(Waiting):
         got = [m["text"] for m in self.to("notes", since)]
         self.assertEqual(sum(REPORT in t for t in got), 1, got)
 
+    def wake_sends(self, sent, said):
+        """The wake turn: it sends the setter `sent` itself, then its result is `said`."""
+        self.ev("session.background", "notes-ci", tasks=[])
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw1"]})
+        self.ev("message.received", None, to="notes", text=sent, **by("notes-ci"))
+        self.ev("turn.result", "notes-ci", text=said)
+        self.ev("turn.stopped", "notes-ci")
+
+    def test_the_held_report_it_sent_again_itself_goes_once(self):
+        # it sends the held report again by hand, then a short line: the report is not sent a third time
+        self.executor_waits(REPORT)
+        since = self.seq
+        self.wake_sends(REPORT, "ok")
+        got = [m["text"] for m in self.to("notes", since)]
+        self.assertEqual(sum(REPORT in t for t in got), 1, got)
+
+    def test_a_long_message_on_another_matter_does_not_swallow_the_held_report(self):
+        # a long question to the setter in the wake turn is not the report: the length of it says nothing of the lines
+        # held before the turn
+        self.executor_waits(REPORT)
+        since = self.seq
+        self.wake_sends("which of the two folders do you want the copy in, the old or the new one? " * 3, "ok")
+        got = [m["text"] for m in self.to("notes", since)]
+        self.assertEqual(sum(REPORT in t for t in got), 1, got)
+
+    def test_every_held_line_given_by_hand_leaves_nothing_to_release(self):
+        self.executor_waits(REPORT)
+        t0 = self.st["delegations"][self.sub["id"]]["bg_held"]["ts"]
+        self.ev("turn.started", "notes-ci", marker=None)
+        self.ev("message.received", None, to="notes", text=REPORT, **by("notes-ci"))
+        self.ev("turn.result", "notes-ci", text="—")
+        self.ev("turn.stopped", "notes-ci")
+        since = self.seq
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
+        self.assertEqual([m["text"] for m in self.to("notes", since)], [])
+
     def test_the_timer_release_is_not_taken_for_a_message_of_another_turn(self):
         # the release has no turn of its own: what the session sent the setter in its latest turn is another matter
         self.executor_waits("layout ready, waiting for the photos")
@@ -722,6 +758,48 @@ class Clock(Waiting):
         (m,) = self.to("notes", since)
         self.assertIn("run #1 started", m["text"])
         self.assertIn("run #2 started", m["text"])
+
+    def test_a_long_turn_on_the_wait_end_does_not_move_the_ceiling(self):
+        # the turn on the wait's end runs on and on: timers in it move the clock, not past BG_HOLD_MAX from the first
+        # line — then the held lines go mid-turn, and that turn's result follows them
+        self.executor_waits(REPORT)
+        t0 = self.st["delegations"][self.sub["id"]]["bg_held"]["ts"]
+        self.ev("session.background", "notes-ci", tasks=[], ts=t0 + 1790)
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw1"]}, ts=t0 + 1795)
+        since = self.seq
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
+        self.assertEqual(self.to("notes", since), [])
+        due = [at for at, did, _ in delegations.pending(self.st, t0 + 1801) if did == self.sub["id"]]
+        self.assertEqual(min(due), t0 + delegations.BG_HOLD_MAX)
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD_MAX, src="core", channel="core")
+        (m,) = self.to("notes", since)
+        self.assertIn(REPORT, m["text"])
+        since = self.seq
+        self.ev("turn.result", "notes-ci", text="all merged", ts=t0 + 5000)
+        self.ev("turn.stopped", "notes-ci", ts=t0 + 5001)
+        (m,) = self.to("notes", since)
+        self.assertEqual(m["text"], "all merged")
+
+    def test_the_owners_question_keeps_the_held_report(self):
+        # the wake turn asks the owner (a permission card): the task waits for him, then its result carries the report
+        self.executor_waits(REPORT)
+        since = self.seq
+        self.ev("session.background", "notes-ci", tasks=[])
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw1"]})
+        self.ev("permission.requested", "notes-ci", request_id="r1", tool="Bash", input={"command": "ls /x"})
+        sub = self.st["delegations"][self.sub["id"]]
+        self.assertEqual(sub["state"], "waiting-owner")
+        self.assertEqual(sub["bg_held"]["lines"], [REPORT])
+        # no release while he is asked: a timer then neither sends the report nor drops it
+        t0, asked = sub["bg_held"]["ts"], self.seq   # (the setter is told of the card: "waits for permission")
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
+        self.assertEqual((self.to("notes", asked), sub["bg_held"]["lines"]), ([], [REPORT]))
+        self.ev("permission.answered", "notes-ci", request_id="r1", behavior="allow", **OWNER)
+        self.ev("turn.result", "notes-ci", text="ok")
+        self.ev("turn.stopped", "notes-ci")
+        (m,) = [x for x in self.to("notes", since) if "reply to task" in x.get("origin", "")]
+        self.assertIn(REPORT, m["text"])
+        self.assertIn("ok", m["text"])
 
     def test_a_wait_still_running_keeps_the_clock(self):
         # a stand left up (bw1) and a test run started next to it: the stand's line still goes BG_HOLD after it

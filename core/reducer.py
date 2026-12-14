@@ -5566,6 +5566,7 @@ def _received(st, ev, data, actions=None, queued=None):
         chars = me.setdefault("sent_chars", {})
         for x in {data.get("to"), name} - {None}:
             chars[x] = max(chars.get(x, 0), len((data.get("text") or "").strip()))
+        delegations.gave_held(st, me, name, data.get("text"))   # the held lines it carries go out no more
         did = delegations.job_task(st, me) if me.get("role") == "executor" else None
         if did and name and name != me.get("name") and not fyi and delegations.asks(st, me, name):
             # it asked a neighbour mid-task (or in a turn on its setter's letter that took the end of the task's

@@ -57,6 +57,9 @@ BG_HOLD_MAX = 2 * BG_HOLD
 # The task states whose turn result may be held for its background (_bg_hold): in work, and a handed-in task going on
 # (an addition after its first reply: the plan went, the work and its waits came in the continuation; journal 13.12)
 BG_HOLDING = ("working", "replied", "stopped")
+# ... and those that keep what is held without holding more: at the owner's question the task waits for the answer, then
+# goes on in work and its next result carries the held lines (the report is not lost behind a permission card)
+BG_KEEP = BG_HOLDING + ("waiting-owner",)
 # The held results a reply carries at most (_held_lines): the first and the latest; the middle gives way to one "[…]"
 # line (each is in the task's record as an interim result): a session that waited fifteen times in a row is one
 # message, not fifteen "waiting…" paragraphs
@@ -237,10 +240,10 @@ def move(st, d, event, ev, ctx, first=False, said=None, held=""):
     if d["state"] != to:
         d["since"] = ev["ts"]
     d["state"] = to
-    if to not in BG_HOLDING:
-        # closed, archived, at the owner's question: the held result is stale, a rework must not send it as its reply.
-        # A handed-in task keeps it (a released monitor line goes out on its own, the held lines go with the next
-        # reply), and one broken off too: the report it held still goes, on the timer or with its next result
+    if to not in BG_KEEP:
+        # closed, archived: the held result is stale, a rework must not send it as its reply. A handed-in task keeps
+        # it (a released monitor line goes out on its own, the held lines go with the next reply), one broken off too
+        # (the report it held still goes, on the timer or with its next result), and one at the owner's question
         d.pop("bg_held", None)
     name = d["session"]
     if to in ENDED:
@@ -263,10 +266,11 @@ def move(st, d, event, ev, ctx, first=False, said=None, held=""):
             sent = False   # whether the full result was sent to the recipient in this turn
             peer = closes_itself(st, d, me)
             # it wrote to it itself in this turn (`hub send`): the same result is not needed a second time (analysis
-            # 2026-10-07: 22 of 101); the lines held before it still go, alone (held). A release with no turn of its
-            # own (said "") is no such case: the session's marks of what it sent are of another turn
+            # 2026-10-07: 22 of 101); the lines held before it still go, alone (held: those its own messages did not
+            # carry, gave_held). A release with no turn of its own (said "") is no such case: the session's marks of
+            # what it sent are of another turn
             told = bool(own.strip()) and bool(d.get("for_session")) and got_result(me, d["for_session"], own)
-            if told and held.strip() and not got_result(me, d["for_session"], text):   # (it sent the whole of it)
+            if told and held.strip():
                 text, told = held, False
             # «—» (passed it on, a check with nothing new) is not a result: it only woke the assigning session with an
             # empty line; the state still moves, and the first real result after it goes out (owner 02.11). The raiser
@@ -1092,10 +1096,33 @@ def _with_held(held, text):
     return "\n\n".join(_held_lines(held, text)) or text or ""
 
 
+def _held_at(held):
+    """When the first of the held lines was held (bg_held; a hold from before held_at has only ts)."""
+    return held.get("held_at", held["ts"])
+
+
 def _bg_due(held):
     """When the held lines (bg_held) go out with no turn to carry them (timeout): BG_HOLD after the latest clock start,
-    and no later than BG_HOLD_MAX after the first line (since; a hold from before it has only ts)."""
-    return min(held["ts"] + BG_HOLD, held.get("since", held["ts"]) + BG_HOLD_MAX)
+    and no later than BG_HOLD_MAX after the first line, whatever runs."""
+    return min(held["ts"] + BG_HOLD, _held_at(held) + BG_HOLD_MAX)
+
+
+def gave_held(st, sess, to, text):
+    """The session wrote to `to` itself (`hub send`): the held lines of its tasks for `to` this message carries are
+    given — they go out no more (a report held for a wait, then sent by hand, arrived twice), the rest still go, whatever
+    the message's length (a long question in the same turn is not the report: got_result weighs only the turn's text)."""
+    t = (text or "").strip()
+    if not t or not to:
+        return
+    for d in st["delegations"].values():
+        held = d.get("bg_held")
+        if not held or d["session"] != sess.get("name") or d.get("for_session") != to:
+            continue
+        lines = _held_lines(held)
+        left = [x for x in lines if x == HELD_MORE or x.strip() not in t]
+        if left != lines:
+            left = left if any(x != HELD_MORE for x in left) else []
+            held["lines"], held["reply"] = left, "\n\n".join(left) or "—"
 
 
 def bg_waiting(st, name):
@@ -1217,8 +1244,8 @@ def _bg_hold(st, sess, d, ev, data, pin=True):
     own = _bg_holding(sess, d, ev["ts"])
     first = d.get("bg_held")
     # held_at: the first held line, never moved. Past BG_HOLD_MAX from it a result is held no more: it goes out with
-    # the lines (a timer in a turn on the task moves only the timer's clock, so waits in a row ended in 3 h of silence)
-    if not own or first and first.get("held_at", first["ts"]) + BG_HOLD_MAX <= ev["ts"]:
+    # the lines (waits in a row ended in 3 h of silence)
+    if not own or first and _held_at(first) + BG_HOLD_MAX <= ev["ts"]:
         return False
     # bg: the waits it holds for — the turn on the end of one of them is the task's (on_turn). lines: every held result
     # in order, reply: them joined — what goes out (the reply after the hold, or the release), none of them lost
@@ -1230,13 +1257,11 @@ def _bg_hold(st, sess, d, ev, data, pin=True):
     # the earlier ones ended (the run after a fix): none of them was left up (journal 10.12: "waiting for the run",
     # "waiting for run #2", released mid-run by the timer, then the next "waiting…" went at once: three messages, not
     # one). A wait still running from before keeps the clock: a stand left up is released BG_HOLD after its line.
-    # since: the timer's ceiling start — the first held line, or the timer that found a turn on the task (timeout);
-    # BG_HOLD_MAX from it the lines go out all the same (_bg_due)
+    # BG_HOLD_MAX from held_at the lines go out all the same (_bg_due)
     anew = not first or not set(bg) & set(first.get("bg") or ())
     d["bg_held"] = {"reply": "\n\n".join(lines) or "—", "lines": lines, "seq": ev["seq"],
                     "ts": ev["ts"] if anew else first["ts"], "bg": bg,
-                    "since": first.get("since", first["ts"]) if first else ev["ts"],
-                    "held_at": first.get("held_at", first["ts"]) if first else ev["ts"]}
+                    "held_at": _held_at(first) if first else ev["ts"]}
     d["passed_seq"] = ev["seq"]   # interim: not in "Done" and not in Telegram, like a mini-hub's (reducer)
     d["deadline"] = max(d["deadline"], ev["ts"] + TIMEOUT_SECONDS)
     if pin:
@@ -1608,25 +1633,29 @@ def timeout(st, ev, ctx):
     if not d:
         return
     bg = d.get("bg_held")
-    if bg and (d["state"] not in BG_HOLDING or _bg_due(bg) <= ev["ts"]):
+    if bg and d["state"] not in BG_KEEP:
+        d.pop("bg_held")   # stale (move drops it on the way out; a record from before BG_KEEP)
+    elif bg and d["state"] in BG_HOLDING and _bg_due(bg) <= ev["ts"]:
         sess = st["sessions"].get(d["session"]) or {}
         # (a turn on other work that took the end of its background, bg_also, is not on it: its result may be no text,
         # which leaves the task as it was, so the held line goes out now and that turn's text, if any, follows it)
         on_it = sess.get("state") in ("busy", "dialog") and d["id"] in (sess.get("delegation"), *sess.get("also_tasks", []))
-        if d["state"] in BG_HOLDING and on_it:
+        if on_it and ev["ts"] < _held_at(bg) + BG_HOLD_MAX:
             # a turn on it is running (its background has just ended): that turn's result is the reply and carries the
-            # held lines (_answered); a turn that ends with no text leaves them to go out BG_HOLD from now
-            bg["ts"] = bg["since"] = ev["ts"]
+            # held lines (_answered); a turn that ends with no text leaves them to go out BG_HOLD from now. Past
+            # BG_HOLD_MAX they go now, mid-turn: that turn's result follows them as the continuation
+            bg["ts"] = ev["ts"]
             return
         d.pop("bg_held")
-        if d["state"] in BG_HOLDING:
-            # no turn on it (a stand left up, or the wake turn never came): the held results are the reply (for a
-            # handed-in task, its continuation). It reaches whoever set it now: quiet counts from here, and the reply is
-            # this event's (replied_seq) — the owner's page and Telegram show it as his task's reply (core/views.py)
-            later = d["state"] != "working"
-            move(st, d, "_followup" if later else "_answered", ev, ctx, first=_reply_out(st, d, bg["reply"], ev, later),
-                 said="")
-            return
+        if not _held_lines(bg):
+            return   # it gave every held line to the setter itself (gave_held)
+        # no turn on it (a stand left up, or the wake turn never came), or past the ceiling: the held results are the
+        # reply (for a handed-in task, its continuation). It reaches whoever set it now: quiet counts from here, and the
+        # reply is this event's (replied_seq) — the owner's page and Telegram show it as his task's reply (core/views.py)
+        later = d["state"] != "working"
+        move(st, d, "_followup" if later else "_answered", ev, ctx, first=_reply_out(st, d, bg["reply"], ev, later),
+             said="")
+        return
     held = d.get("held")
     if held and held["ts"] + MONITOR_HOLD <= ev["ts"]:
         d.pop("held")
@@ -1668,7 +1697,8 @@ def pending(st, now=None):
     nudged_at = last_nudged(st)
     out = []
     for d in st["delegations"].values():
-        bg = _bg_due(d["bg_held"]) if d.get("bg_held") else None   # a handed-in task's too (_bg_hold)
+        # a handed-in task's too (_bg_hold); one at the owner's question keeps it for its next result, no timer
+        bg = _bg_due(d["bg_held"]) if d.get("bg_held") and d["state"] in BG_HOLDING else None
         held = d["held"]["ts"] + MONITOR_HOLD if d.get("held") else None
         if d["state"] == "stopped":
             if held or bg:
