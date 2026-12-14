@@ -291,11 +291,29 @@ class LoadingScreen(unittest.TestCase):
     def test_the_android_skeleton_makes_its_gradients_once_not_every_frame(self):
         # the band is drawn again every frame for the whole wait: its gradient and the list's fade are made once and moved
         kt = self.read(self.HUB, "SkeletonView.kt")
-        draw = self.body(kt, "override fun onDraw(canvas: Canvas)")
+        draw = self.body(kt, "private fun drawSkeleton(canvas: Canvas")
         self.assertEqual(draw.count("LinearGradient("), 2)
         self.assertIn("if (bandWidth != w || bandColor != c) {", draw)
         self.assertIn("if (fadeTop != listTop || fadeBottom != listBottom) {", draw)
         self.assertIn("bandAt.setTranslate(x, 0f)", draw)
+
+    def test_the_native_skeleton_is_mirrored_in_a_right_to_left_language_as_the_page(self):
+        # the page lays its plates from the inline start and sweeps its band right to left (sk-shine-rtl): at the hand-over in
+        # Arabic the native plates must stand where the page's do
+        with open(os.path.join(mobile.ROOT, "modules", "web", "static", "clean", "clean.css"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("@keyframes sk-shine-rtl { from { transform: translateX(100%); } to { transform: translateX(-250%); } }", page)
+        kt = self.read(self.HUB, "SkeletonView.kt")
+        self.assertIn("if (resources.configuration.layoutDirection == LAYOUT_DIRECTION_RTL) canvas.scale(-1f, 1f, width / 2f, 0f)",
+                      self.body(kt, "override fun onDraw(canvas: Canvas)"))
+        swift = self.read("ios", "App", "App", "Hub", "SkeletonView.swift")
+        for line in ("let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft",
+                     "x = rtl ? size.width - ltr - p.w : ltr",
+                     "lane.frame = CGRect(x: rtl ? s.listEnd : s.listStart",
+                     "band.frame = CGRect(x: rtl ? across - w : 0",
+                     "a.fromValue = (rtl ? -sh.from : sh.from) * w",
+                     "a.toValue = (rtl ? -sh.to : sh.to) * w"):
+            self.assertIn(line, swift)
 
     def test_every_word_of_the_loading_screen_is_shown_by_both_windows(self):
         # the catalog keeps only the loading screen's words the windows say (no dead text in every language)

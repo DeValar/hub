@@ -69,6 +69,15 @@ class SkeletonView(context: Context, private val dark: Boolean) : View(context) 
         super.onDraw(canvas)
         val s = spec ?: return
         val d = resources.displayMetrics.density
+        // a right-to-left language: the page mirrors its plates and its band (inline start, sk-shine-rtl) — so does this,
+        // all of it across the middle
+        val turn = canvas.save()
+        if (resources.configuration.layoutDirection == LAYOUT_DIRECTION_RTL) canvas.scale(-1f, 1f, width / 2f, 0f)
+        drawSkeleton(canvas, s, d)
+        canvas.restoreToCount(turn)
+    }
+
+    private fun drawSkeleton(canvas: Canvas, s: Spec, d: Float) {
         fill.color = if (dark) s.plateDark else s.plateLight
         val listTop = contentTop + s.listTop * d
         val listBottom = (height - bottomInset).toFloat()

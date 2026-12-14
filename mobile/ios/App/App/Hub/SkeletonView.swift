@@ -80,7 +80,7 @@ final class SkeletonView: UIView {
     private let fade = CAGradientLayer()
     private let lane = CALayer()           // the list's box across (its sides), which holds and clips the band
     private let band = CAGradientLayer()   // the band of light, in the list: under its fade, as the page's
-    private var drawn: (CGSize, CGFloat, CGFloat, Bool, Bool)?
+    private var drawn: (CGSize, CGFloat, CGFloat, Bool, Bool, Bool)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -98,7 +98,9 @@ final class SkeletonView: UIView {
         fade.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
         list.mask = fade
         // the system's look switched while it shows: the ground's colour (dynamic) and with it the plates' are drawn again
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: SkeletonView, _: UITraitCollection) in v.setNeedsLayout() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitLayoutDirection.self]) { (v: SkeletonView, _: UITraitCollection) in
+            v.setNeedsLayout()
+        }
         lane.masksToBounds = true
         lane.addSublayer(band)
         band.startPoint = CGPoint(x: 0, y: 0.5)
@@ -122,8 +124,10 @@ final class SkeletonView: UIView {
         super.layoutSubviews()
         guard let s = Self.spec else { return }
         let size = bounds.size, dark = self.dark, still = UIAccessibility.isReduceMotionEnabled
-        if let d = drawn, d.0 == size, d.1 == top, d.2 == bottomInset, d.3 == dark, d.4 == still { return }
-        drawn = (size, top, bottomInset, dark, still)
+        // a right-to-left language: the page mirrors its plates and its band (inline start, sk-shine-rtl) — so does this
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        if let d = drawn, d.0 == size, d.1 == top, d.2 == bottomInset, d.3 == dark, d.4 == still, d.5 == rtl { return }
+        drawn = (size, top, bottomInset, dark, still, rtl)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         head.sublayers?.forEach { $0.removeFromSuperlayer() }
@@ -138,7 +142,7 @@ final class SkeletonView: UIView {
                               NSNumber(value: Double(max(0, (listHeight - s.fadeOut) / listHeight))), 1]
         }
         for p in s.plates {
-            let x = p.x ?? (size.width - (p.end ?? 0) - p.w)
+            let ltr = p.x ?? (size.width - (p.end ?? 0) - p.w), x = rtl ? size.width - ltr - p.w : ltr
             let l = CALayer()
             l.backgroundColor = fill
             l.cornerRadius = p.r
@@ -155,12 +159,13 @@ final class SkeletonView: UIView {
         if let sh = s.shine, !still, listHeight > 0 {
             let c = dark ? sh.dark : sh.light, across = max(0, size.width - s.listStart - s.listEnd), w = across * sh.width
             band.colors = [c.withAlphaComponent(0).cgColor, c.cgColor, c.withAlphaComponent(0).cgColor]
-            lane.frame = CGRect(x: s.listStart, y: 0, width: across, height: listHeight)
-            band.frame = CGRect(x: 0, y: 0, width: w, height: listHeight)
+            // right to left: the list's box from its other side, the band from its right end leftwards
+            lane.frame = CGRect(x: rtl ? s.listEnd : s.listStart, y: 0, width: across, height: listHeight)
+            band.frame = CGRect(x: rtl ? across - w : 0, y: 0, width: w, height: listHeight)
             list.addSublayer(lane)   // over the plates
             let a = CABasicAnimation(keyPath: "transform.translation.x")
-            a.fromValue = sh.from * w
-            a.toValue = sh.to * w
+            a.fromValue = (rtl ? -sh.from : sh.from) * w
+            a.toValue = (rtl ? -sh.to : sh.to) * w
             a.duration = sh.ms / 1000
             a.repeatCount = .infinity
             a.timingFunction = CAMediaTimingFunction(name: .linear)
