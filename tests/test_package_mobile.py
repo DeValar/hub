@@ -387,6 +387,12 @@ class LoadingScreen(unittest.TestCase):
         self.assertLess(cover.index("cover = c"), cover.index("paintBackground()"))
         uncover = self.body(main, "fun uncover(fade: Boolean)")
         self.assertLess(uncover.index("cover = null"), uncover.index("paintBackground()"))
+        # Capacitor's SystemBars paints the window's ground with the theme's (#FAFAFA, #303030: the bars' 250 and 48 on a
+        # device) by a post to the main thread from the bridge's start, after onCreate's own paint; while it pads the window
+        # by the bars, that ground is what they show: the activity paints again after it, on the same queue
+        create = self.body(main, "override fun onCreate(savedInstanceState: Bundle?)")
+        self.assertIn("bridge?.executeOnMainThread { paintBackground() }", create)
+        self.assertLess(create.index("super.onCreate(savedInstanceState)"), create.index("executeOnMainThread"))
 
     def test_the_ios_launch_screens_pictures_keep_their_sides_in_a_right_to_left_language(self):
         # the pictures are not mirrored: pinned by leading and trailing they would swap sides in Arabic, the list's plates

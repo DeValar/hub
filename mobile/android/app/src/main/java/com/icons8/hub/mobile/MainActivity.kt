@@ -55,6 +55,11 @@ class MainActivity : BridgeActivity() {
         enableEdgeToEdge()
         paintBackground()
         if (savedInstanceState == null) cover()
+        // Capacitor's SystemBars paints the window's own ground with the theme's windowBackground (#FAFAFA, #303030 at
+        // night) on the main thread's queue, after onCreate; while it pads the window by the system's bars (its "native"
+        // insets, until the shell's page reports viewport-fit=cover) that ground is what the bars' places show: painted
+        // again after it, on the same queue
+        bridge?.executeOnMainThread { paintBackground() }
     }
 
     private var cover: SkeletonView? = null
@@ -96,7 +101,8 @@ class MainActivity : BridgeActivity() {
         const val COVER_LIMIT = 8000L
     }
 
-    // the manifest keeps the activity through a day/night switch (uiMode), so the colour is taken again then
+    // the manifest keeps the activity through a day/night switch (uiMode), so the colour is taken again then (after the
+    // bridge's SystemBars, which paints the theme's ground in super's call)
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         paintBackground()
