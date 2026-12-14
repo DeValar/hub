@@ -28,9 +28,12 @@ const skip = !SERIAL || !APK ? "HUB_E2E_SERIAL and HUB_E2E_APK name the emulator
 const PERF = !!process.env.HUB_E2E_PERF;
 // HUB_E2E_EARLIER_HUB=<a core's tree of before html[data-hub-state]> (e.g. `git archive` of an earlier release): the
 // stand's page, Files and hub (fakehub.py, its sign-in form) run from there — an earlier hub's page, whose state the window
-// reads from the page's marks, at the same moments
+// reads from the page's marks, at the same moments. Its fakehub.py takes this run's flags: a tree of 14.12 or later
 const EARLIER_HUB = !!process.env.HUB_E2E_EARLIER_HUB;
 const HUB_CORE = process.env.HUB_E2E_EARLIER_HUB || core;
+if (EARLIER_HUB && !fs.existsSync(path.join(HUB_CORE, "modules", "web", "server.py"))) {
+  throw new Error(`HUB_E2E_EARLIER_HUB names a core's tree, not ${HUB_CORE}`);
+}
 const STATE = "document.documentElement.getAttribute('data-hub-state')";
 const ANDROID = process.env.ANDROID_HOME || path.join(os.homedir(), ".cache", "hub-mobile", "android-sdk");
 const PYLIB = path.join(os.homedir(), ".hub-core", "pylib");
