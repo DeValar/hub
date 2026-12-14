@@ -263,7 +263,7 @@ def move(st, d, event, ev, ctx, first=False, said=None, held=""):
             # 2026-10-07: 22 of 101); the lines held before it still go, alone (held). A release with no turn of its
             # own (said "") is no such case: the session's marks of what it sent are of another turn
             told = bool(own.strip()) and bool(d.get("for_session")) and got_result(me, d["for_session"], own)
-            if told and held.strip():
+            if told and held.strip() and not got_result(me, d["for_session"], text):   # (it sent the whole of it)
                 text, told = held, False
             # «—» (passed it on, a check with nothing new) is not a result: it only woke the assigning session with an
             # empty line; the state still moves, and the first real result after it goes out (owner 02.11). The raiser
@@ -1078,8 +1078,8 @@ def _held_lines(held, text=None):
     if len(lines) > HELD_LINES:
         # the first one (what began the wait, often the report) and the latest ones; "[…]" in place of the middle
         # (each is in the task's record)
-        rest = [x for x in lines[1:] if x != HELD_MORE]
-        lines = [lines[0], HELD_MORE] + rest[-(HELD_LINES - 2):]
+        real = [x for x in lines if x != HELD_MORE]
+        lines = [real[0], HELD_MORE] + real[1:][-(HELD_LINES - 2):]
     return lines
 
 
@@ -1136,7 +1136,7 @@ def _answered(st, sess, did, ev, data, ctx, aside=False):
     # what it held for its background goes out with it, before it (journal 14.12: a held report behind "the report
     # above stands" reached nobody); a "—" after a held report is the report
     bg, said = d.pop("bg_held", None), data.get("text") or ""
-    held = "\n\n".join(x for x in _held_lines(bg) if x.strip() != said.strip())
+    held = "\n\n".join(x for x in _held_lines(bg, said) if x.strip() != said.strip())   # cut as the reply is
     first = _reply_out(st, d, _with_held(bg, said), ev, later)
     move(st, d, "_followup" if later else "_answered", ev, ctx, first=first, said=said, held=held)
 

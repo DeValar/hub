@@ -598,6 +598,17 @@ class Sent(Waiting):
         self.assertEqual(sum(REPORT in t for t in got), 1, got)
         self.assertEqual(sum("the report above stands" in t for t in got), 1, got)
 
+    def test_the_held_report_it_sent_whole_itself_before_a_short_line_goes_once(self):
+        self.executor_waits(REPORT)
+        since = self.seq
+        self.ev("session.background", "notes-ci", tasks=[])
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw1"]})
+        self.ev("message.received", None, to="notes", text=REPORT + "\n\nthe report above stands", **by("notes-ci"))
+        self.ev("turn.result", "notes-ci", text="the report above stands")
+        self.ev("turn.stopped", "notes-ci")
+        got = [m["text"] for m in self.to("notes", since)]
+        self.assertEqual(sum(REPORT in t for t in got), 1, got)
+
     def test_the_timer_release_is_not_taken_for_a_message_of_another_turn(self):
         # the release has no turn of its own: what the session sent the setter in its latest turn is another matter
         self.executor_waits("layout ready, waiting for the photos")
