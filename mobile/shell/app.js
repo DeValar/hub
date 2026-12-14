@@ -516,10 +516,12 @@ async function scan() {
 // a link from the scanner ("scan"), the camera app or another app ("os"): pairing asks first, open only navigates
 function link(url, from) {
   const open1 = parseOpen(url);
-  if (open1) {
-    const hub = load(localStorage).find((h) => h.id === open1.hub);
-    return hub ? open(hub, open1.to) : say(t("mobile.pair.unknown_hub"));
-  }
+  const hub = open1 && load(localStorage).find((h) => h.id === open1.hub);
+  // a hub it opens comes in its window over the launch's skeleton (open() takes it away if that fails); anything else is
+  // this page's own screen: the skeleton goes
+  if (hub) return open(hub, open1.to);
+  shown();
+  if (open1) return say(t("mobile.pair.unknown_hub"));
   const p = parsePair(url);
   if (p.error === "version") return say(t("mobile.pair.err_version"), { action: { ...storeOf(PLATFORM), icon: "update", id: "open-store" } });
   if (p.error) return say(t("mobile.pair.err_link"));
@@ -616,14 +618,11 @@ HubView?.addListener("revoked", async (e) => {
 // a new intent is always acted on (a second tap on the same push opens it again) and remembered, so that only the
 // launch intent a cold start replays is skipped
 let fresh = false;   // a new intent came while starting: it is the one the person just gave, the launch one is older
-App?.addListener("appUrlOpen", (e) => { fresh = true; firstTime(localStorage, e.url).catch(() => {}); link(e.url, "os"); shown(); });
+App?.addListener("appUrlOpen", (e) => { fresh = true; firstTime(localStorage, e.url).catch(() => {}); link(e.url, "os"); });
 await forgetOldLinks(localStorage).catch(() => {});   // before the launch link is looked at: it may be among them
 render();
 const launched = await App?.getLaunchUrl?.().catch(() => null);
-if (launched?.url && await firstTime(localStorage, launched.url).catch(() => true) && !fresh) {
-  link(launched.url, "os");
-  shown();   // after the link's own step: a hub it opens is in its window first (the calls reach the app in order)
-}
+if (launched?.url && await firstTime(localStorage, launched.url).catch(() => true) && !fresh) link(launched.url, "os");
 // nothing asked (no link, no push's tap; a launch link replayed again is not asked): the hub opened last (the only one
 // paired, when none was) opens by itself, the list is one step back from it
 else if (!fresh) {

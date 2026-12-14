@@ -266,6 +266,20 @@ class LoadingScreen(unittest.TestCase):
         self.assertIn("LoadingView(name: hub.name.isEmpty ? hub.id : hub.name, background: SkeletonView.ground)", swift)
         self.assertIn("loading.topAnchor.constraint(equalTo: root.topAnchor), loading.bottomAnchor.constraint(equalTo: root.bottomAnchor)", swift)
 
+    def test_a_link_or_a_push_that_opens_a_hub_keeps_the_launch_skeleton_until_its_window(self):
+        # a cold start from a link or a push's tap: the hub's window comes over the launch's skeleton (Android opens a channel
+        # hub's keys and proxy on a thread, so the window comes later); the skeleton goes only when no hub opens, or it failed
+        app = self.read("shell", "app.js")
+        link = app[app.index("function link(url, from) {"):]
+        link = link[:link.index("\n}\n")]
+        self.assertLess(link.index("if (hub) return open(hub, open1.to);"), link.index("shown();"))
+        listener = next(l for l in app.splitlines() if l.startswith('App?.addListener("appUrlOpen"'))
+        self.assertNotIn("shown()", listener)
+        launch = next(l for l in app.splitlines() if l.startswith("if (launched?.url"))
+        self.assertNotIn("shown()", launch)
+        failed = app[app.index("async function open(hub"):]
+        self.assertIn("} catch (e) {\n    shown();", failed[:failed.index("\n}\n")])
+
     def test_every_word_of_the_loading_screen_is_shown_by_both_windows(self):
         # the catalog keeps only the loading screen's words the windows say (no dead text in every language)
         import json
