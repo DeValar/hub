@@ -658,19 +658,34 @@ class OwnersTask(unittest.TestCase):
                                                                     W.core, W.texts, W.delegate)
     del W
 
+    def at(self, type, entity, data):
+        """An event a second after the previous one: a wait started after the last reply holds (journal times of one
+        millisecond would tie them)."""
+        if not getattr(self, "t", None):
+            self.t = max(e["ts"] for e in journal.read(self.j.path))
+        self.t += 1
+        return self.j.append(type, entity, data, ts=self.t)
+
     def held_continuation(self, mid, first="plan: two steps", text="MR !31 open, waiting for its CI"):
         self.session("w")
         did, task = self.delegate(mid)
-        self.j.append("turn.started", "w", {"marker": task})
-        self.j.append("turn.result", "w", {"text": first})
-        self.j.append("turn.stopped", "w", {})
-        self.j.append("turn.started", "w", {"marker": None})
-        self.j.append("session.background", "w", dict(WAIT))
-        self.j.append("turn.result", "w", {"text": text})
-        self.j.append("turn.stopped", "w", {})
+        self.at("turn.started", "w", {"marker": task})
+        self.at("turn.result", "w", {"text": first})
+        self.at("turn.stopped", "w", {})
+        self.at("turn.started", "w", {"marker": None})
+        self.at("session.background", "w", dict(WAIT))
+        self.at("turn.result", "w", {"text": text})
+        self.at("turn.stopped", "w", {})
         d = self.core()["delegations"][did]
         self.assertEqual((d["state"], d["bg_held"]["lines"]), ("replied", [text]))
         return did, d["bg_held"]["ts"]
+
+    def wake_says(self, text):
+        """The turn Claude Code starts when the wait ends."""
+        self.at("session.background", "w", {"tasks": []})
+        self.at("turn.started", "w", {"marker": None, "notice": {"ended": ["bw1"]}})
+        self.at("turn.result", "w", {"text": text})
+        self.at("turn.stopped", "w", {})
 
     def release(self, did, ts):
         return self.j.append("timer.fired", did, {}, ts=ts + delegations.BG_HOLD + 1)
@@ -701,10 +716,7 @@ class OwnersTask(unittest.TestCase):
         self.held_continuation(tg, text=REPORT)
         self.texts()
         self.fake.calls.clear()
-        self.j.append("session.background", "w", {"tasks": []})
-        self.j.append("turn.started", "w", {"marker": None, "notice": {"ended": ["bw1"]}})
-        self.j.append("turn.result", "w", {"text": "—"})
-        self.j.append("turn.stopped", "w", {})
+        self.wake_says("—")
         self.assertEqual(self.texts(), [(f"<b>w</b>, on the task “fix the feed”:\n{REPORT}", None)])
         self.assertEqual(self.page()[-1], REPORT)
 
@@ -719,10 +731,7 @@ class OwnersTask(unittest.TestCase):
     def test_the_first_real_result_after_a_silent_dash_is_replied_on_a_dash_too(self):
         web = self.from_web("fix the feed")
         did, _ = self.held_continuation(web, first="—", text=REPORT)
-        self.j.append("session.background", "w", {"tasks": []})
-        self.j.append("turn.started", "w", {"marker": None, "notice": {"ended": ["bw1"]}})
-        self.j.append("turn.result", "w", {"text": "—"})
-        self.j.append("turn.stopped", "w", {})
+        self.wake_says("—")
         (line,) = self.replied_to_hub(did)
         self.assertIn("full report", line)
 
