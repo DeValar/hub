@@ -1045,10 +1045,24 @@ def _takes_reply(sess, d, now):
 def reply_lands(sess, d, data, now):
     """Will the turn result be recorded as the reply to task d, i.e. reach whoever set it (_answered)? The reducer asks
     this before the result is applied, to see whether the assigner can tell the owner in the executor's stead. A result
-    held for its background (_bg_hold) reaches nobody yet."""
+    held for its background (_bg_hold) reaches nobody yet; past the ceiling it is held no more, and a line the timer
+    already sent in this turn the assigner has (both as _bg_hold weighs them)."""
     later = bool(d) and d["state"] in ("replied", "stopped", "archived")
-    held = (data.get("text") or "").strip() and not data.get("is_error") and bg_holds(sess, d, now)
+    held = (data.get("text") or "").strip() and not data.get("is_error") and bg_holds(sess, d, now) \
+        and not _past_ceiling(d, now) and not _released_in_turn(sess, d, data.get("text"))
     return _takes_reply(sess, d, now) and not (later and nothing(data.get("text"))) and not held
+
+
+def _past_ceiling(d, now):
+    """Held for BG_HOLD_MAX from the first held line: a result is held no more, it goes out with the lines."""
+    first = d.get("bg_held")
+    return bool(first) and _held_at(first) + BG_HOLD_MAX <= now
+
+
+def _released_in_turn(sess, d, text):
+    """The running turn ends with a line the timer sent mid-turn (bg_released, past the ceiling): the setter has it."""
+    gone = d.get("bg_released") or {}
+    return gone.get("turn") == (sess.get("turn_seq") or 0) and (text or "").strip() in gone.get("lines", ())
 
 
 def _bg_own(sess, d, now):
@@ -1184,8 +1198,9 @@ def _answered(st, sess, did, ev, data, ctx, aside=False):
     held = "\n\n".join(_held_lines(bg))
     # the timer sent the held lines mid-turn (past the ceiling): this very turn ending with one of them is no new reply
     # — not to the setter, not on the owner's page; what was held after the release still goes
-    gone = d.pop("bg_released", None) or {}
-    if gone.get("turn") == (sess.get("turn_seq") or 0) and said.strip() in gone.get("lines", ()):
+    echo = _released_in_turn(sess, d, said)
+    d.pop("bg_released", None)
+    if echo:
         if not held.strip():
             return
         said = ""
@@ -1259,8 +1274,9 @@ def _bg_hold(st, sess, d, ev, data, pin=True):
     own = _bg_holding(sess, d, ev["ts"])
     first = d.get("bg_held")
     # held_at: the first held line, never moved. Past BG_HOLD_MAX from it a result is held no more: it goes out with
-    # the lines (waits in a row ended in 3 h of silence)
-    if not own or first and _held_at(first) + BG_HOLD_MAX <= ev["ts"]:
+    # the lines (waits in a row ended in 3 h of silence). A line the timer sent in this turn is not held anew on the
+    # turn's next wait: the setter has it (_answered drops it), held it would go out again with the next release
+    if not own or _past_ceiling(d, ev["ts"]) or _released_in_turn(sess, d, data.get("text")):
         return False
     # bg: the waits it holds for — the turn on the end of one of them is the task's (on_turn). lines: every held result
     # in order, reply: them joined — what goes out (the reply after the hold, or the release), none of them lost
@@ -1658,7 +1674,9 @@ def timeout(st, ev, ctx):
         if on_it and ev["ts"] < _held_at(bg) + BG_HOLD_MAX:
             # a turn on it is running (its background has just ended): that turn's result is the reply and carries the
             # held lines (_answered); a turn that ends with no text leaves them to go out BG_HOLD from now. Past
-            # BG_HOLD_MAX they go now, mid-turn: that turn's result follows them as the continuation
+            # BG_HOLD_MAX they go now, mid-turn: that turn's result follows them as the continuation. A hold of an
+            # older core has no held_at (_held_at reads ts): it keeps the ts it had, or the ceiling moves with the clock
+            bg.setdefault("held_at", bg["ts"])
             bg["ts"] = ev["ts"]
             return
         d.pop("bg_held")

@@ -1499,7 +1499,11 @@ def _items(st, ev):
         return items
     if kind == "timer.fired" and (d := st.get("delegations", {}).get(ev.get("entity") or "")) \
             and d.get("replied_seq") == ev["seq"] and d["for"]:
-        return [_task_reply(st, d, base, d["session"], "")]   # the held lines released by the timer (delegations.timeout)
+        # the held lines released by the timer (delegations.timeout); with none left ("—": it gave them itself, or held
+        # only a quiet "—") the task is handed in with no reply row, as Telegram sends none
+        if (d.get("reply") or "").strip() in ("", "—"):
+            return []
+        return [_task_reply(st, d, base, d["session"], "")]
     if kind == "permission.requested" and data.get("auto") == "allow" and ev.get("src") == "host":
         inp = data.get("input") or {}
         what = str(inp.get("command") or inp.get("file_path") or inp.get("path") or "").split("\n")[0][:120]

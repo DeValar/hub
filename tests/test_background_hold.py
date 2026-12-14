@@ -847,6 +847,51 @@ class Clock(Waiting):
         got = [m["text"] for m in self.to("notes", since)]
         self.assertEqual(sum(REPORT in t for t in got), 1, got)
 
+    def test_a_released_line_the_turn_ends_with_on_a_new_wait_is_not_held_again(self):
+        # released mid-turn past the ceiling; the turn starts another wait and ends with the same report: held anew, it
+        # went out a second time with the next release
+        self.executor_waits(REPORT)
+        t0 = self.st["delegations"][self.sub["id"]]["bg_held"]["ts"]
+        since = self.seq
+        self.ev("session.background", "notes-ci", tasks=[], ts=t0 + 1790)
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw1"]}, ts=t0 + 1795)
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD_MAX, src="core", channel="core")
+        self.ev("session.background", "notes-ci", **dict(WAIT, id="bw2"), ts=t0 + 4000)
+        self.ev("turn.result", "notes-ci", text=REPORT, ts=t0 + 5000)
+        self.ev("turn.stopped", "notes-ci", ts=t0 + 5001)
+        self.assertIsNone(self.st["delegations"][self.sub["id"]].get("bg_held"))
+        for n in (1, 2):
+            self.ev("timer.fired", self.sub["id"], ts=t0 + 5000 + n * delegations.BG_HOLD_MAX, src="core",
+                    channel="core")
+        got = [m["text"] for m in self.to("notes", since)]
+        self.assertEqual(sum(REPORT in t for t in got), 1, got)
+
+    def test_past_the_ceiling_the_result_lands_as_the_reducer_is_told(self):
+        # the reducer asks reply_lands whether the setter gets this result (who tells the owner): past BG_HOLD_MAX it
+        # does, held lines and all (_bg_hold holds no more)
+        self.executor_waits("run #1 started, waiting")
+        t0 = self.st["delegations"][self.sub["id"]]["bg_held"]["ts"]
+        self.ev("session.background", "notes-ci", tasks=[], ts=t0 + 1790)
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw1"]}, ts=t0 + 1795)
+        self.ev("session.background", "notes-ci", **dict(WAIT, id="bw2"), ts=t0 + 3590)
+        sess, d = self.st["sessions"]["notes-ci"], self.st["delegations"][self.sub["id"]]
+        data = {"text": "run #2 started, waiting"}
+        self.assertFalse(delegations.reply_lands(sess, d, data, t0 + 3595))
+        self.assertTrue(delegations.reply_lands(sess, d, data, t0 + delegations.BG_HOLD_MAX))
+
+    def test_a_hold_from_an_older_core_still_has_its_ceiling(self):
+        # a hold recorded before held_at has only ts, which the timers in the wake turn move: the ceiling stays
+        self.executor_waits(REPORT)
+        held = self.st["delegations"][self.sub["id"]]["bg_held"]
+        t0 = held.pop("held_at")
+        since = self.seq
+        self.ev("session.background", "notes-ci", tasks=[], ts=t0 + 1790)
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw1"]}, ts=t0 + 1795)
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD_MAX, src="core", channel="core")
+        (m,) = self.to("notes", since)
+        self.assertIn(REPORT, m["text"])
+
     def test_the_owners_question_keeps_the_held_report(self):
         # the wake turn asks the owner (a permission card): the task waits for him, then its result carries the report
         self.executor_waits(REPORT)
@@ -987,6 +1032,41 @@ class OwnersTask(unittest.TestCase):
         self.at("turn.stopped", "w", {})
         self.assertEqual(self.page().count(REPORT), 1, self.page())
         self.assertEqual(self.core()["delegations"][did]["replies"], 2)   # the plan, the report
+
+    def test_a_release_mid_turn_then_the_same_report_on_a_new_wait_is_one_message_in_his_telegram(self):
+        tg = self.from_telegram("fix the feed", 5)
+        did, ts = self.held_continuation(tg, text=REPORT)
+        self.at("session.background", "w", {"tasks": []})
+        self.at("turn.started", "w", {"marker": None, "notice": {"ended": ["bw1"]}})
+        self.texts()
+        self.fake.calls.clear()
+        self.j.append("timer.fired", did, {}, ts=ts + delegations.BG_HOLD_MAX)
+        self.t = ts + delegations.BG_HOLD_MAX
+        self.at("session.background", "w", dict(WAIT, id="bw2"))
+        self.at("turn.result", "w", {"text": REPORT})
+        self.at("turn.stopped", "w", {})
+        got = [t for t, _ in self.texts()]
+        self.assertEqual(sum(REPORT in t for t in got), 1, got)
+        self.assertEqual(self.page().count(REPORT), 1, self.page())
+
+    def test_a_release_with_nothing_left_is_no_dash_on_his_page(self):
+        # the continuation holds only a quiet "—" for its wait: the timer hands the task in, with no reply row "—"
+        tg = self.from_telegram("fix the feed", 5)
+        self.session("w")
+        did, task = self.delegate(tg)
+        self.at("turn.started", "w", {"marker": task})
+        self.at("turn.result", "w", {"text": "plan: two steps"})
+        self.at("turn.stopped", "w", {})
+        self.at("turn.started", "w", {"marker": None})
+        self.at("session.background", "w", dict(WAIT))
+        self.at("turn.result", "w", {"text": "—"})
+        self.at("turn.stopped", "w", {})
+        d = self.core()["delegations"][did]
+        self.assertEqual(d["bg_held"]["lines"], [])
+        before = self.page()
+        self.release(did, d["bg_held"]["ts"])
+        self.assertEqual(self.core()["delegations"][did].get("bg_held"), None)
+        self.assertEqual(self.page()[len(before):], [])
 
     def test_an_archived_release_shows_the_beginning_of_its_reply(self):
         # the record of an archived task keeps the beginning of its reply (trim); a release has no turn's text
