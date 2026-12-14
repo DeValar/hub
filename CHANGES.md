@@ -70,6 +70,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   the setter itself does not arrive a second time; waits one after another hold the lines an hour at most, and a long
   run of them keeps the first and the latest ones with "[…]" between. Nothing to enable: restart the hub
   (`hub restart`) — thanks: @summers-julia (PR #171)
+- The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
+  The page now shrinks above the keyboard, so the header stays, the feed keeps its last message in view and the input
+  sits right on the keyboard. Desktop browsers, Safari and the phone app look as before. Reload the page, no restart
+  needed — thanks: @x6y9kax (PR #174)
 
 ## 2026-12-13
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's
