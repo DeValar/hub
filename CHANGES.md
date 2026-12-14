@@ -6,9 +6,9 @@ The "### For sessions" subsection under a date is what changed for the sessions 
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
 ## 2026-12-14
-- Files over the hub bus now arrive through a relay that sits behind a proxy (Cloudflare, a reverse proxy that
-  compresses answers). Such a proxy may send the file's bytes in pieces without their length, and the receiving hub
-  refused every one of them: the file stayed "pending" for days and the transport's log said `bad_answer`. Now the
+- Files over the hub bus now arrive through a relay that sits behind a proxy which sends answers in pieces (Cloudflare,
+  a reverse proxy that compresses answers). Such a proxy sends the file's bytes without their length, and the receiving
+  hub refused every one of them: the file stayed "pending" for days and the transport's log said `bad_answer`. Now the
   length is taken from the relay's signed line and a length the proxy did send must match it. It is the receiving hub
   that needs the update; files already waiting arrive by themselves after it. Nothing to enable: update the hub and
   restart it (`hub restart`)

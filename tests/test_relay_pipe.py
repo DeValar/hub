@@ -64,9 +64,10 @@ class Says(busrelay.Client):
 class Rechunk:
     """A proxy in front of the relay that passes a request as it came and sends an answer back in chunks, without its
     Content-Length (as a proxy that compresses the answer for the way to it and opens it again does) — or, `length`
-    given, with that Content-Length instead of the relay's."""
+    given, with that Content-Length instead of the relay's. `extra` — bytes it adds after the answer's own; `cut` — it
+    ends the chunks after that many bytes; `encoding` — a Content-Encoding it says the bytes have."""
 
-    def __init__(self, upstream, length=None):
+    def __init__(self, upstream, length=None, extra=b"", cut=None, encoding=None):
         import http.client
         import http.server
         port = int(upstream.rsplit(":", 1)[1])
@@ -79,6 +80,14 @@ class Rechunk:
 
             def relay_it(self):
                 up = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+                try:
+                    self.through(up)
+                except OSError:   # the client went (it refused the answer): the relay hears the end too
+                    pass
+                finally:
+                    up.close()
+
+            def through(self, up):
                 up.putrequest(self.command, self.path, skip_host=True, skip_accept_encoding=True)
                 for k, v in self.headers.items():
                     up.putheader(k, v)
@@ -99,17 +108,22 @@ class Rechunk:
                     self.send_header("Transfer-Encoding", "chunked")
                 else:
                     self.send_header("Content-Length", str(length))
+                if encoding:
+                    self.send_header("Content-Encoding", encoding)
                 self.send_header("Connection", "close")
                 self.end_headers()
                 self.close_connection = True
-                while True:
-                    b = r.read1(65536)
+                sent = 0
+                while cut is None or sent < cut:
+                    b = r.read1(65536 if cut is None else min(65536, cut - sent)) or extra
                     if not b:
                         break
+                    sent += len(b)
                     self.wfile.write(b if length is not None else b"%x\r\n%s\r\n" % (len(b), b))
+                    if b is extra:
+                        break
                 if length is None:
                     self.wfile.write(b"0\r\n\r\n")
-                up.close()
 
             do_GET = do_PUT = do_POST = relay_it
 
@@ -343,18 +357,43 @@ class Pipe(unittest.TestCase):
         b.client = self.via(b)
         length, body = self.get_all(a, b, fid)
         tp.join(30)
+        self.assertFalse(tp.is_alive())
         self.assertEqual((length, len(body)), (len(data), len(data)))
         self.assertEqual(hashlib.sha256(body).hexdigest(), hashlib.sha256(data).hexdigest())
         self.assertEqual(put[0], {"sent": len(data)})
 
-    def test_a_pipes_answer_of_another_length_than_the_signed_one_is_not_taken(self):
+    def test_bytes_a_proxy_adds_past_the_signed_length_are_not_read(self):
         a, b = self.pair()
         fid, data = os.urandom(16).hex(), os.urandom(3000)
         self.want(a, b, fid)
         tp, _ = self.put(a, b, fid, data)
-        b.client = self.via(b, length=2000)
-        self.refused("bad_answer", b.client.pipe_get, a.fp, fid, 0, 0)
+        b.client = self.via(b, extra=b"x" * 500)
+        length, body = self.get_all(a, b, fid)
         tp.join(30)
+        self.assertFalse(tp.is_alive())
+        self.assertEqual((length, body), (len(data), data))
+
+    def test_a_chunked_answer_that_ends_before_the_signed_length_is_a_broken_pipe(self):
+        a, b = self.pair()
+        fid, data = os.urandom(16).hex(), os.urandom(3000)
+        self.want(a, b, fid)
+        tp, _ = self.put(a, b, fid, data)
+        b.client = self.via(b, cut=1000)
+        self.refused("network", self.get_all, a, b, fid)
+        tp.join(30)
+        self.assertFalse(tp.is_alive())
+
+    def test_a_pipes_answer_of_another_length_or_encoding_is_not_taken(self):
+        for kw in ({"length": 2000}, {"encoding": "gzip"}):
+            with self.subTest(**kw):
+                a, b = self.pair()
+                fid, data = os.urandom(16).hex(), os.urandom(3000)
+                self.want(a, b, fid)
+                tp, _ = self.put(a, b, fid, data)
+                b.client = self.via(b, **kw)
+                self.refused("bad_answer", b.client.pipe_get, a.fp, fid, 0, 0)
+                tp.join(30)
+                self.assertFalse(tp.is_alive())
 
     # the pipes' limits
     def test_a_hub_has_two_pipes_at_once_and_the_rest_wait_their_turn(self):

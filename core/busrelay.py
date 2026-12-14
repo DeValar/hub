@@ -385,7 +385,8 @@ class Client:
         close() ends it. The answer's line X-Hub-Pipe is checked by the relay's signature and against this request;
         the bytes themselves only by the file's key (the caller). The length is the signed line's: a proxy in front of
         the relay may send the answer in chunks without its Content-Length (one that compresses it on the way does);
-        a Content-Length that is there must be that length. A refusal — Error with the relay's code."""
+        a Content-Length that is there must be that length, and bytes a proxy re-encoded (Content-Encoding) are not
+        the file's. A refusal — Error with the relay's code."""
         target = f"/v1/pipe/{frm}/{fid}?at={int(at)}&try={int(attempt)}"
         headers, nonce, mine = self._signed("GET", target, b"")
         try:
@@ -413,7 +414,8 @@ class Client:
             conn.close()
             raise Error("not_relay", "the pipe's answer is not signed by the relay's key from the invitation", 200)
         if not (len(words) == 6 and words[:5] == [frm, self.fp, fid, str(int(at)), str(int(attempt))]
-                and words[5].isdigit() and resp.length in (None, int(words[5]))):
+                and words[5].isdigit() and resp.length in (None, int(words[5]))
+                and (resp.headers.get("Content-Encoding") or "identity").strip().lower() == "identity"):
             conn.close()
             raise Error("bad_answer", "the pipe's answer is for another file or attempt", 200)
         return int(words[5]), _Stream(conn, resp, int(words[5]))
@@ -423,17 +425,22 @@ class Client:
 
 
 class _Stream:
-    """A pipe's bytes as they come, never past the signed length: read(n) (fewer at the end; b"" — it ended, early or
-    not), close()."""
+    """A pipe's bytes as they come, never past the signed length: read(n) (fewer at the end; b"" — all of it came),
+    close(). An end before the signed length is the pipe broken off (Error network), whether the answer had its
+    Content-Length or came in chunks a proxy ended."""
 
     def __init__(self, conn, resp, length):
         self.conn, self.resp, self.left = conn, resp, length
 
     def read(self, n):
+        if self.left <= 0 or n <= 0:
+            return b""
         try:
-            got = self.resp.read(min(n, self.left)) if self.left > 0 else b""
+            got = self.resp.read(min(n, self.left))
         except (OSError, http.client.HTTPException) as e:   # IncompleteRead: the pipe broke off
             raise Error("network", type(e).__name__) from None
+        if not got:
+            raise Error("network", "the pipe ended before its length")
         self.left -= len(got)
         return got
 
