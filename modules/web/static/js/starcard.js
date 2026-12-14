@@ -66,7 +66,10 @@ function setGone(p) {
 // the hub's chat answered the owner at least once (the core's `owner_out`: the seq of its last result for him)
 const hubAnswered = () => !!S.snap?.sessions?.some((s) => s.kind === "hub" && s.owner_out > 0);
 
-const noHover = () => matchMedia("(hover: none)").matches;
+// a finger (or a pen) pressed on the stack while it was folded: the click that follows opens it, it does not follow the link.
+// Told by the press itself (pointerType), as the rest of the page does, not by the (hover: …) media query: a machine with a
+// mouse may report no hover (a headless or hybrid one), a tablet with a trackpad reports a touch screen
+let fingerOnFolded = false;
 
 function plate(p, card) {
   const box = el("div", "star-plate");
@@ -88,7 +91,8 @@ function plate(p, card) {
   go.append(words, p.sign());
   go.addEventListener("click", (e) => {
     // a touch screen, the stack folded: the tap opens it — the person sees the plates and their crosses before following one
-    if (noHover() && card.dataset.open !== "1") {
+    if (fingerOnFolded) {
+      fingerOnFolded = false;
       e.preventDefault();
       card.dataset.open = "1";
       return;
@@ -123,9 +127,14 @@ function fold(e) {
   if (c && !c.contains(e.target)) delete c.dataset.open;
 }
 function tap(e) {
+  fingerOnFolded = false;   // the press was spent here: a later Enter on a link follows it
   if (e.target.closest("a, button")) return;
   e.currentTarget.dataset.open = "1";
 }
+function press(e) { fingerOnFolded = e.pointerType !== "mouse" && e.currentTarget.dataset.open !== "1"; }
+// a mouse over the stack opens it, a mouse away folds it (a finger's enter and leave are its taps, above)
+function over(e) { if (e.pointerType === "mouse") e.currentTarget.dataset.open = "1"; }
+function away(e) { if (e.pointerType === "mouse") delete e.currentTarget.dataset.open; }
 
 // called on every redraw of the list: puts the stack in or takes it out; the same node stays while it is shown
 export function starCard() {
@@ -144,6 +153,9 @@ export function starCard() {
     card.id = "star-card";
     card.setAttribute("role", "region");
     card.addEventListener("click", tap);
+    card.addEventListener("pointerdown", press);
+    card.addEventListener("pointerenter", over);
+    card.addEventListener("pointerleave", away);
     document.addEventListener("pointerdown", fold, true);
     foot.before(card);
   }

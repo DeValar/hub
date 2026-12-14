@@ -134,8 +134,8 @@ details.resting > .btn { margin: var(--space-1) var(--space-2); }
 .aside-foot .counts span { white-space: nowrap; }
 /* "Enjoying Hub?" (js/starcard.js): a stack of plates over the footer; the list fades into it, not a hard cut. A plate is one
    link, 60 high: its title and line, a white circle with its sign. Folded (70 high): the review in front, 10 below the top;
-   behind it the star is an empty strip 40 high, 95% wide, at 0.7, so 10 of it shows. The pointer, the focus or a tap
-   ([data-open]) opens it: the star above the review, 8 apart, each with a round cross on its corner; the bottom stays put, the
+   behind it the star is an empty strip 40 high, 95% wide, at 0.7, so 10 of it shows. A mouse over it, the focus or a tap
+   ([data-open], set by js/starcard.js from the pointer's own type, not by a (hover) query) opens it: the star above the review, 8 apart, each with a round cross on its corner; the bottom stays put, the
    stack grows upwards. The tints are the same over both themes' list colour (a mix, not a variable of a theme) */
 .star-card { --star: #ffbf24; --star-tint: color-mix(in srgb, #c687e4 15%, var(--shell));
   --review-tint: linear-gradient(rgb(0 191 255 / 0.06), rgb(0 191 255 / 0.06)), var(--shell);
@@ -174,14 +174,6 @@ details.resting > .btn { margin: var(--space-1) var(--space-2); }
 .star-card:is([data-open="1"], :focus-within) .star-x { opacity: 1; pointer-events: auto; }
 .star-card:is([data-open="1"], :focus-within) [data-plate="star"] { grid-row: 1; }
 .star-card:is([data-open="1"], :focus-within)[data-plates~="star"] [data-plate="review"] { grid-row: 2; }
-@media (hover: hover) {
-  .star-card:hover { row-gap: 8px; }
-  .star-card[data-plates]:hover .star-plate[data-plate] { margin: 0; height: auto; overflow: visible; opacity: 1; }
-  .star-card:hover .star-plate > * { visibility: visible; }
-  .star-card:hover .star-x { opacity: 1; pointer-events: auto; }
-  .star-card:hover [data-plate="star"] { grid-row: 1; }
-  .star-card:hover[data-plates~="star"] [data-plate="review"] { grid-row: 2; }
-}
 @media (hover: hover) and (pointer: fine) {
   .star-plate > a:hover { background-color: light-dark(rgb(0 0 0 / 0.04), rgb(255 255 255 / 0.04)); }
   .star-x:hover { color: var(--foreground); }
