@@ -33700,6 +33700,35 @@ class CleanTheme(PageInChrome):
             return original(h)
         return mock.patch.object(cls, "stream", delayed)
 
+    def test_the_phone_apps_own_skeleton_is_the_pages_skeleton(self):
+        # the owner (14.12): "why can't we show the skeleton at once?" — the app opens on the list's skeleton, drawn by itself (the
+        # launch screen, its window before the page) from mobile/shell/skeleton.json, then the page's own fades in over the same
+        # plates. The file is the page's skeleton measured (mobile/tools/skeleton.py): it must still be, plate by plate, in both
+        # looks — a change of the page's skeleton without the tool run again would make the hand-over jump
+        import importlib.util
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        spec = importlib.util.spec_from_file_location("app_skeleton", os.path.join(root, "mobile", "tools", "skeleton.py"))
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        with open(tool.MEASURE, encoding="utf-8") as f:
+            probe = f.read()
+        with open(tool.SPEC, encoding="utf-8") as f:
+            want = json.load(f)
+        got = {}
+        for look in ("light", "dark"):
+            with self.sk_stream_held(seconds=8):
+                r = self.page({"size": [tool.WIDTH, tool.HEIGHT]}, {"touch": True}, {"go": "about:blank"},
+                              {"local": {"hub.theme": json.dumps({"id": f"core:clean-{look}"})}},
+                              {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": tool.APP},
+                              {"until": "!!document.getElementById('sk-list') && document.documentElement.classList.contains('app-switch')", "ms": 8000},
+                              {"sleep": 500}, {"eval": probe}, {"touch": False})
+            self.assertTrue(r[5]["until"], f"{look}: no skeleton in the app's window")
+            got[look] = json.loads(r[7]["eval"])
+            self.assertEqual(got[look]["dark"], look == "dark")
+        self.assertEqual(got["light"]["plates"], got["dark"]["plates"], "the plates stand where they do in both looks")
+        self.assertEqual(tool.differences(want, tool.spec(got["light"], got["dark"])), [],
+                         "mobile/shell/skeleton.json is not the page's skeleton: run python3 mobile/tools/skeleton.py --write --images")
+
     def test_in_the_phone_app_the_limits_plate_stands_in_the_chips_row_and_the_limits_come_to_its_place(self):
         # the app that switches hubs (html.app-switch) heads its list with the chips' row and the limits at its right end: until the
         # first snapshot the plate of the limits stands there (not in the footer, which that head leaves empty) and the live limits then
