@@ -70,6 +70,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   the setter itself does not arrive a second time; waits one after another hold the lines an hour at most, and a long
   run of them keeps the first and the latest ones with "[…]" between. Nothing to enable: restart the hub
   (`hub restart`) — thanks: @summers-julia (PR #171)
+- Phone app (Android): with the keyboard up the hub's page reaches the keyboard's top again on phones that cut the window
+  above the keyboard (Android 17 among them); it was a thin strip under the header with emptiness below. Comes with the
+  next app build.
 
 ## 2026-12-13
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's

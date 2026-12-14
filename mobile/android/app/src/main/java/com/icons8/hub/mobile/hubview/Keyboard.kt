@@ -14,4 +14,16 @@ object Keyboard {
      */
     fun padding(bars: Int, ime: Int, containerBottom: Int, displayBottom: Int): Int =
         if (ime <= 0) bars else maxOf(0, containerBottom - (displayBottom - ime))
+
+    /**
+     * Sets a changed padding [now], or [later] when it was found inside a layout pass. The system cuts the window's root
+     * above the keyboard after the inset has come, and the page's layout listener finds then that the padding must drop:
+     * a padding set right there is kept, but View.layout clears the request for a new pass after its listeners, so the
+     * page stays where the old padding put it — the keyboard taken off twice, a strip under the header. [later] puts it
+     * on the main loop's next turn, outside the pass.
+     */
+    fun apply(changed: Boolean, inLayout: Boolean, later: () -> Unit, now: () -> Unit) {
+        if (!changed) return
+        if (inLayout) later() else now()
+    }
 }
