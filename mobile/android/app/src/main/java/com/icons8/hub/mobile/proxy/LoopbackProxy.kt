@@ -237,9 +237,7 @@ class LoopbackProxy(
     /** A 200 of a kept file kept and passed whole, when it fits; false — too big: not kept, the caller passes it on. */
     private fun keepCopy(name: String, r: okhttp3.Response, down: List<Pair<String, String>>, h: List<Pair<String, String>>,
                          lang: String, out: java.io.OutputStream): Boolean {
-        val size = r.body.source().let { it.request(PageStore.MAX + 1L); it.buffer.size }
-        if (size > PageStore.MAX) return false
-        val bytes = r.body.bytes()
+        val bytes = fitting(r) ?: return false
         store!!.put(name, down, bytes, lang)
         Http.writeHead(out, r.code, r.message, h + ("Content-Length" to bytes.size.toString()))
         out.write(bytes)
@@ -247,6 +245,10 @@ class LoopbackProxy(
         if (open) events.answered()
         return true
     }
+
+    /** The whole body of a 200 when it fits a kept copy (PageStore.MAX); null — too big, left unread to pass it on. */
+    private fun fitting(r: okhttp3.Response): ByteArray? =
+        r.body.source().let { it.request(PageStore.MAX + 1L); if (it.buffer.size > PageStore.MAX) null else r.body.bytes() }
 
     /** The hub's answer to the WebView as it comes: its head, then its body in chunks (none when it has none). */
     private fun pass(r: okhttp3.Response, h: List<Pair<String, String>>, noBody: Boolean, out: java.io.OutputStream) {
@@ -276,15 +278,9 @@ class LoopbackProxy(
             (paths?.execute(false, request) ?: client.newCall(request).execute()).use { r ->
                 val a = Answer.recheck(r.code, r.header("Content-Type")) { r.peekBody(4096).string() }
                 if (a.revoked && open) events.revoked()
-                when (a.copy) {
-                    Answer.CopyAct.NONE -> {}
-                    Answer.CopyAct.KEEP -> {
-                        val bytes = r.body.source().let { it.request(PageStore.MAX + 1L); if (it.buffer.size > PageStore.MAX) null else r.body.bytes() }
-                        if (bytes == null) store?.remove(name)
-                        else store?.put(name, rules.downstreamHeaders(r.headers.map { it.first to it.second }), bytes, e.lang)
-                    }
-                    Answer.CopyAct.DROP -> store?.remove(name)
-                }
+                val bytes = if (a.copy == Answer.CopyAct.KEEP) fitting(r) else null
+                if (bytes != null) store?.put(name, rules.downstreamHeaders(r.headers.map { it.first to it.second }), bytes, e.lang)
+                else if (a.copy != Answer.CopyAct.NONE) store?.remove(name)
             }
         } catch (ex: IOException) {
             if (reason(ex) == "key_changed" && open) events.failed("key_changed")
