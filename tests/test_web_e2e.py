@@ -29983,9 +29983,9 @@ class CleanTheme(PageInChrome):
                                 {**go, "init": self.AS_APP}, ready, {"eval": self.EDGES},
                                 {"touch": False})[-2]
                 app, browser = json.loads(app["eval"]), json.loads(browser["eval"])
-                self.assertEqual(browser, {"app": False, "vp": "width=device-width, initial-scale=1",
+                self.assertEqual(browser, {"app": False, "vp": "width=device-width, initial-scale=1, interactive-widget=resizes-content",
                                            "radius": "16px" if theme == "clean" else "0px", "top": "none", "list": "none"})
-                self.assertEqual(app, {"app": True, "vp": "width=device-width, initial-scale=1, viewport-fit=cover",
+                self.assertEqual(app, {"app": True, "vp": "width=device-width, initial-scale=1, interactive-widget=resizes-content, viewport-fit=cover",
                                        "radius": "0px", "top": "solid", "list": "solid"})
 
     # ---- the phone app's "back": the screen follows the finger (js/swipeback.js)
