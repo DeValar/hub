@@ -282,7 +282,7 @@ def move(st, d, event, ev, ctx, first=False, said=None, held=""):
                     text += "\n\n" + CLOSE_IT.format(id=d["id"])
                 ctx["new_message"](st, f"m{ev['seq']}x1", d["for_session"], text, ev["ts"],
                                    origin=forms.from_session(name, forms.is_hub(st, name)) + f", reply to task {d['id']}", task=d["id"],
-                                   frm=forms.origin_from("session", name))
+                                   frm=forms.origin_from("session", name), cause=forms.RESULT)
                 sent = True
             # the task's recipient is the hub itself, and we already gave it the full result ("reply to task dN") in
             # this turn: a separate REPLIED "from the core" would duplicate it (2026-10-14). If the result was
@@ -296,7 +296,7 @@ def move(st, d, event, ev, ctx, first=False, said=None, held=""):
                 # the hub gets no REPLIED here, so without it nobody would close the task (review of PR #31)
                 if not sent and (text.strip() != "—" or told):
                     ctx["new_message"](st, f"m{ev['seq']}x1", d["for_session"], CLOSE_IT.format(id=d["id"]), ev["ts"],
-                                       origin=forms.ORIGIN_CORE, task=d["id"])
+                                       origin=forms.ORIGIN_CORE, task=d["id"], cause=forms.RESULT)
                 continue
             if sent and up.get("kind") == "hub":
                 continue
@@ -312,10 +312,10 @@ def move(st, d, event, ev, ctx, first=False, said=None, held=""):
                       SESSION_WORD.format(name=d["for_session"]) if d.get("for_session") else TO_HUB)
             more = act == "followup" and not first
             ctx["notify"](ev, (REPLIED_MORE if more else REPLIED).format(id=d["id"], name=name, target=target, short=short),
-                          task=d["id"])
+                          task=d["id"], cause=forms.RESULT)
         elif act == "stopped":
             cut = cut_words(ev)
-            ctx["notify"](ev, STOPPED_HUB.format(id=d["id"], name=name, cut=cut), task=d["id"])
+            ctx["notify"](ev, STOPPED_HUB.format(id=d["id"], name=name, cut=cut), task=d["id"], cause=forms.RESULT)
             up = st["sessions"].get(d.get("for_session") or "") or {}
             if up and up.get("kind") != "hub":   # whoever waits for the result should know there will be none
                 from core import executors
@@ -330,7 +330,7 @@ def move(st, d, event, ev, ctx, first=False, said=None, held=""):
                 # task: its turn on this message continues its task (like the reply to the task above)
                 ctx["new_message"](st, f"m{ev['seq']}x1", up["name"],
                                    STOPPED_SESSION.format(id=d["id"], name=name, cut=cut, how=how), ev["ts"],
-                                   origin=forms.ORIGIN_CORE, task=d["id"])
+                                   origin=forms.ORIGIN_CORE, task=d["id"], cause=forms.RESULT)
         elif act == "trim":
             if isinstance(d.get("context"), str) and len(d["context"]) > CONTEXT_KEEP:
                 # the "Waiting for the owner's yes" line is the yes_note field: nobody needs its stub (open_task
@@ -353,7 +353,8 @@ def move(st, d, event, ev, ctx, first=False, said=None, held=""):
             ctx["sleep"](name, ev)
         elif act == "timeout":
             d["timed_out"] = True
-            ctx["notify"](ev, TIMEOUT_HUB.format(id=d["id"], name=name, minutes=TIMEOUT_SECONDS // 60), task=d["id"])
+            ctx["notify"](ev, TIMEOUT_HUB.format(id=d["id"], name=name, minutes=TIMEOUT_SECONDS // 60), task=d["id"],
+                          cause=forms.REMIND)
 
 
 def closes_itself(st, d, me):
@@ -1197,9 +1198,10 @@ def _passed_on(st, sess, d, ev, data, ctx):
     up = st["sessions"].get(d.get("for_session") or "") or {}
     if up and up.get("kind") != "hub":
         if up["name"] not in (sess.get("sent_in_turn") or []):   # it wrote to it in this turn itself: it already knows
-            ctx["new_message"](st, f"m{ev['seq']}x1", up["name"], line, ev["ts"], origin=forms.ORIGIN_CORE)
+            ctx["new_message"](st, f"m{ev['seq']}x1", up["name"], line, ev["ts"], origin=forms.ORIGIN_CORE,
+                               cause=forms.RESULT)
     elif not d.get("for"):
-        ctx["notify"](ev, line, task=d["id"])
+        ctx["notify"](ev, line, task=d["id"], cause=forms.RESULT)
     return True
 
 
@@ -1550,7 +1552,8 @@ def poke(st, d, ev, ctx, step, idle, mark):
         d.pop("open_read", None)
         mins = round((ev["ts"] - idle) / 60)
         text = OPEN_NUDGE_TEXT.format(id=d["id"], mins=mins)
-        ctx["new_message"](st, f"m{ev['seq']}", name, text, ev["ts"], origin=forms.ORIGIN_CORE, for_delegation=d["id"])
+        ctx["new_message"](st, f"m{ev['seq']}", name, text, ev["ts"], origin=forms.ORIGIN_CORE, for_delegation=d["id"],
+                           cause=forms.REMIND)
         trail(st, d["id"], BY_CORE, OPEN_NUDGE_TRAIL.format(mins=mins))
         return
     d["open_fact"] = True
@@ -1562,9 +1565,9 @@ def poke(st, d, ev, ctx, step, idle, mark):
     if closes_itself(st, d, st["sessions"].get(name)):   # the session that set it closes it, not the hub
         ctx["new_message"](st, f"m{ev['seq']}", d["for_session"],
                            OPEN_FACT_SETTER.format(id=did, mins=mins, name=name, how=how), ev["ts"],
-                           origin=forms.ORIGIN_CORE, task=did)
+                           origin=forms.ORIGIN_CORE, task=did, cause=forms.REMIND)
         return
-    ctx["notify"](ev, OPEN_FACT_TEXT.format(id=did, mins=mins, name=name, how=how), task=did)
+    ctx["notify"](ev, OPEN_FACT_TEXT.format(id=did, mins=mins, name=name, how=how), task=did, cause=forms.REMIND)
 
 
 def nudge_at(st, d, queued=None, now=None, kids=None):
@@ -1588,11 +1591,13 @@ def nudge(st, d, ev, ctx):
         trail(st, d["id"], BY_CORE, NUDGES_TRAIL.format(n=n - 1))
         if not d["timed_out"]:
             d["timed_out"] = True   # one fact to the hub: the 90-minute TIMEOUT is not needed after it
-            ctx["notify"](ev, NUDGES_FACT.format(id=d["id"], name=name, mins=mins, n=n - 1), task=d["id"])
+            ctx["notify"](ev, NUDGES_FACT.format(id=d["id"], name=name, mins=mins, n=n - 1), task=d["id"],
+                          cause=forms.REMIND)
         return
     who = (FROM_OWNER if d["for"] else SESSION_WORD.format(name=d["for_session"]) if d.get("for_session") else FROM_HUB)
     text = (NUDGE_LAST if n == len(NUDGES) - 1 else NUDGE_TEXT).format(id=d["id"], who=who, mins=mins)
-    ctx["new_message"](st, f"m{ev['seq']}", name, text, ev["ts"], origin=forms.ORIGIN_CORE, for_delegation=d["id"])
+    ctx["new_message"](st, f"m{ev['seq']}", name, text, ev["ts"], origin=forms.ORIGIN_CORE, for_delegation=d["id"],
+                       cause=forms.REMIND)
     trail(st, d["id"], BY_CORE, NUDGE_TRAIL.format(n=n))
 
 

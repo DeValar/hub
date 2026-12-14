@@ -414,6 +414,8 @@ class Hub:
         self.since_snapshot = getattr(self, "since_snapshot", 0) + 1
         if self.snapshot_due() == "periodic":
             self.snapshot("periodic")
+        if type == "turn.started" and isinstance(data, dict):
+            data = self.turn_cause(entity, data)
         ev = self.journal.event(type, entity, data, src=src, ts=self.clock(), dedup=dedup)
         if by is not None:
             ev["by"] = by
@@ -438,6 +440,15 @@ class Hub:
         for action in actions:
             self.execute(action)
         return ev
+
+    def turn_cause(self, name, data):
+        """A turn's start as the journal keeps it: with cause (core/forms.CAUSES) when the hub itself raised a new turn —
+        the code of the message its label names, known to the core alone (reducer.turn_cause, before the fold takes the
+        start). Whoever wrote the start (the hook, the host, an inbox file, a module) does not know it, so a cause it
+        brings is not kept (the stats report counts turns by it)."""
+        data = {k: v for k, v in data.items() if k != "cause"}
+        cause = reducer.turn_cause(self.state, name, data.get("marker"))
+        return {**data, "cause": cause} if cause else data
 
     def rejection(self, ev, why, mod=None):
         """Rejection of fact ev with reason why — as the next number. mod — a module with core.write rejected it (verdict reject)."""
