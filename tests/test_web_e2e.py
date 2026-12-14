@@ -32383,34 +32383,41 @@ class CleanTheme(PageInChrome):
                  " const row = (q) => { const b = h.querySelector(q); return b && getComputedStyle(b).display !== 'none'"
                  " ? Math.round(r(b).top) < Math.round(r(h.querySelector(':scope > .head-name')).bottom) : null; };"
                  " return { w: Math.round(r(n).width), split, turn: row(':scope > .stop-turn'), exec: row(':scope > .stop-exec') }; })())")
-        for theme in ("classic", "clean"):
-            for width in (320, 390):
-                for ua in (self.AS_APP, self.AS_APP_SWITCH):
-                    def look(at):
-                        got = self.page({"size": [width, 741]}, {"touch": True}, {"safe": {"bottom": 34}}, {"go": "about:blank"},
-                                        {"local": {"hub.theme": json.dumps({"id": f"core:{theme}"})}},
-                                        {"go": f"http://127.0.0.1:{self.port}/#/s/{at}", "look": None, "init": ua},
-                                        {"until": "!!document.querySelector('main > .head .head-name > h2') && !!document.querySelector('main > .head > .stop-turn')", "ms": 8000},
-                                        {"sleep": 300}, {"eval": probe})
-                        self.assertTrue(got[-3]["until"], got)
-                        return json.loads(got[-1]["eval"])
-                    with self.subTest(theme=theme, width=width, switch=ua == self.AS_APP_SWITCH):
-                        ex, short = look(name), look("maps")
-                        self.assertEqual(ex["split"], [], ex)
+        # the report came from a Russian page: its "Stop executor" is the longest label of the bar (~240 px)
+        from unittest import mock
+        cfg = os.path.join(self.state, "hub-lang.json")
+        with open(cfg, "w") as f:
+            json.dump({"update": {"enabled": False}, "language": "ru"}, f)
+        for theme, width, ua, lang in [(th, w, ua, lang) for lang in ("en", "ru") for th in ("classic", "clean")
+                                       for w in (320, 390) for ua in (self.AS_APP, self.AS_APP_SWITCH)]:
+            with mock.patch.dict(os.environ, {"HUB_CONFIG": cfg} if lang == "ru" else {}):
+                def look(at):
+                    got = self.page({"size": [width, 741]}, {"touch": True}, {"safe": {"bottom": 34}}, {"go": "about:blank"},
+                                    {"local": {"hub.theme": json.dumps({"id": f"core:{theme}"})}},
+                                    {"go": f"http://127.0.0.1:{self.port}/#/s/{at}", "look": None, "init": ua},
+                                    {"until": "!!document.querySelector('main > .head .head-name > h2') && !!document.querySelector('main > .head > .stop-turn')", "ms": 8000},
+                                    {"sleep": 300}, {"eval": probe})
+                    self.assertTrue(got[-3]["until"], got)
+                    return json.loads(got[-1]["eval"])
+                with self.subTest(theme=theme, width=width, switch=ua == self.AS_APP_SWITCH, lang=lang):
+                    ex, short = look(name), look("maps")
+                    self.assertEqual(ex["split"], [], ex)
+                    self.assertEqual(short["split"], [], short)
+                    if theme == "classic":   # Clean has a bar of its own (it hides "Stop executor"): as it was
                         self.assertGreaterEqual(ex["w"], 120, ex)
-                        self.assertIn(ex["exec"], (False, None), ex)       # not beside the name (Clean hides it)
-                        self.assertEqual(short["split"], [], short)
-                        if theme == "classic":
-                            self.assertTrue(short["turn"], short)          # a short name: "Stop" stays in its row
-        shots = os.environ.get("HUB_TEST_SHOTS")   # a folder: the header as pictures, Classic light and dark, Clean, a wide window
+                        self.assertFalse(ex["exec"], ex)               # not beside the name: on the next row
+                        if not (lang == "ru" and width == 320):   # "Stop turn" there is ~150 px: no room beside any name
+                            self.assertTrue(short["turn"], short)      # a short name: "Stop" stays in its row
+        shots = os.environ.get("HUB_TEST_SHOTS")   # a folder: the Russian header as pictures, Classic light and dark, Clean, wide
         for look, scheme, width in ((("classic", "light", 320), ("classic", "dark", 320), ("classic", "light", 390),
                                      ("classic", "dark", 390), ("clean", "light", 390), ("classic", "light", 1300)) if shots else ()):
-            self.page({"size": [width, 741]}, {"touch": width < 600}, {"safe": {"bottom": 34}}, {"go": "about:blank"},
-                      {"local": {"hub.theme": json.dumps({"id": f"core:{look}"})}},
-                      {"go": f"http://127.0.0.1:{self.port}/#/s/{name}", "look": None, "init": self.AS_APP_SWITCH},
-                      {"until": "!!document.querySelector('main > .head > .stop-turn')", "ms": 8000}, {"sleep": 400},
-                      {"shot": os.path.join(shots, f"exec-head-{look}-{scheme}-{width}.png"), "theme": scheme,
-                       "clip": [0, 0, width, 200], "scale": 2 if width < 600 else 1})
+            with mock.patch.dict(os.environ, {"HUB_CONFIG": cfg}):
+                self.page({"size": [width, 741]}, {"touch": width < 600}, {"safe": {"bottom": 34}}, {"go": "about:blank"},
+                          {"local": {"hub.theme": json.dumps({"id": f"core:{look}"})}},
+                          {"go": f"http://127.0.0.1:{self.port}/#/s/{name}", "look": None, "init": self.AS_APP_SWITCH},
+                          {"until": "!!document.querySelector('main > .head > .stop-turn')", "ms": 8000}, {"sleep": 400},
+                          {"shot": os.path.join(shots, f"exec-head-{look}-{scheme}-{width}.png"), "theme": scheme,
+                           "clip": [0, 0, width, 340 if width < 600 else 120], "scale": 2 if width < 600 else 1})
 
     def test_in_the_phone_app_the_line_under_a_chats_header_stands_under_the_bar(self):
         # the review of the one bar: a session with a line under its header (.head-meta: background work, a direction's
