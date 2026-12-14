@@ -102,6 +102,7 @@ final class LoadingView: UIView {
 
     /// The skeleton over the page (again after "Try again": the failure's words go).
     private func ground() {
+        going = false   // first: the fade's completion, called by the removal below, then leaves the screen as it is
         layer.removeAllAnimations()
         body.isHidden = true
         skeleton.isHidden = false
@@ -109,16 +110,26 @@ final class LoadingView: UIView {
         alpha = 1
     }
 
+    /// On its way out (the fade runs): away() starts it once — a second start would end the first early (its completion
+    /// called unfinished) and cut the fade.
+    private var going = false
+
+    /// It is on the window and not on its way out: the window looks at the page often while it is (watchState).
+    var covering: Bool { !isHidden && !going }
+
     /// The screen goes, the page under it shows: the same plates at the same places on the same ground, so it fades (ease
-    /// out, short), nothing jumps; with Reduce Motion it goes at once.
+    /// out, short), nothing jumps; with Reduce Motion it goes at once. Once: ground() and failed() stop it.
     private func away() {
-        guard !isHidden else { return }
+        guard covering else { return }
+        going = true
         let gone = {
-            if self.stage == .state || self.stage == .ready { self.isHidden = true }
+            guard self.going else { return }   // stopped by ground() or failed(): the screen they set stays
+            self.going = false
+            self.isHidden = true
             self.alpha = 1
         }
         if UIAccessibility.isReduceMotionEnabled { return gone() }
-        UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveEaseOut, .beginFromCurrentState],
+        UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveEaseOut],
                        animations: { self.alpha = 0 }, completion: { _ in gone() })
     }
 
@@ -161,6 +172,7 @@ final class LoadingView: UIView {
         status.text = Self.text(reason == "offline" ? "loading_err_offline"
                                 : reason == "unreachable" ? "loading_err_unreachable"
                                 : reason == "state" ? "loading_err_state" : "loading_err_channel")
+        going = false
         layer.removeAllAnimations()
         skeleton.isHidden = true   // the words on the bare ground: plates under them would read as a list that is there
         body.isHidden = false

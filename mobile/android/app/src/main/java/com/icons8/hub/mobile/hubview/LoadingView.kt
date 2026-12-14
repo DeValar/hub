@@ -89,18 +89,28 @@ class LoadingView(context: Context, name: String, private val dark: Boolean,
     /** The skeleton over the page (again after "Try again": the failure's words go). */
     private fun ground() {
         animate().cancel()
+        going = false
         body.alpha = 0f
         skeleton.visibility = View.VISIBLE
         visibility = View.VISIBLE
         alpha = 1f
     }
 
+    /** It is on the window and not on its way out: the window looks at the page often while it is (HubWindow.waitForState). */
+    val covering get() = visibility == View.VISIBLE && !going
+
+    /** On its way out (the fade runs): away() starts it once — a second start would cancel the first, and a cancelled
+     *  animator never runs its end action, leaving the screen over the page, invisible and catching its taps. */
+    private var going = false
+
     /** The screen goes, the page under it shows: the same plates at the same places, so a short fade (ease out; none when the
-     *  system's animations are off — the animator's scale is 0), nothing jumps. */
+     *  system's animations are off — the animator's scale is 0), nothing jumps. Once: ground() and failed() stop it. */
     private fun away() {
-        if (visibility != View.VISIBLE) return
+        if (!covering) return
+        going = true
         animate().alpha(0f).setDuration(FADE).setInterpolator(android.view.animation.DecelerateInterpolator()).withEndAction {
-            if (stage == Stage.STATE || stage == Stage.READY) visibility = View.GONE
+            going = false
+            visibility = View.GONE
             alpha = 1f
         }.start()
     }
@@ -182,6 +192,8 @@ class LoadingView(context: Context, name: String, private val dark: Boolean,
         spinner.visibility = View.GONE
         actions.visibility = View.VISIBLE
         skeleton.visibility = View.GONE   // the words on the bare ground: plates under them would read as a list that is there
+        animate().cancel()   // a failure during the fade out: the screen stays, not faded and snapped back
+        going = false
         body.animate().cancel()
         body.alpha = 1f
         visibility = View.VISIBLE

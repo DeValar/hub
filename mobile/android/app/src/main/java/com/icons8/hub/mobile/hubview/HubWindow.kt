@@ -526,7 +526,7 @@ class HubWindow(
                 if (loading.stage != LoadingView.Stage.STATE) return@evaluateJavascript
                 val a = (v?.trim('"') ?: "").split(',')
                 val s = a.getOrNull(0) ?: ""
-                if (a.getOrNull(1) == "true") loading.drawn()   // the page's first screen is there: the ground goes
+                if (a.getOrNull(1) == "true" && loading.covering) loading.drawn()   // the page's first screen is there: the ground goes, once
                 val took = SystemClock.elapsedRealtime() - since
                 when {
                     s == "ok" || s == "old" || s == "cached" || s == "signin" -> {
@@ -541,7 +541,7 @@ class HubWindow(
                         loading.failed("state")
                     }
                     // looked at often until the first screen is drawn (the ground is over it), then as before
-                    else -> view.postDelayed({ waitForState(view, since) }, if (loading.visibility == View.VISIBLE) 50L else 250L)
+                    else -> view.postDelayed({ waitForState(view, since) }, if (loading.covering) 50L else 250L)
                 }
             }
         }

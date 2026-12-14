@@ -450,7 +450,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
             guard let self, self.loading.stage == .state else { return }
             let a = v as? [Any] ?? []
             let s = a.first as? String ?? ""
-            if a.count > 1, a[1] as? Bool == true { self.loading.drawn() }
+            if a.count > 1, a[1] as? Bool == true, self.loading.covering { self.loading.drawn() }   // once: the ground goes
             // "cached": the hub as last seen, drawn from the page's own store while its stream is on its way (appcache.js)
             // "signin": the hub's own sign-in form (its page's password) — shown, nothing to wait for
             if s == "ok" || s == "old" || s == "cached" || s == "signin" {
@@ -477,7 +477,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
                 self.loading.failed("state")
             } else {
                 // looked at often until the first screen is drawn (the ground is over it), then as before
-                let next: TimeInterval = self.loading.isHidden ? 0.25 : 0.05
+                let next: TimeInterval = self.loading.covering ? 0.05 : 0.25
                 DispatchQueue.main.asyncAfter(deadline: .now() + next) { [weak self] in self?.waitForState(since: since) }
             }
         }

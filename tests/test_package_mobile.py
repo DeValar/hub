@@ -194,5 +194,44 @@ class LaunchSkeleton(unittest.TestCase):
         self.assertIn("a.startTime = -(performance.timeOrigin % sweep)", page)
 
 
+class LoadingScreen(unittest.TestCase):
+    """The window's own screen over the page while the hub loads (LoadingView, iOS and Android): read from the code, the
+    native builds are checked on devices."""
+
+    HUB = os.path.join("android", "app", "src", "main", "java", "com", "icons8", "hub", "mobile", "hubview")
+
+    def read(self, *path):
+        with open(os.path.join(mobile.MOBILE, *path), encoding="utf-8") as f:
+            return f.read()
+
+    @staticmethod
+    def body(code, head):
+        # the body of a function: from its head to the next line at its own indent that closes it
+        start = code.index(head)
+        indent = code[code.rindex("\n", 0, start) + 1:start]
+        end = code.index("\n" + indent + "}", start)
+        return code[start:end]
+
+    def test_the_screen_fades_out_once_and_the_window_polls_by_that(self):
+        # the window looks at the page every 50 ms until it is drawn: a fade started again on every look cancels the one
+        # before (Android: its end action never runs, the screen stays over the page catching taps; iOS: the completion of
+        # the cut fade hides the screen early)
+        kt = self.read(self.HUB, "LoadingView.kt")
+        swift = self.read("ios", "App", "App", "Hub", "LoadingView.swift")
+        for code, head in ((kt, "private fun away()"), (swift, "private func away()")):
+            away = self.body(code, head)
+            self.assertIn("covering", away.split("\n")[1], "away() returns at once when it is already going")
+            self.assertIn("going = true", away)
+        self.assertNotIn("beginFromCurrentState", self.body(swift, "private func away()"))
+        self.assertIn("loading.covering) 50L else 250L", self.read(self.HUB, "HubWindow.kt"))
+        self.assertIn("self.loading.covering ? 0.05 : 0.25", self.read("ios", "App", "App", "Hub", "HubWindow.swift"))
+
+    def test_a_failure_during_the_fade_out_stops_the_fade(self):
+        kt = self.body(self.read(self.HUB, "LoadingView.kt"), "fun failed(reason: String)")
+        self.assertIn("\n        animate().cancel()", kt)
+        swift = self.body(self.read("ios", "App", "App", "Hub", "LoadingView.swift"), "func failed(_ reason: String)")
+        self.assertLess(swift.index("going = false"), swift.index("layer.removeAllAnimations()"))
+
+
 if __name__ == "__main__":
     unittest.main()
