@@ -209,9 +209,10 @@ export function buildComposer(props) {
   // and Clean's fade in an empty field). scrollHeight and clientHeight are both whole there, equal, so only the scroll range
   // shows it: the field is asked to scroll as far as it can; if it can, it gets a pixel more.
   // Not when a cap clips it (40% of the window, a theme's own max-height in any unit): it scrolls on purpose. A clip is more than
-  // a rounding apart, scrollHeight over clientHeight; the CSS value is not parsed (a percentage is not pixels). Its scroll position stays
-  const fit = () => {
-    if (shown >= innerHeight * 0.4 || ta.scrollHeight - ta.clientHeight > 1) return;
+  // a rounding apart, the text's height (the scrollHeight grow() has just read: a second read is one more page layout per
+  // keystroke) over clientHeight; the CSS value is not parsed (a percentage is not pixels). Its scroll position stays
+  const fit = (text) => {
+    if (shown >= innerHeight * 0.4 || text - ta.clientHeight > 1) return;
     const top = ta.scrollTop;
     ta.scrollTop = 1e6;
     const short = ta.scrollTop > 0;
@@ -227,14 +228,15 @@ export function buildComposer(props) {
     sized = sig;
     if (force !== true && measuredText !== null && measuredAt === innerHeight && ta.value.startsWith(measuredText)) {
       measuredText = ta.value;
-      const need = Math.min(ta.scrollHeight, innerHeight * 0.4);
-      if (need > shown) { shown = need; ta.style.height = need + "px"; fit(); }
+      const text = ta.scrollHeight, need = Math.min(text, innerHeight * 0.4);
+      if (need > shown) { shown = need; ta.style.height = need + "px"; fit(text); }
       return;
     }
     ta.style.height = "auto";
-    shown = Math.min(ta.scrollHeight, innerHeight * 0.4);
+    const text = ta.scrollHeight;
+    shown = Math.min(text, innerHeight * 0.4);
     ta.style.height = shown + "px";
-    fit();
+    fit(text);
     measuredText = ta.value; measuredAt = innerHeight;
   };
 
