@@ -681,6 +681,9 @@ class HubWindow(
         const val SWITCHER_DP = 32   // the strip of a phone with several hubs: a line, the whole width is the touch
         const val STATE_FOR = 45_000L   // ms the hub's first state may take after its page (megabytes on a big hub)
         const val KEPT_FOR = 15_000L    // ms the page's kept screen is looked for before its load (then the load decides)
+        /** The page drew the hub as last seen (appcache.js): its state "cached"; an earlier hub's page — html.from-cache. */
+        const val KEPT_PROBE = "(() => { const r = document.documentElement, h = r.getAttribute('data-hub-state');" +
+            " return h !== null ? h === 'cached' : r.classList.contains('from-cache'); })()"
         // the page's own mark of its first state (as the iOS window's): "ok" — the list is drawn from the hub's first
         // snapshot (html[data-snap] is "1"; the connection mark goes on earlier, when the stream opens, seconds before
         // the snapshot on a big hub); a page that has the attribute but not its value yet is still waiting ("wait", or
@@ -699,9 +702,6 @@ class HubWindow(
             " const s = d.dataset.s || 'wait', r = document.documentElement;" +
             " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;" +
             " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()"
-        /** The page drew the hub as last seen (appcache.js): its state "cached"; an earlier hub's page — html.from-cache. */
-        const val KEPT_PROBE = "(() => { const r = document.documentElement, h = r.getAttribute('data-hub-state');" +
-            " return h !== null ? h === 'cached' : r.classList.contains('from-cache'); })()"
         val TO = Regex("^s/[A-Za-z0-9._-]{1,80}(/q\\d{1,9})?$")
 
         /** The hub's own WebView profile (its cookies, storage, cache), deleted when the hub is forgotten. */

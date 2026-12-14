@@ -439,6 +439,8 @@ test("back to the list and into the hub again: the same page, not loaded again",
   await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
   const port = await until("the window", async () => (await windowPage()).split(":")[2]?.replace(/\D.*$/, ""));
   await until("the page live", () => cdp(`127.0.0.1:${port}`, "['ok', 'warn'].includes(document.querySelector('#conn .dot')?.dataset.s)"));
+  if (EARLIER_HUB) assert.equal(await cdp(`127.0.0.1:${port}`, STATE), null, "an earlier hub's page has no word of its own");
+  else await until("the page's own word: the list is there", () => cdp(`127.0.0.1:${port}`, STATE).then((s) => s === "ok"));
   const born = await cdp(`127.0.0.1:${port}`, "(window.__stay = 7, performance.timeOrigin)");
   await cdp("localhost", "Capacitor.Plugins.HubView.close().then(() => 1)");   // the list, as the back gesture leaves
   await until("the window off the screen", async () => !(await windowPage()));
@@ -527,17 +529,16 @@ test("a stream opened, its first snapshot late: the loading screen stays until t
     });
     const waiting = await until("the stream open, no snapshot yet, the screen still there", async () => {
       if (!screen().includes("Getting the hub's sessions")) return false;
-      const p = await cdp(`127.0.0.1:${port}`, `({ s: document.querySelector('#conn .dot')?.dataset.s, snap: document.documentElement.getAttribute('data-snap'), state: ${STATE} })`);
+      const p = await cdp(`127.0.0.1:${port}`, "({ s: document.querySelector('#conn .dot')?.dataset.s, snap: document.documentElement.getAttribute('data-snap') })");
       return p.s === "ok" && p;
     }, 20000);
     assert.equal(waiting.snap, "", `the connection mark is on, the first snapshot is not: ${JSON.stringify(waiting)}`);
-    assert.equal(waiting.state, EARLIER_HUB ? null : "", `the page's own word: not there yet (${JSON.stringify(waiting)})`);
+    assert.equal(await cdp(`127.0.0.1:${port}`, STATE), EARLIER_HUB ? null : "", "the page's own word: not there yet");
     await sleep(2000);
     assert.ok(screen().includes("Getting the hub's sessions"), "the screen holds while the connection mark is on and the list is not");
     await until("the screen gone", () => !/Getting the hub's sessions|Loading the hub|Connecting/.test(screen()), 30000);
-    const p = await cdp(`127.0.0.1:${port}`, `({ snap: document.documentElement.dataset.snap, rows: document.querySelectorAll('[data-session], .srow, .feed [data-key]').length, state: ${STATE} })`);
+    const p = await cdp(`127.0.0.1:${port}`, "({ snap: document.documentElement.dataset.snap, rows: document.querySelectorAll('[data-session], .srow, .feed [data-key]').length })");
     assert.equal(p.snap, "1", `the list was there when the screen went: ${JSON.stringify(p)}`);
-    assert.equal(p.state, EARLIER_HUB ? null : "ok", `the page's own word: ${JSON.stringify(p)}`);
   }); } finally {
     fs.rmSync(path.join(tmp, "late-snapshot"), { force: true });
   }
