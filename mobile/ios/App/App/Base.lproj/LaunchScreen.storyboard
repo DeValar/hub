@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- The launch screen: the list's skeleton on the hub's ground, the pictures shot from the page's own skeleton by
-     mobile/tools/skeleton.py (Assets: LaunchSkeleton, held to the leading edge; LaunchSkeletonEnd, the plates at the rows'
+     mobile/tools/skeleton.py (Assets, mirrored in a right-to-left language as the page's plates: LaunchSkeleton, held to the leading edge; LaunchSkeletonEnd, the plates at the rows'
      end, to the trailing one; LaunchSkeletonFade, the list's fade at the bottom), under the status bar and above the home
      indicator as the window's page is: the fade ends at the safe area's bottom and the plates are cut there, as the
      launch cover (HubBridge) and the window end their list. The window (HubBridge, LoadingView) goes on drawing the same plates from shell/skeleton.json. -->
@@ -36,9 +36,9 @@
                         <color key="backgroundColor" name="LaunchBackground"/>
                         <constraints>
                             <constraint firstItem="sk1-St-art" firstAttribute="top" secondItem="Bcu-3y-fUS" secondAttribute="top" id="c01-sk-top"/>
-                            <constraint firstItem="sk1-St-art" firstAttribute="left" secondItem="Bcu-3y-fUS" secondAttribute="left" id="c02-sk-lea"/>
+                            <constraint firstItem="sk1-St-art" firstAttribute="leading" secondItem="Bcu-3y-fUS" secondAttribute="leading" id="c02-sk-lea"/>
                             <constraint firstItem="sk2-En-d00" firstAttribute="top" secondItem="Bcu-3y-fUS" secondAttribute="top" id="c03-en-top"/>
-                            <constraint firstItem="Bcu-3y-fUS" firstAttribute="right" secondItem="sk2-En-d00" secondAttribute="right" id="c04-en-tra"/>
+                            <constraint firstItem="Bcu-3y-fUS" firstAttribute="trailing" secondItem="sk2-En-d00" secondAttribute="trailing" id="c04-en-tra"/>
                             <constraint firstItem="sk3-Fa-de0" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="c05-fa-lea"/>
                             <constraint firstAttribute="trailing" secondItem="sk3-Fa-de0" secondAttribute="trailing" id="c06-fa-tra"/>
                             <constraint firstItem="Bcu-3y-fUS" firstAttribute="bottom" secondItem="sk3-Fa-de0" secondAttribute="bottom" id="c07-fa-bot"/>

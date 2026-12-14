@@ -420,16 +420,20 @@ class LoadingScreen(unittest.TestCase):
         self.assertIn("bridge?.executeOnMainThread { paintBackground() }", create)
         self.assertLess(create.index("super.onCreate(savedInstanceState)"), create.index("executeOnMainThread"))
 
-    def test_the_ios_launch_screens_pictures_keep_their_sides_in_a_right_to_left_language(self):
-        # the pictures are not mirrored: pinned by leading and trailing they would swap sides in Arabic, the list's plates
-        # at the right and the limits' plate at the left
-        import re
+    def test_the_ios_launch_screen_is_mirrored_in_a_right_to_left_language_as_the_cover(self):
+        # in Arabic the launch cover (SkeletonView, rtl) and the page mirror the plates: the launch screen's pictures are
+        # mirrored too (Xcode's "Left to Right, Mirrors") and pinned by leading and trailing, so nothing swaps sides at the
+        # hand-over; the tool writes the image sets so
+        import json
         story = self.read("ios", "App", "App", "Base.lproj", "LaunchScreen.storyboard")
-        for c in re.findall(r"<constraint [^>]*/>", story):
-            if 'secondItem="Bcu-3y-fUS"' in c and ("sk1-St-art" in c or "sk2-En-d00" in c):
-                self.assertNotRegex(c, r'Attribute="(leading|trailing)"', c)
-        self.assertIn('firstItem="sk1-St-art" firstAttribute="left" secondItem="Bcu-3y-fUS" secondAttribute="left"', story)
-        self.assertIn('firstItem="Bcu-3y-fUS" firstAttribute="right" secondItem="sk2-En-d00" secondAttribute="right"', story)
+        self.assertIn('firstItem="sk1-St-art" firstAttribute="leading" secondItem="Bcu-3y-fUS" secondAttribute="leading"', story)
+        self.assertIn('firstItem="Bcu-3y-fUS" firstAttribute="trailing" secondItem="sk2-En-d00" secondAttribute="trailing"', story)
+        for name in ("LaunchSkeleton", "LaunchSkeletonEnd"):
+            images = json.loads(self.read("ios", "App", "App", "Assets.xcassets", name + ".imageset", "Contents.json"))["images"]
+            self.assertEqual({i.get("language-direction") for i in images}, {"left-to-right"}, name)
+        tool = self.read("tools", "skeleton.py")
+        self.assertIn('e["language-direction"] = "left-to-right"', tool)
+        self.assertIn("imageset(name, files, mirrors=True)", tool)
 
     def test_an_answered_hello_is_not_turned_into_a_silent_hub(self):
         # Android: the hello's answers that end the open off the UI thread (the phone's key changed, revoked, the hub too old)

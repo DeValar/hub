@@ -177,8 +177,10 @@ def png(width, height, rows):
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
-def imageset(name, files):
-    """An image set of the asset catalog: files — {(appearance, scale): png bytes}, appearance "" or "dark"."""
+def imageset(name, files, mirrors=False):
+    """An image set of the asset catalog: files — {(appearance, scale): png bytes}, appearance "" or "dark". `mirrors`: the
+    picture is drawn for a left-to-right language and mirrored in a right-to-left one (Xcode's "Left to Right, Mirrors"),
+    as the page mirrors its skeleton."""
     d = os.path.join(ASSETS, name + ".imageset")
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
@@ -188,6 +190,8 @@ def imageset(name, files):
         with open(os.path.join(d, fn), "wb") as f:
             f.write(data)
         e = {"filename": fn, "idiom": "universal", "scale": f"{scale}x"}
+        if mirrors:
+            e["language-direction"] = "left-to-right"
         if look:
             e["appearances"] = [{"appearance": "luminosity", "value": "dark"}]
         images.append(e)
@@ -227,7 +231,7 @@ def images(hub, s):
                     files[(look, scale)] = base64.b64decode(shot["data"])
                 finally:
                     p.close()
-        imageset(name, files)
+        imageset(name, files, mirrors=True)   # in Arabic the page's plates are mirrored, and so are the pictures
     # the fade: the list's last fadeOut points go from the plates to the ground (the page's mask), 1 wide, stretched
     files = {}
     for look in ("", "dark"):
