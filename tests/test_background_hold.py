@@ -644,6 +644,25 @@ class Sent(Waiting):
         since = self.seq
         self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
         self.assertEqual([m["text"] for m in self.to("notes", since)], [])
+        # handed in all the same: no "worked longer than 90 minutes" later
+        sub = self.st["delegations"][self.sub["id"]]
+        self.assertEqual(sub["state"], "replied")
+        self.ev("timer.fired", self.sub["id"], ts=t0 + 2 * delegations.TIMEOUT_SECONDS, src="core", channel="core")
+        self.assertFalse([m for m in self.to("notes", since) + self.to("hub", since) if "TIMEOUT" in m["text"]])
+
+    def test_a_held_dash_released_by_the_timer_hands_the_task_in(self):
+        self.executor_waits("—")
+        t0 = self.st["delegations"][self.sub["id"]]["bg_held"]["ts"]
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
+        self.assertEqual(self.st["delegations"][self.sub["id"]]["state"], "replied")
+
+    def test_a_long_message_on_another_matter_does_not_swallow_the_held_report_it_ends_with(self):
+        # the wake turn asks the setter something long and ends with the very report it held: the report goes
+        self.executor_waits(REPORT)
+        since = self.seq
+        self.wake_sends("which of the two folders do you want the copy in, the old or the new one? " * 3, REPORT)
+        got = [m["text"] for m in self.to("notes", since)]
+        self.assertEqual(sum(REPORT in t for t in got), 1, got)
 
     def test_the_timer_release_is_not_taken_for_a_message_of_another_turn(self):
         # the release has no turn of its own: what the session sent the setter in its latest turn is another matter
@@ -801,6 +820,19 @@ class Clock(Waiting):
         self.ev("turn.stopped", "notes-ci", ts=t0 + 5001)
         (m,) = self.to("notes", since)
         self.assertEqual(m["text"], "all merged")
+
+    def test_a_long_turn_ending_with_the_report_released_mid_turn_sends_it_once(self):
+        self.executor_waits(REPORT)
+        t0 = self.st["delegations"][self.sub["id"]]["bg_held"]["ts"]
+        since = self.seq
+        self.ev("session.background", "notes-ci", tasks=[], ts=t0 + 1790)
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw1"]}, ts=t0 + 1795)
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD_MAX, src="core", channel="core")
+        self.ev("turn.result", "notes-ci", text=REPORT, ts=t0 + 5000)
+        self.ev("turn.stopped", "notes-ci", ts=t0 + 5001)
+        got = [m["text"] for m in self.to("notes", since)]
+        self.assertEqual(sum(REPORT in t for t in got), 1, got)
 
     def test_the_owners_question_keeps_the_held_report(self):
         # the wake turn asks the owner (a permission card): the task waits for him, then its result carries the report
