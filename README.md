@@ -436,7 +436,7 @@ Created by Pavel Malai ([@flagman](https://github.com/flagman))
 With the pull requests, bug reports and ideas of (most first; the whole list with what it counts is in
 [CONTRIBUTORS.md](CONTRIBUTORS.md)):
 
-- [@visualpharm](https://github.com/visualpharm): 199 pull requests, 4 reports and ideas
+- [@visualpharm](https://github.com/visualpharm): 200 pull requests, 4 reports and ideas
 - [@kalimullin](https://github.com/kalimullin): 162 pull requests, 5 reports and ideas
 - [@Eugenius-S](https://github.com/Eugenius-S): 95 pull requests
 - [@ManyLattice](https://github.com/ManyLattice): 63 pull requests, 5 reports and ideas
