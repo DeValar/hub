@@ -3065,7 +3065,8 @@ def _session_event(st, ev, data, actions):
                 text = LIMIT_CUT + BG_CUT_LIMIT.format(bg="; ".join(bg))
             # the continuation is in the cut turn's chain (core/chain.py): a reply to its message goes where it was asked
             again = {"root": sess["turn_root"]} if sess.get("turn_root") else {}
-            cut = new_message(st, f"m{ev['seq']}x3", name, text, ts, origin=forms.ORIGIN_CORE, **again)
+            cut = new_message(st, f"m{ev['seq']}x3", name, text, ts, origin=forms.ORIGIN_CORE,
+                              cause=forms.LIMIT if limit and bg else forms.RESTART, **again)
             if isinstance(resumes, dict) and not limit:   # an assignment (its result is the reply) or an owner message (re)
                 cut.update(resumes)
             elif isinstance(own, dict) and not limit:   # the same matter it asked for
@@ -3076,7 +3077,7 @@ def _session_event(st, ev, data, actions):
             sess.pop("limit_cut")
             go = cut or new_message(st, f"m{ev['seq']}x5", name,
                                     LIMIT_CUT_CODEX_POOL if limit.get("engine") == "codex" else LIMIT_CUT, ts,
-                                    origin=forms.ORIGIN_CORE,
+                                    origin=forms.ORIGIN_CORE, cause=forms.LIMIT,
                                     **({"root": sess["turn_root"]} if sess.get("turn_root") else {}))
             go.update({k: limit[k] for k in ("re", "for_delegation") if limit.get(k)})
             cut, resumes = go, True
@@ -3788,7 +3789,7 @@ def _lessons_note(st, ev, sess, late=False, gone=False):
             did, state = open_task
             new_message(st, f"m{ev['seq']}x5", up["name"], board.NOT_HANDED_HEAD.format(
                 name=sess["name"], id=did, state=state, wakers=executors.wakers(sess, up["name"])),
-                        ev["ts"], origin=forms.ORIGIN_CORE)
+                        ev["ts"], origin=forms.ORIGIN_CORE, cause=forms.RESULT)
         return
     kept = sess.pop("lessons", None)
     if not told:
@@ -3831,7 +3832,8 @@ def _lessons_note(st, ev, sess, late=False, gone=False):
         _late_lessons(st, ev, up["name"], sess["name"], text + tail)
         return
     # lessons_of: a note about another session's hand-in, not about a task of the raiser (delegations._service)
-    new_message(st, f"m{ev['seq']}x5", up["name"], text + tail, ev["ts"], origin=forms.ORIGIN_CORE, lessons_of=sess["name"])
+    new_message(st, f"m{ev['seq']}x5", up["name"], text + tail, ev["ts"], origin=forms.ORIGIN_CORE, lessons_of=sess["name"],
+                cause=forms.RESULT)
 
 
 def _lessons_agent(up):
@@ -8111,6 +8113,7 @@ def _continue_cut(st, ev, sess, text=LIMIT_CUT_SEAMLESS, mark="limit_cut"):
     answers again (_net_resume)."""
     limit = sess.pop(mark)
     go = new_message(st, f"m{ev['seq']}x5-{sess['name']}", sess["name"], text, ev["ts"], origin=forms.ORIGIN_CORE,
+                     cause=forms.NETWORK if mark == "net_cut" else forms.LIMIT,
                      **({"root": sess["turn_root"]} if sess.get("turn_root") else {}))
     go.update({k: limit[k] for k in ("re", "for_delegation") if limit.get(k)})
     sess["resume"] = go["id"]
@@ -8259,7 +8262,7 @@ def _core_wake(st, ev, sess, did, cut, text=LIMIT_RESET):
     name = sess["name"]
     sess["state"] = step(SESSION, "retired", "_unretire")[0]
     delegations.trail(st, did, delegations.BY_CORE, (TRAIL_WOKEN_POOL if _woken_elsewhere(text) else TRAIL_WOKEN_RESET).format(name=name))
-    go = new_message(st, f"m{ev['seq']}x5-{name}", name, text, ev["ts"], origin=forms.ORIGIN_CORE,
+    go = new_message(st, f"m{ev['seq']}x5-{name}", name, text, ev["ts"], origin=forms.ORIGIN_CORE, cause=forms.LIMIT,
                      **({"root": sess["turn_root"]} if sess.get("turn_root") else {}))
     go.update({k: cut[k] for k in ("re", "for_delegation") if cut.get(k)})
     delegations.continued(st, name, go["id"], ev, did)
@@ -9004,7 +9007,7 @@ def _watch_promise(st, ev, data):
     box[name] = {"of": data.get("of"), "at": ev["ts"]}
     what = " ".join(str(data.get("what") or "").split())[:200] or PROMISE_DEFAULT
     new_message(st, f"m{ev['seq']}", name, PROMISE_NUDGE.format(what=what), ev["ts"], origin=forms.ORIGIN_CORE,
-                **({"root": sess["turn_root"]} if sess.get("turn_root") else {}))
+                cause=forms.REMIND, **({"root": sess["turn_root"]} if sess.get("turn_root") else {}))
 
 
 def _bg_model(task):

@@ -24,7 +24,7 @@ wait for it.
 """
 import re
 
-from core import chain, coretext, cutout, guards, langdata, modrun
+from core import chain, coretext, cutout, forms, guards, langdata, modrun
 from core.coretext import T
 from core.tools import Rejected
 
@@ -345,7 +345,8 @@ def started(st, ev, ctx):
             cut += "; " + PAGE_CUT.format(page=coretext.got(r, "page"))
         asked = (ASKED_WHY.format(by=by_text(r["by"]), why=r["why"]) if r.get("why") else
                  ASKED.format(by=by_text(r["by"])))
-        ctx["notify"](ev, RESTARTED_NOTE.format(asked=asked, cut=cut), fyi=bool(r.get("quiet")) and not cut)
+        ctx["notify"](ev, RESTARTED_NOTE.format(asked=asked, cut=cut), fyi=bool(r.get("quiet")) and not cut,
+                      cause=forms.RESTART)
 
 
 WAIT_MINUTES = 20   # the whole hub waits for busy sessions at most this long (hub.json restart_wait_minutes, 0 — none)

@@ -26,6 +26,12 @@ attaches to each session's next message only what it has not seen yet; the page 
 - iPhone app: when iOS has ended a hub's page in the background, coming back to the app shows the hub's loading screen
   instead of a white window for seconds, and the page opens where it was (a section such as Usage, a chat) instead of
   the hub's start. Comes with the next app build
+- A turn the hub starts by itself now says why in the journal: the turn's start carries a fixed code (`cause`:
+  `restart`, `limit`, `network`, `remind`, `result`, `run`, `schedule`, `other`) instead of a reason that could only be
+  guessed from the core's message text, which changes between versions. A turn on the owner's or a session's words has
+  none. Where the hub's statistics are on (they stay off by default), each report also counts these turns by code and
+  the owner's own actions: messages, clicks on cards, sessions read on the page — numbers only. Takes effect after
+  `hub restart`
 
 ## 2026-12-13
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's
