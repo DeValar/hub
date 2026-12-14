@@ -64,6 +64,9 @@ class Measure(unittest.TestCase):
     def test_js_block_comments_are_not_code_lines(self):
         text = "/* a\n * b\n */\nlet a = 1;\n// c\n\nlet b = 2; /* d */\n"
         self.assertEqual(code_size._code_lines(text, "//"), {4, 7})
+        # a comment opened after code, code after a closed one, a pattern in a string, a comment after //
+        text = "init(); /*\n a long note\n*/\n/* why */ let c = 3;\nlet glob = 'src/*.js';\n// see /* here\nlet d;\n"
+        self.assertEqual(code_size._code_lines(text, "//"), {1, 4, 5, 7})
 
 
 class Ratchet(unittest.TestCase):
@@ -90,10 +93,14 @@ class Ratchet(unittest.TestCase):
         self.assertIn("b.py grew — code lines 1200 → 1201", got[0])
 
     def test_a_move_under_the_same_name_keeps_the_record(self):
-        self.assertEqual(code_size.compare(tree({"new.py::Pack.route": [20, 40]}), base({"a.py::route": [20, 40]})),
-                         [])
+        self.assertEqual(code_size.compare(tree({"new.py::Pack.route": [20, 40]}),
+                                           base({"a.py::Pack.route": [20, 40]})), [])
         got = code_size.compare(tree({"new.py::route": [22, 40]}), base({"a.py::route": [20, 40]}))
         self.assertIn("grew", got[0])
+
+    def test_a_function_of_another_class_with_the_same_name_is_new(self):
+        got = code_size.compare(tree({"b.py::Other.route": [20, 40]}), base({"a.py::Pack.route": [20, 40]}))
+        self.assertIn("a new function", got[0])
 
     def test_update_lowers_and_drops_but_never_raises(self):
         new, why = code_size.lowered(tree({"a.py::route": [18, 30], "a.py::grown": [30, 50]},
@@ -129,6 +136,33 @@ class Ratchet(unittest.TestCase):
     def test_the_cli_split_needs_a_recorded_function(self):
         new, why = code_size.lowered(tree({"a.py::north": [20, 10]}), base(), {"a.py::nowhere": 0})
         self.assertIn("not in the baseline", why)
+
+    def test_a_split_function_that_moved_too_is_credited_with_what_it_holds_now(self):
+        was = base({"a.py::route": [100, 300]})
+        now = tree({"b.py::route": [90, 280], "b.py::north": [40, 100]})
+        new, why = code_size.lowered(now, was, {"a.py::route": 0})   # gone from a.py: 0 where it was
+        self.assertIn("more than left", why)   # 100 - 90 left, plus one: not 40
+
+    def test_deleted_functions_do_not_pay_for_a_later_split(self):
+        new, _ = code_size.lowered(tree(files={"a.py": [1150, 0]}), base(files={"a.py": [1200, 10]}))
+        self.assertEqual(new["files"]["a.py"], [1150, 10])
+
+    def test_a_refused_update_writes_nothing(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "baseline.json")
+            was = base({"a.py::route": [100, 300]})
+            code_size.save(was, path)
+            split = tree({"a.py::route": [20, 40], "a.py::north": [45, 100], "a.py::south": [35, 100]})
+            with mock.patch.object(code_size, "BASELINE", path), mock.patch.object(code_size, "measure",
+                                                                                   return_value=split), \
+                    mock.patch("builtins.print"):
+                self.assertEqual(code_size.main(["--update"]), 1)
+                self.assertEqual(code_size.load(path), was)
+                with mock.patch.object(code_size, "complexity_of", return_value=20):
+                    self.assertEqual(code_size.main(["--update", "--split", "a.py::route"]), 0)
+            self.assertEqual(sorted(code_size.load(path)["functions"]), ["a.py::north", "a.py::route", "a.py::south"])
 
 
 if __name__ == "__main__":

@@ -10,9 +10,10 @@ function's head (its decorators and the def line): a comment costs nothing, a sp
 
 The baseline (tools/code_size.json) holds today's numbers. tests/test_code_size.py fails when a recorded function or
 file grows, or a new one crosses its threshold; the failure names it and says how to split it. A function moved to
-another file or class under the same name keeps its record (a move is not a growth).
+another file under the same name (Outer.name) keeps its record (a move is not a growth).
 After a shrink, `python3 tools/code_size.py --update` lowers the baseline and drops what is gone; it never raises a
-number, so a growth cannot be written into it — split the code instead. A split leaves parts, some of them still over
+number, so a growth cannot be written into it — split the code instead. It writes nothing while a new function over
+the threshold is not accounted for. A split leaves parts, some of them still over
 the threshold, and glue lines (a call, a return): `--update --split <path::function>` records the parts, if together
 they hold no more complexity than left the split function plus one each (a function's own count starts at one), and
 lets the split function's file grow by SPLIT_GLUE lines for each function it gained.
@@ -38,7 +39,7 @@ SPLIT_GLUE = 2       # code lines a split may add to its file for each new funct
 # the shipped code; tests/ and evals/ are left out: a test file grows with the cases it holds
 SCOPE = ("core/", "bin/", "modules/", "tools/", "hosts/", "platforms/", "relay/", "connect/", "mobile/")
 OTHER_SOURCE = (".js", ".mjs", ".swift", ".kt")   # measured by file length only
-SKIP = ("*/vendor/*", "*.min.js", "embed/*", "deliver/*")   # someone else's code; a company's own code (core/appcode.OPEN_CUT)
+SKIP = ("*/vendor/*", "*.min.js")   # someone else's code (the embeds and the delivery server are outside SCOPE)
 SPLIT_HOW = ("split it: move a branch or a family of cases into a function of its own (a dispatch table by kind keeps "
              "the order of a long if-chain), or move helpers into a module; then lower the baseline with "
              "`python3 tools/code_size.py --update`")
@@ -57,10 +58,11 @@ def _python(rel, path):
 
 
 def files(root=ROOT):
-    """(relative path, "py" | "other") of the measured files: git's list where there is one, a walk otherwise."""
+    """(relative path, "py" | "other") of the measured files: git's list where there is one (with the new files not
+    yet added: the tests run before a commit), a walk otherwise."""
     try:
-        out = subprocess.run(["git", "-C", root, "ls-files", "-z", "--", *SCOPE], capture_output=True, timeout=60,
-                             check=True).stdout.decode()
+        out = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
+                              *SCOPE], capture_output=True, timeout=60, check=True).stdout.decode()
         rels = [r for r in out.split("\0") if r]
     except (OSError, subprocess.SubprocessError):
         rels = []
@@ -87,15 +89,37 @@ def _code_lines(text, comment):
     for i, line in enumerate(text.splitlines(), 1):
         s = line.strip()
         if comment == "//":
-            if in_block:
-                in_block = "*/" not in s
-                continue
-            if s.startswith("/*"):
-                in_block = "*/" not in s
-                continue
+            s, in_block = _outside_blocks(s, in_block)
         if s and not s.startswith(comment):
             out.add(i)
     return out
+
+
+def _block_start(s):
+    """Where a /* comment opens in a line, -1 when it does not: not after //, not inside a quote (an odd count of a
+    quote before it — a path pattern in a string is not a comment)."""
+    at = s.find("/*")
+    while at >= 0:
+        before = s[:at]
+        if "//" not in before and all(before.count(q) % 2 == 0 for q in "'\"`"):
+            return at
+        at = s.find("/*", at + 2)
+    return -1
+
+
+def _outside_blocks(s, in_block):
+    """The part of a line outside /* */ comments, and whether a comment is still open at its end."""
+    kept = ""
+    while True:
+        if in_block:
+            end = s.find("*/")
+            if end < 0:
+                return kept.strip(), True
+            s, in_block = s[end + 2:], False
+        start = _block_start(s)
+        if start < 0:
+            return (kept + s).strip(), False
+        kept, s, in_block = kept + s[:start], s[start + 2:], True
 
 
 def complexity(node):
@@ -175,13 +199,14 @@ def measure(root=ROOT):
     return {"functions": funcs, "files": sizes}
 
 
-def load(path=BASELINE):
-    with open(path, encoding="utf-8") as f:
+def load(path=None):
+    with open(path or BASELINE, encoding="utf-8") as f:
         return json.load(f)
 
 
-def save(base, path=BASELINE):
+def save(base, path=None):
     """One entry per line, sorted: two branches that touch different entries merge without a conflict."""
+    path = path or BASELINE
     out = ["{", f' "thresholds": {json.dumps(base["thresholds"])},']
     for part in ("functions", "files"):
         items = sorted(base[part].items())
@@ -194,19 +219,19 @@ def save(base, path=BASELINE):
     os.replace(path + ".tmp", path)
 
 
-def _bare(key):
-    return key.split("::", 1)[1].rsplit(".", 1)[-1].split("#")[0]
+def _qual(key):
+    return key.split("::", 1)[1].split("#")[0]
 
 
 def moved(now, base):
-    """{new key: old key} for a function that left its recorded place under the same name (a move to another file or
-    class): it is held to the old record, not taken for a new one."""
+    """{new key: old key} for a function that left its recorded file under the same name (Outer.name): it is held to
+    the old record, not taken for a new one."""
     gone = [k for k in base if k not in now]
     out = {}
     for key in now:
         if key in base:
             continue
-        same = [g for g in gone if _bare(g) == _bare(key) and g not in out.values()]
+        same = [g for g in gone if _qual(g) == _qual(key) and g not in out.values()]
         if same:
             out[key] = max(same, key=lambda g: base[g][0])
     return out
@@ -252,9 +277,12 @@ def lowered(now, base, splits=None):
     split function: its complexity now}) the new functions over the threshold are recorded, if together they hold no
     more than the complexity that left the split ones plus one each, and the split ones' files may grow by SPLIT_GLUE
     lines for each function they gained. Returns (baseline, refusal or None)."""
-    splits = splits or {}
     bf, nf = base["functions"], now["functions"]
     move = moved(nf, bf)
+    splits = dict(splits or {})
+    for key, old in move.items():   # a split function moved too: what it holds now is where it went
+        if old in splits:
+            splits[old] = max(splits[old], nf[key][0])
     funcs, parts = {}, {}
     for key, (ccn, lines) in nf.items():
         was = bf.get(key) or bf.get(move.get(key, ""))
@@ -270,8 +298,10 @@ def lowered(now, base, splits=None):
     for rel, (n, count) in now["files"].items():
         if rel in base["files"]:
             was, was_count = base["files"][rel]
-            glue = SPLIT_GLUE * max(0, count - was_count) if rel in split_files else 0
-            sizes[rel] = [min(n, was + glue), count]
+            # the count of functions only grows between splits: deleted helpers do not pay for the glue of later ones
+            split = rel in split_files
+            glue = SPLIT_GLUE * max(0, count - was_count) if split else 0
+            sizes[rel] = [min(n, was + glue), count if split else max(count, was_count)]
     return {"thresholds": base["thresholds"], "functions": funcs, "files": sizes}, why
 
 
@@ -315,8 +345,9 @@ def main(argv=None):
         p.error("--split goes with --update")
     if a.update:
         new, why = lowered(now, load(), {s: complexity_of(s) for s in a.split})
-        if why:
-            print(f"the new functions are not recorded: {why}")
+        if why:   # not saved: a lowered record of a split function would take the credit of its split away
+            print(f"the baseline is left as it was: {why}")
+            return 1
         save(new)
         print(f"baseline: {len(new['functions'])} functions, {len(new['files'])} files")
     problems = compare(now, load())
