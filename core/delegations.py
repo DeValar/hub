@@ -51,6 +51,9 @@ MONITOR_HOLD = 5 * 60
 # up for a reviewer) releases the held result as the reply after this long: the wait from such a result to the end of
 # its background was 3 min at the median and 27 min at p90 (387 such results in one hub's journal)
 BG_HOLD = 30 * 60
+# A wait started anew counts BG_HOLD again (_bg_hold), but the held lines go out no later than this after the first of
+# them: the setter is not left without a word for hours while waits follow one another (the week's fold: up to 4 h)
+BG_HOLD_MAX = 2 * BG_HOLD
 # The task states whose turn result may be held for its background (_bg_hold): in work, and a handed-in task going on
 # (an addition after its first reply: the plan went, the work and its waits came in the continuation; journal 13.12)
 BG_HOLDING = ("working", "replied", "stopped")
@@ -1088,6 +1091,12 @@ def _with_held(held, text):
     return "\n\n".join(_held_lines(held, text)) or text or ""
 
 
+def _bg_due(held):
+    """When the held lines (bg_held) go out with no turn to carry them (timeout): BG_HOLD after the latest clock start,
+    and no later than BG_HOLD_MAX after the first line (since; a hold from before it has only ts)."""
+    return min(held["ts"] + BG_HOLD, held.get("since", held["ts"]) + BG_HOLD_MAX)
+
+
 def bg_waiting(st, name):
     """A task of this session holds its result until its background ends (_bg_hold): the turn on that end is the
     task's, so meanwhile the reducer neither asks for lessons (owed till after the hold) nor checks the CLAUDE.md size
@@ -1199,7 +1208,7 @@ def _bg_hold(st, sess, d, ev, data, pin=True):
     record; nobody is told, the task stays in work (a handed-in one stays replied). The turn Claude Code starts when the
     background ends attaches the task again (on_turn) and its result is the reply (the continuation). The interim
     results are held (bg_held): with no such turn they go out as the reply BG_HOLD after the first one, or after the
-    latest one that holds for a wait started anew (timeout). An
+    latest one that holds for a wait started anew, at most BG_HOLD_MAX after the first (_bg_due, timeout). An
     interim report is a report: the 90-minute TIMEOUT counts from it, so a hold never ends in "worked longer than 90
     minutes". pin: the task is the one the session works on now (last_task), not when the turn was on other work
     (bg_also): a later turn of that work, on the end of its own job, is not the task's."""
@@ -1216,10 +1225,12 @@ def _bg_hold(st, sess, d, ev, data, pin=True):
     # ts: BG_HOLD counts from the first held result, and again from a result that holds only for waits started after
     # the earlier ones ended (the run after a fix): none of them was left up (journal 10.12: "waiting for the run",
     # "waiting for run #2", released mid-run by the timer, then the next "waiting…" went at once: three messages, not
-    # one). A wait still running from before keeps the clock: a stand left up is released BG_HOLD after its line
+    # one). A wait still running from before keeps the clock: a stand left up is released BG_HOLD after its line.
+    # since: the first held line — BG_HOLD_MAX from it the lines go out all the same (_bg_due)
     anew = not first or not set(bg) & set(first.get("bg") or ())
     d["bg_held"] = {"reply": "\n\n".join(lines) or "—", "lines": lines, "seq": ev["seq"],
-                    "ts": ev["ts"] if anew else first["ts"], "bg": bg}
+                    "ts": ev["ts"] if anew else first["ts"], "bg": bg,
+                    "since": first.get("since", first["ts"]) if first else ev["ts"]}
     d["passed_seq"] = ev["seq"]   # interim: not in "Done" and not in Telegram, like a mini-hub's (reducer)
     d["deadline"] = max(d["deadline"], ev["ts"] + TIMEOUT_SECONDS)
     if pin:
@@ -1588,7 +1599,7 @@ def timeout(st, ev, ctx):
     if not d:
         return
     bg = d.get("bg_held")
-    if bg and (d["state"] not in BG_HOLDING or bg["ts"] + BG_HOLD <= ev["ts"]):
+    if bg and (d["state"] not in BG_HOLDING or _bg_due(bg) <= ev["ts"]):
         sess = st["sessions"].get(d["session"]) or {}
         # (a turn on other work that took the end of its background, bg_also, is not on it: its result may be no text,
         # which leaves the task as it was, so the held line goes out now and that turn's text, if any, follows it)
@@ -1596,7 +1607,7 @@ def timeout(st, ev, ctx):
         if d["state"] in BG_HOLDING and on_it:
             # a turn on it is running (its background has just ended): that turn's result is the reply and carries the
             # held lines (_answered); a turn that ends with no text leaves them to go out BG_HOLD from now
-            bg["ts"] = ev["ts"]
+            bg["ts"] = bg["since"] = ev["ts"]
             return
         d.pop("bg_held")
         if d["state"] in BG_HOLDING:
@@ -1648,7 +1659,7 @@ def pending(st, now=None):
     nudged_at = last_nudged(st)
     out = []
     for d in st["delegations"].values():
-        bg = d["bg_held"]["ts"] + BG_HOLD if d.get("bg_held") else None   # a handed-in task's too (_bg_hold)
+        bg = _bg_due(d["bg_held"]) if d.get("bg_held") else None   # a handed-in task's too (_bg_hold)
         held = d["held"]["ts"] + MONITOR_HOLD if d.get("held") else None
         if d["state"] == "stopped":
             if held or bg:

@@ -686,6 +686,25 @@ class Clock(Waiting):
         self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
         self.assertEqual(self.to("notes", since), [])
 
+    def test_waits_one_after_another_hold_no_longer_than_the_ceiling(self):
+        # every run ends and the next one starts: each line restarts BG_HOLD, but the setter hears BG_HOLD_MAX after
+        # the first line at the latest
+        self.executor_waits("run #1 started, waiting")
+        t0 = self.st["delegations"][self.sub["id"]]["bg_held"]["ts"]
+        for n, at in ((2, 1500), (3, 3000)):
+            self.ev("session.background", "notes-ci", tasks=[], ts=t0 + at)
+            self.ev("turn.started", "notes-ci", marker=None, notice={"ended": [f"bw{n - 1}"]}, ts=t0 + at + 1)
+            self.ev("session.background", "notes-ci", **dict(WAIT, id=f"bw{n}"), ts=t0 + at + 2)
+            self.ev("turn.result", "notes-ci", text=f"run #{n} started, waiting", ts=t0 + at + 3)
+            self.ev("turn.stopped", "notes-ci", ts=t0 + at + 4)
+        due = [at for at, did, _ in delegations.pending(self.st, t0 + 3010) if did == self.sub["id"]]
+        self.assertEqual(min(due), t0 + delegations.BG_HOLD_MAX)
+        since = self.seq
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD_MAX, src="core", channel="core")
+        (m,) = self.to("notes", since)
+        self.assertIn("run #1 started", m["text"])
+        self.assertIn("run #3 started", m["text"])
+
     def test_a_wait_still_running_keeps_the_clock(self):
         # a stand left up (bw1) and a test run started next to it: the stand's line still goes BG_HOLD after it
         self.executor_waits("stand on :8801 is up")
