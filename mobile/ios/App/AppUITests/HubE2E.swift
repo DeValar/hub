@@ -653,7 +653,7 @@ final class HubE2E: XCTestCase {
     /// The owner's recording (11.12): the hub's stream had opened, so the page's connection mark was on and the loading
     /// screen went — the first snapshot (the sessions) came many seconds later. The stand opens the stream at once and
     /// holds the first snapshot 10 s (`late-snapshot`): the screen stays while the stream is open and the list is not
-    /// drawn (html[data-snap]), and goes with the list. Since 14.12 no screen at all: the page's own skeleton stands while
+    /// drawn (html[data-snap]), and goes with the list. Now no screen at all: the page's own skeleton stands while
     /// the snapshot is held, and the list replaces it.
     func test46bAStreamOpenSnapshotLate() throws {
         let dir = try XCTUnwrap(env["HUB_E2E_DIR"])

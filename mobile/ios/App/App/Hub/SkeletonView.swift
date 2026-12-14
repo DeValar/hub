@@ -1,7 +1,7 @@
 import UIKit
 
 /// The list's skeleton as the hub's page draws it before its first snapshot: the same plates, at the same places, in the
-/// same colours (the owner, 14.12: the app opens on the skeleton, never an empty window). Nothing is drawn anew here — the
+/// same colours: the app opens on the screen that is coming, never an empty window that reads as a hang. Nothing is drawn anew here — the
 /// plates are the shell's skeleton.json (copied into the app with the shell, `public/`), which mobile/tools/skeleton.py
 /// measures from the page's own skeleton and tests/test_web_e2e.py checks against it; the launch screen's pictures are shot
 /// from the same page. Only the plates: the head of the list (the hub's name, the chips, ☰) is the page's own type and comes

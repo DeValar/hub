@@ -480,9 +480,9 @@ test("started again with the hub out of reach: the hub as last seen, then live o
 });
 
 // the owner (08.12): the loading screen went with the page's files, the hub's state came long after — an empty list
-// with no sign of loading. Since 14.12 (the owner: "a launch screen, then the skeleton at once"; then "an empty window for a
-// second or two — why not the skeleton at once?") the window has no words of its own on the way: its own skeleton (the
-// page's plates, shell/skeleton.json) from its first frame, then the page's skeleton until it has drawn the list
+// with no sign of loading. An empty window for a second or two reads as a hang, so the window shows the screen that is
+// coming instead: its own skeleton (the page's plates, shell/skeleton.json) from its first frame, then the page's skeleton
+// until it has drawn the list; no bar or spinner, the hub's name and its step only on a long wait
 test("a slow first state: no screen over the page's skeleton until the list is drawn", { skip, timeout: 120000 }, async () => {
   fs.writeFileSync(path.join(tmp, "slow-stream"), "8");   // the stand holds the page's stream this long
   try { await nothingKept(async () => {
@@ -510,7 +510,7 @@ test("a slow first state: no screen over the page's skeleton until the list is d
 });
 
 // the owner's recording (11.12): the stream had opened, so the page's connection mark said "ok", and the loading screen
-// went — the first snapshot (the sessions) came many seconds later. Since 14.12 there is no screen: the page's skeleton
+// went — the first snapshot (the sessions) came many seconds later. Now there is no screen: the page's skeleton
 // stands until its list from the first snapshot (html[data-snap]); the stand opens the stream at once and holds the snapshot
 test("a stream opened, its first snapshot late: no screen over the skeleton until the list is drawn", { skip, timeout: 120000 }, async () => {
   fs.writeFileSync(path.join(tmp, "late-snapshot"), "10");

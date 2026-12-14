@@ -91,7 +91,7 @@ class AndroidResources(unittest.TestCase):
 
 
 class LaunchSkeleton(unittest.TestCase):
-    """The app opens on the list's skeleton (the owner, 14.12: no empty window). One source: shell/skeleton.json, measured
+    """The app opens on the list's skeleton, not an empty window. One source: shell/skeleton.json, measured
     from the page's own skeleton (mobile/tools/skeleton.py; tests/test_web_e2e.py checks it still agrees with the page).
     The launch screen's pictures are shot from the same page and the native windows draw the file."""
 

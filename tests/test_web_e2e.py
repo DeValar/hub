@@ -33701,7 +33701,7 @@ class CleanTheme(PageInChrome):
         return mock.patch.object(cls, "stream", delayed)
 
     def test_the_phone_apps_own_skeleton_is_the_pages_skeleton(self):
-        # the owner (14.12): "why can't we show the skeleton at once?" — the app opens on the list's skeleton, drawn by itself (the
+        # an empty window while the hub loads reads as a hang: the app opens on the list's skeleton, drawn by itself (the
         # launch screen, its window before the page) from mobile/shell/skeleton.json, then the page's own fades in over the same
         # plates. The file is the page's skeleton measured (mobile/tools/skeleton.py): it must still be, plate by plate, in both
         # looks — a change of the page's skeleton without the tool run again would make the hand-over jump
@@ -33885,8 +33885,8 @@ class CleanTheme(PageInChrome):
         self.assertEqual(opacity, "1")                                # shown by now
         self.assertEqual((name, dur, ease, loop, bands), ("sk-shine", "1.4s", "linear", "infinite", 1))   # one band for the whole list
         self.assertTrue(lim and tabs)
-        # the phone app: its launch screen goes straight to the plates, in the first frame, no wait and no fade (the owner: "a launch
-        # screen, then the skeleton at once"); a narrow browser keeps the wait (the test above)
+        # the phone app: its launch screen goes straight to the plates, in the first frame, no wait and no fade (no empty ground
+        # between the launch's plates and the page's); a narrow browser keeps the wait (the test above)
         self.assertIsNone(got[6]["eval"], "the app's list plates wait or fade in")
         track_before = got[9]["eval"]
         self.assertTrue(got[12]["until"])

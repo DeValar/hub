@@ -17,7 +17,7 @@ import org.json.JSONObject
 
 /**
  * The list's skeleton as the hub's page draws it before its first snapshot: the same plates, at the same places, in the same
- * colours (the owner, 14.12: the app opens on the skeleton, never an empty window). Nothing is drawn anew here — the plates
+ * colours: the app opens on the screen that is coming, never an empty window that reads as a hang. Nothing is drawn anew here — the plates
  * are the shell's skeleton.json (in the app with the shell, assets `public/`), which mobile/tools/skeleton.py measures from
  * the page's own skeleton and tests/test_web_e2e.py checks against it. Only the plates: the head of the list (the hub's
  * name, the chips, ☰) is the page's own type and comes with the page, in place. The page's band of light sweeps the list here

@@ -3756,7 +3756,7 @@ html.th-clean.in-app .hub-switch-chev { flex: none; width: 24px; height: 24px; f
      (js/skeleton.js: a negative wait). The feed that takes their place comes in the same way: its rows stand where the plates stood */
   html.th-clean .sk-late { opacity: 0; animation: sk-in 200ms var(--ease-out) var(--sk-wait, 300ms) forwards; }
   /* the phone app: its launch screen goes straight to the list's plates (index.html), in the first frame and without a fade —
-     no empty ground between them, as the big apps open (the owner, 14.12); the feed's plates keep their wait */
+     no empty ground between them, as the big apps open; the feed's plates keep their wait */
   html.th-clean.in-app :is(#sk-list, #sk-lim, .sk-tabs .sk-lim).sk-late { opacity: 1; animation: none; }
   html.th-clean .feed-inner.sk-reveal > * { animation: sk-reveal 180ms var(--ease-out) both; }
 }
