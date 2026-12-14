@@ -32528,7 +32528,7 @@ class CleanTheme(PageInChrome):
             " if (sp && !nodes.every((x) => x.parentElement === bar)) sp.after(...nodes); };"
             " put(); new MutationObserver(put).observe(document.querySelector('.dock-inner'), {childList: true, subtree: true}); return 1; })")
     # what fit.js decided, the status buttons' widths, and any status button drawn under a plugin button
-    ROW = ("(() => { const d = document.querySelector('.dock-inner'), vis = (e) => !!e && e.getClientRects().length > 0;"
+    INPUT_ROW = ("(() => { const d = document.querySelector('.dock-inner'), vis = (e) => !!e && e.getClientRects().length > 0;"
            " const chips = ['par', 'mod', 'eff'].map((k) => d.querySelector(':scope > .status > .stat-' + k)).filter(vis);"
            " const plugs = [...document.querySelectorAll('form.composer .bar > .x-plug')].filter(vis);"
            " const cross = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 4;"
@@ -32554,15 +32554,16 @@ class CleanTheme(PageInChrome):
     def plug_row_steps(self, width, n, ghost=None, record=False):
         settle = {"until": "document.querySelector('.dock-inner')?.dataset.fit != null", "ms": 5000}
         # reloaded: "go" to the same address only moves the hash and keeps the document with the last run's plugin nodes
-        steps = [{"size": [width, 800]}, self.go("#/s/a"), {"eval": "(location.reload(), 1)"}, {"sleep": 300}, {"until": "!!document.querySelector('.stat-mod')", "ms": 8000}, settle,
-                 {"sleep": 300}, {"eval": self.ROW}]
+        row = {"eval": self.INPUT_ROW}
+        steps = [{"size": [width, 800]}, self.go("#/s/a"), {"eval": "(location.reload(), 1)"}, {"sleep": 300},
+                 {"until": "!!document.querySelector('.stat-mod')", "ms": 8000}, settle, {"sleep": 300}, row]
         if n or ghost:
-            steps += [{"eval": f"{self.PLUG}({n}, {json.dumps(ghost)})"}, {"sleep": 400}, {"eval": self.ROW}]
+            steps += [{"eval": f"{self.PLUG}({n}, {json.dumps(ghost)})"}, {"sleep": 400}, row]
         if record:
             mic = "form.composer .bar > .btn.round.mic"
             steps += [{"eval": self.MIC_STUB}, {"mclick": mic}, {"until": "!!document.querySelector('form.composer.rec')", "ms": 5000},
-                      {"sleep": 600}, {"eval": self.ROW}, {"mclick": "form.composer .rec-cancel"},
-                      {"until": "!document.querySelector('form.composer.rec')", "ms": 5000}, {"sleep": 600}, {"eval": self.ROW}]
+                      {"sleep": 600}, row, {"mclick": "form.composer .rec-cancel"},
+                      {"until": "!document.querySelector('form.composer.rec')", "ms": 5000}, {"sleep": 600}, row]
         return steps
 
     def test_plugin_buttons_in_the_input_row_take_room_from_the_model_and_nothing_else_after_the_spacer_does(self):
@@ -32611,7 +32612,7 @@ class CleanTheme(PageInChrome):
                     pic = lambda name: {"shot": os.path.join(shots, f"row-{name}-{theme}-{width}.png"), "theme": theme,   # noqa: E731
                                         "clip": [0, 800 - 170, width, 170], "scale": 2}
                     steps = self.plug_row_steps(width, 2, record=True)
-                    at = [i for i, s in enumerate(steps) if isinstance(s.get("eval"), str) and s["eval"] == self.ROW]
+                    at = [i for i, s in enumerate(steps) if isinstance(s.get("eval"), str) and s["eval"] == self.INPUT_ROW]
                     for i, name in reversed(list(zip(at, ("rest", "plugins", "recording", "after")))):
                         steps.insert(i + 1, pic(name))
                     self.page({"size": [width, 800], "scheme": theme}, *steps)

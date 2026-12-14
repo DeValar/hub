@@ -1,7 +1,8 @@
 // The bottom row of the composer card in the Clean theme: «+», the status chips (executors, model, effort), plugin buttons
-// (a plugin's own .vf-slot, or buttons a plugin puts in the row), the camera, the mic and send. CSS container queries cannot see how much room the buttons on the
-// right take, so the room is shared here, by measuring: what stays and what gives way is decided by the real width, not by a
-// button count. The classes go on .dock-inner; what they do is in clean.css (the section «bottom row and status line»).
+// (a plugin's own .vf-slot, or buttons a plugin puts in the row), the camera, the mic and send. CSS container queries cannot
+// see how much room the buttons on the right take, so the room is shared here, by measuring: what stays and what gives way is
+// decided by the real width, not by a button count. The classes go on .dock-inner; what they do is in clean.css (the section
+// «bottom row and status line»).
 //
 // Steps the status line gives way in (the number is an index into STEPS), each next one only if the room is short:
 //   0 — as is; 1 — short labels (abbreviated executors label, «Opus»); 2 — labels shrink with an ellipsis; 3 — effort goes into the model menu;
@@ -73,19 +74,20 @@ export function mountFit(on) {
       const r = e.getBoundingClientRect();
       return rtl ? { left: -r.right, right: -r.left, top: r.top, bottom: r.bottom } : r;
     };
+    // Everything after the spacer is the right part of the row: the mic or send, dictation, and buttons a plugin put in the row
+    // itself with a class of its own — a fixed list of classes missed those, and the model and effort were drawn under them.
+    // A node of the row that takes no place in it is not a neighbour: laid over the row (absolute, fixed — a plugin's popover),
+    // not visible (visibility), or 0 px wide (an empty holder, below). The plugin's own slot (.vf-slot) is placed over the row on
+    // purpose and is measured by its buttons. Read once a pass: the step classes layout() tries do not move or hide these nodes
+    const inRow = (e) => { const s = getComputedStyle(e); return s.position !== "absolute" && s.position !== "fixed" && s.visibility === "visible"; };
+    const rowRight = [...bar.querySelectorAll(":scope > .spacer ~ *, :scope > .mic, :scope > .send, :scope > .dictate")].filter(inRow);
     const layout = (up) => {
       const mode = up ? ["clean-up"] : [];
       set(d, mode);
       const sr = box(status), cr = box(card);
       const left = shown(plus) ? box(plus).right + GAP : cr.left + 12;
       let right = cr.right - 12;
-      // everything after the spacer is the right part of the row: the mic or send, dictation, and buttons a plugin put in the row
-      // itself with a class of its own — a fixed list of classes missed those, and the model and effort were drawn under them
-      // A node of the row that takes no place in it is not a neighbour: laid over the row (absolute, fixed — a plugin's popover),
-      // hidden with visibility, or 0 px wide (an empty holder). The plugin's own slot (.vf-slot) is placed over the row on purpose
-      // and is measured by its buttons
-      const inRow = (e) => { const s = getComputedStyle(e); return s.position !== "absolute" && s.position !== "fixed" && s.visibility !== "hidden"; };
-      const occupants = [...[...bar.querySelectorAll(":scope > .spacer ~ *, :scope > .mic, :scope > .send, :scope > .dictate")].filter(inRow), ...d.querySelectorAll(".vf-slot .btn")];
+      const occupants = [...rowRight, ...d.querySelectorAll(".vf-slot .btn")];
       for (const e of occupants) {
         if (!shown(e)) continue;
         const r = box(e);
