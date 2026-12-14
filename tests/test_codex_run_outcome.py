@@ -323,6 +323,80 @@ class RunOutcomeIntoTurn(unittest.TestCase):
         self.st["sessions"]["maps"]["compacting"] = T0 + self.seq
         self.assertTrue(self.queued(self.end(rid)))
 
+    def test_an_outcome_held_by_a_compaction_goes_in_when_it_ends(self):
+        # the journal 13-14.12: a Codex executor compacted every ~20 min for ~3 min inside turns of ~10 h; an outcome
+        # that ended meanwhile stayed queued until the turn's end (a turn each then, or on to the raiser at a stop)
+        for end in (("session.compacting", {"on": False}), ("session.compacted", {})):
+            self.turn()
+            rid = self.start()
+            self.ok("session.compacting", "maps", {"on": True})
+            msg = self.end(rid)
+            self.assertTrue(self.queued(msg), end)
+            self.ok(end[0], "maps", end[1])
+            msg = self.st["messages"][msg["id"]]
+            self.assertTrue(self.inserted(msg), end)
+            self.assertIn("came in the middle of your turn", self.typed(msg["id"])[0]["text"])
+            self.assertEqual(self.st["sessions"]["maps"]["run_unread"], [msg["id"]])
+            self.ok("turn.stopped", "maps", {})
+
+    def two_in_then_a_new_turn_on_the_first(self):
+        """Two outcomes held by a compaction go in together; the turn ends before Codex takes them, and its host starts
+        the next turn with the first and steers the second into it (hosts/codex.py _flush)."""
+        self.turn()
+        a, b = self.start(), self.start()
+        self.ok("session.compacting", "maps", {"on": True})
+        first, second = self.end(a), self.end(b)
+        self.ok("session.compacted", "maps", {})
+        self.assertEqual(self.st["sessions"]["maps"]["run_unread"], [first["id"], second["id"]])
+        self.ok("turn.stopped", "maps", {})
+        self.ok("turn.started", "maps", {"marker": first["id"]})
+        return first["id"], second["id"]
+
+    def test_a_new_turn_on_one_of_the_unread_outcomes_keeps_the_others_unread(self):
+        # critic: the fresh turn on the first cleared the mark of the second, so a stop could not withdraw it nor a
+        # crash bring it back
+        first, second = self.two_in_then_a_new_turn_on_the_first()
+        self.assertEqual(self.st["sessions"]["maps"]["run_unread"], [second])
+        self.ok("turn.started", "maps", {"marker": second})   # Codex reports the steer
+        self.assertNotIn("run_unread", self.st["sessions"]["maps"])
+        self.assertEqual(self.st["sessions"]["maps"]["turn_head"], first)
+
+    def test_a_crash_after_the_new_turn_brings_the_unread_one_back(self):
+        first, second = self.two_in_then_a_new_turn_on_the_first()
+        self.ok("session.exited", "maps", {"code": 1})
+        got = {m: self.st["messages"][m]["state"] for m in (first, second)}
+        self.assertEqual(got, {first: "delivered", second: "queued"})
+
+    def test_a_stop_after_the_new_turn_withdraws_the_unread_one(self):
+        self.st["sessions"]["maps"].update(role="executor", raised_by="lead")
+        first, second = self.two_in_then_a_new_turn_on_the_first()
+        self.ok("session.stop_requested", "maps", session("lead"))
+        got = {m: self.st["messages"][m]["state"] for m in (first, second)}
+        self.assertEqual(got, {first: "delivered", second: "failed"})
+
+    def test_after_a_compaction_only_this_turns_outcomes_go_in(self):
+        # one of an earlier turn, or one whose chain the turn left meanwhile, waits for the end of this turn, as before
+        self.turn()
+        self.st["sessions"]["maps"]["turn_root"] = "m1"
+        rid = self.start()
+        self.ok("session.compacting", "maps", {"on": True})
+        msg = self.end(rid)
+        self.st["sessions"]["maps"]["turn_root"] = "m2"
+        self.ok("session.compacted", "maps", {})
+        self.assertTrue(self.queued(self.st["messages"][msg["id"]]))
+
+    def test_a_compaction_that_ends_in_a_free_session_types_the_outcome_as_before(self):
+        self.turn()
+        rid = self.start()
+        self.ok("session.compacting", "maps", {"on": True})
+        msg = self.end(rid)
+        self.ok("turn.stopped", "maps", {})
+        self.assertEqual(self.typed(msg["id"]), [])
+        self.ok("session.compacted", "maps", {})
+        msg = self.st["messages"][msg["id"]]
+        self.assertEqual(msg["state"], "typing")   # the queue types it (_pump): a turn of its own, not an insertion
+        self.assertFalse(msg.get("injected"))
+
     def test_not_in_a_dark_wake(self):
         self.turn()
         rid = self.start()

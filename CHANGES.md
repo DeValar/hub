@@ -26,6 +26,12 @@ attaches to each session's next message only what it has not seen yet; the page 
 - iPhone app: when iOS has ended a hub's page in the background, coming back to the app shows the hub's loading screen
   instead of a white window for seconds, and the page opens where it was (a section such as Usage, a chat) instead of
   the hub's start. Comes with the next app build
+- Stopping an executor no longer floods the agent that raised it with late `hub run` results. The results that waited
+  in the executor's queue used to go on one by one, and the agent spent a turn on each ("a late notice, nothing to
+  do"), close to a hundred turns at once after one stop. Now they come as one "For your information" note: which run,
+  how it ended and where its log is. Messages from people and sessions still go on as before. A Codex session also gets
+  a `hub run` result that ended while it compacted its conversation as soon as compaction is over, instead of at the
+  end of a turn that can last many hours. Takes effect after `hub restart`
 
 ## 2026-12-13
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's

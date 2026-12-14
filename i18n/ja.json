@@ -3159,6 +3159,8 @@
  "core.msg.spec_on": "仕様書をオンにしました: {name} は大きなタスクの実行役をまず仕様書付きで起動します(hub task run … --spec)。オフにするには /spec off。",
  "core.msg.spec_owner_copy": "オーナーが実行役 {name} に直接書き込んだ（タスク {task}、仕様は開いている）。参考までに。返信や転送は不要：{text}",
  "core.msg.stopped_idle": "停止: {name} — オーナーが停止しました。進行中のタスクはありませんでした。実施内容は hub show {name}、起こすには hub session wake {name} {wakers}。",
+ "core.msg.stopped_runs": "（これは実行役 {name} 宛てだったが、停止された。）キューで待っていた hub run の結果を参考までに伝える（それぞれ最後の数行はログにある）:",
+ "core.msg.stopped_runs_more": "ほかに以前のものが {n} 件: {runs}",
  "core.msg.surrender": "ハブのウォッチドッグ: オーナーの疑問（{id}: 「{text}」）に対し、このターンで争点を確認せずに譲歩しました。立場を変えるのは新しいデータだけです。争点を実際に確認し（コード、データ、出典）、オーナーの言語で1行目を「Rechecked: <確認した内容> → hold / change / partly」として再度答えてください。この回答はオーナーに届きます。",
  "core.msg.taken_while_busy": "あなたが作業中の間に、{id}（「{text}」）はあなたの実行役 {name} が引き受けました。結果はそちらにあります（hub show {name}）。",
  "core.msg.tool_denied": "{who} が {tool} を拒否しました{reason}。待たずに、それなしで、または理由に従って進めてください。",

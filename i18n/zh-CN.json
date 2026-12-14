@@ -3159,6 +3159,8 @@
  "core.msg.spec_on": "规格已开启：{name} 为大型任务创建执行者时会先写规格（hub task run … --spec）。关闭：/spec off。",
  "core.msg.spec_owner_copy": "所有者直接给执行者 {name} 发了消息（任务 {task}，其规格已打开）——仅供你知悉，无需回复或转达：{text}",
  "core.msg.stopped_idle": "已停止：{name}——由所有者停止；它当时没有进行中的任务。已完成的内容——hub show {name}；唤醒——hub session wake {name} {wakers}。",
+ "core.msg.stopped_runs": "（这条原本是给执行者 {name} 的，它已被停止。）以下是它在队列中等待的 hub run 的结果，供你参考（每个的最后几行见其日志）：",
+ "core.msg.stopped_runs_more": "以及更早的 {n} 个：{runs}",
  "core.msg.surrender": "Hub 看门狗：对于所有者的质疑（{id}：“{text}”），你在本轮次中未核实争议点就做了让步。只有新数据才能改变立场：请就争议点实质核查（代码、数据、来源），再次回复对方，第一行用所有者的语言：“已复核：<核查内容> → 坚持 / 改变 / 部分改变”。此回复将发给所有者。",
  "core.msg.taken_while_busy": "你忙碌期间，{id}（“{text}”）已由你的执行者 {name} 接手；结果在它那里（hub show {name}）。",
  "core.msg.tool_denied": "{who} 拒绝了 {tool}{reason}。不要等待：不用它继续，或按原因所说的做。",

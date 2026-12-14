@@ -2182,9 +2182,11 @@ def _apply(st, ev, actions):
                 sess["compacting"] = ev["ts"]
         else:
             sess.pop("compacting", None)
+            _runs_into_turn(st, sess, ev["ts"], actions)
     if kind == "session.compacted" and ev.get("entity") in st["sessions"]:
         sess = st["sessions"][ev["entity"]]
         sess.pop("compacting", None)   # compaction is over, the queue types again (_pump)
+        _runs_into_turn(st, sess, ev["ts"], actions)
         if data.get("ok") and isinstance(data.get("after"), int):
             sess["context"] = data["after"]
         elif data.get("ok", True):   # the hook of Claude Code's own, Codex (no length after it): unknown until the next turn
@@ -2762,12 +2764,18 @@ def _session_event(st, ev, data, actions):
                         "STOPPED: {name} — stopped by the owner; it had no task in progress. What it managed — hub show "
                         "{name}; to wake it — hub session wake {name} {wakers}.").format(
                 name=name, wakers=executors.wakers(sess, up)), ts, origin=forms.ORIGIN_CORE)
+        runs_held = []
         for m in st["messages"].values():
             if m["session"] == name and m["state"] == "queued" and up:
+                if m.get("hub_run"):
+                    runs_held.append(m)   # its runs' outcomes: one note for the lot, below
+                    continue
                 m["session"] = up
                 m.pop("handover", None)
                 coretext.prepend(m, T("core.msg.was_for_stopped",
                                       "(This was for executor {name} — it was stopped.)").format(name=name) + "\n")
+        if runs_held:
+            _stopped_runs(st, ev, name, up, runs_held)
         for n, ask in enumerate(sess.pop("asks", None) or []):
             deputyroute.void(st, ev, sess, ask, deputyroute.WHY_WITHDRAWN, k=f"ds{n}")   # at a deputy: the route stops
             st["owner"]["reminders"].pop(f"q:{name}:{ask['request_id']}", None)
@@ -3111,10 +3119,14 @@ def _session_event(st, ev, data, actions):
             # schedule firing's turn. A run outcome the core put into this very turn (_run_into_turn) is none of that
             sess["turn_marker"] = data.get("marker")
         if "run_unread" in sess:
-            # Codex reports each input it takes: what this one names is read. A new turn ends the wait for the rest:
-            # Codex reads a steer within its turn, and one refused at the turn's end starts the next turn itself
+            # Codex reports each input it takes: what this one names is read. A new turn on something else ends the wait
+            # for the rest: Codex reads a steer within its turn, and one refused at the turn's end starts the next turn
+            # itself. A new turn on one of them does not: the host starts it with the first refused one and steers the
+            # others into it (hosts/codex.py _flush), each reported as it is read — until then a stop withdraws them and
+            # a crash brings them back, as within the turn they went into
             read = {data.get("marker"), *(data.get("also") or [])}
-            left = [] if fresh else [m for m in sess["run_unread"] if m not in read]
+            left = [] if fresh and data.get("marker") not in sess["run_unread"] \
+                else [m for m in sess["run_unread"] if m not in read]
             if left:
                 sess["run_unread"] = left
             else:
@@ -9385,6 +9397,54 @@ def _run_into_turn(st, msg, run, ts, actions):
     _unread(st, msg)
     sess["run_unread"] = [*(sess.get("run_unread") or ()), msg["id"]]
     _typed(msg, ts, actions, note=MID_TURN)
+
+
+STOPPED_RUNS = T("core.msg.stopped_runs",
+                 "(This was for executor {name} — it was stopped.) The outcomes of its hub run that waited for it in the "
+                 "queue, for your information (the last lines of each are in its log):")
+STOPPED_RUNS_MORE = T("core.msg.stopped_runs_more", "and {n} earlier ones: {runs}")
+STOPPED_RUNS_CHARS = 4000   # the note's list: the latest outcomes in full that fit, the earlier ones by their run
+
+
+def _stopped_runs(st, ev, name, up, held):
+    """The outcomes of `hub run` that waited in the queue of an executor that was stopped go to whoever raised it as one
+    note "for your information": it starts no turn and wakes nothing, it rides with the raiser's next message (_ride).
+    Each was a message of its own, and the raiser took a turn on each to say "a late notice, nothing to do" (journal
+    14.12: 180 outcomes of one executor, a turn each). The note lists each outcome's first line (which run, how it
+    ended, its log): the latest that fit, in the order they ended, and the earlier ones by their run. The outcomes
+    themselves stay in the record as not delivered, naming the note, until the state prunes them as any message."""
+    held = sorted(held, key=lambda m: (m["created"], m["id"]))
+    lines, size = [], 0
+    for m in reversed(held):
+        text = coretext.restore(m["text"], m.get("l10n"))
+        line = coretext.cut(text, (str(text) + "\n").index("\n"))
+        if lines and size + len(line) > STOPPED_RUNS_CHARS:
+            break
+        lines.insert(0, coretext.join("\n— ", line))
+        size += len(line) + 3
+    note = coretext.join(STOPPED_RUNS.format(name=name), *lines)
+    earlier = held[:len(held) - len(lines)]
+    if earlier:
+        note = coretext.join(note, "\n— ", STOPPED_RUNS_MORE.format(
+            n=len(earlier), runs=", ".join(str(m["hub_run"]) for m in earlier)))
+    msg = new_message(st, f"m{ev['seq']}", up, note, ev["ts"], origin=forms.ORIGIN_CORE, fyi=True)
+    for m in held:
+        _msg_move(m, "_fail", ev["ts"])
+        m["reason"] = f"executor stopped: passed on to {msg['session']} in {msg['id']}"
+
+
+def _runs_into_turn(st, sess, ts, actions):
+    """A compaction is over: the run outcomes it held in the queue go into the turn now, on the same terms as when their
+    run ended (_run_into_turn). A Codex turn runs for hours and compacts itself every few dozen minutes, for minutes
+    each time: an outcome that ended meanwhile waited for the end of the turn (journal 13-14.12: 28 of 310 outcomes of
+    one executor held by a compaction alone, in two turns of about 10 h). One of an earlier turn, or of a chain the turn
+    left, still waits."""
+    held = sorted((m for m in st["messages"].values() if m["session"] == sess.get("name") and m["state"] == "queued"
+                   and m.get("hub_run")), key=lambda m: (m["created"], m["id"]))
+    for m in held:
+        run = hubrun.runs(st).get(m["hub_run"])
+        if run and run["session"] == m["session"]:
+            _run_into_turn(st, m, run, ts, actions)
 
 
 def _run_outcomes_back(st, sess, ts):

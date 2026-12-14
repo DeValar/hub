@@ -3159,6 +3159,8 @@
  "core.msg.spec_on": "스펙이 켜졌습니다: {name}은(는) 큰 작업의 실행자를 먼저 스펙과 함께 띄웁니다 (hub task run … --spec). 끄려면 — /spec off.",
  "core.msg.spec_owner_copy": "소유자가 실행자 {name}에게 직접 메시지를 보냈어 (작업 {task}, 스펙 열려 있음). 참고용이니 답하거나 전달할 필요 없어: {text}",
  "core.msg.stopped_idle": "중지됨: {name} — 소유자가 중지했습니다. 진행 중인 작업은 없었습니다. 한 일은 hub show {name}에서 확인하고, 깨우려면 hub session wake {name} {wakers}.",
+ "core.msg.stopped_runs": "(실행자 {name}에게 온 것이었는데, 그 실행자는 중지됐어.) 대기열에서 그 실행자를 기다리던 hub run의 결과를 참고로 알려 줄게 (각각의 마지막 줄은 로그에 있어):",
+ "core.msg.stopped_runs_more": "그리고 이전 것 {n}개 더: {runs}",
  "core.msg.surrender": "허브 감시: 소유자의 의문({id}: \"{text}\")에 이번 턴에서 쟁점을 확인하지 않고 양보로 답했습니다. 입장은 새 데이터로만 바뀝니다. 쟁점을 실질적으로(코드, 데이터, 출처) 확인하고 다시 답하세요. 첫 줄은 소유자의 언어로: \"재확인: <확인한 것> → 유지 / 변경 / 부분 변경\". 이 답은 소유자에게 전달됩니다.",
  "core.msg.taken_while_busy": "바쁜 동안 {id}(\"{text}\")을(를) 내 실행자 {name}이(가) 맡았습니다. 결과는 그쪽에 있습니다(hub show {name}).",
  "core.msg.tool_denied": "{who}이(가) {tool}을(를) 거부했습니다{reason}. 기다리지 말고 없이 진행하거나 이유에 따라 진행하세요.",

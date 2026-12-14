@@ -3183,6 +3183,8 @@
  "core.msg.spec_on": "Specs sind an: {name} startet den Executor einer großen Aufgabe zuerst mit einer Spec (hub task run … --spec). Ausschalten – /spec off.",
  "core.msg.spec_owner_copy": "Der Inhaber hat dem Executor {name} direkt geschrieben (Aufgabe {task}, deren Spezifikation offen ist) – nur zu deiner Information, du musst weder antworten noch es weitergeben: {text}",
  "core.msg.stopped_idle": "GESTOPPT: {name} — vom Inhaber gestoppt; es lief keine Aufgabe. Was erledigt wurde — hub show {name}; wecken — hub session wake {name} {wakers}.",
+ "core.msg.stopped_runs": "(Das war für den Executor {name} – er wurde gestoppt.) Zu deiner Information die Ergebnisse seiner Hub-Läufe, die in der Warteschlange auf ihn gewartet haben (die letzten Zeilen jedes Laufs stehen in seinem Log):",
+ "core.msg.stopped_runs_more": "und {n} frühere: {runs}",
  "core.msg.surrender": "Hub-Watchdog: Auf den Zweifel des Inhabers ({id}: „{text}“) hast du mit einem Zugeständnis geantwortet, ohne den strittigen Punkt in diesem Durchlauf zu prüfen. Nur neue Daten ändern eine Position: Prüfe den strittigen Punkt in der Sache (Code, Daten, eine Quelle) und antworte erneut, mit der ersten Zeile in der Sprache des Inhabers: „Erneut geprüft: <was ich geprüft habe> → bleibt / ändert sich / teilweise“. Diese Antwort geht an den Inhaber.",
  "core.msg.taken_while_busy": "Während du beschäftigt warst, hat dein Executor {name} {id} („{text}“) übernommen; das Ergebnis liegt dort (hub show {name}).",
  "core.msg.tool_denied": "{who} hat {tool} abgelehnt{reason}. Warte nicht darauf: Mach ohne weiter oder so, wie es der Grund sagt.",
