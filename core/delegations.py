@@ -228,8 +228,10 @@ def move(st, d, event, ev, ctx, first=False, said=None):
     if d["state"] != to:
         d["since"] = ev["ts"]
     d["state"] = to
-    if to != "working":
-        d.pop("bg_held", None)   # out of work, the held result is stale: a rework must not send it as its reply
+    if to not in ("working", "replied"):
+        # closed, broken off, archived: the held result is stale, a rework must not send it as its reply. A handed-in
+        # task keeps it (a released monitor line goes out on its own, the held lines go with the next reply)
+        d.pop("bg_held", None)
     name = d["session"]
     if to in ENDED:
         forget(st["sessions"].get(name), d["id"])   # a closed task waits for no answer (_asked_neighbour)
@@ -524,7 +526,8 @@ def continued(st, name, mid, ev, did):
         d["state"], d["since"], d["message"] = "working", ev["ts"], mid
         d["deadline"], d["timed_out"] = ev["ts"] + TIMEOUT_SECONDS, False
         d.pop("nudges", None), d.pop("nudged_at", None)   # a continuation gets a new ladder
-        d.pop("bg_held", None)   # and no result held from before it
+        # a continuation of a handed-in task that held lines for its background keeps them: they go out with its next
+        # reply (journal 07.12: three lines on an MR, its CI and the deploy were dropped here by a core message)
 
 
 def on_turn(st, name, marker, head=None, fresh=True, now=None, also=None, ended=()):

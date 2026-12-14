@@ -574,5 +574,45 @@ class Sent(Waiting):
         self.assertEqual(self.st["delegations"][self.sub["id"]]["state"], "replied")
 
 
+class NotDropped(Waiting):
+    """Held lines of a handed-in task going on are not dropped on the way (a week of one hub's journal): a core message
+    that took the task back to work (continued: a tool came, a wake with --about) and a released monitor line (its own
+    hold, MONITOR_HOLD) dropped them, though the setter had never seen them."""
+
+    plan_then_go, continuation_waits = Continued.plan_then_go, Continued.continuation_waits
+
+    def test_a_core_message_on_the_task_keeps_the_held_lines_for_the_next_reply(self):
+        m = self.plan_then_go()
+        self.continuation_waits(m["id"], "MR !2 open, waiting for its CI")
+        since = self.seq
+        # a tool refused: the core tells it in words and the task goes on (continued), as a tool connected would
+        self.ev("tools.requested", "notes-ci", tool="mail", why="x", **by("notes-ci"))
+        self.ev("tools.denied", "notes-ci", tool="mail", reason="not for this task", **by("notes"))
+        sub = self.st["delegations"][self.sub["id"]]
+        self.assertEqual(sub["state"], "working")
+        self.assertEqual(sub["bg_held"]["lines"], ["MR !2 open, waiting for its CI"])
+        self.background_ends("changelog added, CI green, MR !2 merged")
+        (m,) = [x for x in self.to("notes", since) if "reply to task" in x.get("origin", "")]
+        self.assertIn("MR !2 open, waiting for its CI", m["text"])
+        self.assertIn("MR !2 merged", m["text"])
+
+    def test_a_released_monitor_line_leaves_the_held_lines_held(self):
+        from tests.test_followup import MONITOR
+        m = self.plan_then_go()
+        self.continuation_waits(m["id"], "check started, waiting for it")
+        self.ev("turn.started", "notes-ci", marker=None, prompt_head=MONITOR)
+        self.ev("turn.result", "notes-ci", text="pipeline 7: build green")
+        self.ev("turn.stopped", "notes-ci")
+        held = self.st["delegations"][self.sub["id"]]["held"]
+        self.ev("timer.fired", self.sub["id"], ts=held["ts"] + delegations.MONITOR_HOLD, src="core", channel="core")
+        sub = self.st["delegations"][self.sub["id"]]
+        self.assertEqual(sub["reply"], "pipeline 7: build green")     # the monitor line went out on its own
+        self.assertEqual(sub["bg_held"]["lines"], ["check started, waiting for it"])
+        since = self.seq
+        self.background_ends("check green, MR !2 merged")
+        (m,) = self.to("notes", since)
+        self.assertIn("check started, waiting for it", m["text"])
+
+
 if __name__ == "__main__":
     unittest.main()
