@@ -91,7 +91,7 @@ function plate(p, card) {
   go.append(words, p.sign());
   go.addEventListener("click", (e) => {
     // a touch screen, the stack folded: the tap opens it — the person sees the plates and their crosses before following one
-    if (fingerOnFolded) {
+    if (fingerOnFolded && e.detail !== 0) {   // detail 0: Enter on the link, not a press
       fingerOnFolded = false;
       e.preventDefault();
       card.dataset.open = "1";
@@ -154,6 +154,7 @@ export function starCard() {
     card.setAttribute("role", "region");
     card.addEventListener("click", tap);
     card.addEventListener("pointerdown", press);
+    card.addEventListener("pointercancel", () => { fingerOnFolded = false; });   // the press became a scroll: no click follows
     card.addEventListener("pointerenter", over);
     card.addEventListener("pointerleave", away);
     document.addEventListener("pointerdown", fold, true);

@@ -168,13 +168,14 @@ details.resting > .btn { margin: var(--space-1) var(--space-2); }
 .star-card[data-plates~="review"][data-plates~="star"] [data-plate="review"] { z-index: 1; margin-top: 10px; }
 .star-card[data-plates~="review"] [data-plate="star"] { align-self: start; height: 40px; margin-inline: 2.5%; overflow: hidden; opacity: 0.7; }
 .star-card[data-plates~="review"] [data-plate="star"] > * { visibility: hidden; }
-/* open */
-.star-card:is([data-open="1"], :focus-within) { row-gap: 8px; }
-.star-card[data-plates]:is([data-open="1"], :focus-within) .star-plate[data-plate] { margin: 0; height: auto; overflow: visible; opacity: 1; }   /* outweighs the folded rules */
-.star-card:is([data-open="1"], :focus-within) .star-plate > * { visibility: visible; }
-.star-card:is([data-open="1"], :focus-within) .star-x { opacity: 1; pointer-events: auto; }
-.star-card:is([data-open="1"], :focus-within) [data-plate="star"] { grid-row: 1; }
-.star-card:is([data-open="1"], :focus-within)[data-plates~="star"] [data-plate="review"] { grid-row: 2; }
+/* open: [data-open] or the keyboard's focus inside (:focus-visible, not :focus-within — a mouse click focuses the link, and
+   the focus a closed plate hands to the other one's cross would keep the stack open after the mouse has left) */
+.star-card:is([data-open="1"], :has(:focus-visible)) { row-gap: 8px; }
+.star-card[data-plates]:is([data-open="1"], :has(:focus-visible)) .star-plate[data-plate] { margin: 0; height: auto; overflow: visible; opacity: 1; }   /* outweighs the folded rules */
+.star-card:is([data-open="1"], :has(:focus-visible)) .star-plate > * { visibility: visible; }
+.star-card:is([data-open="1"], :has(:focus-visible)) .star-x { opacity: 1; pointer-events: auto; }
+.star-card:is([data-open="1"], :has(:focus-visible)) [data-plate="star"] { grid-row: 1; }
+.star-card:is([data-open="1"], :has(:focus-visible))[data-plates~="star"] [data-plate="review"] { grid-row: 2; }
 @media (hover: hover) and (pointer: fine) {
   .star-plate > a:hover { background-color: light-dark(rgb(0 0 0 / 0.04), rgb(255 255 255 / 0.04)); }
   .star-x:hover { color: var(--foreground); }

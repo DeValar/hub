@@ -21437,6 +21437,37 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(got[-1]["eval"]["plates"], [self.REVIEW])
         self.assertEqual(got[-1]["eval"]["kept"], ["gone", None])
 
+    def test_a_mouse_click_on_a_plate_does_not_keep_the_star_stack_open_after_the_mouse_leaves(self):
+        # a real click on the front link (the tab is not opened here) closes that plate and hands the focus to the other one's
+        # cross; the mouse then leaves: the stack folds, the cross hides — a click's focus is not the keyboard's
+        self.star_stand()
+        self.star_answer()
+        crossed = "getComputedStyle(document.querySelector('#star-card .star-x')).opacity"
+        got = self.page({"size": [1440, 900]}, {"go": f"http://127.0.0.1:{self.port}/#/"},
+                        {"until": "!!document.getElementById('star-card')?.offsetWidth", "ms": 8000}, {"sleep": 400},
+                        {"eval": self.STAR_NO_TAB}, {"hover": "#star-card [data-plate=\"review\"] .star-s"}, {"sleep": 300},
+                        {"mclick": "#star-card [data-plate=\"review\"] .star-s"},
+                        {"until": "document.querySelectorAll('#star-card .star-plate').length === 1", "ms": 8000},
+                        {"eval": "document.activeElement.className"},
+                        {"hover": "main"}, {"sleep": 500}, {"eval": crossed})
+        self.assertTrue(got[8]["until"])
+        self.assertEqual(got[9]["eval"], "star-x")          # the focus went to the plate that stays
+        self.assertEqual(got[12]["eval"], "0")              # the mouse left: folded, though the focus is inside
+
+    def test_enter_on_the_star_stacks_link_follows_it_after_a_finger_scrolled_away(self):
+        # a finger pressed on the folded stack and the press became a scroll (no click): Enter on the link later follows it
+        self.star_stand()
+        self.star_answer()
+        ptr = "(document.querySelector('#star-card .star-s').dispatchEvent(new PointerEvent('%s', {bubbles: true, pointerType: 'touch', isPrimary: true})), 1)"
+        got = self.page({"size": [1440, 900]}, {"go": f"http://127.0.0.1:{self.port}/#/"},
+                        {"until": "!!document.getElementById('star-card')?.offsetWidth", "ms": 8000},
+                        {"eval": "window.__went = 0; document.addEventListener('click', (e) => {"
+                                 " if (e.target.closest('.star-pr, .star-go')) { window.__went += !e.defaultPrevented; e.preventDefault(); } }); 1"},
+                        {"eval": ptr % "pointerdown"}, {"eval": ptr % "pointercancel"},
+                        {"eval": "(document.querySelector('#star-card .star-pr').focus(), 1)"}, {"key": "Enter"}, {"sleep": 300},
+                        {"eval": "window.__went"})
+        self.assertEqual(got[-1]["eval"], 1)
+
     def test_the_star_stack_shows_a_longer_language_whole_at_the_lists_width(self):
         # Russian at the list's default width on a wide screen: the plates' lines are longer than one line there and wrap,
         # none loses its end to an ellipsis; folded, the plate behind still peeks out by 10 over the taller front one
