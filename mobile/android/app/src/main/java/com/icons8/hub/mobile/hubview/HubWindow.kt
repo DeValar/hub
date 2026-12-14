@@ -21,6 +21,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
@@ -151,11 +152,17 @@ class HubWindow(
         strip = switcher(background)
         container.addView(strip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(SWITCHER_DP), Gravity.TOP))
         container.addView(loading, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // the strip as the page of this hub's version will have it: with the message listener the page heads its list with
+        // its own switcher and the strip goes as soon as its document is in — the page and the loading screen's plates stand
+        // where they will be from the first frame, not 32 lower until the page's answer (as the iOS window's pageMenus).
+        // An earlier hub's page brings the strip back by its answer (onPageFinished)
+        stripFor(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
         // the safe area, each side on its own (a cutout, the gesture bar, a fold's bar), and the keyboard: the window is
         // edge to edge, the page itself sets no viewport-fit=cover — it lives inside the padding
         ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
             bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            insetsIn = true
             pad()
             WindowInsetsCompat.CONSUMED
         }
@@ -163,6 +170,8 @@ class HubWindow(
     }
 
     private var bars = Insets.NONE
+    /** The system's bars have come (the window is padded by them): its plates stand where the launch's cover has them. */
+    private var insetsIn = false
     private var ime = 0
     private val at = IntArray(2)
 
@@ -378,13 +387,28 @@ class HubWindow(
             (activity.findViewById<ViewGroup>(android.R.id.content)).addView(container,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
-        host.onScreen()
+        onScreenWhenPlaced()
         ViewCompat.requestApplyInsets(container)
         back.remove()
         activity.onBackPressedDispatcher.addCallback(activity, back)
         fold?.stop()
         fold = Fold(activity, web, setOf(ruleOrigin()), origin(hub.web)!!).also { it.start() }
         web.onResume()
+    }
+
+    /** The launch's cover under the window goes in the frame the window is first drawn inside the system's bars (its insets
+     *  in, its layout done): not at its adding, when a frame may still show it unpadded or not laid out — the plates would
+     *  step for a frame. A window that never gets its insets leaves the cover to its own time limit. */
+    private fun onScreenWhenPlaced() {
+        val tree = container.viewTreeObserver
+        tree.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!insetsIn || container.isLayoutRequested) return true
+                if (container.viewTreeObserver.isAlive) container.viewTreeObserver.removeOnPreDrawListener(this)
+                host.onScreen()
+                return true
+            }
+        })
     }
 
     /** Off the screen, alive: the page goes on hidden (its stream lets go after a while, api.js), shown again by show(). */

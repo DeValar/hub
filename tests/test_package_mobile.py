@@ -345,6 +345,36 @@ class LoadingScreen(unittest.TestCase):
         kt = self.read(self.HUB, "LoadingView.kt")
         self.assertEqual(self.body(kt, "init {\n        setBackgroundColor(ground)").rstrip().splitlines()[-1].strip(), "connecting()")
 
+    def test_the_launch_covers_plates_and_the_windows_stand_at_one_top(self):
+        # Android: the launch's cover goes when the hub's window is on the screen. Its plates start under the system's bars
+        # (contentTop = their top); the window's plates start at the top of its padding (the same bars) — plus the strip's 32
+        # while the strip is there. The strip stays only for an earlier hub's page: from the first frame the window has it
+        # as this version's page will (the listener: the page switches hubs itself), else the plates stood 32 lower until the
+        # page's answer. And the cover goes in the frame the window is drawn padded, not at its adding.
+        main = self.read("android", "app", "src", "main", "java", "com", "icons8", "hub", "mobile", "MainActivity.kt")
+        kt = self.read(self.HUB, "HubWindow.kt")
+        types = "WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()"
+        cover = main[main.index("private fun cover()"):]
+        cover = cover[:cover.index("\n    }\n")]
+        self.assertIn(f"val bars = insets.getInsets({types})", cover)
+        self.assertIn("c.contentTop = bars.top", cover)
+        self.assertIn(f"bars = insets.getInsets({types})", kt)
+        self.assertIn("container.setPadding(bars.left, bars.top, bars.right, bottom)", kt)
+        self.assertIn("loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)", kt)
+        init = kt[kt.index("    init {\n        WebView.setWebContentsDebuggingEnabled"):]
+        init = init[:init.index("\n    }\n")]
+        self.assertIn("stripFor(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))", init)
+        self.assertLess(init.index("strip = switcher(background)"), init.index("stripFor("))
+        show = self.body(kt, "fun show()")
+        self.assertNotIn("host.onScreen()", show)
+        self.assertIn("onScreenWhenPlaced()", show)
+        placed = self.body(kt, "private fun onScreenWhenPlaced()")
+        self.assertIn("if (!insetsIn || container.isLayoutRequested) return true", placed)
+        self.assertLess(placed.index("removeOnPreDrawListener"), placed.index("host.onScreen()"))
+        # iOS has the same rule: the plates at the strip the page will leave (pageMenus), not 32 lower first
+        swift = self.read("ios", "App", "App", "Hub", "HubWindow.swift")
+        self.assertIn("let strip = stripSeen == nil ? (Self.pageMenus ? 0 : Self.switcherHeight) : barHeight.constant", swift)
+
 
 if __name__ == "__main__":
     unittest.main()
