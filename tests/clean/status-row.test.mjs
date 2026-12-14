@@ -58,7 +58,7 @@ test("clean.css: 8 between neighbours, the status room comes from the measure, t
 
 // A page stub: a tree of nodes with rectangles. The width of the status line and the place of the buttons on the right follow
 // the classes on .dock-inner the way clean.css does; the plugin buttons wrap (clean-up) when they do not fit.
-function page({ cardW = 366, tools = 0, vf = true, rtl = false, dict = false, spec = false, tab = true }) {
+function page({ cardW = 366, tools = 0, vf = true, rtl = false, dict = false, spec = false, tab = true, ghost = null }) {
   const d = { cls: new Set(), style: {}, dataset: {} };
   d.classList = { add: (c) => d.cls.add(c), remove: (c) => d.cls.delete(c), toggle: (c, on) => (on ? d.cls.add(c) : d.cls.delete(c)), contains: (c) => d.cls.has(c) };
   d.style = { props: {}, setProperty(k, v) { this.props[k] = v; }, removeProperty(k) { delete this.props[k]; } };
@@ -69,7 +69,7 @@ function page({ cardW = 366, tools = 0, vf = true, rtl = false, dict = false, sp
   // left to right and mirrors only what the page measures)
   const flip = (r) => (rtl ? { ...r, left: cardW - r.right, right: cardW - r.left } : r);
   const rowTop = 100, upTop = 60;
-  const el = (r, shown = true, cls = "", position = "static") => ({ getBoundingClientRect: () => flip(r()), getClientRects: () => (shown ? [1] : []), classList: { contains: (c) => c === cls }, style: {}, position });
+  const el = (r, shown = true, cls = "", position = "static", visibility = "visible") => ({ getBoundingClientRect: () => flip(r()), getClientRects: () => (shown ? [1] : []), classList: { contains: (c) => c === cls }, style: {}, position, visibility });
   const toolsW = () => (tools ? tools * BTN + (tools - 1) * G : 0);
   const right0 = () => cardW - PAD;                                   // the right edge of the content
   const send = () => rect(right0() - BTN, BTN, rowTop);                // the one core button: the mic in an empty field, send with text
@@ -79,6 +79,12 @@ function page({ cardW = 366, tools = 0, vf = true, rtl = false, dict = false, sp
     const last = (dict ? dictR().left : vf ? camL() : send().left) - G;
     return up() ? rect(right0() - toolsW(), toolsW(), upTop) : rect(last - toolsW(), toolsW(), rowTop);
   };
+  // a node after the spacer that takes no place in the row: a plugin's popover laid over it (absolute), a button hidden with
+  // visibility, an empty holder 0 px wide — standing over the middle of the row, where the model and effort are
+  const ghostEl = () => ghost === "absolute" ? el(() => rect(PAD + 60, 160, rowTop), true, "", "absolute")
+    : ghost === "fixed" ? el(() => rect(PAD + 60, 160, rowTop), true, "", "fixed")
+    : ghost === "hidden" ? el(() => rect(PAD + 60, 32, rowTop), true, "", "static", "hidden")
+    : el(() => rect(PAD + 120, 0, rowTop));
   const need = BTN + G + toolsW() + G + (vf ? BTN + G : 0) + (dict ? BTN + G : 0) + BTN;   // '+', buttons, camera, mic or send
   const natural = (long, short) => () => rect(0, d.cls.has("clean-fit-short") ? short : long, rowTop, 28);
   const chips = { par: natural(150, 110), mod: natural(90, 70), eff: natural(70, 70) };
@@ -103,6 +109,7 @@ function page({ cardW = 366, tools = 0, vf = true, rtl = false, dict = false, sp
         ...(right || parts.some((s) => /\.(mic|send)$/.test(s)) ? [el(send)] : []),
         ...(dict && (right || parts.some((s) => /\.dictate$/.test(s))) ? [el(dictR)] : []),
         ...(tools && right ? [el(toolsR)] : []),
+        ...(ghost && right ? [ghostEl()] : []),
       ];
     } };
   const card = { classList: { contains: () => false }, getBoundingClientRect: () => flip(rect(0, cardW, 90, 80)),
@@ -119,7 +126,7 @@ async function fitted(opts) {
   Object.assign(globalThis, {
     document: p.doc, requestAnimationFrame: (f) => { frame = f; },
     ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} },
-    CSS: { supports: () => true }, getComputedStyle: (e) => ({ direction: opts.rtl ? "rtl" : "ltr", position: e?.position }),
+    CSS: { supports: () => true }, getComputedStyle: (e) => ({ direction: opts.rtl ? "rtl" : "ltr", position: e?.position, visibility: e?.visibility ?? "visible" }),
   });
   const fit = mountFit(() => true);
   fit.hook();
@@ -208,6 +215,14 @@ test("fit.js: buttons a plugin puts in the row itself, between the spacer and th
     if (p.up()) continue;
     const R = w - parseFloat(p.d.style.props["--fit-r"]);
     assert.ok(R <= p.toolsR().left - GAP, `${w}/${tools}: the status ends 8 before the first plugin button (${R} > ${p.toolsR().left - GAP})`);
+  }
+});
+
+test("fit.js: a node after the spacer that takes no place in the row — absolute, hidden, 0 px wide — takes no room from the status", async () => {
+  for (const ghost of ["absolute", "fixed", "hidden", "zero"]) for (const tools of [0, 2]) for (const dict of [false, true]) for (const w of [1440, 900, 600, 390]) {
+    const a = await fitted({ cardW: w, tools, dict }), b = await fitted({ cardW: w, tools, dict, ghost });
+    assert.deepEqual([b.d.dataset.fit, b.up(), b.d.style.props["--fit-l"], b.d.style.props["--fit-r"]],
+      [a.d.dataset.fit, a.up(), a.d.style.props["--fit-l"], a.d.style.props["--fit-r"]], `${ghost}, ${w}/${tools}${dict ? ", dictation" : ""}`);
   }
 });
 

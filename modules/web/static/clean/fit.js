@@ -81,10 +81,15 @@ export function mountFit(on) {
       let right = cr.right - 12;
       // everything after the spacer is the right part of the row: the mic or send, dictation, and buttons a plugin put in the row
       // itself with a class of its own — a fixed list of classes missed those, and the model and effort were drawn under them
-      const occupants = [...bar.querySelectorAll(":scope > .spacer ~ *, :scope > .mic, :scope > .send, :scope > .dictate"), ...d.querySelectorAll(".vf-slot .btn")];
+      // A node of the row that takes no place in it is not a neighbour: laid over the row (absolute, fixed — a plugin's popover),
+      // hidden with visibility, or 0 px wide (an empty holder). The plugin's own slot (.vf-slot) is placed over the row on purpose
+      // and is measured by its buttons
+      const inRow = (e) => { const s = getComputedStyle(e); return s.position !== "absolute" && s.position !== "fixed" && s.visibility !== "hidden"; };
+      const occupants = [...[...bar.querySelectorAll(":scope > .spacer ~ *, :scope > .mic, :scope > .send, :scope > .dictate")].filter(inRow), ...d.querySelectorAll(".vf-slot .btn")];
       for (const e of occupants) {
         if (!shown(e)) continue;
         const r = box(e);
+        if (r.right - r.left <= 0) continue;
         if (Math.min(r.bottom, sr.bottom) - Math.max(r.top, sr.top) > 4) right = Math.min(right, r.left - GAP);   // on the same row as the status
       }
       const long = widths();
