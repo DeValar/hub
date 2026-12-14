@@ -251,7 +251,7 @@ class LoadingScreen(unittest.TestCase):
         hello_kt = self.body(kt, "private fun hello(call: PluginCall")
         hello_swift = self.body(swift, "private func hello(_ call: CAPPluginCall")
         # every answer of the hello is taken only while it is still the one asked
-        self.assertGreaterEqual(hello_kt.count("e.asking !== ask"), 5)
+        self.assertGreaterEqual(hello_kt.count("e.asking.compareAndSet(ask, null)"), 6)
         self.assertGreaterEqual(hello_swift.count("e.asking == ask"), 3)
 
     def test_the_system_bars_take_the_skeletons_ground_while_it_shows(self):
@@ -457,11 +457,19 @@ class LoadingScreen(unittest.TestCase):
     def test_an_answered_hello_is_not_turned_into_a_silent_hub(self):
         # Android: the hello's answers that end the open off the UI thread (the phone's key changed, revoked, the hub too old)
         # clear the ask first: the 30 s limit must not come after them with "The hub does not answer"
-        hello = self.body(self.read(self.HUB, "HubViewPlugin.kt"), "private fun hello(call: PluginCall")
+        kt = self.read(self.HUB, "HubViewPlugin.kt")
+        hello = self.body(kt, "private fun hello(call: PluginCall")
         key = hello[hello.index('if (reason == "key_changed") {'):]
-        self.assertLess(key.index("e.asking = null"), key.index("pendingDone("))
-        self.assertIn("if (hello == Hello.Answer.HubTooOld || hello == Hello.Answer.Revoked) e.asking = null", hello)
-        self.assertLess(hello.index("e.asking = null\n            when (hello)"), hello.index("Hello.Answer.Revoked -> {"))
+        self.assertLess(key.index("if (!e.asking.compareAndSet(ask, null)) return@thread"), key.index("pendingDone("))
+        self.assertIn("if ((hello == Hello.Answer.HubTooOld || hello == Hello.Answer.Revoked) && "
+                      "!e.asking.compareAndSet(ask, null)) return@thread", hello)
+        self.assertLess(hello.index("!e.asking.compareAndSet(ask, null)) return@thread\n            when (hello)"),
+                        hello.index("Hello.Answer.Revoked -> {"))
+        # the ask is taken by one side only: the hello's thread and the time limit on the UI thread both compareAndSet it,
+        # never a check and a later write (the time limit could fire between them, and both would answer)
+        self.assertIn("val asking = AtomicReference<Any?>(null)", kt)
+        self.assertNotIn("e.asking = null", kt)
+        self.assertIn("if (live[e.id] !== e || !e.asking.compareAndSet(ask, null)) return@postDelayed", hello)
 
     def test_the_ios_launch_cover_ends_its_list_above_the_home_indicator(self):
         # as the window's skeleton does (its bottom inset): the list's fade at the bottom stays where it is at the hand-over

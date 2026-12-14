@@ -21,6 +21,7 @@ import com.icons8.hub.mobile.proxy.LoopbackProxy
 import com.icons8.hub.mobile.proxy.PageStore
 import java.io.File
 import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The shell's handle on the hubs' windows: open(hub), close() and drop(hub); back come only events — "closed" (the
@@ -44,7 +45,9 @@ class HubViewPlugin : Plugin() {
         var pending: PluginCall? = null
         var retry: (() -> Unit)? = null
         /** the hello under way (a token of its ask), null — none: answered, failed or out of its time */
-        @Volatile var asking: Any? = null
+        /** taken (set back to null) by whichever comes first, the hello's answer on its thread or the UI thread, or its
+         *  time limit on the UI thread: compareAndSet, so never both */
+        val asking = AtomicReference<Any?>(null)
         val ready get() = window.loading.stage == LoadingView.Stage.READY
         /** the window's refusal ("revoked", a changed key) is said once: the hello, the kept files' ask and the page's
          *  own requests may all meet it */
@@ -305,35 +308,35 @@ class HubViewPlugin : Plugin() {
         // a hub that takes the connection and never answers: the hello has HELLO_FOR, then the window says the hub is out
         // of reach, with "Try again" (a late answer is let go). Not beside a page from the phone: it shows its own state
         val ask = Any()
-        e.asking = ask
+        e.asking.set(ask)
         if (!beside) ui.postDelayed({
-            if (live[e.id] !== e || e.asking !== ask) return@postDelayed
-            e.asking = null
+            if (live[e.id] !== e || !e.asking.compareAndSet(ask, null)) return@postDelayed
             helloFailed(call, e, hubPaths, webBase, "unreachable")
         }, HELLO_FOR)
         kotlin.concurrent.thread(name = "hub-hello") {
             val hello = try {
                 Hello.ask({ hubPaths.execute(false, it) }, webBase, appVersion())
             } catch (ex: Exception) {
-                if (e.asking !== ask) return@thread
+                if (e.asking.get() !== ask) return@thread
                 val reason = LoopbackProxy.reason(ex)
                 if (reason == "key_changed") {   // (the call answered first: the list's closing would answer "closed")
-                    e.asking = null   // answered: the hello's time limit must not turn it into "The hub does not answer"
+                    // answered: the hello's time limit must not turn it into "The hub does not answer" (nor come first)
+                    if (!e.asking.compareAndSet(ask, null)) return@thread
                     pendingDone(e, call) { it.reject(reason, reason) }
                     return@thread tell(e, "failed", reason)
                 }
                 return@thread activity.runOnUiThread {
-                    if (live[e.id] !== e || e.asking !== ask) return@runOnUiThread
-                    e.asking = null
+                    if (live[e.id] !== e || !e.asking.compareAndSet(ask, null)) return@runOnUiThread
                     // the page on its way from the phone shows the channel's state itself; the call is answered as opened
                     if (beside) return@runOnUiThread begin(call, e, false, started = true)
                     helloFailed(call, e, hubPaths, webBase, reason)
                 }
             }
-            if (e.asking !== ask) return@thread   // too late: the window said the hub is out of reach
+            if (e.asking.get() !== ask) return@thread   // too late: the window said the hub is out of reach
             // answers that end the open here (the app or the hub too old, the phone's key revoked): the hello's time limit
-            // must not come after them with "The hub does not answer"; the others clear it on the UI thread with their step
-            if (hello == Hello.Answer.HubTooOld || hello == Hello.Answer.Revoked) e.asking = null
+            // must not come after them with "The hub does not answer", nor between the check and the answer; the others take
+            // it on the UI thread with their step
+            if ((hello == Hello.Answer.HubTooOld || hello == Hello.Answer.Revoked) && !e.asking.compareAndSet(ask, null)) return@thread
             when (hello) {
                 Hello.Answer.HubTooOld -> return@thread activity.runOnUiThread {
                     pendingDone(e, call) { it.reject("hub_old", "hub_old") }   // the list says it
@@ -347,8 +350,7 @@ class HubViewPlugin : Plugin() {
                 // shown in the window; once passed, the proxy says so (signedIn) and hello is asked again. A page started
                 // from the phone's copy goes: it would show the hub as last seen until its stream failed
                 Hello.Answer.SignIn -> return@thread activity.runOnUiThread {
-                    if (live[e.id] !== e || e.asking !== ask) return@runOnUiThread
-                    e.asking = null
+                    if (live[e.id] !== e || !e.asking.compareAndSet(ask, null)) return@runOnUiThread
                     e.proxy?.answerFromHub()   // the start below is not answered from the phone either
                     begin(call, e, false)
                 }
@@ -359,8 +361,7 @@ class HubViewPlugin : Plugin() {
                 }
             }
             activity.runOnUiThread {
-                if (live[e.id] !== e || e.asking !== ask) return@runOnUiThread
-                e.asking = null
+                if (live[e.id] !== e || !e.asking.compareAndSet(ask, null)) return@runOnUiThread
                 val updateApp = (hello as Hello.Answer.Ok).updateApp
                 begin(call, e, updateApp, started = beside)
                 if (updateApp) {
