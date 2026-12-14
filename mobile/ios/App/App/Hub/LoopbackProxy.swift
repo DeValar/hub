@@ -560,7 +560,7 @@ final class LoopbackProxy {
         }
         var h = rules.withPolicy(rules.downstreamHeaders(answer.headers), port: port, dest: req.header("Sec-Fetch-Dest"))
         h.append(("Connection", req.keepAlive ? "keep-alive" : "close"))
-        // the document or the strings: whole (a copy for the next start), or the copy goes (a sign-in, any other answer)
+        // the document or the strings: whole (a copy for the next start), left (304), or the copy goes (a sign-in, any other answer)
         if let kept, let store {
             switch a.copy {
             case .none: break
