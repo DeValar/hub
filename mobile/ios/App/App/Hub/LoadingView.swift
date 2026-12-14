@@ -72,6 +72,8 @@ final class LoadingView: UIView {
             body.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -32),
             actions.widthAnchor.constraint(equalToConstant: 220),
         ])
+        // the hello's wait from the open: its words after `late` and its one VoiceOver label, as the Android screen's
+        connecting()
     }
 
     required init?(coder: NSCoder) { fatalError("not from a storyboard") }

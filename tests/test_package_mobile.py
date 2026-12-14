@@ -336,6 +336,15 @@ class LoadingScreen(unittest.TestCase):
         swift = self.body(self.read("ios", "App", "App", "Hub", "LoadingView.swift"), "func failed(_ reason: String)")
         self.assertLess(swift.index("going = false"), swift.index("layer.removeAllAnimations()"))
 
+    def test_the_ios_screen_counts_the_hellos_wait_from_the_open(self):
+        # the plugin calls connecting() only on "Try again": the screen starts its first wait itself, as the Android one —
+        # else a silent hello had no words and no VoiceOver label until the page was on its way
+        swift = self.read("ios", "App", "App", "Hub", "LoadingView.swift")
+        init = self.body(swift, "init(name: String, background: UIColor)")
+        self.assertEqual(init.rstrip().splitlines()[-1].strip(), "connecting()")
+        kt = self.read(self.HUB, "LoadingView.kt")
+        self.assertEqual(self.body(kt, "init {\n        setBackgroundColor(ground)").rstrip().splitlines()[-1].strip(), "connecting()")
+
 
 if __name__ == "__main__":
     unittest.main()
