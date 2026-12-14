@@ -418,12 +418,19 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
     /// a page that has the attribute but not its value yet is still waiting ("wait", or "off" — the stream failed and
     /// the page tries again). A page of an earlier hub has no attribute at all (a page of this one has it empty from
     /// its start): for it the connection mark is all there is — "ok" by it. "old" — no #conn: nothing to wait for.
-    static let stateProbe = "(() => { if (document.querySelector('form[action=\"/signin\"]')) return 'signin';"
+    /// A page of this hub says it all itself, html[data-hub-state] (mobile/PAGE-CONTRACT.md: on, empty, from its first
+    /// paint — "wait"); the marks above are read only for a page without it, an earlier hub's.
+    static let stateProbe = "(() => { const h = document.documentElement.getAttribute('data-hub-state');"
+        + " if (h !== null) return h || 'wait';"
+        + " if (document.querySelector('form[action=\"/signin\"]')) return 'signin';"
         + " const d = document.querySelector('#conn .dot'); if (!d) return 'old';"
         + " if (document.documentElement.classList.contains('from-cache')) return 'cached';"
         + " const s = d.dataset.s || 'wait', r = document.documentElement;"
         + " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;"
         + " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()"
+    /// The page drew the hub as last seen (appcache.js): its state "cached"; an earlier hub's page — html.from-cache.
+    static let keptProbe = "(() => { const r = document.documentElement, h = r.getAttribute('data-hub-state');"
+        + " return h !== null ? h === 'cached' : r.classList.contains('from-cache'); })()"
 
     /// The loading screen stays until the page shows the hub's state, not only its files; in stateFor — why not.
     private func waitForState(since: Date) {
@@ -913,7 +920,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
 
     private func keptShown(since: Date) {
         guard loading.stage == .loading, Date().timeIntervalSince(since) < Self.keptFor else { return }
-        web.evaluateJavaScript("document.documentElement.classList.contains('from-cache')") { [weak self] v, _ in
+        web.evaluateJavaScript(Self.keptProbe) { [weak self] v, _ in
             guard let self, self.loading.stage == .loading else { return }
             if v as? Bool == true {
                 NSLog("HubTiming kept screen %d ms", Int(Date().timeIntervalSince(since) * 1000))

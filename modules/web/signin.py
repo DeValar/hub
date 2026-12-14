@@ -48,7 +48,9 @@ def page(web, h, code=200, said=None):
                 f'</form><p class="hint">{html.escape(h.t("web.pass.not_os"))}</p>'
                 f'<p class="hint">{html.escape(h.t("web.pass.forgot", cmd=cmd))}</p>')
     body = "".join(f"<p>{html.escape(x)}</p>" for x in lines)
-    doc = (f'<!doctype html><html lang="{html.escape(h.lang())}"><head><meta charset="utf-8">'
+    # the page's state for the phone app (mobile/PAGE-CONTRACT.md): the form to fill in, or a page with nothing to wait for
+    state = "signin" if form else "ok"
+    doc = (f'<!doctype html><html lang="{html.escape(h.lang())}" data-hub-state="{state}"><head><meta charset="utf-8">'
            '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">'
            f"<title>{html.escape(title)}</title><style>"
            # the scheme on the root: its text and canvas follow the dark one too (on the body only the fields did — black
