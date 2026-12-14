@@ -13,6 +13,11 @@ attaches to each session's next message only what it has not seen yet; the page 
   never ends releases the held line after 30 minutes. A wait already running at the last report does not hold the
   answer to a later question. Before, every such line woke the session that set the task. Nothing to enable: restart the
   hub (`hub restart`)
+- A result held while the executor's wait still runs is no longer lost behind its next one. Whoever set the task gets
+  every held result in order, then the result of the turn that came when the wait ended, as one reply. Before, only that
+  last turn's text went out: a full report held for a wait, followed by "the report above stands, the task is done",
+  reached the setter as that one line. A "waiting…" line before the result is the price. Nothing to enable: restart the
+  hub (`hub restart`)
 
 ## 2026-12-13
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's

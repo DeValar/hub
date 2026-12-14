@@ -63,7 +63,9 @@ class Held(Waiting):
         since = self.seq
         res = self.background_ends()
         sub = self.st["delegations"][self.sub["id"]]
-        self.assertEqual((sub["state"], sub["replied_seq"], sub["reply"]), ("replied", res, "five photos in, upscaled: /x/out"))
+        # the held line goes out before it (Kept)
+        self.assertEqual((sub["state"], sub["replied_seq"], sub["reply"]),
+                         ("replied", res, "layout ready, waiting for the photos\n\nfive photos in, upscaled: /x/out"))
         self.assertNotIn("bg_held", sub)
         self.assertEqual(len(self.to("notes", since)), 1)   # one "reply to the task" to the mini-hub
 
@@ -138,7 +140,7 @@ class Held(Waiting):
         res = self.seq
         self.ev("turn.stopped", "notes-ci", ts=t0 + delegations.BG_HOLD + 61)
         sub = self.st["delegations"][self.sub["id"]]
-        self.assertEqual((sub["state"], sub["replied_seq"], sub["reply"]), ("replied", res, "five photos in"))
+        self.assertEqual((sub["state"], sub["replied_seq"], sub["reply"]), ("replied", res, "layout ready, waiting for the photos\n\nfive photos in"))
 
     def test_the_wake_turn_finds_its_task_after_another_message(self):
         # it answered a neighbour's plain question while its wait ran: the wake turn is still the task's
@@ -326,7 +328,7 @@ class Continued(Waiting):
         self.assertEqual(self.to("notes", since), [])
         end = self.background_ends("check green, MR !2 merged")
         sub = self.st["delegations"][self.sub["id"]]
-        self.assertEqual((sub["state"], sub["replied_seq"], sub["reply"]), ("replied", end, "check green, MR !2 merged"))
+        self.assertEqual((sub["state"], sub["replied_seq"], sub["reply"]), ("replied", end, "check started, waiting for it\n\ncheck green, MR !2 merged"))
         self.assertNotIn("bg_held", sub)
         self.assertEqual(len(self.to("notes", since)), 1)
 
@@ -360,6 +362,78 @@ class Continued(Waiting):
         sub = self.st["delegations"][self.sub["id"]]
         self.assertEqual((sub["replied_seq"], sub.get("bg_held")), (res, None))
         self.assertEqual(len(self.to("notes", since)), 1)
+
+
+REPORT = "full report: 40 folders checked, 12 to drop, list in /x/report.html"
+
+
+class Kept(Waiting):
+    """A held line is not lost behind the reply (journal 14.12): an executor held its full report for a background, and
+    the turn on that background's end said only "the report above stands, the task is done". The reply went out with
+    that line alone: the report reached the assigner never, it was found only in the journal. Now the reply carries
+    every held line in order, then the turn's own text; a "waiting…" too much beats a report lost."""
+
+    def test_the_held_report_goes_out_with_the_short_final_line(self):
+        self.executor_waits(REPORT)
+        since = self.seq
+        res = self.background_ends("the report above stands, the task is done")
+        sub = self.st["delegations"][self.sub["id"]]
+        self.assertEqual((sub["state"], sub["replied_seq"]), ("replied", res))
+        self.assertEqual(sub["reply"], REPORT + "\n\n" + "the report above stands, the task is done")
+        (m,) = self.to("notes", since)
+        self.assertIn(REPORT, m["text"])
+        self.assertIn("the report above stands", m["text"])
+
+    def test_every_held_line_goes_out_in_order_once(self):
+        # two interim results (the wake turn started a second wait), then the last turn repeats the report: it goes once
+        self.executor_waits("layout ready, waiting for the photos")
+        self.ev("session.background", "notes-ci", tasks=[])
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw1"]})
+        self.ev("session.background", "notes-ci", **dict(WAIT, id="bw2"))
+        self.ev("turn.result", "notes-ci", text=REPORT)
+        self.ev("turn.stopped", "notes-ci")
+        self.assertEqual(self.st["delegations"][self.sub["id"]]["state"], "working")
+        self.ev("session.background", "notes-ci", tasks=[])
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw2"]})
+        self.ev("turn.result", "notes-ci", text=REPORT)
+        self.ev("turn.stopped", "notes-ci")
+        sub = self.st["delegations"][self.sub["id"]]
+        self.assertEqual((sub["state"], sub["reply"]), ("replied", "layout ready, waiting for the photos\n\n" + REPORT))
+
+    def test_a_dash_after_the_held_report_is_the_report(self):
+        self.executor_waits(REPORT)
+        self.background_ends("—")
+        sub = self.st["delegations"][self.sub["id"]]
+        self.assertEqual((sub["state"], sub["reply"]), ("replied", REPORT))
+
+    def test_the_hold_running_out_in_the_wake_turn_that_says_nothing_is_not_lost(self):
+        # the timer fires during the wake turn (that turn's result is the reply), and the turn ends with no text: the
+        # held report still goes out, BG_HOLD after the timer (before, the timer dropped it for that turn's text)
+        self.executor_waits(REPORT)
+        t0 = self.st["delegations"][self.sub["id"]]["bg_held"]["ts"]
+        self.ev("session.background", "notes-ci", tasks=[], ts=t0 + delegations.BG_HOLD - 60)
+        self.ev("turn.started", "notes-ci", marker=None, notice={"ended": ["bw1"]}, ts=t0 + delegations.BG_HOLD - 50)
+        self.ev("timer.fired", self.sub["id"], ts=t0 + delegations.BG_HOLD, src="core", channel="core")
+        self.ev("turn.result", "notes-ci", text="", ts=t0 + delegations.BG_HOLD + 60)
+        self.ev("turn.stopped", "notes-ci", ts=t0 + delegations.BG_HOLD + 61)
+        self.assertEqual(self.st["delegations"][self.sub["id"]]["state"], "working")
+        since = self.seq
+        self.ev("timer.fired", self.sub["id"], ts=t0 + 2 * delegations.BG_HOLD, src="core", channel="core")
+        sub = self.st["delegations"][self.sub["id"]]
+        self.assertEqual((sub["state"], sub["reply"]), ("replied", REPORT))
+        self.assertEqual(len(self.to("notes", since)), 1)
+
+    def test_a_continuation_keeps_its_held_report_too(self):
+        self.executor_done("notes-ci", "the plan: three steps, ok?")
+        self.ev("message.received", None, to="notes-ci", text="yes, do it", about=self.sub["id"], **by("notes"))
+        (m,) = [x for x in self.to("notes-ci") if x["text"] == "yes, do it"]
+        self.ev("turn.started", "notes-ci", marker=m["id"])
+        self.ev("session.background", "notes-ci", **WAIT)
+        self.ev("turn.result", "notes-ci", text=REPORT)
+        self.ev("turn.stopped", "notes-ci")
+        self.background_ends("the report above stands")
+        sub = self.st["delegations"][self.sub["id"]]
+        self.assertEqual(sub["reply"], REPORT + "\n\nthe report above stands")
 
 
 class Earlier(Delegating):

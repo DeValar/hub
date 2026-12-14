@@ -8,6 +8,8 @@ from core import delegations, reducer
 
 OWNER = {"channel": "web", "owner": True}
 HUB = {"channel": "session", "owner": False, "sender": "hub"}
+# the line the task held for its agent goes out before the reply (_bg_hold: no held line is lost)
+HELD = "waiting for the agent\n\n"
 
 
 class Followup(unittest.TestCase):
@@ -80,8 +82,8 @@ class Followup(unittest.TestCase):
         base, sso = len(self.to_seo()), len(self.to_sso())
         self.woke("a1", "verified: T-2 works")
         got = self.to_seo()[base:]
-        self.assertEqual([(m["task"], self.said(m)) for m in got], [(d2, "verified: T-2 works")])
-        self.assertEqual(self.st["delegations"][d2]["reply"], "verified: T-2 works")
+        self.assertEqual([(m["task"], self.said(m)) for m in got], [(d2, HELD + "verified: T-2 works")])
+        self.assertEqual(self.st["delegations"][d2]["reply"], HELD + "verified: T-2 works")
         self.assertEqual(len(self.to_sso()), sso)        # not to the neighbour whose letter came between
 
     def task_waits_for_its_agent(self):
@@ -114,7 +116,7 @@ class Followup(unittest.TestCase):
         base, sso = len(self.to_seo()), len(self.to_sso())
         result = "the stage uses port 8443; verified: T-2 works"
         mid = self.ends_mid_turn("which port does the stage use?", result, channel="session", owner=False, sender="sso")
-        self.assertEqual([(m["task"], self.said(m)) for m in self.to_seo()[base:]], [(d2, result)])
+        self.assertEqual([(m["task"], self.said(m)) for m in self.to_seo()[base:]], [(d2, HELD + result)])
         got = self.to_sso()[sso:]
         self.assertEqual([(m.get("relay"), self.said(m)) for m in got], [(True, result)])
         self.assertIn(mid, got[0]["origin"])
@@ -135,7 +137,7 @@ class Followup(unittest.TestCase):
         base = len(self.to_seo())
         self.woke("a2", "the full run is green: T-2 is ready")
         self.assertEqual([(m["task"], self.said(m)) for m in self.to_seo()[base:]],
-                         [(d2, "the full run is green: T-2 is ready")])
+                         [(d2, HELD + "rebased; the full run goes again\n\nthe full run is green: T-2 is ready")])
 
     def test_background_started_after_a_task_notification_mid_turn_is_the_letters(self):
         # the turn on a letter took the task's agent result and then started a job: the turn is the letter's, so is the
@@ -149,7 +151,7 @@ class Followup(unittest.TestCase):
         self.ev("session.background", "fe", id="a2", kind="bash", title="build the docs")
         self.ev("turn.result", "fe", text="verified: T-2 works; building the docs")
         self.ev("turn.stopped", "fe")
-        self.assertEqual(self.st["delegations"][d2]["reply"], "verified: T-2 works; building the docs")
+        self.assertEqual(self.st["delegations"][d2]["reply"], HELD + "verified: T-2 works; building the docs")
         base = len(self.to_seo())
         self.woke("a2", "the docs are built")
         self.assertEqual(len(self.to_seo()), base)
@@ -168,7 +170,7 @@ class Followup(unittest.TestCase):
         d2 = self.task_waits_for_its_agent()
         base = len(self.to_seo())
         self.ends_mid_turn("what are you doing now?", "verified: T-2 works", **OWNER)
-        self.assertEqual([(m["task"], self.said(m)) for m in self.to_seo()[base:]], [(d2, "verified: T-2 works")])
+        self.assertEqual([(m["task"], self.said(m)) for m in self.to_seo()[base:]], [(d2, HELD + "verified: T-2 works")])
         fe = self.st["sessions"]["fe"]
         self.assertEqual(fe.get("owner_out"), self.seq - 1)   # the result is new output for the owner
         self.assertNotEqual((fe.get("merged") or {}).get("seq"), self.seq - 1)   # not folded into the assigner's
@@ -248,11 +250,12 @@ class Followup(unittest.TestCase):
         self.ev("turn.started", "fe", marker=None, prompt_head="<task-notification>\n<task-id>a1</task-id>\n")
         self.ev("turn.result", "fe", text="looking into the logs; T-2 is verified locally")
         self.ev("turn.stopped", "fe")
-        self.assertEqual(self.st["delegations"][d2]["bg_held"]["reply"], "looking into the logs; T-2 is verified locally")
+        held = "waiting for the agents\n\nlooking into the logs; T-2 is verified locally"
+        self.assertEqual(self.st["delegations"][d2]["bg_held"]["reply"], held)
         base = len(self.to_seo())
         self.woke("b2", "the logs are clean")
         self.assertEqual(len(self.to_seo()), base)
-        self.assertEqual(self.st["delegations"][d2]["bg_held"]["reply"], "looking into the logs; T-2 is verified locally")
+        self.assertEqual(self.st["delegations"][d2]["bg_held"]["reply"], held)
 
     def test_a_notice_glued_before_a_letter_answers_its_task_too(self):
         # Claude Code glued a queued letter after the agent's end notice into one turn (marked, with notice.ended):
@@ -267,7 +270,7 @@ class Followup(unittest.TestCase):
         self.ev("turn.result", "fe", text="port 8443; verified: T-2 works")
         self.ev("turn.stopped", "fe")
         self.assertEqual([(m["task"], self.said(m)) for m in self.to_seo()[base:]],
-                         [(d2, "port 8443; verified: T-2 works")])
+                         [(d2, HELD + "port 8443; verified: T-2 works")])
         self.assertEqual([m.get("relay") for m in self.to_sso()[sso:]], [True])
 
     def test_background_records_go_with_their_background(self):
