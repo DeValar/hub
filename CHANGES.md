@@ -38,6 +38,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   how it ended and where its log is. Messages from people and sessions still go on as before. A Codex session also gets
   a `hub run` result that ended while it compacted its conversation as soon as compaction is over, instead of at the
   end of a turn that can last many hours. Takes effect after `hub restart`
+- The message field covers a fractional line also under a theme or plugin that caps its height in percent: a cap
+  such as "50%" was read as 50 px, so a field taller than that scrolled by a fraction of a pixel again (a scroll bar, in
+  Clean a fade). Reload the page — thanks: @eniwito (PR #169)
 
 ## 2026-12-13
 - The app: when an update did not come up in time and the hub went back to the previous release, the new release's
