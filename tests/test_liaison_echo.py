@@ -13,6 +13,7 @@ from core import busstate, liaison, reducer, views
 CONTACT, FP, THREAD = "maps-hub", "hb1-abcdefghijklmnopqrstuvwxyz", "0e157fdd8b36c16f825af069b1b2842a"
 S = {"channel": "session", "owner": False}
 L = {**S, "sender": liaison.NAME}
+TO = {"bus_to": CONTACT, "bus_to_via": "local"}   # words by reference are written for that hub: hub send liaison --to
 ASK = "hub send liaison --to maps-hub \"the text verbatim from the file /home/x/tiles/note.md\""
 REFUSAL = "Not sent: I cannot read files, the text of /home/x/tiles/note.md is not in the message"
 
@@ -62,7 +63,7 @@ class LiaisonEcho(unittest.TestCase):
 
     def letter(self, sender="maps", text="Ask the other hub: are the tiles ready?"):
         """A session's words for another hub, written in its own turn (not on the owner's words)."""
-        return f"m{self.ev('message.received', None, to=liaison.NAME, text=text, **S, sender=sender)}"
+        return f"m{self.ev('message.received', None, to=liaison.NAME, text=text, **S, sender=sender, **TO)}"
 
     def send(self, basis=None, text=None):
         sent = self.ev("bus.send_requested", None, contact=CONTACT,
@@ -148,7 +149,7 @@ class LiaisonEcho(unittest.TestCase):
     def test_the_owners_words_in_the_turn_are_new(self):
         word = f"m{self.ev('message.received', None, src='web', to=liaison.NAME, text='Tell maps-hub the tiles are late', channel='web', owner=True)}"
         self.turn(liaison.NAME, word)
-        self.signed(self.send(word))
+        self.signed(self.send(text="The tiles are late"))   # his words to it are no text for the hub: its own
         result = self.end(liaison.NAME, "Your words went to maps-hub")
         self.assertTrue(self.new(liaison.NAME, result))
         self.assertNotIn("merged", self.st["sessions"][liaison.NAME])

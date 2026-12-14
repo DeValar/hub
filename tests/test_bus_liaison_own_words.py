@@ -90,13 +90,13 @@ class OwnWordsKeepTheSessionsThread(unittest.TestCase):
         self.assertNotEqual(o["thread"], self.thread)
         self.assertEqual(o["thread"], o["id"])                              # a new one
 
-    def test_words_without_to_by_reference_continue_it_too(self):
-        m1, _ = self.a.say("api", "Deploy is at 10:00")
+    def test_words_without_to_go_only_as_its_own_and_continue_it(self):
+        m1, _ = self.a.say("api", "Tell them: deploy is at 10:00")
         self.a.rec("turn.started", {"marker": m1}, entity=liaison.NAME)
         ev, why = self.a.as_liaison("bus.send_requested", {"contact": "bee", "text_from": m1})
-        self.assertIsNone(why)
-        self.wire.settle()
-        o = self.a.bus["out"][f"o{ev['seq']}"]
+        self.assertTrue(str(why).startswith("basis_without_to:"), why)   # may hold notes for it: not verbatim
+        self.assertNotIn(f"o{ev['seq']}", self.a.bus["out"])
+        o = self.own("Deploy is at 10:00")
         self.assertEqual(o["thread"], self.thread)
         self.assertEqual(self.back(self.thread, "OK, 10:00"), ["api"])
 
@@ -147,7 +147,7 @@ class OwnWordsKeepTheSessionsThread(unittest.TestCase):
         self.assertIsNone(o.get("asker"))
         self.assertNotEqual(o["thread"], self.thread)
         _, why = self.a.as_liaison("bus.send_requested", {"contact": "bee", "text_from": m1})
-        self.assertIsNone(why)                                              # not a correction of api's words
+        self.assertTrue(str(why).startswith("basis_without_to:"), why)      # not a correction of api's words
 
     def test_words_with_to_continue_it_as_before(self):   # S7, control
         m1, _ = self.a.say("api", "Tell them: deploy is at 10:00", bus_to="bee", bus_to_via="local")

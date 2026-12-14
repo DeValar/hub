@@ -12,6 +12,7 @@ from core import busstate, liaison, reducer
 
 CONTACT, FP, THREAD = "maps-1", "hb1-abcdefghijklmnopqrstuvwxyz", "0e157fdd8b36c16f825af069b1b2842a"
 S = {"channel": "session", "owner": False}
+TO = {"bus_to": CONTACT, "bus_to_via": "local"}   # words by reference are written for that hub: hub send liaison --to
 PERSON = {"id": "c0000a0b1", "name": "Pat Lee"}
 
 
@@ -48,7 +49,7 @@ class BusAnswerIsAnsweredYou(unittest.TestCase):
         return seq
 
     def to_liaison(self, sender, text="Ask the other hub: will thin wires do?"):
-        return f"m{self.ev('message.received', None, to=liaison.NAME, text=text, **S, sender=sender)}"
+        return f"m{self.ev('message.received', None, to=liaison.NAME, text=text, **S, sender=sender, **TO)}"
 
     def liaison_sends(self, marker, by_reference=True, thread=None):
         """The liaison's turn on the session's request: its words by reference (or its own), signed in the thread."""

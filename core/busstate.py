@@ -87,6 +87,10 @@ OWNER_CHANGED = T("core.busstate.owner_changed",
                   "owner_changed: the owner answered your question {qid} about {basis} in words ({id}) — they may have "
                   "changed the text: send it as they changed or approved it, in your own words: hub bus send {contact} "
                   "--text '…'")
+NO_TO_BASIS = T("core.busstate.basis_without_to",
+                "basis_without_to: {id} was written without --to {contact}: it may hold notes for you, not words for the "
+                "hub — send the words that go out with --text \"…\" verbatim, or ask the session to write hub send "
+                "liaison --to {contact} \"…\" with only them")
 HUB_NAME_BAD = T("core.busstate.hub_name_bad",
                  "the hub name is a line up to 100 characters without control and invisible characters")
 CONTACT_NAME_BAD = T("core.busstate.contact_name_bad",
@@ -2091,6 +2095,12 @@ def _send_request(st, ev, data, actions):
         if edit is not None:   # his words after his × name no question: the latest one it asked about these words
             qid = edit.get("answers_question") or req["questions"][-1]["qid"]
             return forms.Why(OWNER_CHANGED.format(qid=qid, id=edit["id"], basis=basis, contact=name), "owner_changed")
+        # a message without --to may hold notes for the liaison beside the words (who asks, why, this hub's ids): only
+        # one written for that hub goes out verbatim, whoever wrote it; the owner's answer to the liaison's question (in
+        # its form, his words the core links to it, the hub passing them with --card) is his words alone — the core's
+        # head is not in coretext.said — and goes as before
+        if msg.get("bus_to") is None and not msg.get("answers_question") and basis not in (idx.get("about") or {}):
+            return forms.Why(NO_TO_BASIS.format(id=basis, contact=name), "basis_without_to")
         via = msg.get("bus_to_via")
         text = coretext.said(msg)   # the author's words: not the core's head of an answer or tail of a relay
         # the owner's answer to the liaison's question about one session's requests (or the hub passing it on): it
