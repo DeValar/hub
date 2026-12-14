@@ -100,7 +100,10 @@ class Make(Tmp):
         parent = repo(self.tmp)
         sub = os.path.join(parent, "notes")
         os.makedirs(sub)
-        self.assertEqual(worktree.make_repo(sub), ("exists", parent))
+        how, top = worktree.make_repo(sub)
+        # git names the top its own way (forward slashes on Windows): the same folder, not the same string
+        self.assertEqual(how, "exists")
+        self.assertTrue(os.path.samefile(top, parent), (top, parent))
         self.assertFalse(os.path.exists(os.path.join(sub, ".git")))
         self.assertEqual(worktree.make_repo(parent)[0], "exists")               # and a repo itself is left alone
 
@@ -204,12 +207,12 @@ class Make(Tmp):
 
     def test_a_path_that_is_not_utf8_is_checked_like_any_other(self):
         folder = plain(self.tmp, files=[".gitignore", "a.txt"], texts={".gitignore": "!.env\n"})
-        odd = os.path.join(os.fsencode(folder), b"caf\xe9")
         try:
+            odd = os.path.join(os.fsencode(folder), b"caf\xe9")
             os.makedirs(odd)
             with open(os.path.join(odd, b".env"), "w") as f:
                 f.write("x")
-        except OSError:
+        except (OSError, UnicodeError):   # Windows: a bytes path is decoded as UTF-8 first, by join too (names are UTF-16)
             self.skipTest("this disk takes only UTF-8 names")
         self.assertEqual(worktree.make_repo(folder), ("taken", "caf�/.env"))
         self.assertFalse(os.path.exists(os.path.join(folder, ".git")))
