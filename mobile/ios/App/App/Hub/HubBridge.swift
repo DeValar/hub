@@ -34,6 +34,7 @@ final class HubBridgeController: CAPBridgeViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         cover?.top = view.safeAreaInsets.top   // as the launch screen's pictures and the hub's page: under the status bar
+        cover?.bottomInset = view.safeAreaInsets.bottom   // and above the home indicator, where the window's list ends: its fade stays
     }
 
     /// The launch's skeleton goes: at once under a hub's window that has the same plates, by a short fade (ease out; at once

@@ -408,6 +408,13 @@ class LoadingScreen(unittest.TestCase):
         self.assertIn("if (hello == Hello.Answer.HubTooOld || hello == Hello.Answer.Revoked) e.asking = null", hello)
         self.assertLess(hello.index("e.asking = null\n            when (hello)"), hello.index("Hello.Answer.Revoked -> {"))
 
+    def test_the_ios_launch_cover_ends_its_list_above_the_home_indicator(self):
+        # as the window's skeleton does (its bottom inset): the list's fade at the bottom stays where it is at the hand-over
+        swift = self.read("ios", "App", "App", "Hub", "HubBridge.swift")
+        layout = self.body(swift, "override func viewDidLayoutSubviews()")
+        self.assertIn("cover?.top = view.safeAreaInsets.top", layout)
+        self.assertIn("cover?.bottomInset = view.safeAreaInsets.bottom", layout)
+
 
 if __name__ == "__main__":
     unittest.main()
