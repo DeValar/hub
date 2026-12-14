@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
@@ -47,6 +48,11 @@ class SkeletonView(context: Context, private val dark: Boolean) : View(context) 
     private val fade = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
     private val light = Paint()
     private val box = RectF()
+    private val bandAt = Matrix()
+    private var bandWidth = -1f
+    private var bandColor = 0
+    private var fadeTop = Float.NaN
+    private var fadeBottom = Float.NaN
 
     init {
         isClickable = false
@@ -80,16 +86,27 @@ class SkeletonView(context: Context, private val dark: Boolean) : View(context) 
             val w = across * sh.width
             val x = start + w * (sh.from + (sh.to - sh.from) * phase(System.currentTimeMillis(), sh.ms).toFloat())
             val c = if (dark) sh.dark else sh.light
-            light.shader = LinearGradient(x, 0f, x + w, 0f, intArrayOf(c and 0x00FFFFFF, c, c and 0x00FFFFFF), null, Shader.TileMode.CLAMP)
+            // the gradient is made once for its width and colour, then only moved: not two new objects a frame for the wait
+            if (bandWidth != w || bandColor != c) {
+                light.shader = LinearGradient(0f, 0f, w, 0f, intArrayOf(c and 0x00FFFFFF, c, c and 0x00FFFFFF), null, Shader.TileMode.CLAMP)
+                bandWidth = w
+                bandColor = c
+            }
+            bandAt.setTranslate(x, 0f)
+            light.shader.setLocalMatrix(bandAt)
             canvas.save()
             canvas.clipRect(start, listTop, start + across, listBottom)
             canvas.drawRect(x, listTop, x + w, listBottom, light)
             canvas.restore()
             postInvalidateOnAnimation()
         }
-        val h = listBottom - listTop
-        fade.shader = LinearGradient(0f, listTop, 0f, listBottom, intArrayOf(0, Color.BLACK, Color.BLACK, 0),
-            floatArrayOf(0f, (s.fadeIn * d / h).coerceIn(0f, 1f), ((h - s.fadeOut * d) / h).coerceIn(0f, 1f), 1f), Shader.TileMode.CLAMP)
+        if (fadeTop != listTop || fadeBottom != listBottom) {   // the list's fade: made again only when the list moves
+            val h = listBottom - listTop
+            fade.shader = LinearGradient(0f, listTop, 0f, listBottom, intArrayOf(0, Color.BLACK, Color.BLACK, 0),
+                floatArrayOf(0f, (s.fadeIn * d / h).coerceIn(0f, 1f), ((h - s.fadeOut * d) / h).coerceIn(0f, 1f), 1f), Shader.TileMode.CLAMP)
+            fadeTop = listTop
+            fadeBottom = listBottom
+        }
         canvas.drawRect(0f, listTop, width.toFloat(), listBottom, fade)
         canvas.restoreToCount(layer)
     }

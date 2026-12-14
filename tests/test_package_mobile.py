@@ -288,6 +288,15 @@ class LoadingScreen(unittest.TestCase):
         swift = self.read("ios", "App", "App", "Hub", "HubBridge.swift")
         self.assertLess(swift.index("cover.isUserInteractionEnabled = true"), swift.index("view.addSubview(cover)"))
 
+    def test_the_android_skeleton_makes_its_gradients_once_not_every_frame(self):
+        # the band is drawn again every frame for the whole wait: its gradient and the list's fade are made once and moved
+        kt = self.read(self.HUB, "SkeletonView.kt")
+        draw = self.body(kt, "override fun onDraw(canvas: Canvas)")
+        self.assertEqual(draw.count("LinearGradient("), 2)
+        self.assertIn("if (bandWidth != w || bandColor != c) {", draw)
+        self.assertIn("if (fadeTop != listTop || fadeBottom != listBottom) {", draw)
+        self.assertIn("bandAt.setTranslate(x, 0f)", draw)
+
     def test_every_word_of_the_loading_screen_is_shown_by_both_windows(self):
         # the catalog keeps only the loading screen's words the windows say (no dead text in every language)
         import json
