@@ -9,7 +9,7 @@
 #                             terminal, job, liaison); tests/test_clihelp.py checks it against the real core
 #   $ hub …                   an example (invented names: session maps, executor maps-1)
 #   ! text                    a common mistake
-#   > module:NAME | i18n:key  detailed help — from the command's own parser (it has its own help)
+#   > module:NAME | i18n:key  detailed help — from the command's own parser (several: space-separated)
 #   {model_rule}                the --work rule with the pairs from this hub's settings goes here
 # Output section captions; argparse — commands whose parser takes a flag's start and --flag=value:
 % head hub — commands for sessions and the owner. Details: hub <command> --help (or -h, hub help <command>).
@@ -1194,7 +1194,7 @@ hub stats [log [N] | on | off]
 
 hub bus …
 : the hub bus: links to other hubs, contacts, liaison
-> i18n:cli.bus.usage
+> i18n:cli.bus.usage i18n:cli.bus.usage_text_part
 
 hub chats
 hub chats pass <cN> <session> [--note "…"]

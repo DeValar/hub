@@ -8,9 +8,11 @@ With a message written with --to, or with the owner's answer, both flags are ref
 its form, his words the core links to that question, the hub passing them with --card) is his words alone: it still goes
 by reference."""
 import tests  # noqa: F401 — do not see the machine's settings
+import io
 import unittest
+from contextlib import redirect_stdout
 
-from core import busstate, forms, liaison, reducer
+from core import buscli, busstate, clihelp, forms, i18n, liaison, reducer
 
 CONTACT, FP = "maps-hub", "hb1-abcdefghijklmnopqrstuvwxyz"
 S = {"channel": "session", "owner": False}
@@ -185,6 +187,23 @@ class TextFromWithoutTo(unittest.TestCase):
         o, why = self.send(text_from=mo, text="Are the tiles of the north ready?")
         self.assertIsNone(o)
         self.assertIn("one of these is needed", str(why))
+
+
+class Usage(unittest.TestCase):
+    """The help names the pair: `hub bus --help` and the usage a wrong `hub bus` prints both carry its line."""
+    LINE = i18n.t("cli.bus.usage_text_part")
+
+    def test_the_help_of_hub_bus_names_text_from_with_text(self):
+        self.assertIn("--text-from mN --text", self.LINE)
+        self.assertIn(self.LINE, clihelp.load().render(["bus"]))
+
+    def test_the_usage_of_a_wrong_hub_bus_names_it_too(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = buscli.main(["no-such-command"], lambda *a, **k: 1, lambda: reducer.empty(), "/nonexistent",
+                               rejected={}, note=lambda t, d: None, idle=lambda: None)
+        self.assertEqual(code, 2)
+        self.assertIn(self.LINE, out.getvalue())
 
 
 if __name__ == "__main__":

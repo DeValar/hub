@@ -357,7 +357,10 @@ def present(ref):
 
 
 def own_text(ref):
-    """The help a command keeps with its own parsing (`module:NAME` or `i18n:key`), so it is written once."""
+    """The help a command keeps with its own parsing (`module:NAME` or `i18n:key`), so it is written once; several,
+    space-separated, print one after another."""
+    if len(ref.split()) > 1:
+        return "\n".join(own_text(r) for r in ref.split())
     kind, _, name = ref.partition(":")
     if kind == "i18n":
         from core import i18n

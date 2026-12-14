@@ -84,6 +84,11 @@ DETAILED = ("error", "keygen", "selfcheck", "keys_broken", "key_changed", "no_li
             "known_hub", "no_contact")
 
 
+def _usage():
+    """The usage of `hub bus`: the commands, then how the words of a message written without --to go out."""
+    return i18n.t("cli.bus.usage") + "\n" + i18n.t("cli.bus.usage_text_part")
+
+
 def _why(code, reason=""):
     text = _texts().get(code, code)
     return f"{text} ({reason})" if reason and code in DETAILED else text
@@ -200,7 +205,7 @@ class Cli:
         """`hub bus name ["<name>"]`: this hub's name for the other hubs — shown, or set (the owner's one required
         setting: no link, no join without it)."""
         if len(args) > 1:
-            raise SystemExit(i18n.t("cli.bus.usage"))
+            raise SystemExit(_usage())
         if not args:
             name = self.bus().get("name")
             print(i18n.t("cli.bus.name_is", name=name) if name else i18n.t("cli.bus.name_none"))
@@ -278,7 +283,7 @@ class Cli:
         code_given, args = _opt(args, "--code")
         if sub == "verify":
             if len(args) != 1:
-                raise SystemExit(i18n.t("cli.bus.usage"))
+                raise SystemExit(_usage())
             done = self.flow().verify(args[0], code_given)
             if not done.ok:
                 return self.fail(done)
@@ -287,14 +292,14 @@ class Cli:
         if sub == "add":
             name, args = _opt(args, "--as")
             if len(args) != 1 or not name:
-                raise SystemExit(i18n.t("cli.bus.usage"))
+                raise SystemExit(_usage())
             data = {"op": "add", "name": name, "card": args[0], **({"code": code_given} if code_given else {})}
         elif sub == "set":
             status, args = _opt(args, "--status")
             may, args = _opt(args, "--may-write")     # the rights are gone (the liaison decides): taken, nothing is done
             allow, args = _opt(args, "--allow-from")
             if len(args) != 1 or not (status or may is not None or allow is not None):
-                raise SystemExit(i18n.t("cli.bus.usage"))
+                raise SystemExit(_usage())
             name = args[0]
             if not status:
                 print(i18n.t("cli.bus.rights_gone"))
@@ -313,7 +318,7 @@ class Cli:
             name = args[0]
             data = {"op": "remove", "name": name}
         else:
-            raise SystemExit(i18n.t("cli.bus.usage"))
+            raise SystemExit(_usage())
         code, reason = self.ask("bus.contact_requested", data)
         if code != "ok":
             return self.refused(code, reason)
@@ -430,11 +435,11 @@ class Cli:
         while "--skip" in args:   # «leave this file out»: its number in the request, as the form listed them
             n, args = _opt(args, "--skip")
             if not n.isdigit():
-                raise SystemExit(i18n.t("cli.bus.usage"))
+                raise SystemExit(_usage())
             skip.append(int(n))
         # both: the words of a message without --to that go out, verbatim (the core checks them against it)
         if len(args) != 1 or (basis is None and text is None):
-            raise SystemExit(i18n.t("cli.bus.usage"))
+            raise SystemExit(_usage())
         data = {"contact": args[0], **({"agent": agent} if agent else {}), **({"thread": thread} if thread else {}),
                 **({"text_from": basis} if basis else {}), **({"text": text} if text is not None else {}),
                 **({"files_from": files_from} if files_from else {}), **({"skip": skip} if skip else {})}
@@ -444,7 +449,7 @@ class Cli:
         self.liaison_only("hub bus pass")
         note, args = _opt(args, "--note")
         if len(args) != 2:
-            raise SystemExit(i18n.t("cli.bus.usage"))
+            raise SystemExit(_usage())
         return self.decided("bus.pass_requested", {"inbox": args[0], "session": args[1], **({"note": note} if note else {})},
                             ("core.bus_passed",))
 
@@ -453,7 +458,7 @@ class Cli:
         self.liaison_only(f"hub bus {what}")
         why, args = _opt(args, "--why")
         if len(args) != 1:
-            raise SystemExit(i18n.t("cli.bus.usage"))
+            raise SystemExit(_usage())
         return self.decided(f"bus.{what}_requested", {"inbox": args[0], **({"why": why} if why else {})}, ())
 
     def done(self, args):
@@ -463,7 +468,7 @@ class Cli:
         self.liaison_only("hub bus note")
         on, args = _opt(args, "--on")
         if len(args) < 2:
-            raise SystemExit(i18n.t("cli.bus.usage"))
+            raise SystemExit(_usage())
         return self.decided("bus.note", {"contact": args[0], "text": " ".join(args[1:]), **({"on": on} if on else {})}, ())
 
     def sessions(self):
@@ -492,7 +497,7 @@ class Cli:
         elif sub in ("rm", "remove") and len(rest) == 1:
             data = {"op": "remove", "id": rest[0]}
         else:
-            raise SystemExit(i18n.t("cli.bus.usage"))
+            raise SystemExit(_usage())
         code, reason = self.ask("bus.rule_requested", data)
         if code != "ok":
             return self.refused(code, reason)
@@ -615,11 +620,11 @@ class Cli:
         self.owner(f"hub contacts {sub}")
         if sub == "unlink":
             if len(args) != 2:
-                raise SystemExit(i18n.t("cli.bus.usage"))
+                raise SystemExit(_usage())
             data = {"op": "link", "name": args[1], "person": None}
         else:
             if len(args) != 3:
-                raise SystemExit(i18n.t("cli.bus.usage"))
+                raise SystemExit(_usage())
             who, hub_name = args[1], args[2]
             if hub_name not in (self.bus().get("contacts") or {}):
                 print(i18n.t("cli.bus.refused", reason=_why("no_contact", hub_name)))
@@ -658,7 +663,7 @@ class Cli:
         sub = args[0]
         self.owner(f"hub contacts {sub}")
         if len(args) != (3 if sub == "rename" else 2):
-            raise SystemExit(i18n.t("cli.bus.usage"))
+            raise SystemExit(_usage())
         hubs = self.bus().get("contacts") or {}
         try:
             if sub == "remove":
@@ -696,7 +701,7 @@ class Cli:
                 print(i18n.t("cli.bus.relay_none"))
                 return 1 if sub != "status" else 0
             return getattr(self, f"relay_{sub}")(b)
-        raise SystemExit(i18n.t("cli.bus.usage"))
+        raise SystemExit(_usage())
 
     def _keys(self, b):
         keys = bus.load(bus.key_dir(), self.state_dir)
@@ -802,7 +807,7 @@ class Cli:
         label, args = _opt(args, "--label")
         ttls = {"1h": 3600, "24h": 86400, "7d": 604800}
         if [a for a in args if a != "--yes"] or (ttl or "24h") not in ttls:
-            raise SystemExit(i18n.t("cli.bus.usage"))
+            raise SystemExit(_usage())
         if not self.bus().get("name"):   # before any question: nothing is made without the hub's name
             return self.fail(busflow.no_name())
         # no relay yet: the link takes the public one this hub was installed with — said before the question
@@ -947,7 +952,7 @@ class Cli:
     def reset_cmd(self, args):
         self.owner("hub bus reset")
         if [a for a in args if a != "--yes"]:
-            raise SystemExit(i18n.t("cli.bus.usage"))
+            raise SystemExit(_usage())
         b = self.bus()
         print(i18n.t("cli.bus.reset_warn", n=len(b.get("contacts") or {}), fp=(b.get("me") or {}).get("fp") or "-"),
               file=sys.stderr)
@@ -964,7 +969,7 @@ class Cli:
     def chat_cmd(self, args):
         self.owner("hub bus chat")
         if not args:
-            raise SystemExit(i18n.t("cli.bus.usage"))
+            raise SystemExit(_usage())
         name, words = args[0], args[1:]
         paths = []
         while words[:1] == ["--attach"] and len(words) > 1:   # his files, before the words: hub bus chat X --attach F "…"
@@ -1063,7 +1068,7 @@ class Cli:
         `<folder>/<receiver's fingerprint>/`, and what lies in `<folder>/<our fingerprint>/` goes to the core."""
         self.owner("hub bus wire")
         if len(args) != 1:
-            raise SystemExit(i18n.t("cli.bus.usage"))
+            raise SystemExit(_usage())
         folder = args[0]
         b = self.bus()
         me = (b.get("me") or {}).get("fp")
@@ -1207,5 +1212,5 @@ def main(argv, put, current, state_dir, me=None, outsider=None, rejected=None, n
         line = platforms.current.join_command(bus.install_command(state_dir))
         print(i18n.t("cli.bus.no_lib", why=str(e), target=bus.pylib(state_dir), command=line))
         return 1
-    print(i18n.t("cli.bus.usage"))
+    print(_usage())
     return 2
