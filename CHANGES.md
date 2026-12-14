@@ -38,6 +38,19 @@ attaches to each session's next message only what it has not seen yet; the page 
   how it ended and where its log is. Messages from people and sessions still go on as before. A Codex session also gets
   a `hub run` result that ended while it compacted its conversation as soon as compaction is over, instead of at the
   end of a turn that can last many hours. Takes effect after `hub restart`
+- The message field covers a fractional line also under a theme or plugin that caps its height in percent: a cap
+  such as "50%" was read as 50 px, so a field taller than that scrolled by a fraction of a pixel again (a scroll bar, in
+  Clean a fade). Reload the page — thanks: @eniwito (PR #169)
+- Files over the hub bus larger than 100 MB now arrive through a relay behind Cloudflare. Its upload limit refused the
+  whole file every time, so such a file never came. Now, once the proxy in front of the relay refuses a file by its
+  size, the sending hub sends files in pieces of 64 MB, and the receiving hub keeps each piece and asks for the next; a
+  file's progress counts all its pieces. Both hubs need the update for such files; through a relay without that limit
+  every file still goes in one piece, so an older receiving hub gets it as before. The transport's log (`hub-up.log`)
+  also says when an answer on a file came from a proxy in front of the relay and not from the relay ("502 unsigned — a
+  proxy in front of the relay answered, not the relay"). Takes effect after `hub restart`
+- Phone app, Classic: a busy executor's name in the chat header is readable again. "Stop executor" took the header's
+  first row and the name was drawn a letter a line; now the name keeps its width and whole words, and the stop buttons
+  go to the next row. A short name still shares its row with "Stop". Reload the page — thanks: @GreatMedivack
 - An executor that already reported on its task and goes on with it (it sent a plan, you or the session that set the
   task said "yes, do it") no longer sends "waiting for the check, it runs in the background" as the task's next result.
   As with a task still in work, a result while a wait the executor started after its last report still runs is held

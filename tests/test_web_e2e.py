@@ -29929,6 +29929,32 @@ class CleanTheme(PageInChrome):
         self.assertGreater(end["was"], 100, end)               # it did scroll
         self.assertEqual((end["one"], end["same"]), (end["was"],) * 2, end)   # and stays where it was, not at the first line
 
+    def test_a_percentage_max_height_is_not_read_as_pixels_by_the_height_fit(self):
+        # a theme may cap the field in percent: getComputedStyle keeps "50%" there, and "50" read as pixels stopped the height fit
+        # for any field over 50 px, so a fractional line stuck out again (a scroll bar and Clean's fade). Page zoom 1.51 and text
+        # size 1.2 make three lines overflow by a fraction (scrollHeight and clientHeight are equal there: whole pixels).
+        # Case "far": 50% of a parent 600 px high is 300 px, three lines do not reach it, the field is covered as without a cap.
+        # Case "clips": 50% of 200 px is 100 px, eight lines are over it: the box stays at the cap, the fit does not push it
+        self.maps_agent()
+        field = "document.querySelector('.dock .composer textarea')"
+        run = (f"(() => {{ const t = {field}; t.focus(); t.parentElement.style.height = '__PARENT__px'; t.style.setProperty('max-height', '50%', 'important');"
+               " const put = (v) => { t.value = v; t.dispatchEvent(new InputEvent('input', {bubbles: true})); };"
+               " for (let i = 1; i <= __LINES__; i++) put(Array(i).fill('line').join('\\n'));"
+               " const box = t.getBoundingClientRect().height, parent = t.parentElement.getBoundingClientRect().height;"
+               " return JSON.stringify({ cap: getComputedStyle(t).maxHeight, box, parent, range: (t.scrollTop = 1e6, t.scrollTop) }); })()")
+        zoom = {"eval": "(document.documentElement.style.zoom = '1.51', 1)"}
+        for case, parent, lines in (("far", 600, 3), ("clips", 200, 8)):
+            with self.subTest(case=case):
+                got = self.page(*self.open_clean_chat(1, "1.2"), zoom, {"sleep": 500},
+                                {"eval": run.replace("__PARENT__", str(parent)).replace("__LINES__", str(lines))})
+                end = json.loads(got[-1]["eval"])
+                self.assertEqual(end["cap"], "50%", end)
+                if case == "far":
+                    self.assertGreater(end["box"], 50 * 1.51, end)    # three lines, over the 50 px that "50%" reads as
+                    self.assertEqual(end["range"], 0, end)            # and nothing sticks out of the box
+                else:
+                    self.assertLess(abs(end["box"] - end["parent"] / 2), 0.5, end)   # it stops at the cap, not a pixel over
+
     def test_the_message_field_follows_its_text_in_clean(self):
         self.check_the_message_field_follows_its_text(self.go("#/s/a"))
 
@@ -32334,6 +32360,64 @@ class CleanTheme(PageInChrome):
                               {"eval": state}, {"key": "Escape"}, {"eval": "window.__esc"})
         self.assertEqual(got[3]["closing"], True, got)
         self.assertEqual(got[-1], 1, got)
+
+    def test_in_the_phone_app_an_executors_name_keeps_its_words_next_to_its_stop_buttons(self):
+        # a colleague's report: in the app (Classic, 320 and 390) a busy executor's header has "Stop executor" (nowrap,
+        # ~240 px) — the name's column, growing from 0, stayed in the first row of the bar with 16-30 px and its name was
+        # drawn a letter a line. The name keeps a readable width and its words whole, the buttons go to the next row;
+        # a short name of a busy session still shares its row with "Stop", Clean (it hides "Stop executor") as it was
+        self.ev("session.requested", "maps", session_id="s-m", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "maps", session_id="s-m")
+        self.ev("turn.started", "maps", marker=None, prompt_head="work")
+        name = "maps-tile-cache-x"
+        self.ev("session.requested", name, session_id="s-x", cwd="/w", channel="cli", owner=True, executor=True, raised_by="maps")
+        self.ev("session.started", name, session_id="s-x")
+        self.ev("turn.started", name, marker=None, prompt_head="long work")
+        self.ev("turn.tool", name, id="t1", name="Bash", input={"command": "sleep 600"})
+        # every word of the name (a hub's names break after "-") stands on one line; the stop buttons' rows against the name's
+        probe = ("JSON.stringify((() => { const h = document.querySelector('main > .head'), n = h.querySelector('.head-name > h2'),"
+                 " t = n.firstChild, s = t.textContent, r = (e) => e.getBoundingClientRect(), split = [];"
+                 " for (const m of s.matchAll(/[^\\s-]+-?/g)) { const g = document.createRange(); g.setStart(t, m.index);"
+                 " g.setEnd(t, m.index + m[0].length); const tops = new Set([...g.getClientRects()].map((x) => Math.round(x.top)));"
+                 " if (tops.size > 1) split.push(m[0]); }"
+                 " const row = (q) => { const b = h.querySelector(q); return b && getComputedStyle(b).display !== 'none'"
+                 " ? Math.round(r(b).top) < Math.round(r(h.querySelector(':scope > .head-name')).bottom) : null; };"
+                 " return { w: Math.round(r(n).width), split, turn: row(':scope > .stop-turn'), exec: row(':scope > .stop-exec') }; })())")
+        # the report came from a Russian page: its "Stop executor" is the longest label of the bar (~240 px)
+        from unittest import mock
+        cfg = os.path.join(self.state, "hub-lang.json")
+        with open(cfg, "w") as f:
+            json.dump({"update": {"enabled": False}, "language": "ru"}, f)
+        for theme, width, ua, lang in [(th, w, ua, lang) for lang in ("en", "ru") for th in ("classic", "clean")
+                                       for w in (320, 390) for ua in (self.AS_APP, self.AS_APP_SWITCH)]:
+            with mock.patch.dict(os.environ, {"HUB_CONFIG": cfg} if lang == "ru" else {}):
+                def look(at):
+                    got = self.page({"size": [width, 741]}, {"touch": True}, {"safe": {"bottom": 34}}, {"go": "about:blank"},
+                                    {"local": {"hub.theme": json.dumps({"id": f"core:{theme}"})}},
+                                    {"go": f"http://127.0.0.1:{self.port}/#/s/{at}", "look": None, "init": ua},
+                                    {"until": "!!document.querySelector('main > .head .head-name > h2') && !!document.querySelector('main > .head > .stop-turn')", "ms": 8000},
+                                    {"sleep": 300}, {"eval": probe})
+                    self.assertTrue(got[-3]["until"], got)
+                    return json.loads(got[-1]["eval"])
+                with self.subTest(theme=theme, width=width, switch=ua == self.AS_APP_SWITCH, lang=lang):
+                    ex, short = look(name), look("maps")
+                    self.assertEqual(ex["split"], [], ex)
+                    self.assertEqual(short["split"], [], short)
+                    if theme == "classic":   # Clean has a bar of its own (it hides "Stop executor"): as it was
+                        self.assertGreaterEqual(ex["w"], 120, ex)
+                        self.assertFalse(ex["exec"], ex)               # not beside the name: on the next row
+                        if not (lang == "ru" and width == 320):   # "Stop turn" there is ~150 px: no room beside any name
+                            self.assertTrue(short["turn"], short)      # a short name: "Stop" stays in its row
+        shots = os.environ.get("HUB_TEST_SHOTS")   # a folder: the Russian header as pictures, Classic light and dark, Clean, wide
+        for look, scheme, width in ((("classic", "light", 320), ("classic", "dark", 320), ("classic", "light", 390),
+                                     ("classic", "dark", 390), ("clean", "light", 390), ("classic", "light", 1300)) if shots else ()):
+            with mock.patch.dict(os.environ, {"HUB_CONFIG": cfg}):
+                self.page({"size": [width, 741]}, {"touch": width < 600}, {"safe": {"bottom": 34}}, {"go": "about:blank"},
+                          {"local": {"hub.theme": json.dumps({"id": f"core:{look}"})}},
+                          {"go": f"http://127.0.0.1:{self.port}/#/s/{name}", "look": None, "init": self.AS_APP_SWITCH},
+                          {"until": "!!document.querySelector('main > .head > .stop-turn')", "ms": 8000}, {"sleep": 400},
+                          {"shot": os.path.join(shots, f"exec-head-{look}-{scheme}-{width}.png"), "theme": scheme,
+                           "clip": [0, 0, width, 340 if width < 600 else 120], "scale": 2 if width < 600 else 1})
 
     def test_in_the_phone_app_the_line_under_a_chats_header_stands_under_the_bar(self):
         # the review of the one bar: a session with a line under its header (.head-meta: background work, a direction's

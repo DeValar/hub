@@ -41,6 +41,23 @@ WATCH_EVERY = 600                         # the permits of our links are looked 
 JOB_RETRY = (30, 120, 600, 1800)          # a job the relay could not take now (the network, a limit) — again after
 PIPES_AT_ONCE = 4                         # files' pipes at once, sending and taking (the relay allows two a hub)
 WANT_EVERY = 300                          # a file's want is said again this often (the relay's word on its sender)
+PIPE_PARTS = 64                           # parts in one pipe once the relay's proxy refused a longer body by its length
+#                                           (a CDN's upload limit: Cloudflare's 413 over 100 MB — such a file never
+#                                           came); the receiver keeps each pipe's parts and asks from the next one.
+#                                           A relay without such a proxy never gets there: a receiver of the code
+#                                           before takes any file in one pipe, as it did
+AGAIN_WITHIN = 15                         # a refused pipe goes again at once if the refusal came this soon: the
+#                                           receiver's half still waits at the relay (it waits 25 s)
+
+
+def _limited(f, length, chunk=65536):
+    """The next `length` bytes of file f, a chunk at a time (a pipe's body that ends before the file does)."""
+    while length > 0:
+        b = f.read(min(chunk, length))
+        if not b:
+            return
+        length -= len(b)
+        yield b
 
 
 class Transport:
@@ -61,6 +78,7 @@ class Transport:
         self.wants = {}            # (from, id) -> {at, try, sent}: the relay holds our want of that file
         self.piping = set()        # the pipes under way
         self.served = set()        # (to, id) of the files we give: one that leaves the view — the relay forgets it
+        self.put_parts = None      # PIPE_PARTS once the relay's proxy refused a longer pipe (this relay, this process)
 
     # what the core says
     def view(self):
@@ -81,6 +99,7 @@ class Transport:
             self.client_of = (sig, c)
             self.allowed = (None, 0)
             self.peers = {}
+            self.put_parts = None   # another relay's way may take a whole file
             self.hello_due = True   # the relay's protocol is asked once per client (chores)
         return self.client_of[1]
 
@@ -311,7 +330,16 @@ class Transport:
             try:
                 fn(v, item)
             except busrelay.Error as e:
-                self.log(f"pipe {item.get('id')}: {e.code}")
+                # an answer without the relay's signature: said whose it is, or the cause is not found from the log. The
+                # relay signs its refusals but its limits before any check (411/413/429, a 500 it could not sign); a
+                # 502 and above unsigned is the way to it (a proxy's 502–504, a CDN's own 52x); a 200 of another key
+                # is said by its code alone
+                said = "" if not e.unsigned or e.status in (0, 200) else (
+                    f": {e.status} unsigned — a proxy in front of the relay answered, not the relay" if e.status >= 502
+                    else f": {e.status} unsigned — the relay's limit or a proxy in front of it"
+                    if e.status in busrelay.UNSIGNED
+                    else f": {e.status} unsigned — not the relay's answer (a proxy in front of it, or another address)")
+                self.log(f"pipe {item.get('id')}: {e.code}{said}")
             except Exception as e:  # noqa: BLE001 — a pipe does not bring the part down
                 self.log(f"pipe {item.get('id')}: {type(e).__name__}: {e}")
             finally:
@@ -337,12 +365,33 @@ class Transport:
         if job is None or type(p.get("at")) is not int or type(p.get("try")) is not int:
             return
         at = p["at"]
-        length = busfiles.sealed_from(job["padded"], at)
-        if at < 0 or length <= 0:
+        whole = busfiles.sealed_from(job["padded"], at)
+        if at < 0 or whole <= 0:
             return
-        with open(busfiles.serve_path(self.state_dir, job["id"]), "rb") as f:
-            f.seek(at * busfiles.SEALED)
-            self.client(v).pipe_put(job["to"], job["id"], at, p["try"], f, length)
+        while True:
+            cap = self.put_parts
+            # whole parts at most: the receiver keeps them and asks from the next one
+            length = min(whole, cap * busfiles.SEALED) if cap else whole
+            started = self.clock()
+            with open(busfiles.serve_path(self.state_dir, job["id"]), "rb") as f:
+                f.seek(at * busfiles.SEALED)
+                try:
+                    self.client(v).pipe_put(job["to"], job["id"], at, p["try"], _limited(f, length), length)
+                    return
+                except busrelay.Error as e:
+                    if not (e.code == "too_big" and e.unsigned and e.status == 413 and not cap
+                            and length > PIPE_PARTS * busfiles.SEALED):
+                        raise
+            # the relay's proxy refused the body by its length (its request never reached the relay): from now on a
+            # pipe of this relay carries PIPE_PARTS
+            with self.lock:
+                said, self.put_parts = self.put_parts, PIPE_PARTS
+            if said is None:
+                self.log(f"pipe {job['id']}: the relay's proxy refused {length} bytes (413): files go in pipes of "
+                         f"{PIPE_PARTS} parts from now on")
+            if self.clock() - started > AGAIN_WITHIN:
+                return   # the receiver's half has stopped waiting: the relay pairs them again
+
 
     def wanted(self, v, now):
         """Every file the core wants: the relay holds a want for it from its first missing part; asked anew when that
@@ -370,8 +419,10 @@ class Transport:
             with self.lock:
                 self.wants[key] = {"at": at, "try": attempt, "sent": now}
             os.makedirs(folder, exist_ok=True)
-            self.pipe_status(folder, {"online": bool(said.get("online")), "day_limit": bool(said.get("day_limit")),
-                                      "ts": int(now), "at": at})
+            online = bool(said.get("online"))
+            self.pipe_status(folder, {"online": online, "day_limit": bool(said.get("day_limit")), "ts": int(now),
+                                      "at": at, **({"got": at, "of": busfiles.parts_of(j["padded"])}
+                                                   if at and online else {})})   # between its pipes: still moving
 
     def pipe_status(self, folder, status):
         """What the relay said of this file's pipe, for the core's word on its letter (two threads write it: a temporary
@@ -384,7 +435,8 @@ class Transport:
 
     def fetch_ready(self, v, r):
         """The sender is online and the relay met us: the parts from `at` on, each written whole (a part cut short
-        is not kept — the next pipe starts there)."""
+        is not kept — the next pipe starts there). A pipe may carry fewer whole parts than are left (a rest longer than
+        ONE_PIPE goes in pipes of PIPE_PARTS): they are kept, and the next want asks from the part after them."""
         key = (r.get("from"), r.get("id"))
         job = next((j for j in v.get("fetch") or [] if (j.get("from"), j.get("id")) == key), None)
         with self.lock:
@@ -400,11 +452,17 @@ class Transport:
             if e.code == "day_limit":
                 self.pipe_status(folder, {"online": True, "day_limit": True, "ts": int(self.clock()), "at": at})
             raise
+        left = busfiles.sealed_from(job["padded"], at)
+        if length == left:
+            end = n_parts
+        elif 0 < length < left and length % busfiles.SEALED == 0:
+            end = at + length // busfiles.SEALED   # whole parts, none of them the last
+        else:   # another length than the letter's: not this file — the want stays, the relay pairs it again in a
+            stream.close()   # minute (asked anew at once, a sender that keeps sending it would be met every second)
+            return
         try:
-            if length != busfiles.sealed_from(job["padded"], at):
-                return   # another length than the letter's: not this file — the next attempt
             n = at
-            while n < n_parts:
+            while n < end:
                 size = busfiles.last_size(job["padded"], n, n_parts)
                 blob = b""
                 while len(blob) < size:
@@ -419,8 +477,9 @@ class Transport:
                     os.fsync(f.fileno())
                 os.replace(path + ".tmp", path)
                 n += 1
+                # the file's parts here, of all of them: a file of many pipes does not start its share anew in each
                 self.pipe_status(folder, {"online": True, "day_limit": False, "ts": int(self.clock()), "at": at,
-                                          "got": n - at, "of": n_parts - at})
+                                          "got": n, "of": n_parts})
         finally:   # a part is held in memory until it is whole: nothing half written stays behind
             stream.close()
             with self.lock:   # asked anew from the next missing part at the next pass — this attempt's want only

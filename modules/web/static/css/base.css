@@ -341,11 +341,14 @@ html.vt-pane main { view-transition-name: pane; }
   html.in-app:not(.th-clean) .aside-foot { padding-bottom: var(--space-1); }
   /* one bar instead of the app's strip and the page's header (main.js head): "back", the name whole in its own row
      (wrapped by words, no ellipsis) with the status and the chips under it, then the magnifier and "More". The header
-     keeps wrapping: the name's column grows from 0, so the bar's items share one row, and the line under the header
-     (.head-meta: background work, a direction's board, a mini-hub's note, 100% wide) is a row of its own under it */
-  html.in-app main > .head > .head-name { display: flex; flex-direction: column; align-items: flex-start; flex: 1 1 0; min-width: 0; gap: 4px; }
-  html.in-app main > .head > .head-name > h2 { max-width: 100%; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
-  html.in-app main > .head > .head-name > .head-sub { display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; overflow: hidden; }
+     keeps wrapping: the name's column starts at its own width, at most ~9em (the name's max-width below counts only
+     there: a percentage min-width is 0 for a box's own width and the full column in the layout), so a short name shares
+     one row with the bar's buttons and a longer one keeps a readable width, the buttons that do not fit ("Stop executor")
+     going to the next row; the line under the header (.head-meta: background work, a direction's board, a mini-hub's
+     note, 100% wide) is a row of its own under it */
+  html.in-app main > .head > .head-name { display: flex; flex-direction: column; align-items: flex-start; flex: 1 1 auto; min-width: 0; gap: 4px; }
+  html.in-app main > .head > .head-name > h2 { max-width: 8em; min-width: 100%; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+  html.in-app main > .head > .head-name > .head-sub { display: flex; align-items: center; gap: 6px; max-width: 9em; min-width: 100%; overflow: hidden; }
   html.in-app main > .head > .head-name > .head-sub > * { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* the status keeps its word, the chips after it give way first (a long status is still cut at the row's end) */
   html.in-app main > .head > .head-name > .head-sub > .pill { flex: none; max-width: 100%; }

@@ -65,9 +65,10 @@ class Rechunk:
     """A proxy in front of the relay that passes a request as it came and sends an answer back in chunks, without its
     Content-Length (as a proxy that compresses the answer for the way to it and opens it again does) — or, `length`
     given, with that Content-Length instead of the relay's. `extra` — bytes it adds after the answer's own; `cut` — it
-    ends the chunks after that many bytes; `encoding` — a Content-Encoding it says the bytes have."""
+    ends the chunks after that many bytes; `encoding` — a Content-Encoding it says the bytes have; `body_max` — a
+    request whose body is longer gets its own 413 page, unsigned, and never reaches the relay (a CDN's upload limit)."""
 
-    def __init__(self, upstream, length=None, extra=b"", cut=None, encoding=None):
+    def __init__(self, upstream, length=None, extra=b"", cut=None, encoding=None, body_max=None):
         import http.client
         import http.server
         port = int(upstream.rsplit(":", 1)[1])
@@ -79,6 +80,22 @@ class Rechunk:
                 pass
 
             def relay_it(self):
+                if body_max is not None and int(self.headers.get("Content-Length") or 0) > body_max:
+                    left = int(self.headers["Content-Length"])
+                    while left:   # read to its end first, as the CDN does: the client hears the 413, not a reset
+                        got = self.rfile.read(min(65536, left))
+                        if not got:
+                            return
+                        left -= len(got)
+                    page = b"<html><body>413 Payload Too Large</body></html>"
+                    self.send_response(413)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(page)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(page)
+                    self.close_connection = True
+                    return
                 up = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
                 try:
                     self.through(up)
