@@ -10252,6 +10252,33 @@ class PageInChrome(test_web.WebTest):
         # Safari has no scroll anchoring to carry the view back when the picture is there again, and the text being read ran
         # away by a picture's height on every event. The page here is as in Safari: no overflow-anchor, and a moved picture
         # is not laid out for 350 ms (over a network it is fetched again)
+        self.reader_stays_put_over_pictures("const into = Node.prototype.insertBefore; Node.prototype.insertBefore = function (n, r) {"
+                                            "const out = into.call(this, n, r);"
+                                            "if (n.nodeType === 1 && n.dataset && n.dataset.key) for (const im of n.querySelectorAll('img')) {"
+                                            "im.style.setProperty('height', '0px', 'important'); im.style.setProperty('max-height', '0px', 'important');"
+                                            "Object.defineProperty(im, 'complete', { configurable: true, get: () => false });"
+                                            "setTimeout(() => { delete im.complete; im.style.removeProperty('height'); im.style.removeProperty('max-height'); }, 350); } return out; };")
+
+    def test_what_the_owner_reads_stays_put_when_a_picture_goes_back_into_a_row_that_stayed(self):
+        # PR #177 review: a row that stays on a redraw gets its picture back after the build took it out, and Safari lays that
+        # picture out a frame later as well. The page here is as in Safari, and every picture put into a node of the page (not
+        # only a row with a new key) is not laid out for 60 ms (about two frames). Where the redraw leaves its rows, the layout that the browser
+        # does next must not find any of them shorter than it was: what the reader's place can follow only by luck of the timing
+        # (Safari showed a jump of 184 px), so the test looks at the rows themselves
+        short = self.reader_stays_put_over_pictures(
+            "const lay = (n) => { if (!n.isConnected) return; const ims = n.tagName === 'IMG' ? [n] : [...n.querySelectorAll('img')], row = n.closest('[data-key]');"
+            "for (const im of ims) im.animate({ height: ['0px', '0px'], maxHeight: ['0px', '0px'] }, 60);"   # no trace in the markup
+            "if (ims.length && row) queueMicrotask(() => { const was = (window.__orig || {})[row.dataset.key], now = Math.round(row.getBoundingClientRect().height);"
+            "if (was && now < was - 20) window.__short.push([row.dataset.key, was, now]); }); };"
+            "for (const [proto, name] of [[Node.prototype, 'insertBefore'], [Node.prototype, 'appendChild'], [Element.prototype, 'append']]) {"
+            "const put = proto[name]; proto[name] = function (...a) { const out = put.apply(this, a);"
+            "for (const n of name === 'append' ? a : a.slice(0, 1)) if (n instanceof Element) lay(n); return out; }; }")
+        self.assertEqual(short, [], "a row with a picture was laid out shorter than it is: its picture was not laid out yet")
+
+    def reader_stays_put_over_pictures(self, model):
+        """The feed of a working session with sent pictures, read higher up in a Safari-like page (`SAFARI`, plus `model`: how
+        a picture put into the page is laid out; it may fill window.__short with [key, height, shorter height] of a row seen shorter
+        than it was before the events); eight events later the text being read is where it was. Returns window.__short."""
         import struct
         import zlib
         shots = self.files("proj/shots/x")
@@ -10272,14 +10299,7 @@ class PageInChrome(test_web.WebTest):
             self.ev("session.said", "a", text=f"Paragraph {i}: " + "a line of text " * (3 + i % 7))
             if i >= 14:
                 self.ev("owner.file", None, path=pics[i - 14], channel="session", owner=False, sender="a")
-        init = ("const supports = CSS.supports.bind(CSS); CSS.supports = (...a) => a[0] === 'overflow-anchor' ? false : supports(...a);"
-                "document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); "
-                "s.textContent = '* { overflow-anchor: none !important }'; document.head.append(s); });"
-                "const into = Node.prototype.insertBefore; Node.prototype.insertBefore = function (n, r) { const out = into.call(this, n, r);"
-                "if (n.nodeType === 1 && n.dataset && n.dataset.key) for (const im of n.querySelectorAll('img')) {"
-                "im.style.setProperty('height', '0px', 'important'); im.style.setProperty('max-height', '0px', 'important');"
-                "Object.defineProperty(im, 'complete', { configurable: true, get: () => false });"
-                "setTimeout(() => { delete im.complete; im.style.removeProperty('height'); im.style.removeProperty('max-height'); }, 350); } return out; };")
+        init = self.SAFARI + model
         spot = ("(() => { const f = document.querySelector('main .feed'), top = f.getBoundingClientRect().top; "
                 "const n = [...f.querySelectorAll('[data-key]')].find((r) => r.getBoundingClientRect().bottom > top + 40); "
                 "return [n.dataset.key, Math.round(n.getBoundingClientRect().top - top)]; })()")
@@ -10289,12 +10309,15 @@ class PageInChrome(test_web.WebTest):
                         {"eval": spot})
         self.assertTrue(got[2]["until"], got[2])
         before = got[-1]["eval"]
+        self.page({"eval": "window.__short = []; window.__orig = {}; for (const r of document.querySelectorAll('.feed-inner > [data-key]'))"
+                           "if (r.querySelector('img')) window.__orig[r.dataset.key] = Math.round(r.getBoundingClientRect().height); 1"})
         for i in range(8):
             self.ev("session.said", "a", text=f"New {i}: " + "a line of text " * 12)
             self.page({"until": f"document.body.innerText.includes('New {i}')", "ms": 5000}, {"sleep": 150})
-        got = self.page({"sleep": 900}, {"eval": spot})
-        self.assertEqual(got[-1]["eval"][0], before[0], (before, got[-1]["eval"]))
-        self.assertLess(abs(got[-1]["eval"][1] - before[1]), 3, (before, got[-1]["eval"]))
+        got = self.page({"sleep": 900}, {"eval": spot}, {"eval": "JSON.stringify(window.__short)"})
+        self.assertEqual(got[1]["eval"][0], before[0], (before, got[1]["eval"]))
+        self.assertLess(abs(got[1]["eval"][1] - before[1]), 3, (before, got[1]["eval"]))
+        return json.loads(got[2]["eval"])
 
     SAFARI = ("const supports = CSS.supports.bind(CSS); CSS.supports = (...a) => a[0] === 'overflow-anchor' ? false : supports(...a);"
               "document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); "
@@ -28026,6 +28049,35 @@ class PageInChrome(test_web.WebTest):
                                  "document.querySelector('.feed').innerText.includes('screencast-ab12')]"})
         self.assertEqual(got[-1]["eval"], [2, 2, ["Screen recording, 0:05"] * 2, False], got)
 
+    def test_a_screen_recording_whose_note_has_no_length_shows_it_once_the_video_knows_it_also_in_a_row_that_stayed(self):
+        # PR #177 review: the handler that writes the length under the video pointed at the caption of the build it ran in; a row
+        # that stays on a redraw keeps its own caption, and the length written to the thrown-away one never showed
+        up = os.path.join(attach.root(self.state), "x1")
+        os.makedirs(up)
+        video = os.path.join(up, "screencast-ab12.mp4")
+        open(video, "wb").write(b"\0")
+        files = [{"path": video, "name": "screencast-ab12.mp4", "mime": "video/mp4", "size": 1}]
+        self.ev("session.requested", "a", session_id="s-a", cwd="/tmp", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        e = self.j.append("message.received", None, {"to": "a", "text": "look\n\nScreencast: a recording of my screen — screencast-ab12.mp4.",
+                          "channel": "cli", "owner": True, "attachments": files})
+        self.ev("turn.started", "a", marker=f"m{e['seq']}", prompt_head="look")
+        self.ev("session.said", "a", text="first seen")
+        self.ev("turn.result", "a", text="first seen")
+        self.ev("turn.stopped", "a")
+        caption = "document.querySelector('.cast-caption').textContent"
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a", "feed": "full"}, {"wait": "first seen"},
+                        {"eval": "document.querySelector('.cast').__mark = 1, " + caption})
+        self.assertEqual(got[-1]["eval"], "Screen recording")
+        for i in range(2):   # redraws: the row stays (the page draws the feed once a second at most)
+            self.ev("session.said", "a", text=f"more {i}")
+            self.page({"until": f"document.querySelector('.feed').innerText.includes('more {i}')", "ms": 5000}, {"sleep": 1300})
+        got = self.page({"eval": "const v = document.querySelector('.cast video'); Object.defineProperty(v, 'duration', { value: 65 });"
+                                 "v.dispatchEvent(new Event('loadedmetadata')); !!document.querySelector('.cast').__mark"}, {"sleep": 100},
+                        {"eval": caption})
+        self.assertTrue(got[0]["eval"], "the row was built again: the test says nothing")
+        self.assertEqual(got[-1]["eval"], "Screen recording, 1:05")
+
     def test_a_tasks_frame_for_the_model_is_folded_and_the_setters_words_stay(self):
         """The first message of an executor: the setter's words, then the core's frame. The core says where the words
         lie (`lead`), the page folds the rest as "for the model only"; a task without the mark is drawn as before."""
@@ -31622,6 +31674,86 @@ class CleanTheme(PageInChrome):
                                  "only the fonts of every chat: not the cyrillic cut, not the mono")
                 self.assertEqual(sorted(seen["asked"]), sorted(f"{n}:link" for n in seen["links"]),
                                  "each font is one request, made by the head's link and not again by the CSS")
+
+    def media_rows_chat(self):
+        """A chat with a row of a file sent to the owner and a row of the owner's message with a picture: the two kinds of row
+        the feed used to build again on every snapshot (they hold an <img>)."""
+        import base64
+        dot = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
+        sent = os.path.join(self.state, "shots", "sent.png")
+        mine = os.path.join(self.state, "attachments", "m1", "mine.png")
+        for path in (sent, mine):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(dot)
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w/proj", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        self.ev("session.requested", "b", session_id="s-b", cwd="/w/other", channel="cli", owner=True)
+        self.ev("session.started", "b", session_id="s-b")
+        self.ev("owner.file", None, path=sent, caption="a map", channel="session", owner=False, sender="a")
+        said = self.j.append("message.received", None, {"to": "a", "text": "look", "channel": "web", "owner": True, "attachments": [
+            {"path": mine, "name": "mine.png", "mime": "image/png", "size": len(dot)}]})
+        self.ev("host.done", "a", do="type", message=f"m{said['seq']}", attempt=1, result="sent")
+        self.ev("turn.started", "a", marker=f"m{said['seq']}")
+        self.ev("turn.result", "a", text="seen")
+        self.settle()
+
+    # the rows of the feed that hold a picture (not the rows inside them)
+    MEDIA_ROWS = "[...document.querySelectorAll('.feed-inner > [data-key]')].filter((r) => r.querySelector('img'))"
+
+    def another_snapshot(self):
+        """Any event of another session makes a new snapshot of the hub: the page draws the open feed again (at most once a
+        second: the wait is for that redraw)."""
+        self.snaps = getattr(self, "snaps", 0) + 1
+        self.ev("turn.tool", "b", id=f"t{self.snaps}", name="Bash", input={"command": f"echo {self.snaps}"})
+        self.settle()
+        self.page({"sleep": 1300})
+
+    def settle_media_rows(self):
+        """Snapshots until the markup the page keeps the rows by stops changing: a picture that has loaded changes its link once
+        (the address it came from), and the row is built again that once."""
+        was = None
+        for _ in range(12):
+            self.another_snapshot()
+            now = self.page({"eval": f"JSON.stringify({self.MEDIA_ROWS}.map((r) => r.__built))"})[-1]["eval"]
+            if now == was:
+                return
+            was = now
+        self.fail("the rows' markup keeps changing")
+
+    def test_a_row_with_a_picture_stays_the_same_node_across_snapshots_and_its_reply_arrow_does_not_blink(self):
+        # the feed took a row with an <img> for new on every snapshot (any session's event: up to ~37 a minute): in Clean the
+        # hover arrow "Reply" of such a row was born again at opacity 0 and faded in under a mouse that did not move
+        self.media_rows_chat()
+        theme = {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}}
+        rows = self.MEDIA_ROWS
+        got = self.page({"go": "about:blank"}, theme, self.go("#/s/a"),
+                        {"until": f"{rows}.length === 2 && {rows}.every((r) => r.querySelector('img').complete)", "ms": 8000})
+        self.assertTrue(got[-1]["until"], got)
+        self.settle_media_rows()
+        self.page({"eval": f"{rows}.forEach((r) => {{ r.__mark = 1; }}), 1"}, {"hover": ".feed-inner > [data-key]:has(img) .reply-btn"}, {"sleep": 500},
+                  {"eval": "window.__low = 1; const tick = () => { const b = document.querySelector('.feed-inner > [data-key]:hover .reply-btn');"
+                           " if (b) window.__low = Math.min(window.__low, +getComputedStyle(b).opacity); requestAnimationFrame(tick); }; tick(); 1"})
+        for _ in range(6):
+            self.another_snapshot()
+        got = self.page({"eval": f"JSON.stringify({{ marked: {rows}.map((r) => !!r.__mark), low: window.__low, hovered: !!document.querySelector('.feed-inner > [data-key]:hover .reply-btn') }})"})
+        self.assertEqual(json.loads(got[-1]["eval"]), {"marked": [True, True], "low": 1, "hovered": True})
+
+    def test_a_row_with_a_picture_whose_markup_changed_is_built_again(self):
+        # a kept row must not hide a change: another look of the page (its class on <html>) draws the rows anew, pictures included.
+        # A guard: it passes without the fix too (there every media row is built again), and must go on passing with it
+        self.media_rows_chat()
+        theme = {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}}
+        rows = self.MEDIA_ROWS
+        got = self.page({"go": "about:blank"}, theme, self.go("#/s/a"),
+                        {"until": f"{rows}.length === 2 && {rows}.every((r) => r.querySelector('img').complete)", "ms": 8000})
+        self.assertTrue(got[-1]["until"], got)
+        self.settle_media_rows()
+        self.page({"eval": f"{rows}.forEach((r) => {{ r.__mark = 1; }}), 1"})
+        self.page({"eval": "document.documentElement.classList.add('th-probe'), 1"})
+        self.another_snapshot()
+        got = self.page({"sleep": 400}, {"eval": f"JSON.stringify({rows}.map((r) => [!!r.__mark, r.querySelectorAll('img').length, r.querySelector('img').complete]))"})
+        self.assertEqual(json.loads(got[-1]["eval"]), [[False, 1, True]] * 2, "a changed row is the new one, with its picture")
 
     def test_a_chat_opens_with_the_boxes_of_its_pictures_already_their_size(self):
         # the owner (10.12): a chat opened in the app jumps — the last message with ten pictures grew 630 px as they loaded, under a feed

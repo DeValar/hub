@@ -1005,8 +1005,9 @@ function withCards(f, inner, s, live) {
 // new markup equals the markup it was put in with stays the same node (its layout, its images and a theme's marks stay);
 // a changed one is replaced by the new one. Rows are matched by the entry key, the working rows and the "New" line by
 // kind and order; the stopwatch's text does not count (it ticks by itself, main.js), the look does (a theme marks the rows
-// it shows and does not take its marks off: another look puts the feed in anew). A row with an image or a video is
-// always the new one: the build takes those nodes out of the row on the page (feed.js pic, player). The other rows
+// it shows and does not take its marks off: another look puts the feed in anew). A row with an image or a video stays too, if the
+// build used the very same media nodes: the build takes them out of the row on the page (feed.js pic, player), and the kept
+// row gets them back (giveBack); a row whose media node is another one (a failed picture is made anew) is the new one. The other rows
 // ("Show earlier" holds the build's rows, the reconnect countdown) are always new.
 // Question cards stay in place: new cards and those that changed order are placed from the end — a card already standing
 // where it should does not move (a second question in the middle of answering the first does not pull the first out).
@@ -1021,20 +1022,38 @@ function stamp(nodes) {
     const i = seen.get(n.className) || 0;
     if (!n.dataset.key) seen.set(n.className, i + 1);
     n.__slot = n.dataset.key ? "k" + n.dataset.key : n.className + "#" + i;
-    n.__built = n.querySelector("img, video") ? null : look + "\0" + unticked(n.outerHTML);
+    n.__built = look + "\0" + unticked(n.outerHTML);
   }
 }
-// A row with an image or a video is the new one on every redraw: its media node moves into the new row, and until the browser
-// lays the moved node out again (a lazy image gets its place a frame later in Safari) the row is shorter by the media's height.
+// The build moves the media nodes of the rows on the page into its new rows (feed.js pic, player): the old row is left without
+// them. Whether the row stays is known only after the build (its markup is compared), so the media cannot be left in place: it
+// is put back (giveBack) into a row that stays. Taken before the build: where each media node stood, and the old row's height.
+// A media node that was moved (into a rebuilt row, or back into a kept one) is laid out again a frame later in Safari (a lazy
+// image gets its place later), and until then the row is shorter by the media's height.
 // The layout read that keeps the reader's place sees the rows above cut, scrolls up by that height, and a browser without
 // scroll anchoring (Safari) does not carry the view back when the media is there again: the text being read ran away by a
-// picture's height on every event of a working session. So a rebuilt media row keeps the height its predecessor had: taken
-// before the new feed is built (the build takes the media out of the old rows), put on the new row in mergeFeed
-const mediaHeights = (live) => {
+// picture's height on every event of a working session. So a row whose media was moved, rebuilt or kept, keeps the height it
+// had (measured only where the browser needs it): put on the row in mergeFeed
+const mediaHeights = (live, measure) => {
   const held = new Map();
-  if (live) for (const o of live.children) if (o.__slot && o.querySelector("img, video")) held.set(o.__slot, { h: o.getBoundingClientRect().height, since: o.__holdSince || 0 });
+  if (live) for (const o of live.children) {
+    const media = o.__slot ? [...o.querySelectorAll("img, video")] : [];
+    if (media.length) held.set(o.__slot, { h: measure ? o.getBoundingClientRect().height : 0, since: o.__holdSince || 0, media: media.map((m) => ({ m, parent: m.parentNode, next: m.nextSibling })) });
+  }
   return held;
 };
+// the fresh row holds the very nodes the old row had (same markup, same media: it is the same row)
+const sameMedia = (n, was) => {
+  const now = [...n.querySelectorAll("img, video")], had = was?.media || [];
+  return now.length === had.length && now.every((m, i) => m === had[i].m);
+};
+// last to first: a media node that stood before another one finds it back in its place
+function giveBack(was) {
+  for (let i = was.media.length - 1; i >= 0; i--) {
+    const { m, parent, next } = was.media[i];
+    if (m.parentNode !== parent) parent.insertBefore(m, next?.parentNode === parent ? next : null);
+  }
+}
 // The height is kept for as long as the row's media is not laid out again: two frames at least, and until every picture is
 // loaded and every video has its size (over a network a moved picture is fetched again, it takes hundreds of ms), but not
 // longer than HOLD_MAX since the first hold (a row held at the next redraw is measured with its hold: the time carries over,
@@ -1057,11 +1076,11 @@ function mergeFeed(live, inner, cards, held) {
   const want = [...inner.childNodes];
   stamp(want);
   want.forEach((n, i) => {
-    const o = n.__built != null && had.get(n.__slot);
-    if (o && o.__built === n.__built) { adopt(o, n); want[i] = o; had.delete(n.__slot); }
+    const o = had.get(n.__slot), was = held?.get(n.__slot);
+    if (o && o.__built === n.__built && sameMedia(n, was)) { if (was) giveBack(was); adopt(o, n); want[i] = o; had.delete(n.__slot); }
   });
   const now = performance.now();
-  const holding = want.filter((n) => n.__built == null && held?.get(n.__slot)?.h > 0 && now - (held.get(n.__slot).since || now) < HOLD_MAX);
+  const holding = want.filter((n) => n.querySelector?.("img, video") && held?.get(n.__slot)?.h > 0 && now - (held.get(n.__slot).since || now) < HOLD_MAX);   // the kept rows too: their media went back in
   for (const n of holding) { const o = held.get(n.__slot); n.style.minHeight = o.h + "px"; n.__holdSince = o.since || now; }
   for (const t of new Set(holding.map((n) => n.__holdSince))) holdUntilLaidOut(holding.filter((n) => n.__holdSince === t), t);
   const keep = new Set([...want, ...cards]);
@@ -1355,7 +1374,7 @@ function rowAt(f) {
   return null;
 }
 // A browser without CSS scroll anchoring (Safari): when a row above the reader changes its height later than the redraw that
-// set the place — a picture or a video loaded (a row with media is built anew on every event, and over a network the moved
+// set the place — a picture or a video loaded (the media of a row is moved on every event, and over a network a moved
 // media is fetched again), a long message folded, a card came or went — the text being read ran away by that height, on
 // every event of a working session. Chrome keeps the place by itself (overflow-anchor); here the page does the same:
 // it remembers the row at the top of the window and, when the feed's height changes, puts that row back where it was
@@ -1583,7 +1602,7 @@ function renderMain0() {
   const card = same && S.anchor == null && !back ? cardAt(same, s.name, stick) : null;
   const pin = same && !stick && !card && S.anchor == null && !back ? rowAt(same) : null;
   renderSide(s);   // before the header: it holds the panel button
-  const held = ANCHORLESS && same ? mediaHeights(same.querySelector(":scope > .feed-inner")) : null;   // before the build: it takes the media out of the old rows
+  const held = same ? mediaHeights(same.querySelector(":scope > .feed-inner"), ANCHORLESS) : null;   // before the build: it takes the media out of the old rows
   const liveInner = same?.querySelector(":scope > .feed-inner");
   const fresh = board ? boardFrame(s.name, kept) : feed(s, liveInner);
   // the same session — the feed stays the same node, only its content changes: scrolling (and trackpad inertia)
