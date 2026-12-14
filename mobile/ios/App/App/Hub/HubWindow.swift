@@ -809,7 +809,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     // ---- the page coming back (a page that is gone, a new document in a window already shown): PageRestore
 
     /// The page's way back after the background, given this window's navigation events.
-    private(set) lazy var restore = PageRestore(self)
+    private lazy var restore = PageRestore(self)
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { restore.processEnded(webView) }
 
