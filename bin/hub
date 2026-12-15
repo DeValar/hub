@@ -2667,14 +2667,12 @@ def main(argv):
         if rest[:1] == ["rollback"]:
             if not packaged.is_app(data):
                 sys.exit(i18n.t("cli.update.rollback_not_app"))
-            from modules.update.update import ROLLBACK_FLAG
-            from core import appcode
-            if len(rest) == 2 and not appcode.version_ok(rest[1], data.get("layout") == "layer"):
+            from modules.update.update import ask_rollback
+            # the release expected: a repeat goes no further back; none named — the previous one, whichever ("" in the
+            # request); an empty word (`rollback "$V"` with V unset) is a mistake, not "whichever"
+            if len(rest) == 2 and not rest[1] or not ask_rollback(STATE, rest[1] if len(rest) == 2 else "",
+                                                                  data.get("layout") == "layer"):
                 sys.exit(i18n.t("cli.update.rollback_version"))
-            flag = os.path.join(STATE, ROLLBACK_FLAG)
-            with open(flag + ".part", "w") as f:   # the release expected: a repeat goes no further back; whole or not at all
-                f.write(rest[1] if len(rest) == 2 else "")
-            os.replace(flag + ".part", flag)
             print(i18n.t("cli.update.rollback_started"))
         else:
             if data is not None and not packaged.is_app(data):
