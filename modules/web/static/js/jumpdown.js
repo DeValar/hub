@@ -5,17 +5,82 @@
 // right after the feed (the Tab order is as on the screen), and the way out.
 import { el, icon } from "./dom.js";
 import { t } from "./i18n.js";
+import { post } from "./api.js";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// A press on a phone that "did nothing" left no trace anywhere. What happened at the button's place goes to the hub's log
+// once the press is over (POST /api/trace, one line there, nothing kept): the touch, pointer and mouse events and what took
+// them, what lay on top where the finger came down, and the feed's scroll before the press, after the jump and a moment
+// later. Only presses that start on the button or within NEAR px of it; at most SENDS per page
+const KINDS = ["touchstart", "touchend", "touchcancel", "pointerdown", "pointerup", "pointercancel", "mousedown", "mouseup", "click"];
+const NEAR = 24, WAIT_MS = 1200, SENDS = 20, ROWS = 40;
+const buttons = new Set();
+let trace = null, sends = 0;
+const round = (n) => Math.round(n);
+const what = (n) => !n || n.nodeType !== 1 ? String(n?.nodeName || "-")
+  : n.tagName.toLowerCase() + [...n.classList].slice(0, 2).map((c) => "." + c).join("") + ([...buttons].some((b) => b.contains(n)) ? "@btn" : "");
+const feedOf = (b) => b.parentNode?.querySelector(":scope > .feed");
+const scroll = (f) => f ? [round(f.scrollTop), round(f.scrollHeight), round(f.clientHeight)] : null;
+const pointOf = (e) => { const p = e.changedTouches?.[0] || e; return [p.clientX, p.clientY]; };
+function nearOf(e) {
+  for (const b of buttons) {
+    if (!b.isConnected) continue;
+    if (b.contains(e.target)) return b;
+    const [x, y] = pointOf(e), r = b.getBoundingClientRect();
+    if (x >= r.left - NEAR && x <= r.right + NEAR && y >= r.top - NEAR && y <= r.bottom + NEAR) return b;
+  }
+  return null;
+}
+function note(e, late) {
+  const b = trace?.b || nearOf(e);
+  if (!b) return;
+  const [x, y] = pointOf(e);
+  if (!trace) {
+    if (!/start|down/.test(e.type) || sends >= SENDS) return;
+    const r = b.getBoundingClientRect();
+    // the feed is kept from now: the button leaves the page once it has led there
+    const f = feedOf(b);
+    trace = { b, f, at: performance.now(), out: { btn: [r.left, r.top, r.right, r.bottom].map(round), view: [innerWidth, innerHeight],
+      cls: b.className, top: what(document.elementFromPoint(x, y)), feed: scroll(f), rows: [] } };
+    setTimeout(flush, WAIT_MS);
+  }
+  // [ms from the start, the event, pointer type or touches, x, y, the target, cancelled by then] — `late` rows are the same
+  // event after every handler of the page (the bubble at the window)
+  if (trace.out.rows.length < ROWS) trace.out.rows.push([round(performance.now() - trace.at), (late ? "/" : "") + e.type,
+    e.pointerType ?? e.touches?.length ?? "", round(x), round(y), what(e.target), e.defaultPrevented ? 1 : 0]);
+}
+function flush() {
+  if (!trace) return;
+  const { b, f, out } = trace;
+  trace = null;
+  sends++;
+  out.end = scroll(f);
+  out.on = b.isConnected;
+  post("/api/trace", { kind: "jump", data: out });
+}
+function listen() {
+  for (const k of KINDS) {
+    document.addEventListener(k, (e) => note(e, false), { capture: true, passive: true });
+    if (/end|up|click/.test(k)) addEventListener(k, (e) => note(e, true), { passive: true });
+  }
+}
 
 export function jumpDown(onJump) {
   const node = el("button", "btn jumpnew");
   node.type = "button";
   let shown = -1;
+  if (!buttons.size) listen();
+  buttons.add(node);
   node.addEventListener("click", (e) => {
     // from the keyboard (with a mouse or a finger we do not move focus: on a phone it would raise the keyboard)
     const keyed = e.detail === 0 && document.activeElement === node;
+    const f = feedOf(node), was = scroll(f);
     onJump();
+    if (trace) {   // the jump itself: the scroll before and right after; flush() adds where it stands a moment later
+      trace.out.jump = [round(performance.now() - trace.at), was, scroll(f)];
+      requestAnimationFrame(() => requestAnimationFrame(() => { if (trace) trace.out.frame = scroll(f); }));
+    }
     if (keyed) document.querySelector(".dock textarea")?.focus({ preventScroll: true });   // the button goes away — and the focus with it
   });
   return {

@@ -89,6 +89,7 @@ VENDOR_DIR = os.path.join(HERE, "vendor")
 FILE_HEADERS = {"Content-Security-Policy": "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
                 "X-Content-Type-Options": "nosniff"}
 MAX_TEXT = 20000
+TRACE_KINDS, TRACE_MAX = ("jump",), 8 << 10   # /api/trace: the page's traces of a press, a few KB each, to the log only
 LAYOUT_MAX = 64 << 10   # a fleet layout of dozens of sessions is a few KB; anything bigger does not go into the journal
 PATHS_MAX = 500  # paths per /api/paths request
 # core commands via "/" — the same as on the page (js/commands.js, a test cross-checks them): the client calls POST path,
@@ -1102,6 +1103,15 @@ class Web:
                 return 400, "tab, holds"
             holds = list(dict.fromkeys(str(h)[:restart.HOLD_NAME] for h in holds[:64] if h))[:restart.HOLD_MAX]   # same as the core
             self.put("page.held", None, {"tab": body["tab"][:restart.HOLD_TAB], "holds": holds})
+            return 200, {"ok": True}
+        if path == "/api/trace":   # what the page saw around a press that may have done nothing (js/jumpdown.js): one line in the hub's log
+            kind, data = body.get("kind"), body.get("data")
+            if kind not in TRACE_KINDS or not isinstance(data, dict):
+                return 400, "kind, data"
+            line = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+            if len(line) > TRACE_MAX:
+                return 413, "data"
+            print(f"web: trace {kind} {line}", file=sys.stderr, flush=True)
             return 200, {"ok": True}
         if path == "/api/restart":
             from core import restart
