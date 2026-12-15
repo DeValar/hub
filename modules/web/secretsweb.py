@@ -1,6 +1,7 @@
 """Settings -> Secrets (spec d2345345 §3.3): the owner puts secrets into the hub's vault (modules/secrets/vault.py),
 changes, removes and copies them. The page passes the gates of every page action first (localhost, the tailnet owner,
-Cloudflare Access, a paired phone through hub-connect; X-Hub on POST) — the vault has no gate of its own.
+Cloudflare Access, a paired phone through hub-connect; X-Hub on POST); then the tab's own PIN once the owner set one
+(core/secretpin.py, spec d3609612) — the hub's own commands with the page's local token never ask for it.
 
 - A value never comes to the page except as the answer of "copy": not in the list, not in the edit form.
 - Values travel only where the encryption ends on this machine: this machine itself, the tailnet (WireGuard end to
@@ -13,6 +14,7 @@ Cloudflare Access, a paired phone through hub-connect; X-Hub on POST) — the va
 - The facts name the secret and what changed, never the value; the bodies of these requests are not logged."""
 import json
 
+from core import secretpin
 from modules.secrets import vault
 
 VALUES_VIA = ("local", "tailnet", "connect")   # an allowlist: a provider added later carries no values until named here
@@ -55,14 +57,84 @@ def status(web, handler):
     # to offers them only then, or its fields would be dropped by a server that does not read them
     out = {"state": state, "via": path, "values": path in VALUES_VIA, "on": engine.enabled(web.config()), "fields": 1,
            "items": [{**m, **({"last": last[n]} if n in last else {})} for n, m in sorted(shown.items())]}
-    try:   # the hubs of this account without a page password (spec d2344898 §2.0): the tab names them
-        from core import pagepass
-        from modules.web import instancesweb
-        names = pagepass.unprotected(knows=instancesweb.knows_password, state_dir=web.state_dir)
-        out["unlocked"] = list(dict.fromkeys(n or web.t("web.secrets.main_hub") for n in names))   # "" is the main hub
-    except (ImportError, AttributeError):   # a core without the hub password yet: no field, no line
-        pass
+    # the tab's PIN (core/secretpin.py, spec d3609612): "unset" — the tab works and burns red asking for one; once set,
+    # the list only to a browser opened with it ("open", and the seconds it stays so: the tab's own clock), "locked" and
+    # "broken" — no list. This GET is the tab's refresh: it does not stretch the time
+    pin = secretpin.state()
+    left = secretpin.opened(handler.headers) if pin == "set" else 0
+    out["pin"] = {"unset": "unset", "broken": "broken"}.get(pin) or ("open" if left else "locked")
+    out["cmd"] = command()   # "Forgot the PIN?" names this hub's own command
+    if out["pin"] == "open":
+        out["pin_left"] = left
+    elif out["pin"] != "unset":
+        out["items"] = []
+        out["pin_wait"] = secretpin.wait()
     return out
+
+
+def command():
+    """`hub` of the main hub, `hub-<name>` of another one: the terminal command that sets the PIN again."""
+    from core import instance
+    return instance.command_name(instance.name())
+
+
+def pin_refused(web):
+    """A Secrets action of a browser the PIN has not opened (spec d3609612 §2.3)."""
+    return 403, json.dumps({"error": web.t("web.secrets.pin_closed"), "code": "pin"}, ensure_ascii=False)
+
+
+def pin_act(web, handler, body):
+    """POST /api/secrets/pin {op: set|open|change|lock}: the tab's PIN. The PIN itself is never logged or answered."""
+    from modules.web import signin
+    op = body.get("op")
+    secure = signin.secure(web, handler)
+    st = secretpin.state()
+    if op == "lock":
+        secretpin.close(handler.headers)
+        handler.cookie_once = secretpin.clear_cookie(secure)
+        return 200, json.dumps({"ok": True})
+    if op == "set":   # the first PIN: whoever the page lets in (the owner's choice, spec d3609612 §6); then it takes the current one
+        if st != "unset":
+            return 409, json.dumps({"error": web.t("web.secrets.pin_is_set"), "code": "pin"}, ensure_ascii=False)
+        return _new(web, handler, body.get("new"), secure)
+    if op not in ("open", "change"):
+        return 400, json.dumps({"error": web.t("web.srv.no_action")}, ensure_ascii=False)
+    if st == "broken":
+        return 403, json.dumps({"error": web.t("web.secrets.pin_broken", cmd=command()), "code": "pin"},
+                               ensure_ascii=False)
+    if st == "unset":
+        return 409, json.dumps({"error": web.t("web.secrets.pin_unset"), "code": "pin"}, ensure_ascii=False)
+    if op == "change":
+        if not secretpin.opened(handler.headers):
+            return pin_refused(web)
+        why = secretpin.fits(body.get("new"))   # a new one that will not do costs no try of the current one
+        if why:
+            return 400, json.dumps({"error": web.t(why, min=secretpin.MIN_LEN, max=secretpin.MAX_LEN)}, ensure_ascii=False)
+    rec = secretpin.read()   # the record this try checks is the one the browser is opened under
+    verdict, wait = secretpin.attempt(body.get("pin"), rec=rec)
+    if verdict != "ok":
+        if verdict == "uncounted":
+            key, params = "web.secrets.pin_uncounted", {}
+        elif verdict == "locked" or wait:
+            key, params = "web.secrets.pin_locked", {"minutes": max(1, (int(wait) + 59) // 60)}
+        else:
+            key, params = "web.secrets.pin_wrong", {"count": secretpin.left_tries()}
+        return (429 if verdict == "locked" else 403 if verdict == "wrong" else 503), json.dumps(
+            {"error": web.t(key, **params), "code": "pin_wrong", "wait": wait}, ensure_ascii=False)
+    if op == "change":
+        return _new(web, handler, body.get("new"), secure)
+    handler.cookie_once = secretpin.set_cookie(secretpin.open_one(rec), secure)
+    return 200, json.dumps({"ok": True, "pin_left": secretpin.IDLE})
+
+
+def _new(web, handler, pin, secure):
+    """Write a new PIN (every opened browser is out) and open this one."""
+    why = secretpin.fits(pin)
+    if why:
+        return 400, json.dumps({"error": web.t(why, min=secretpin.MIN_LEN, max=secretpin.MAX_LEN)}, ensure_ascii=False)
+    rec = secretpin.set_pin(pin)
+    handler.cookie_once = secretpin.set_cookie(secretpin.open_one(rec), secure)
+    return 200, json.dumps({"ok": True, "pin_left": secretpin.IDLE})
 
 
 def _err(web, e):
@@ -70,9 +142,16 @@ def _err(web, e):
     return {"error": web.t(e.key, **e.params), "key": e.key, "params": e.params}
 
 
-def act(web, handler, body):
-    """POST /api/secrets/<save|add|restore|remove|copy|start-over|install>: (code, body as a JSON string)."""
+def act(web, handler, body, own=False):
+    """POST /api/secrets/<save|add|restore|remove|copy|start-over|install|pin>: (code, body as a JSON string).
+    own — the hub's own command (`hub secret add`, `add --field`) with the page's local token: no PIN for it."""
     what = handler.path.rsplit("/", 1)[-1]
+    if what == "pin":
+        return pin_act(web, handler, body)
+    # the PIN once set (spec d3609612 §2.3): one rule for every action, a browser it opened goes on and its time starts again
+    if not (own and what in ("add", "field")) and secretpin.state() != "unset" \
+            and not secretpin.opened(handler.headers, touch=True):
+        return pin_refused(web)
     name = body.get("name")
     path = via(web, handler)
     remote_values = path not in VALUES_VIA

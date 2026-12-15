@@ -107,6 +107,9 @@ def signout(web, h):
     h.send_header("Content-Length", str(len(data)))
     h.send_header("Cache-Control", "no-store")
     h.send_header("Set-Cookie", pagepass.clear_cookie(secure=secure(web, h)))
+    from core import secretpin   # the Secrets tab this browser opened with its PIN closes too (spec d3609612 §2.3)
+    secretpin.close(h.headers)
+    h.send_header("Set-Cookie", secretpin.clear_cookie(secure=secure(web, h)))
     # the owner's files this browser kept to revalidate (/api/file is private, no-cache) leave its disk cache; browsers
     # obey it only on https or localhost, over plain http they keep the copies (each still needs the cookie to be shown)
     h.send_header("Clear-Site-Data", '"cache"')

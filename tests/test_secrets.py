@@ -1162,7 +1162,7 @@ class Tab(unittest.TestCase):
         self.assertEqual([i["name"] for i in got["items"]], ["npm"])
         self.assertEqual(got["items"][0]["sites"], [ORIGIN])
         self.assertTrue(got["values"])
-        self.assertIsInstance(got["unlocked"], list)   # the hubs without a page password (core/pagepass.unprotected)
+        self.assertEqual(got["pin"], "unset")   # no PIN yet: the tab works and asks for one (core/secretpin.py)
         self.assertNotIn(VALUE, json.dumps(got))
         self.assertNotIn(LOGIN, json.dumps(got))
         code, data = self.h.req("POST", "/api/secrets/copy", {"name": "npm", "field": "password"})
@@ -1385,6 +1385,289 @@ class Tab(unittest.TestCase):
                                        "data": {"item": "npm"}})
         self.assertNotIn("npm", st["secrets_last"])
         self.assertNotIn(VALUE, json.dumps(st["secrets_last"]))
+
+
+PIN = "730519"   # made up; a PIN of digits that is no run
+
+
+class PinFile(unittest.TestCase):
+    """core/secretpin.py (spec d3609612): the file, the rule of a PIN, the counter of tries, opened browsers."""
+
+    def setUp(self):
+        from core import secretpin
+        self.p = secretpin
+        self.conf = tempfile.mkdtemp(prefix="secrets-pin-")
+        self.addCleanup(platforms.current.rmtree, self.conf)
+        e = mock.patch.dict(os.environ, {"HUB_CONFIG_DIR": self.conf})
+        e.start()
+        self.addCleanup(e.stop)
+        r = mock.patch.object(secretpin.pagepass, "ROUNDS", 1000)   # the KDF's cost is not what is tested here
+        r.start()
+        self.addCleanup(r.stop)
+        secretpin._open.clear()
+
+    def cookie(self, token):
+        return {"Cookie": f"other=1; {self.p.cookie_name()}={token}"}
+
+    def test_no_file_is_unset_and_a_damaged_one_is_broken(self):
+        self.assertEqual(self.p.state(), "unset")
+        with open(os.path.join(self.conf, "secrets-pin"), "w") as f:
+            f.write("{not json")
+        self.assertEqual((self.p.state(), self.p.attempt(PIN)[0]), ("broken", "none"))
+
+    def test_digits_only_four_to_twelve_and_no_easy_ones(self):
+        for pin in ("123", "1234567890123", "12a4", "１２３４", "", None, 1234):
+            self.assertEqual(self.p.fits(pin), "web.secrets.pin_digits", pin)
+        for pin in ("0000", "1234", "4321", "7890", "98765"):
+            self.assertEqual(self.p.fits(pin), "web.secrets.pin_simple", pin)
+        for pin in ("1212", "2580", PIN, "000000000001"):
+            self.assertIsNone(self.p.fits(pin), pin)
+
+    def test_the_file_holds_no_pin_and_is_the_owner_s_only(self):
+        self.p.set_pin(PIN)
+        with open(os.path.join(self.conf, "secrets-pin")) as f:
+            text = f.read()
+        self.assertNotIn(PIN, text)
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.conf, "secrets-pin")).st_mode), 0o600)
+        self.assertTrue(self.p.matches(PIN))
+        self.assertFalse(self.p.matches("730518"))
+
+    def test_five_wrong_then_a_pause_doubling_and_a_right_one_clears(self):
+        self.p.set_pin(PIN)
+        now = 1_000_000.0
+        for _ in range(4):
+            self.assertEqual(self.p.attempt("111222", now=now), ("wrong", 0))
+        self.assertEqual(self.p.left_tries(), 1)
+        self.assertEqual(self.p.attempt("111222", now=now), ("wrong", 60))
+        self.assertEqual(self.p.attempt(PIN, now=now + 30)[0], "locked")   # the right one waits too
+        self.assertEqual(self.p.attempt("111222", now=now + 61), ("wrong", 120))
+        self.assertEqual(self.p.attempt(PIN, now=now + 200), ("ok", 0))
+        self.assertEqual(self.p.left_tries(), self.p.pagepass.FREE)
+
+    def test_a_counter_that_cannot_be_written_or_read_refuses_unchecked(self):
+        self.p.set_pin(PIN)
+        with mock.patch.object(self.p.pagepass, "_write", side_effect=OSError("disk full")), \
+                mock.patch.object(self.p, "matches") as checked:
+            self.assertEqual(self.p.attempt(PIN), ("uncounted", 0))
+            checked.assert_not_called()
+        with open(os.path.join(self.conf, "secrets-pin.tries"), "w") as f:
+            f.write("{damaged")
+        self.assertEqual(self.p.attempt(PIN), ("uncounted", 0))
+
+    def test_an_opened_browser_lasts_from_its_last_action_and_a_look_does_not_stretch_it(self):
+        rec = self.p.set_pin(PIN)
+        token = self.p.open_one(rec, now=0)
+        h = self.cookie(token)
+        self.assertEqual(self.p.opened(h, now=600), self.p.IDLE - 600)
+        self.assertEqual(self.p.opened(h, now=self.p.IDLE + 1), 0)   # a GET at 600 did not stretch it
+        token = self.p.open_one(rec, now=0)
+        self.assertEqual(self.p.opened(self.cookie(token), now=600, touch=True), self.p.IDLE)
+        self.assertGreater(self.p.opened(self.cookie(token), now=self.p.IDLE + 1), 0)
+        self.assertEqual(self.p.opened({"Cookie": f"{self.p.cookie_name()}={'0' * 64}"}), 0)   # made up: not in the table
+
+    def test_a_new_pin_anywhere_closes_every_opened_browser(self):
+        rec = self.p.set_pin(PIN)
+        token = self.p.open_one(rec)
+        rec2 = dict(rec, gen="ab" * 16)   # the terminal of another process wrote a new gen: this table was not cleared
+        self.p.pagepass._write(self.p.path(), rec2)
+        self.assertEqual(self.p.opened(self.cookie(token)), 0)
+
+    def test_lock_closes_this_browser_only(self):
+        rec = self.p.set_pin(PIN)
+        a, b = self.p.open_one(rec), self.p.open_one(rec)
+        self.p.close(self.cookie(a))
+        self.assertEqual((self.p.opened(self.cookie(a)) > 0, self.p.opened(self.cookie(b)) > 0), (False, True))
+
+    def test_junk_under_the_cookie_s_name_is_no_browser_and_no_error(self):
+        # cookies are per host, not per port: another program on 127.0.0.1 may set anything under this name
+        self.p.set_pin(PIN)
+        for junk in ("\xe9" * 64, "g" * 64, "A" * 64, "x"):
+            self.assertEqual(self.p.opened({"Cookie": f"{self.p.cookie_name()}={junk}"}), 0, junk)
+
+    def test_a_pin_changed_while_the_old_one_is_checked_opens_nothing(self):
+        # the browser is opened under the record its PIN was checked against: a new PIN meanwhile (the terminal) wins
+        old = self.p.set_pin(PIN)
+        self.assertEqual(self.p.attempt(PIN, rec=old)[0], "ok")
+        self.p.set_pin("246813")   # between the check and the token
+        self.assertEqual(self.p.opened(self.cookie(self.p.open_one(old))), 0)
+
+    def test_the_table_keeps_at_most_its_size(self):
+        rec = self.p.set_pin(PIN)
+        first = self.p.open_one(rec, now=time.time())
+        for _ in range(self.p.OPEN_MAX):
+            self.p.open_one(rec, now=time.time() + 1)
+        self.assertLessEqual(len(self.p._open), self.p.OPEN_MAX)
+        self.assertEqual(self.p.opened(self.cookie(first)), 0)
+
+
+class PinCli(unittest.TestCase):
+    """`hub secret pin [set]` (spec d3609612 §2.4): the owner's way back in the terminal; a session is refused."""
+
+    def setUp(self):
+        from core import secretpin
+        self.p = secretpin
+        self.conf = tempfile.mkdtemp(prefix="secrets-pin-cli-")
+        self.addCleanup(platforms.current.rmtree, self.conf)
+        e = mock.patch.dict(os.environ, {"HUB_CONFIG_DIR": self.conf})
+        e.start()
+        self.addCleanup(e.stop)
+
+    def hub(self, *args, stdin="", session=None):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = {k: v for k, v in os.environ.items() if k not in ("HUB_SESSION", "HUB_EXTENSION", "HUB_MODULE")}
+        state = tempfile.mkdtemp(prefix="secrets-pin-state-")
+        self.addCleanup(platforms.current.rmtree, state)
+        env.update(HUB_STATE_DIR=state, HUB_LANG="en", **({"HUB_SESSION": session} if session else {}))
+        return subprocess.run([sys.executable, os.path.join(root, "bin", "hub"), *args], capture_output=True, text=True,
+                              encoding="utf-8", env=env, timeout=120, input=stdin)
+
+    def test_set_and_status_and_the_pin_never_printed(self):
+        self.assertIn("no PIN", self.hub("secret", "pin").stdout)
+        self.assertNotEqual(self.hub("secret", "pin", "set", stdin=f"{PIN}\n246813\n").returncode, 0)   # differ
+        self.assertNotEqual(self.hub("secret", "pin", "set", stdin="1234\n1234\n").returncode, 0)        # too easy
+        self.assertEqual(self.p.state(), "unset")
+        r = self.hub("secret", "pin", "set", stdin=f"{PIN}\n{PIN}\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn(PIN, r.stdout + r.stderr)
+        self.assertTrue(self.p.matches(PIN))
+        self.assertIn("only after its PIN", self.hub("secret", "pin").stdout)
+
+    def test_another_word_says_the_pin_s_own_help(self):
+        r = self.hub("secret", "pin", "reset")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("hub secret pin [set]", r.stdout)
+        self.assertEqual(self.p.state(), "unset")
+
+    def test_a_session_cannot(self):
+        r = self.hub("secret", "pin", "set", stdin=f"{PIN}\n{PIN}\n", session="maps")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.p.state(), "unset")
+
+
+@needs_lib
+class TabPin(unittest.TestCase):
+    """Settings -> Secrets behind its PIN (spec d3609612 §2.3), through the page server."""
+
+    def setUp(self):
+        Tab.setUp(self)
+        from core import pagepass, secretpin
+        self.p = secretpin
+        secretpin._open.clear()
+        self.addCleanup(secretpin._open.clear)
+        r = mock.patch.object(pagepass, "ROUNDS", 1000)
+        r.start()
+        self.addCleanup(r.stop)
+        self.cookie = ""
+        Tab.add(self)   # a secret from before the PIN
+
+    def req(self, method, path, body=None, headers=None, keep=True):
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", self.h.port, timeout=5)
+        h = {"Host": f"127.0.0.1:{self.h.port}", "X-Hub": "1", "Content-Type": "application/json",
+             **({"Cookie": self.cookie} if self.cookie else {}), **(headers or {})}
+        c.request(method, path, json.dumps(body) if body is not None else None, h)
+        r = c.getresponse()
+        data, set_cookie = r.read(), r.getheader("Set-Cookie") or ""
+        c.close()
+        if keep and set_cookie.startswith(self.p.cookie_name() + "="):
+            value = set_cookie.split(";")[0]
+            self.cookie = "" if value.endswith("=") else value
+        return r.status, json.loads(data or b"{}"), set_cookie
+
+    def pin(self, op, **body):
+        return self.req("POST", "/api/secrets/pin", {"op": op, **body})
+
+    def copy(self, **headers):
+        return self.req("POST", "/api/secrets/copy", {"name": "npm"}, headers=headers)
+
+    def test_without_a_pin_the_tab_works_as_before_and_says_unset(self):
+        got = self.req("GET", "/api/secrets")[1]
+        self.assertEqual((got["pin"], [i["name"] for i in got["items"]]), ("unset", ["npm"]))
+        self.assertNotIn("unlocked", got)   # the hubs without a page password are no longer the tab's business
+        self.assertEqual(self.copy()[1].get("value"), VALUE)
+
+    def test_once_set_nothing_but_the_state_without_the_pin(self):
+        code, out, set_cookie = self.pin("set", new=PIN)
+        self.assertEqual(code, 200, out)
+        self.assertIn("HttpOnly", set_cookie)
+        self.assertIn("SameSite=Strict", set_cookie)
+        self.assertNotIn(PIN, set_cookie)
+        self.assertEqual(self.copy()[1]["value"], VALUE)   # the browser that set it is open
+        self.cookie = ""
+        got = self.req("GET", "/api/secrets")[1]
+        self.assertEqual((got["pin"], got["items"], got["state"]), ("locked", [], "ok"))
+        for what, body in (("copy", {"name": "npm"}), ("save", {"name": "npm", "note": "x"}), ("remove", {"name": "npm"}),
+                           ("restore", {"name": "npm", "id": "x"}), ("add", {"name": "y", "password": VALUE}),
+                           ("field", {"name": "y", "field": "id", "value": VALUE}), ("start-over", {}), ("install", {})):
+            code, out, _ = self.req("POST", "/api/secrets/" + what, body)
+            self.assertEqual((code, out.get("code")), (403, "pin"), what)
+            self.assertNotIn(VALUE, json.dumps(out))
+        self.assertEqual(self.pin("set", new="246813")[0], 409)   # a second "set" does not take it over
+
+    def test_the_right_pin_opens_and_the_wrong_one_counts(self):
+        self.p.set_pin(PIN)
+        code, out, _ = self.pin("open", pin="111222")
+        self.assertEqual((code, out["code"]), (403, "pin_wrong"))
+        self.assertEqual(self.copy()[0], 403)
+        self.assertEqual(self.pin("open", pin=PIN)[0], 200)
+        got = self.req("GET", "/api/secrets")[1]
+        self.assertEqual((got["pin"], [i["name"] for i in got["items"]]), ("open", ["npm"]))
+        self.assertEqual(self.copy()[1]["value"], VALUE)
+
+    def test_lock_and_sign_out_close_this_browser(self):
+        self.pin("set", new=PIN)
+        kept = self.cookie
+        self.assertEqual(self.pin("lock")[0], 200)
+        self.assertEqual(self.cookie, "")
+        self.cookie = kept   # a copy of the cookie kept elsewhere: its row is gone
+        self.assertEqual(self.copy()[0], 403)
+        self.pin("open", pin=PIN)
+        kept = self.cookie
+        self.req("POST", "/api/signout", {})
+        self.cookie = kept
+        self.assertEqual(self.copy()[0], 403)
+
+    def test_change_needs_the_current_one_and_closes_the_others(self):
+        self.pin("set", new=PIN)
+        mine = self.cookie
+        self.cookie = ""
+        self.pin("open", pin=PIN)
+        other = self.cookie
+        self.cookie = mine
+        self.assertEqual(self.pin("change", pin="111222", new="246813")[1]["code"], "pin_wrong")
+        self.assertEqual(self.pin("change", pin=PIN, new="1234")[0], 400)   # a new one that will not do costs no try
+        self.assertEqual(self.pin("change", pin=PIN, new="246813")[0], 200)
+        self.assertEqual(self.copy()[0], 200)
+        self.cookie = other
+        self.assertEqual(self.copy()[0], 403)
+
+    def test_the_hub_s_own_commands_never_ask_for_it(self):
+        from core import pagepass
+        self.p.set_pin(PIN)
+        local = pagepass.local_header(self.h.web.state_dir)
+        self.assertTrue(local)
+        body = {"session": "maps", "name": "tok", "password": VALUE, "source": "/home/x/maps/.env"}
+        self.assertEqual(self.req("POST", "/api/secrets/add", body, headers=local)[0], 200)
+        self.assertEqual(self.req("POST", "/api/secrets/add", body)[0], 403)   # the same without the token: the PIN
+        wrong = {"X-Hub-Local": "0" * 64}
+        self.assertEqual(self.req("POST", "/api/secrets/add", body, headers=wrong)[0], 403)
+        # the token opens nothing else
+        self.assertEqual(self.copy(**local)[0], 403)
+
+    def test_junk_under_the_cookie_s_name_is_a_locked_tab_not_an_error(self):
+        self.p.set_pin(PIN)
+        self.cookie = f"{self.p.cookie_name()}={'é' * 64}".encode("utf-8").decode("latin-1")
+        self.assertEqual(self.req("GET", "/api/secrets")[1]["pin"], "locked")
+        self.assertEqual(self.copy()[0], 403)
+
+    def test_a_damaged_file_keeps_the_tab_locked(self):
+        with open(os.path.join(self.conf, "secrets-pin"), "w") as f:
+            f.write("x")
+        got = self.req("GET", "/api/secrets")[1]
+        self.assertEqual((got["pin"], got["items"]), ("broken", []))
+        self.assertEqual(self.copy()[0], 403)
+        self.assertEqual(self.pin("open", pin=PIN)[0], 403)
 
 
 @needs_lib

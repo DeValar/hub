@@ -4081,7 +4081,7 @@ class Web:
                     return self.send(*web.secret_mask(body))
                 if self.path.startswith("/api/secrets/"):   # Settings -> Secrets: the owner's vault (modules/web/secretsweb.py)
                     from modules.web import secretsweb
-                    return self.send(*secretsweb.act(web, self, body))
+                    return self.send(*secretsweb.act(web, self, body, own=own))
                 if self.path == "/api/push/register":   # a paired phone's token through the channel (modules/connect)
                     from modules.connect import web as connectweb
                     if connectweb.from_phone(self):

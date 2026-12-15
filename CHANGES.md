@@ -66,6 +66,12 @@ attaches to each session's next message only what it has not seen yet; the page 
   list redraws at that moment. "New group" and "Sort into groups" stay in place instead of jumping to the bottom of the
   list for a frame and pulling the rows below up under the cursor. Reload the page, no restart needed — thanks:
   @eniwito (PR #194)
+- Settings → Secrets has a PIN of its own, apart from the hub's password. Set it once in the red band on top of the tab
+  (4 to 12 digits): from then on the tab opens only after the PIN, and the hub's server itself refuses the list, "Copy"
+  and changes to a browser that has not entered it. It stays open 15 minutes after your last action in the tab; "Lock"
+  closes it at once, here and in the other tabs of the browser. Forgot it: `hub secret pin set` in a terminal of the
+  computer. Agents use secrets as before, without the PIN. The tab no longer asks you to set a password for the hub:
+  until a PIN is set, it is the PIN it asks for. Takes effect after `hub restart web`.
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
