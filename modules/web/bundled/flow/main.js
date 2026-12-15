@@ -971,6 +971,9 @@ function flowStop() {
 
 export default function register(h) {
   hub = h;
+  // the sheet is in the page's <head> from the first frame ("css" of hub-plugin.json): attached only here, it came after
+  // the view's first frame on a slow page, and the bar and the canvas jumped into place. This call is for a page from a
+  // server before that field; the same address is not added twice
   hub.addStyle("flow.css");
   hub.addView({
     id: "flow", title: hub.t("web.flow.title"), subtitle: hub.t("web.flow.subtitle"), icon: "flow", full: true,

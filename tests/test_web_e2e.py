@@ -17570,18 +17570,29 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(evals[6], False)
         self.assertEqual(evals[7], False)   # opened — the core learned it was read
 
-    # records from the first script on: every layout shift (not after input) with the nodes that moved, and, on each frame
-    # where the Flow view is in the page, where its title, controls and canvas stand
+    # records from the first script on: every layout shift (not after input) with the nodes that moved (where from, where to,
+    # when, and what the page's main column held then — a red names its cause), and, on each frame where the Flow view is
+    # in the page, where its title, controls and canvas stand
     FLOW_TRACE = ("window.__shifts = []; window.__frames = []; "
+                  "const box = (r) => [r.x, r.y, r.width, r.height].map(Math.round).join(','); "
                   "new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) "
                   "window.__shifts.push([Math.round(e.value * 1000) / 1000, (e.sources || []).map((x) => "
-                  "x.node ? (x.node.className || x.node.nodeName || '') + '' : '?').join(' ')]); })"
+                  "(x.node ? (x.node.className || x.node.nodeName || '') + '' : '?') + ` ${box(x.previousRect)}>${box(x.currentRect)}`).join(' ') "
+                  "+ ` @${Math.round(e.startTime)} main: ` + [...(document.querySelector('main')?.children || [])].filter((c) => c.getClientRects().length)"
+                  ".map((c) => `${c.className}:${Math.round(c.getBoundingClientRect().height)}`).join(' ')]); })"
                   ".observe({type: 'layout-shift', buffered: true}); "
                   "const at = (q) => { const n = document.querySelector(q); if (!n) return null; const b = n.getBoundingClientRect(); "
                   "return b.width && b.height ? [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)] : null; }; "
                   "const tick = () => { if (document.querySelector('.flow')) window.__frames.push(['.flow-bar h2', '.flow-controls', "
                   "'.flow canvas'].map(at)); if (window.__frames.length < 400) requestAnimationFrame(tick); }; "
                   "requestAnimationFrame(tick);")
+    # a slow page (the nightly run under load): a stylesheet the page adds to <head> while it runs comes 1.5 s late —
+    # what the view needs from its first frame is in the page's own <head>; __late counts the sheets still held
+    LATE_SHEETS = ("window.__late = 0; { const a0 = HTMLHeadElement.prototype.append; HTMLHeadElement.prototype.append = function (...n) { "
+                   "const late = n.filter((x) => x instanceof HTMLLinkElement && x.rel === 'stylesheet'); "
+                   "if (!late.length) return a0.apply(this, n); window.__late += late.length; "
+                   "setTimeout(() => { a0.apply(this, late); window.__late -= late.length; }, 1500); "
+                   "return a0.apply(this, n.filter((x) => !late.includes(x))); }; } ")
 
     def test_flow_opens_without_layout_shifts_and_shows_its_controls_from_the_first_frame(self):
         # owner's requirement for the Flow screen: no layout shifts while it loads, the controls that can be shown are
@@ -17597,11 +17608,13 @@ class PageInChrome(test_web.WebTest):
             for width, height in ((390, 844), (1440, 900)):
                 got = self.page({"go": "about:blank", "look": None}, {"local": {"hub.theme": json.dumps({"id": theme})}},
                                 {"shot": os.path.join(self.state, "flow-cls.png"), "width": width, "height": height},
-                                {"go": f"{base}/#/flow", "look": None, "init": self.FLOW_TRACE},
-                                {"until": "!!document.querySelector('.flow canvas')", "ms": 10000}, {"sleep": 2000},
+                                {"go": f"{base}/#/flow", "look": None, "init": self.LATE_SHEETS + self.FLOW_TRACE},
+                                {"until": "!!document.querySelector('.flow canvas')", "ms": 10000},
+                                {"until": "window.__late === 0", "ms": 10000}, {"sleep": 1000},
                                 {"eval": "[window.__shifts, window.__frames]"})
                 what = (theme, width)
                 self.assertTrue(got[4]["until"], what)
+                self.assertTrue(got[5]["until"], (what, "a held stylesheet never landed"))
                 shifts, frames = got[-1]["eval"]
                 # Google's "good" limit for the whole load (the page around the view moves a little as the list fills)
                 self.assertLessEqual(round(sum(v for v, _ in shifts), 3), 0.1, (what, shifts))
