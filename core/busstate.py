@@ -2276,13 +2276,29 @@ def own_words(text):
 def _verbatim(said, text):
     """The words of a message without --to the liaison sends with --text-from mN --text "…": its text, stripped and
     with the quotes around it off, as it stands in the message (said); else the whole text as it stands there; None —
-    the message does not hold it."""
+    the message does not hold it. The quotes come off only as a pair: none of their kind left unmatched inside
+    («A» or «B» is two quotes, not one)."""
     if not isinstance(said, str) or not isinstance(text, str):
         return None
     text = text.strip()
-    if len(text) >= 2 and (text[0], text[-1]) in QUOTES and text[1:-1].strip() in said:
-        return text[1:-1].strip()
+    if len(text) >= 2 and (text[0], text[-1]) in QUOTES and _paired(text[1:-1], text[0], text[-1]):
+        inner = text[1:-1].strip()
+        if inner in said:
+            return inner
     return text if text in said else None
+
+
+def _paired(inside, opening, closing):
+    """No quote of this kind is left unmatched inside a pair: «…» open and close in order; a straight quote, the same
+    on both sides, has no pair of its own to tell, so none may be inside."""
+    if opening == closing:
+        return opening not in inside
+    depth = 0
+    for ch in inside:
+        depth += (ch == opening) - (ch == closing)
+        if depth < 0:
+            return False
+    return depth == 0
 
 
 def _unanswered(bus, mid):

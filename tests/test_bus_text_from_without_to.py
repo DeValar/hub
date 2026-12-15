@@ -152,6 +152,32 @@ class TextFromWithoutTo(Stand, unittest.TestCase):
                 self.assertIsNone(why)
                 self.assertEqual(o["text"], out)
 
+    def test_the_quotes_come_off_only_as_a_pair(self):
+        """«A» or «B» and "A" or "B" are two quoted words, not one quote: they go whole, quotes and all. A quote of
+        the same kind inside a straight pair cannot be told from its end, so the straight ones then stay too."""
+        for said, text, out in (
+                ("Tell them: «A» or «B»", "«A» or «B»", "«A» or «B»"),
+                ("Tell them: \"A\" or \"B\"", "\"A\" or \"B\"", "\"A\" or \"B\""),
+                ("Say: «the «north» tiles»", "«the «north» tiles»", "the «north» tiles"),            # nested, in order
+                ("Say: \"the \"north\" tiles\"", "\"the \"north\" tiles\"", "\"the \"north\" tiles\""),
+                ("Say: «say \"hi\" now»", "«say \"hi\" now»", "say \"hi\" now"),                    # the other kind
+                ("Say: \"the «north» tiles\"", "\"the «north» tiles\"", "the «north» tiles"),
+                ("Say: «A»» now", "«A»»", "«A»»"),                                                  # one left over
+                ("Say: ««A» now", "««A»", "««A»"),
+                ("Say: «A\" now", "«A\"", "«A\""),                                                  # not a pair
+                ("Say: “A” now", "“A”", "“A”")):
+            with self.subTest(text=text):
+                m = self.to_liaison(said)
+                self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+                o, why = self.send(text_from=m, text=text)
+                self.assertIsNone(why)
+                self.assertEqual(o["text"], out)
+        m = self.to_liaison("Tell them: A» or «B")   # only the inside of a false pair is there: not its words
+        self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+        o, why = self.send(text_from=m, text="«A» or «B»")
+        self.assertIsNone(o)
+        self.assertEqual(forms.code_of(why), "text_not_in_basis", why)
+
     def test_the_owners_and_the_hubs_words_without_to_go_verbatim_too(self):
         for m, source in ((self.owner_says("Tell maps-hub: the tiles are late"), "owner"),
                           (self.to_liaison("Pass to maps-hub: the tiles are late", sender="hub"), "hub")):
