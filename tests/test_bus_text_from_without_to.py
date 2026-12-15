@@ -178,6 +178,27 @@ class TextFromWithoutTo(Stand, unittest.TestCase):
         self.assertIsNone(o)
         self.assertEqual(forms.code_of(why), "text_not_in_basis", why)
 
+    def test_they_stand_in_it_in_whole_words(self):
+        """A piece of a word is not the author's words: no letter, digit or _ right before or after the text where it
+        stands (\\w is Unicode: Cyrillic too). A text that begins or ends with punctuation stands where nothing of a
+        word touches that punctuation."""
+        said = "Don't tell them the budget is cut. The tiles (north) are late, at 10:00. Не говори им про бюджет."
+        for text, ok in (("udget", False), ("budget", True), ("the budget", True), ("budge", False),
+                         ("is cut.", True), ("(north)", True), ("at 10:00.", True), ("0:00", False), ("10:0", False),
+                         ("юджет", False), ("про бюджет", True), ("бюдже", False), ("«бюджет»", True),
+                         ("e tiles", False), ("cut. The", True), (", at 10:00", False), ("late, at", True)):
+            with self.subTest(text=text):
+                m = self.to_liaison(said)
+                self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+                o, why = self.send(text_from=m, text=text)
+                if ok:
+                    self.assertIsNone(why)
+                    self.assertEqual(o["text"], text.strip("«»"))
+                else:
+                    self.assertIsNone(o)
+                    self.assertEqual(forms.code_of(why), "text_not_in_basis", why)
+                    self.assertIn("whole words", str(why))
+
     def test_the_owners_and_the_hubs_words_without_to_go_verbatim_too(self):
         for m, source in ((self.owner_says("Tell maps-hub: the tiles are late"), "owner"),
                           (self.to_liaison("Pass to maps-hub: the tiles are late", sender="hub"), "hub")):

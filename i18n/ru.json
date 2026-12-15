@@ -2360,7 +2360,7 @@
  "core.busstate.setup_step": "шаг установки шины: step — один из {steps}, state — один из {states}",
  "core.busstate.stale_request": "Связной не обработал твою просьбу {id} (контакт {contact}) за 30 минут. Она ждёт его; срочно — скажи владельцу итогом.",
  "core.busstate.status_one_of": "статус — один из: {statuses}",
- "core.busstate.text_not_in_basis": "text_not_in_basis: в {id} нет такого текста, как он там написан: с --text-from {id} в --text — только его уходящие слова, дословно (кавычки «…» или \"…\" вокруг них ядро снимет)",
+ "core.busstate.text_not_in_basis": "text_not_in_basis: в {id} нет такого текста, как он там написан: с --text-from {id} в --text — только его уходящие слова, дословно и целыми словами (пару кавычек «…» или \"…\" вокруг них ядро снимет)",
  "core.busstate.text_one_of": "нужно одно из: --text-from mN (слова сессии) или --text (свои)",
  "core.busstate.to_liaison_only": "--to <контакт> — только в сообщении связному: hub send liaison --to <контакт> \"…\"",
  "core.busstate.transport_who": "конверты шине подаёт транспорт: терминал владельца, встроенный транспорт реле или модуль с правом {right}",

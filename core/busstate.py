@@ -94,7 +94,8 @@ NO_TO_BASIS = T("core.busstate.basis_without_to",
                 "only them")
 NOT_IN_BASIS = T("core.busstate.text_not_in_basis",
                  "text_not_in_basis: the text is not in {id} as it is written there: with --text-from {id}, --text is "
-                 "only its words that go out, verbatim (quotes «…» or \"…\" around them the core takes off)")
+                 "only its words that go out, verbatim and in whole words (a pair of quotes «…» or \"…\" around them "
+                 "the core takes off)")
 TEXT_ONE_OF = T("core.busstate.text_one_of", "one of these is needed: --text-from mN (a session's words) or --text "
                                              "(your own)")
 QUOTES = (("«", "»"), ("\"", "\""))   # around the words the liaison sends of a message without --to
@@ -2277,15 +2278,16 @@ def _verbatim(said, text):
     """The words of a message without --to the liaison sends with --text-from mN --text "…": its text, stripped and
     with the quotes around it off, as it stands in the message (said); else the whole text as it stands there; None —
     the message does not hold it. The quotes come off only as a pair: none of their kind left unmatched inside
-    («A» or «B» is two quotes, not one)."""
+    («A» or «B» is two quotes, not one). The text stands there in whole words (_stands): a piece of a word is not the
+    author's words."""
     if not isinstance(said, str) or not isinstance(text, str):
         return None
     text = text.strip()
     if len(text) >= 2 and (text[0], text[-1]) in QUOTES and _paired(text[1:-1], text[0], text[-1]):
         inner = text[1:-1].strip()
-        if inner in said:
+        if not inner or _stands(inner, said):
             return inner
-    return text if text in said else None
+    return text if not text or _stands(text, said) else None
 
 
 def _paired(inside, opening, closing):
@@ -2299,6 +2301,11 @@ def _paired(inside, opening, closing):
         if depth < 0:
             return False
     return depth == 0
+
+
+def _stands(text, said):
+    """text stands in said with no letter, digit or _ right before or after it: whole words, never a piece of one."""
+    return re.search(r"(?<!\w)" + re.escape(text) + r"(?!\w)", said) is not None
 
 
 def _unanswered(bus, mid):
