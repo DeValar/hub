@@ -11,6 +11,9 @@ function's head (its decorators and the def line): a comment costs nothing, a sp
 The baseline (tools/code_size.json) holds today's numbers. tests/test_code_size.py fails when a recorded function or
 file grows, or a new one crosses its threshold; the failure names it and says how to split it. A function moved to
 another file under the same name (Outer.name) keeps its record (a move is not a growth).
+It fails too when the baseline holds room the tree does not use: a record more than SLACK code lines over the fact, or
+a function that is gone or under its threshold — room left in the baseline would quietly fill up again. A recorded
+file keeps its record when it gets under FILE_LINES: a file cut down to a few hundred lines may not grow back to 1000.
 After a shrink, `python3 tools/code_size.py --update` lowers the baseline and drops what is gone; it never raises a
 number, so a growth cannot be written into it — split the code instead. It writes nothing while a new function over
 the threshold is not accounted for. A split leaves parts, some of them still over
@@ -36,6 +39,7 @@ BASELINE = os.path.join(ROOT, "tools", "code_size.json")
 FUNC_CCN = 15        # a function with a higher complexity is recorded
 FILE_LINES = 1000    # a file with more code lines is recorded
 SPLIT_GLUE = 2       # code lines a split may add to its file for each new function: the call to it, its return
+SLACK = 20           # code lines a record may stay over the fact before the baseline must be lowered
 # the shipped code; tests/ and evals/ are left out: a test file grows with the cases it holds
 SCOPE = ("core/", "bin/", "modules/", "tools/", "hosts/", "platforms/", "relay/", "connect/", "mobile/")
 OTHER_SOURCE = (".js", ".mjs", ".swift", ".kt")   # measured by file length only
@@ -44,6 +48,7 @@ UNTRACKED = " (not in git yet: if it is no code of the hub, delete it or ignore 
 SPLIT_HOW = ("split it: move a branch or a family of cases into a function of its own (a dispatch table by kind keeps "
              "the order of a long if-chain), or move helpers into a module; then lower the baseline with "
              "`python3 tools/code_size.py --update`")
+LOWER = "lower the baseline: `python3 tools/code_size.py --update`"
 
 
 def _python(rel, path):
@@ -180,8 +185,9 @@ def python_file(rel, text):
 
 def measure(root=ROOT):
     """{"functions": {key: [ccn, lines]}, "files": {path: [code lines, functions]}} of what is over its threshold;
-    "all": {key: ccn} of every function, "new": the files not in git yet."""
-    funcs, sizes, every, new = {}, {}, {}, []
+    "all": {key: ccn} of every function, "sizes": {path: [code lines, functions]} of every file, "new": the files not
+    in git yet."""
+    funcs, sizes, every, new, every_file = {}, {}, {}, [], {}
     for rel, kind, untracked in files(root):
         with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
             text = f.read()
@@ -193,9 +199,15 @@ def measure(root=ROOT):
             funcs.update({key: [ccn, lines] for key, (ccn, lines) in found.items() if ccn > FUNC_CCN})
         else:
             n, count = len(_code_lines(text, "//")), 0
+        every_file[rel] = [n, count]
         if n > FILE_LINES:
             sizes[rel] = [n, count]
-    return {"functions": funcs, "files": sizes, "all": every, "new": new}
+    return {"functions": funcs, "files": sizes, "all": every, "sizes": every_file, "new": new}
+
+
+def _size(now, rel):
+    """[code lines, functions] of a file of the tree, under the threshold too; None when it is gone."""
+    return (now.get("sizes") or now["files"]).get(rel)
 
 
 def load(path=None):
@@ -237,7 +249,12 @@ def moved(now, base):
 
 
 def compare(now, base):
-    """The lines of what grew or newly crossed a threshold; empty when the tree keeps to the baseline."""
+    """The lines of what grew or newly crossed a threshold, and of the room the baseline holds unused; empty when the
+    tree keeps to the baseline."""
+    return _compare_functions(now, base) + _compare_files(now, base)
+
+
+def _compare_functions(now, base):
     problems = []
     bf, nf = base["functions"], now["functions"]
     move = moved(nf, bf)
@@ -252,14 +269,30 @@ def compare(now, base):
         elif ccn > was[0] or lines > was[1]:
             problems.append(f"{path}: {qual} grew — complexity {was[0]} → {ccn}, code lines {was[1]} → {lines}; "
                             f"{SPLIT_HOW}")
+        elif was[1] - lines > SLACK:
+            problems.append(f"{path}: {qual} is {was[1] - lines} code lines under its record ({was[1]} → {lines}); "
+                            f"{LOWER}")
+    for key in sorted(set(bf) - set(nf) - set(move.values())):
+        path, qual = key.split("::", 1)
+        problems.append(f"{path}: {qual} is gone or under complexity {FUNC_CCN}, its record stays; {LOWER}")
+    return problems
+
+
+def _compare_files(now, base):
+    problems = []
     for rel, (n, _) in sorted(now["files"].items()):
-        was = base["files"].get(rel)
-        if was is None:
+        if rel not in base["files"]:
             shown = rel + (UNTRACKED if rel in now.get("new", ()) else "")
             problems.append(f"{shown}: {n} code lines, over {FILE_LINES}; move a part into a module of its own")
-        elif n > was[0]:
-            problems.append(f"{rel} grew — code lines {was[0]} → {n}; move a part into a module of its own, then "
+    for rel, (was, _) in sorted(base["files"].items()):
+        n = (_size(now, rel) or [None])[0]
+        if n is None:
+            problems.append(f"{rel} is gone, its record stays; {LOWER}")
+        elif n > was:
+            problems.append(f"{rel} grew — code lines {was} → {n}; move a part into a module of its own, then "
                             "`python3 tools/code_size.py --update` (after a split of a function in it: --split)")
+        elif was - n > SLACK:
+            problems.append(f"{rel} is {was - n} code lines under its record ({was} → {n}); {LOWER}")
     return problems
 
 
@@ -301,15 +334,18 @@ def lowered(now, base, splits=None):
 
 
 def _lowered_files(now, base, split_files):
-    """The files' records after a shrink; a file of a split may grow by the glue of the functions it gained. The count
-    of functions only grows between splits: deleted helpers do not pay for the glue of later ones."""
+    """The files' records after a shrink, kept under the threshold too (dropped only when the file is gone); a file of
+    a split may grow by the glue of the functions it gained. The count of functions only grows between splits: deleted
+    helpers do not pay for the glue of later ones."""
     sizes = {}
-    for rel, (n, count) in now["files"].items():
-        if rel in base["files"]:
-            was, was_count = base["files"][rel]
-            split = rel in split_files
-            glue = SPLIT_GLUE * max(0, count - was_count) if split else 0
-            sizes[rel] = [min(n, was + glue), count if split else max(count, was_count)]
+    for rel, (was, was_count) in base["files"].items():
+        got = _size(now, rel)
+        if got is None:
+            continue
+        n, count = got
+        split = rel in split_files
+        glue = SPLIT_GLUE * max(0, count - was_count) if split else 0
+        sizes[rel] = [min(n, was + glue), count if split else max(count, was_count)]
     return sizes
 
 

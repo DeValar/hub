@@ -105,6 +105,42 @@ class Ratchet(unittest.TestCase):
         got = code_size.compare(tree({"b.py::Other.route": [20, 40]}), base({"a.py::Pack.route": [20, 40]}))
         self.assertIn("a new function", got[0])
 
+    def test_room_left_in_the_baseline_fails_until_it_is_lowered(self):
+        # a record more than SLACK lines over the fact: the room would fill up again unseen
+        slack = code_size.SLACK
+        self.assertEqual(code_size.compare(tree({"a.py::route": [20, 40 - slack]}, {"b.py": [1200 - slack, 9]}),
+                                           base({"a.py::route": [20, 40]}, {"b.py": [1200, 9]})), [])
+        got = code_size.compare(tree({"a.py::route": [20, 39 - slack]}, {"b.py": [1199 - slack, 9]}),
+                                base({"a.py::route": [20, 40]}, {"b.py": [1200, 9]}))
+        self.assertEqual(len(got), 2, got)
+        self.assertIn(f"a.py: route is {slack + 1} code lines under its record", got[0])
+        self.assertIn(f"b.py is {slack + 1} code lines under its record", got[1])
+        self.assertTrue(all("--update" in line for line in got))
+        # a function gone or under the threshold keeps a record nobody needs; a moved one does not
+        got = code_size.compare(tree(), base({"a.py::gone": [20, 40]}))
+        self.assertIn("a.py: gone is gone or under complexity", got[0])
+        self.assertEqual(code_size.compare(tree({"b.py::moved": [20, 40]}), base({"a.py::moved": [20, 40]})), [])
+        # a recorded file that is gone
+        got = code_size.compare(tree(), base(files={"b.py": [1200, 9]}))
+        self.assertIn("b.py is gone", got[0])
+        # all of it is what --update lowers: after it the tree keeps to the baseline
+        now = tree({"a.py::route": [20, 10]}, {"b.py": [900, 9]})
+        now["sizes"] = {"b.py": [900, 9]}
+        new, why = code_size.lowered(now, base({"a.py::route": [20, 40], "a.py::gone": [20, 40]},
+                                               {"b.py": [1200, 9], "c.py": [1300, 2]}))
+        self.assertIsNone(why)
+        self.assertEqual(code_size.compare(now, new), [])
+
+    def test_a_cut_file_keeps_its_record_under_the_threshold(self):
+        now = tree(files={})
+        now["sizes"] = {"b.py": [420, 12]}
+        new, why = code_size.lowered(now, base(files={"b.py": [1200, 30]}))
+        self.assertIsNone(why)
+        self.assertEqual(new["files"], {"b.py": [420, 30]})
+        now["sizes"] = {"b.py": [421, 12]}
+        got = code_size.compare(now, new)
+        self.assertIn("b.py grew — code lines 420 → 421", got[0])
+
     def test_update_lowers_and_drops_but_never_raises(self):
         new, why = code_size.lowered(tree({"a.py::route": [18, 30], "a.py::grown": [30, 50]},
                                           {"b.py": [1100, 4]}),
