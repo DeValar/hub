@@ -1,10 +1,12 @@
 """POSIX adapter (Mac, Linux). The interface is the same as platforms/windows.py."""
 import contextlib
+import errno
 import os
 import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -1021,10 +1023,35 @@ def makedirs_private(path):
 
 
 def close_private(path):
-    """A private file of the hub readable only by its user: here the modes do that - the keys keep the 0600 they were
-    made with, under the settings folder core/perms.secure closes; makedirs_private touches no file. -> False: nothing
-    to do."""
-    return False
+    """A private file of the hub (a key, a token) readable only by its user: 0600 when the group or others have any
+    bit. The keys are made 0600, but one copied in by hand keeps its 0644, and ssh-keygen refuses a key others can read
+    ("UNPROTECTED PRIVATE KEY FILE"): the bus would stop. Only a regular file; a link is not followed (its target is
+    not the hub's), the owner is not changed. -> True when it closed the file, False when it was closed or is not
+    there."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or not st.st_mode & 0o077:
+        return False
+    # chmod by name would follow a link put there since the lstat: change the file opened without following links
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)
+    except (FileNotFoundError, IsADirectoryError):
+        return False
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            return False
+        raise
+    try:
+        now = os.fstat(fd)
+        if (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino) or not stat.S_ISREG(now.st_mode) \
+                or not now.st_mode & 0o077:
+            return False
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
+    return True
 
 
 def link_dir(src, link):

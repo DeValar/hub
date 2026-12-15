@@ -37,6 +37,11 @@ attaches to each session's next message only what it has not seen yet; the page 
   now reopens only folders, and at start it closes its private files to you, SYSTEM and Administrators if they are open
   to anyone else: the bus and relay keys, the vault key, the accounts and the bot token. The keys stay the same, so
   your contacts keep the link. Takes effect after the update's restart.
+- Linux and macOS: a bus key copied into the settings folder by hand, readable by others (0644), no longer stops the link
+  with other hubs. ssh-keygen refused such a key ("UNPROTECTED PRIVATE KEY FILE"), and the hub did not fix it. Now at
+  start the hub sets its private files (the bus and relay keys, the vault key, the accounts and the bot token) to 0600
+  when they are open to the group or others; links are not followed and the owner stays. Takes effect after the update's
+  restart.
 
 ## 2026-12-14
 - Files over the hub bus now arrive through a relay that sits behind a proxy which sends answers in pieces (Cloudflare,

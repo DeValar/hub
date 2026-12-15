@@ -579,7 +579,7 @@ class UsersProcesses(HubUmask):
 
 class CloseKeys(unittest.TestCase):
     """At core start the hub's private files of the settings folder go through the adapter's close_private, on every
-    OS (on Windows an earlier hub's `icacls /T` opened the bus keys; on POSIX the modes do it and it is a no-op)."""
+    OS (on Windows an earlier hub's `icacls /T` opened the bus keys; on POSIX a key copied in by hand with 0644 is set to 0600)."""
 
     def setUp(self):
         self.conf = tempfile.mkdtemp(prefix="keys-")
@@ -664,9 +664,45 @@ class CloseKeys(unittest.TestCase):
         perms.wait()
         self.assertTrue(signs())
 
-    def test_posix_leaves_them_to_the_modes(self):
+    @unittest.skipUnless(POSIX, "POSIX modes")
+    def test_posix_closes_a_key_copied_in_open_and_leaves_links_alone(self):
+        # a bus key copied in by hand with 0644: ssh-keygen refuses it ("UNPROTECTED PRIVATE KEY FILE") and the bus
+        # stops; the core start closes it. A link in a key's place is not followed: its target is not the hub's
+        os.makedirs(os.path.join(self.conf, "bus"))
+        key = os.path.join(self.conf, "bus", "key")
+        with open(key, "w") as f:
+            f.write("k")
+        os.chmod(key, 0o644)
+        target = os.path.join(tempfile.mkdtemp(prefix="keys-target-"), "elsewhere")
+        self.addCleanup(platforms.current.rmtree, os.path.dirname(target))
+        with open(target, "w") as f:
+            f.write("t")
+        os.chmod(target, 0o644)
+        os.symlink(target, os.path.join(self.conf, "secrets.key"))
+        closed = os.path.join(self.conf, "accounts.json")
+        with open(closed, "w") as f:
+            f.write("{}")
+        os.chmod(closed, 0o600)
+        import io
+        from contextlib import redirect_stdout
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(perms.close_keys(self.conf), [os.path.join("bus", "key")])
+            self.assertEqual(perms.close_keys(self.conf), [])   # closed stays closed: nothing more to do
+        self.assertEqual(mode(key), 0o600)
+        self.assertEqual(mode(target), 0o644)
+        self.assertEqual(mode(closed), 0o600)
+        self.assertEqual(os.stat(key).st_uid, os.getuid())
+
+    @unittest.skipUnless(POSIX, "POSIX modes")
+    def test_posix_close_private_on_odd_paths(self):
         from platforms import posix
-        self.assertFalse(posix.close_private(__file__))
+        top = tempfile.mkdtemp(prefix="keys-odd-")
+        self.addCleanup(platforms.current.rmtree, top)
+        self.assertFalse(posix.close_private(os.path.join(top, "none")))
+        self.assertFalse(posix.close_private(top))   # a folder is not a key
+        os.mkfifo(os.path.join(top, "fifo"), 0o644)
+        self.assertFalse(posix.close_private(os.path.join(top, "fifo")))
+        self.assertEqual(mode(os.path.join(top, "fifo")), 0o644)
 
 
 if __name__ == "__main__":

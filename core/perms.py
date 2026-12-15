@@ -10,7 +10,7 @@
   user); hub-up then passes HUB_PERMS_KEEP to the parts, and `private()` does not set 077 - new files are open too.
 
 - `close_keys()` - at core start too: the hub's private files (KEYS: the bus and relay keys, the vault key, the
-  accounts and the bot token) readable only by its user (platforms close_private: on Windows a protected ACL).
+  accounts and the bot token) readable only by its user (platforms close_private: on Windows a protected ACL, on POSIX 0600).
 
 Modes are POSIX only: on Windows the profile folders are closed by ACLs, the mode functions do nothing.
 """
@@ -228,8 +228,8 @@ def close_keys(config_dir):
     profile folders reached the keys, and the hub's own `icacls /T` (platforms.windows._reopen before 15.12) took the
     protection off the bus keys ssh-keygen made, so the bus stopped ("Bad permissions"). Each start checks the few
     files and closes only those still open: a closed key stays closed, a token rewritten since (its new file takes the
-    folder's rights) is closed again. On POSIX nothing here: the keys keep the 0600 they were made with, under the
-    closed settings folder. Never stops the core: a failure is a line in the log. -> the names it closed."""
+    folder's rights) is closed again. On POSIX the keys are made 0600, but one copied in by hand keeps its 0644 and
+    ssh-keygen refuses it ("UNPROTECTED PRIVATE KEY FILE"): it is set to 0600. Never stops the core: a failure is a line in the log. -> the names it closed."""
     closed = []
     for name in KEYS:
         try:

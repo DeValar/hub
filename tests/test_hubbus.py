@@ -358,7 +358,7 @@ class KeysAndCard(unittest.TestCase):
 
     def test_the_key_files_are_closed_to_the_user_as_they_come_in(self):
         # Windows: made in a work folder closed by its mode, they kept its OWNER RIGHTS entries, and enc.key took the
-        # profile folders' rights at the next reopen; the adapter closes each in place (a no-op on POSIX). A refusal
+        # profile folders' rights at the next reopen; the adapter closes each in place (on POSIX they are made 0600 already). A refusal
         # leaves the keys whole: the core start closes them again
         import platforms
         closed = []
