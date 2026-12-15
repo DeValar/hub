@@ -175,31 +175,45 @@ def take_off(folder=None):
 
 # --- the tries ---------------------------------------------------------------------------------------------------
 
-def _tries_path(folder=None):
-    return os.path.join(folder_of(folder), TRIES)
+# name — whose counter: this password's (TRIES), or the Secrets tab's PIN (core/secretpin.py), the same rule
+
+def _tries_path(folder=None, name=TRIES):
+    return os.path.join(folder_of(folder), name)
 
 
-def _tries(folder=None):
+def _tries(folder=None, name=TRIES, strict=False):
+    """(fails, locked until). strict: a counter that is there but cannot be read raises OSError (the PIN refuses the
+    try then) instead of counting as none."""
     try:
-        with open(_tries_path(folder), encoding="utf-8") as f:
+        with open(_tries_path(folder, name), encoding="utf-8") as f:
             got = json.load(f)
         fails, until = int(got.get("fails") or 0), float(got.get("until") or 0)
         return max(0, fails), until
+    except FileNotFoundError:
+        return 0, 0.0
     except (OSError, ValueError, AttributeError, TypeError, OverflowError):
+        if strict:
+            raise OSError("the counter of tries cannot be read") from None
         return 0, 0.0
 
 
-def _clear_tries(folder=None):
+def _clear_tries(folder=None, name=TRIES):
     try:
-        os.unlink(_tries_path(folder))
+        os.unlink(_tries_path(folder, name))
     except OSError:
         pass
 
 
-def wait(folder=None, now=None):
+def lock_after(fails):
+    """The seconds a counter of this many wrong tries in a row locks for: 0 before FREE, then a minute doubling up to
+    an hour."""
+    return min(LOCK_MAX, LOCK * 2 ** (fails - FREE)) if fails >= FREE else 0
+
+
+def wait(folder=None, now=None, name=TRIES):
     """Seconds the form is still locked for, 0 — not locked."""
     now = time.time() if now is None else now
-    return max(0, int(_tries(folder)[1] - now + 0.999))
+    return max(0, int(_tries(folder, name)[1] - now + 0.999))
 
 
 def attempt(password, folder=None, now=None):
@@ -217,7 +231,7 @@ def attempt(password, folder=None, now=None):
             _clear_tries(folder)
             return "ok", 0
         fails = _tries(folder)[0] + 1
-        lock = min(LOCK_MAX, LOCK * 2 ** (fails - FREE)) if fails >= FREE else 0
+        lock = lock_after(fails)
         try:
             _write(_tries_path(folder), {"fails": fails, "until": now + lock})
         except OSError:

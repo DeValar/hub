@@ -319,6 +319,18 @@ main > .head.set-head { display: none; }
 .sec-find:focus-within { outline: 2px solid var(--ring); outline-offset: 1px; }
 .sec-add { flex: none; gap: 6px; height: 36px; padding: 0 var(--space-4); }
 .sec-add .icon { width: 14px; height: 14px; }
+/* the tab's PIN (spec d3609612): its fields in one line with the button, wrapping on a narrow screen */
+.sec-pin { margin: var(--space-2) 0 0; }
+.sec-pin-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.sec-pin-in { width: 9em; height: 32px; }
+.sec-pin-in:not(:placeholder-shown) { letter-spacing: .15em; }   /* the dots apart; the placeholder reads as a word */
+/* as high as its fields, in every theme (a theme's own small-button height would leave it shorter) */
+.secrets .sec-pin .sec-pin-row .btn.sec-pin-go { height: 32px; padding: 0 var(--space-3); }
+.sec-pin-said { margin: var(--space-2) 0 0; }
+.sec-pin-locked { margin: 0 0 var(--space-5); }
+.sec-pin-head { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-weight: 600; }
+.sec-pin-head .icon { width: 16px; height: 16px; flex: none; }
+.sec-pin-locked > .sp-h { margin: var(--space-2) 0 0; }
 .sec-said { margin: calc(var(--space-2) * -1) 0 var(--space-3); }
 .sec-card { padding: var(--space-3) 0; border-bottom: 1px solid var(--muted-2, var(--border)); }
 .sec-card[hidden], .sec-none[hidden] { display: none; }
@@ -391,6 +403,9 @@ main > .head.set-head { display: none; }
   .sec-tools { flex-wrap: wrap; }
   .sec-find { flex-basis: 100%; }
   .sec-add { flex: 1 1 100%; justify-content: center; }
+  .sec-tools .sec-lock { flex: none; }   /* "Lock" is its key beside "Add", which takes the rest of the line */
+  .sec-tools:has(.sec-lock) .sec-add:not(.sec-lock) { flex: 1 1 0; }
+  .sec-pin-in { flex: 1 1 8.5em; min-width: 0; }   /* two fields share a line, the button goes under them if it must */
   .sec-top { gap: var(--space-2); }
   .sec-btn-lb { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }   /* a phone: the icon is the button, the word is its name */
   .sec-cmds { justify-content: flex-start; }

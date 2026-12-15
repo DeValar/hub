@@ -2020,6 +2020,33 @@ def password_cmd(op):
         print(i18n.t("cli.pass.set"))
 
 
+def secret_pin_cmd(op):
+    """hub secret pin [set]: the PIN of the Secrets tab (core/secretpin.py, spec d3609612) — the owner's, from the
+    terminal: the way back when it is forgotten. Never as an argument: `set` asks for it twice, or reads two lines from a
+    pipe; a new PIN closes every browser the old one opened and clears the counter of tries."""
+    from core import i18n, secretpin
+    if ME or OUTSIDER:
+        sys.exit(i18n.t("cli.secrets.pin_owner_terminal"))
+    if op is None:
+        from core import instance
+        print(i18n.t({"unset": "cli.secrets.pin_unset", "set": "cli.secrets.pin_set_already",
+                      "broken": "cli.secrets.pin_broken"}[secretpin.state()],
+                     cmd=instance.command_name(instance.name())))   # `hub`, or `hub-<name>` of another hub
+        return
+    if sys.stdin.isatty():
+        import getpass
+        first, again = getpass.getpass(i18n.t("cli.secrets.pin_ask")), getpass.getpass(i18n.t("cli.secrets.pin_again"))
+    else:
+        first, again = (sys.stdin.readline().rstrip("\r\n") for _ in range(2))
+    if first != again:
+        sys.exit(i18n.t("cli.secrets.pin_differ"))
+    why = secretpin.fits(first)
+    if why:
+        sys.exit(i18n.t(why, min=secretpin.MIN_LEN, max=secretpin.MAX_LEN))
+    secretpin.set_pin(first)
+    print(i18n.t("cli.secrets.pin_done"))
+
+
 def main(argv):
     global ARGV
     from core import i18n   # one import for the whole function: an import in a branch would make i18n local and unbound elsewhere
@@ -2667,14 +2694,12 @@ def main(argv):
         if rest[:1] == ["rollback"]:
             if not packaged.is_app(data):
                 sys.exit(i18n.t("cli.update.rollback_not_app"))
-            from modules.update.update import ROLLBACK_FLAG
-            from core import appcode
-            if len(rest) == 2 and not appcode.version_ok(rest[1], data.get("layout") == "layer"):
+            from modules.update.update import ask_rollback
+            # the release expected: a repeat goes no further back; none named — the previous one, whichever ("" in the
+            # request); an empty word (`rollback "$V"` with V unset) is a mistake, not "whichever"
+            if len(rest) == 2 and not rest[1] or not ask_rollback(STATE, rest[1] if len(rest) == 2 else "",
+                                                                  data.get("layout") == "layer"):
                 sys.exit(i18n.t("cli.update.rollback_version"))
-            flag = os.path.join(STATE, ROLLBACK_FLAG)
-            with open(flag + ".part", "w") as f:   # the release expected: a repeat goes no further back; whole or not at all
-                f.write(rest[1] if len(rest) == 2 else "")
-            os.replace(flag + ".part", flag)
             print(i18n.t("cli.update.rollback_started"))
         else:
             if data is not None and not packaged.is_app(data):
@@ -2888,6 +2913,11 @@ def main(argv):
         print(json_text(table) if rest else
               "\n".join([modules.text(table)] + ["! " + w for w in corewrite.warnings(st, cfg)]
                         + providers.lines(st.get("providers")) + private.lines(STATE)))
+    elif cmd == "secret" and rest[:1] == ["pin"]:   # the tab's PIN; any other word after it — its own help
+        if rest[1:] not in ([], ["set"]):
+            print(usage(["secret", "pin"]))
+            sys.exit(2)
+        secret_pin_cmd(rest[1] if len(rest) > 1 else None)
     elif cmd == "secret":  # a secret from the hub's vault into a form field or a command's environment (modules/secrets)
         from core import catalog
         from modules.secrets import cli

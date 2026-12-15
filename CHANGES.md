@@ -53,6 +53,25 @@ attaches to each session's next message only what it has not seen yet; the page 
 - The feed no longer rebuilds a message with a picture or a video on every update of the hub: such a row stays as it is
   while it does not change. In the Clean theme the "Reply" arrow over such a message no longer blinks under a still mouse
   while sessions are working. Reload the page, no restart needed — thanks: @eniwito (PR #177)
+- The app: "Return <version>" and `hub update rollback <version>` go back for a version with a long name too (over 40
+  characters, as nightly builds may have); before, such a return stopped with "the previous version is … now". A return
+  whose request the hub cannot read no longer goes back blindly or takes back an installed update waiting for the
+  restart: the hub says the return did not start and nothing changed, press "Return" again. Takes effect after the
+  update's restart.
+- A Codex session no longer loses its conversation when the hub cannot read the session's list of Codex conversations
+  for a moment: the session comes back a little later in the same conversation instead of starting a new one, and
+  the links of its other conversations stay. A damaged list is kept next to the new one as
+  `codex-threads.json.damaged-…`. Takes effect after `hub restart`
+- Clean theme: a click on an external hub (or another row under "Asleep or failed") is no longer lost when the session
+  list redraws at that moment. "New group" and "Sort into groups" stay in place instead of jumping to the bottom of the
+  list for a frame and pulling the rows below up under the cursor. Reload the page, no restart needed — thanks:
+  @eniwito (PR #194)
+- Settings → Secrets has a PIN of its own, apart from the hub's password. Set it once in the red band on top of the tab
+  (4 to 12 digits): from then on the tab opens only after the PIN, and the hub's server itself refuses the list, "Copy"
+  and changes to a browser that has not entered it. It stays open 15 minutes after your last action in the tab; "Lock"
+  closes it at once, here and in the other tabs of the browser. Forgot it: `hub secret pin set` in a terminal of the
+  computer. Agents use secrets as before, without the PIN. The tab no longer asks you to set a password for the hub:
+  until a PIN is set, it is the PIN it asks for. Takes effect after `hub restart web`.
 - A session whose Claude Code or Codex hangs and stops reading its input no longer freezes the whole hub. A message with
   a picture to such a session held the core: other sessions got nothing and the schedule stood until that process was
   stopped. Now the message waits for that session alone, the rest of the hub goes on, and a stop of the session ends it.

@@ -1043,21 +1043,17 @@ class Web:
             # the app (installer S3): "Update" and "Return <previous>" go straight to the update process, not through a
             # turn of the hub session (the hub may not be signed in yet, or busy); a hub from git keeps its route
             from core import packaged
-            from modules.update.update import INSTALL_FLAG, ROLLBACK_FLAG
+            from modules.update.update import INSTALL_FLAG, ask_rollback
             if not packaged.is_app(packaged.info()):
                 return 409, self.t("web.srv.update_app_only")
             if path == "/api/update/install":
                 open(os.path.join(self.state_dir, INSTALL_FLAG), "w").close()
                 return 202, {"ok": True, "text": self.t("web.srv.update_installing")}
             version = str(body.get("version") or "")
-            # a release vX.Y.Z of the app from git; the code layer's version (1.9.3, 1.9.3-nightly.…; core/appcode.NAME)
-            from core import appcode
-            if not appcode.version_ok(version, (packaged.info() or {}).get("layout") == "layer"):
+            # a release vX.Y.Z of the app from git; the code layer's version (1.9.3, 1.9.3-nightly.…; core/appcode.NAME);
+            # the button always names one — "" (the previous one, whichever) is only the command's
+            if not version or not ask_rollback(self.state_dir, version, (packaged.info() or {}).get("layout") == "layer"):
                 return 400, self.t("web.srv.update_rollback_version")
-            flag = os.path.join(self.state_dir, ROLLBACK_FLAG)
-            with open(flag + ".part", "w") as f:   # whole or not at all: the update process reads it every 15 s
-                f.write(version)
-            os.replace(flag + ".part", flag)
             return 202, {"ok": True, "text": self.t("web.srv.update_rolling_back", version=version)}
         if path == "/api/app/restore":   # About the hub -> "Return the released": the app's edited code layer back to its release
             return self.app_restore()
@@ -4085,7 +4081,7 @@ class Web:
                     return self.send(*web.secret_mask(body))
                 if self.path.startswith("/api/secrets/"):   # Settings -> Secrets: the owner's vault (modules/web/secretsweb.py)
                     from modules.web import secretsweb
-                    return self.send(*secretsweb.act(web, self, body))
+                    return self.send(*secretsweb.act(web, self, body, own=own))
                 if self.path == "/api/push/register":   # a paired phone's token through the channel (modules/connect)
                     from modules.connect import web as connectweb
                     if connectweb.from_phone(self):

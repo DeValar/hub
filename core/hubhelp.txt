@@ -835,6 +835,13 @@ $ hub secret fill cloud-console otp
 ! the mask catches printing by accident, not on purpose (base64, a file)
 ! a value in a command's arguments (`curl -H "…$T"`) is seen by every user of a Linux machine: prefer programs that read the variable, or `curl -H @-`
 
+hub secret pin [set]
+: (owner) the PIN of the Settings → Secrets tab
+  Once set, the tab opens only after it; agents' `hub secret` commands never ask for it. Without a word — whether it is
+  set. set — asks for a new one twice (never an argument): the way back when it is forgotten; every browser opened with
+  the old one is closed.
+@ terminal
+
 hub send-file <path>… ["caption"]
 : files to the owner — to Telegram and to your feed on the page
   Several files — each as a separate message, the caption on the last. A mini-hub's executor — to the mini-hub's feed.
