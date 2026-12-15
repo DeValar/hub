@@ -68,10 +68,29 @@ class DaemonEffects(unittest.TestCase):
             daemon.Hub.wait_dark = real
         self.assertIn("a dark wake", first_difference(changed, first) or "")
 
+    def test_a_spawn_one_tick_late_inside_a_step_shows(self):
+        """The queue and the calls are taken after every tick, not once a step: the waiting spawn run a tick later
+        (the deferred actions skipped on one pass) ends the step the same way, yet shows."""
+        from core import daemon
+        first = self.record()
+        real, passes = daemon.Hub.run_delayed, [0]
+
+        def late(hub):
+            passes[0] += 1
+            if passes[0] != 4:   # the first tick after Claude Code is installed
+                real(hub)
+        daemon.Hub.run_delayed = late
+        try:
+            changed = self.record()
+        finally:
+            daemon.Hub.run_delayed = real
+        self.assertEqual(changed["ticks"][5][1:], first["ticks"][5][1:])   # the step ends alike
+        self.assertIn("claude installed: it goes (1)", first_difference(changed, first) or "")
+
     @unittest.skipUnless(os.environ.get("HUB_TEST_DAEMON_EFFECTS") == "1", "asked for by a refactor of hubd only")
     def test_the_effects_are_mains(self):
         base = git("merge-base", "main", "HEAD")   # where the branch left main: only its own commits are measured
-        if not base or base == git("rev-parse", "HEAD"):   # main itself: its commit before
+        if base and base == git("rev-parse", "HEAD"):   # main itself: its commit before
             base = git("rev-parse", "--verify", "-q", "HEAD^1^{commit}")
         if not base:
             self.skipTest("no main in this clone")

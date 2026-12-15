@@ -26,11 +26,13 @@ The fold runs with a settings folder and a state folder of its own, temporary on
 on a busy machine; run it with `nice -n 19`, two at a time at most.
 """
 import argparse
+import atexit
 import glob
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -262,8 +264,10 @@ def _own_folders():
     live hub's): no live hub is read or written, and two folds read the same settings."""
     for var in [k for k in os.environ if k.startswith("HUB_")]:
         os.environ.pop(var)
+    os.environ["HUB_LANG"] = "en"   # one language for both folds, whatever the machine's
     for var in ("HUB_CONFIG_DIR", "HUB_STATE_DIR"):
-        os.environ[var] = tempfile.mkdtemp(prefix="fold-compare-")
+        os.environ[var] = folder = tempfile.mkdtemp(prefix="fold-compare-")
+        atexit.register(shutil.rmtree, folder, True)
 
 
 def main(argv=None):
@@ -286,6 +290,7 @@ def main(argv=None):
     m.add_argument("a")
     m.add_argument("b")
     a = p.parse_args(argv)
+    os.umask(0o077)   # a window and a dump are a copy of the owner's journal: for the user only, as the journal is
     if a.cmd == "window":
         first, last, gaps = window(a.folder, a.out, a.days)
         print(f"seq {first}..{last}" + "".join(f"\nGAP {x} {y}" for x, y in gaps))

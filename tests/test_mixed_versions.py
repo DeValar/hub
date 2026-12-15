@@ -30,16 +30,13 @@ PARTS = ("core.daemon", "modules.web.server", "modules.telegram.bot", "modules.f
 
 CHILD = r"""
 import ast, importlib, json, os, sys
-tree, parts = sys.argv[1], sys.argv[2].split(",")
+tree, part = sys.argv[1], sys.argv[2]
 sys.path.insert(0, tree)
 os.chdir(tree)
-loaded = []
-for p in parts:
-    try:
-        importlib.import_module(p)
-        loaded.append(p)
-    except Exception as e:   # a part this tree has not: nothing of it runs
-        pass
+if not os.path.isfile(os.path.join(tree, *part.split(".")) + ".py"):   # a part this tree has not: nothing of it runs
+    print(json.dumps({"absent": True}), flush=True)
+    sys.exit(0)
+importlib.import_module(part)   # one part, alone in its process, as it runs; failing to start is a failure
 
 
 def lazy(name, path):
@@ -83,7 +80,7 @@ def run():
     return bad
 
 
-print(json.dumps({"loaded": loaded, "wanted": len(wanted)}), flush=True)
+print(json.dumps({"loaded": part, "wanted": len(wanted)}), flush=True)
 if sys.stdin.readline().strip() == "swap":
     print(json.dumps(run()), flush=True)
 """
@@ -104,7 +101,7 @@ def earlier():
         out[f"release {tag}"] = (tag, ("update",))
     tip = git("merge-base", "main", "HEAD")   # where the branch left main: what a hub ran before it came
     label = "main where the branch left it"
-    if not tip or tip == git("rev-parse", "HEAD"):   # main itself: its commit before
+    if tip and tip == git("rev-parse", "HEAD"):   # main itself: its commit before; no main — nothing to measure
         tip, label = git("rev-parse", "--verify", "-q", "HEAD^1^{commit}"), "the commit before"
     if tip:
         out[label] = (tip, ("update", "rollback"))
@@ -120,20 +117,36 @@ def put(src, dst):
                             ignore=shutil.ignore_patterns("__pycache__", "node_modules", "*.pyc"))
 
 
-class MixedVersions(unittest.TestCase):
-    def extract(self, ref, into):
-        names = [n for n in TREE if git("cat-file", "-t", f"{ref}:{n}") == "tree"]
-        archive = subprocess.run(["git", "archive", ref, "--", *names], cwd=ROOT, check=True,
-                                 capture_output=True).stdout
-        os.makedirs(into)
-        subprocess.run(["tar", "-x", "-C", into], input=archive, check=True)
-        if os.path.isdir(os.path.join(ROOT, "embed")) and not os.path.isdir(os.path.join(into, "embed")):
-            # an embed kept as a repository of its own is not in the core's history: the same on both sides
-            shutil.copytree(os.path.join(ROOT, "embed"), os.path.join(into, "embed"), symlinks=True,
-                            ignore=shutil.ignore_patterns("__pycache__", ".git"))
+def extract(ref, into):
+    names = [n for n in TREE if git("cat-file", "-t", f"{ref}:{n}") == "tree"]
+    archive = subprocess.run(["git", "archive", ref, "--", *names], cwd=ROOT, check=True, capture_output=True).stdout
+    os.makedirs(into)
+    subprocess.run(["tar", "-x", "-C", into], input=archive, check=True)
+    if os.path.isdir(os.path.join(ROOT, "embed")) and not os.path.isdir(os.path.join(into, "embed")):
+        # an embed kept as a repository of its own is not in the core's history: the same on both sides
+        shutil.copytree(os.path.join(ROOT, "embed"), os.path.join(into, "embed"), symlinks=True,
+                        ignore=shutil.ignore_patterns("__pycache__", ".git"))
 
-    def broken(self, start, then, tmp):
-        """What the code of `start` held in a process fails to import lazily once `then` is in place, and not before."""
+
+class MixedVersions(unittest.TestCase):
+    """One test per long-lived part (each in a process of its own, as it runs): the earlier trees are extracted once."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="hub-mixed-")
+        cls.found = {}
+        for label, (ref, ways) in earlier().items():
+            old = os.path.join(cls.tmp, "old-" + ref.replace("/", "_").replace("^", "_"))
+            extract(ref, old)
+            cls.found[label] = (old, ways)
+
+    @classmethod
+    def tearDownClass(cls):
+        platforms.current.rmtree(cls.tmp)
+
+    def broken(self, start, then, part):
+        """What the code of `start` one part holds fails to import lazily once `then` is in place, and not before."""
+        tmp = tempfile.mkdtemp(prefix="probe-", dir=self.tmp)
+
         def probe(swap_to):
             tree = os.path.join(tmp, "tree")
             platforms.current.rmtree(tree) if os.path.isdir(tree) else None
@@ -142,60 +155,64 @@ class MixedVersions(unittest.TestCase):
             env = {**os.environ, "HUB_STATE_DIR": os.path.join(tmp, "state"), "HUB_CONFIG_DIR": os.path.join(tmp, "cfg"),
                    "PYTHONDONTWRITEBYTECODE": "1"}
             errors = os.path.join(tmp, "stderr.txt")   # a file, not a pipe: a chatty import never blocks the child
-            with open(errors, "w+", encoding="utf-8") as err:
-                child = subprocess.Popen([sys.executable, "-c", CHILD, tree, ",".join(PARTS)], cwd=tree, env=env,
-                                         text=True, encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=err)
+
+            def said():   # read apart from the child's handle: its write position stays its own
+                with open(errors, encoding="utf-8", errors="replace") as f:
+                    return f.read()[-3000:]
+            with open(errors, "w", encoding="utf-8") as err:   # this probe's only
+                child = subprocess.Popen([sys.executable, "-c", CHILD, tree, part], cwd=tree, env=env, text=True,
+                                         encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err)
                 try:
                     head = json.loads(child.stdout.readline() or "null")   # the child's first line, or its end
-                    err.seek(0)
-                    self.assertTrue(head and head["loaded"], err.read()[-3000:] if head is None else head)
+                    self.assertTrue(head and (head.get("loaded") or head.get("absent")), said())
+                    if head.get("absent"):
+                        child.wait(60)
+                        return None
                     put(swap_to, tree)
                     out, _ = child.communicate("swap\n", timeout=600)
                 finally:
                     if child.poll() is None:
                         child.kill()
                         child.wait()
-                err.seek(0)
-                self.assertEqual(child.returncode, 0, err.read()[-3000:])
+            self.assertEqual(child.returncode, 0, said())
             return json.loads(out.strip().splitlines()[-1])
         before = probe(start)   # its own tree in place: what fails anyway (a platform's module, an optional one)
-        after = probe(then)
-        return {k: v for k, v in after.items() if k not in before}
+        if before is None:
+            return {}
+        return {k: v for k, v in probe(then).items() if k not in before}
 
-    def test_a_new_file_that_wants_a_new_name_of_a_loaded_module_shows(self):
-        """The case it is for: a name moved, and a file the parts load lazily (core/criticroute.py, hubd's critic)
-        imports it from a module hubd holds from its start (core/daemon.py) — the earlier process lacks it."""
-        tmp = tempfile.mkdtemp(prefix="hub-mixed-")
-        self.addCleanup(platforms.current.rmtree, tmp)
-        new = os.path.join(tmp, "new")
+    def test_an_old_bot_meets_a_new_update_that_wants_a_new_name(self):
+        """The case it is for (the plan of the five big files): a name moved to core/statemark.py, and the new
+        modules/update/update.py imports it from there; an earlier bot holds core.statemark from its start and loads
+        the new update lazily (its INSTALL_FLAG) — the earlier statemark lacks the name."""
+        new = os.path.join(tempfile.mkdtemp(prefix="new-", dir=self.tmp), "tree")
         os.makedirs(new)
         put(ROOT, new)
-        with open(os.path.join(new, "core", "daemon.py"), "a", encoding="utf-8") as f:
+        with open(os.path.join(new, "core", "statemark.py"), "a", encoding="utf-8") as f:
             f.write("\nMOVED_PROBE = 1\n")
-        path = os.path.join(new, "core", "criticroute.py")
+        path = os.path.join(new, "modules", "update", "update.py")
         with open(path, encoding="utf-8") as f:
             body = f.read()
         with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write("from core.daemon import MOVED_PROBE  # noqa: F401\n" + body)
-        got = self.broken(ROOT, new, tmp)
-        self.assertIn("cannot import name 'MOVED_PROBE'", " ".join(got.values()), got)
+            f.write("from core.statemark import MOVED_PROBE  # noqa: F401\n" + body)
+        got = self.broken(ROOT, new, "modules.telegram.bot")
+        self.assertIn("cannot import name 'MOVED_PROBE'", got.get("modules.update.update:INSTALL_FLAG", ""), got)
 
-    def test_the_earlier_parts_import_the_new_files_and_back(self):
-        found = earlier()
-        if not found:
+    def check(self, part):
+        if not self.found:
             self.skipTest("no earlier release or main in this clone (a published snapshot)")
-        tmp = tempfile.mkdtemp(prefix="hub-mixed-")
-        self.addCleanup(platforms.current.rmtree, tmp)
-        for label, (ref, ways) in found.items():
-            old = os.path.join(tmp, "old-" + ref.replace("/", "_").replace("^", "_"))
-            self.extract(ref, old)
+        for label, (old, ways) in self.found.items():
             with self.subTest(earlier=label, way="update"):
-                self.assertEqual(self.broken(old, ROOT, tmp), {}, f"the parts of {label} after the update to this tree")
+                self.assertEqual(self.broken(old, ROOT, part), {}, f"{part} of {label} after the update to this tree")
             if "rollback" in ways:
                 with self.subTest(earlier=label, way="rollback"):
-                    self.assertEqual(self.broken(ROOT, old, tmp), {},
-                                     f"the parts of this tree after a rollback to {label}")
+                    self.assertEqual(self.broken(ROOT, old, part), {},
+                                     f"{part} of this tree after a rollback to {label}")
+
+
+for _part in PARTS:
+    setattr(MixedVersions, "test_the_earlier_" + _part.replace(".", "_") + "_imports_the_new_files_and_back",
+            lambda self, part=_part: self.check(part))
 
 
 if __name__ == "__main__":

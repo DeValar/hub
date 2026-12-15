@@ -176,15 +176,23 @@ def recorded(hub, st, argv, me, verdict):
         return stop_
     ids = [0]
 
+    def connect(_sock, address):
+        effects.append(["connect", [str(x) for x in address] if isinstance(address, tuple) else [str(address)]])
+        raise Took()
+
     def uuid4():   # ids the command makes (a session's, a group's, a job's) — the same on every record
         ids[0] += 1
         return uuid.UUID(int=ids[0])
     random.seed(0)
     patches = {(spool, "put"): put, (journal, "decided"): lambda *a, **k: (seq, why and forms.Why(why, "probe")),
                (journal, "mark"): lambda *a, **k: None, (time, "time"): clock, (uuid, "uuid4"): uuid4,
-               # a wait runs on the standing clock: a sleep moves it, so a loop to a deadline ends at once, alike
+               # a wait runs on the standing clock, wall or awake: a sleep moves it, so a loop to a deadline ends at
+               # once, alike
+               (time, "monotonic"): clock, (time, "perf_counter"): clock,
                (time, "sleep"): lambda s: tick.__setitem__(0, tick[0] + max(0.0, s)),
-               (socket, "create_connection"): effect("connect"),   # a live hub's page on its port is not asked
+               # a live hub's page on its port is not asked, whichever way a command connects
+               (socket, "create_connection"): effect("connect"), (socket.socket, "connect"): connect,
+               (socket.socket, "connect_ex"): connect,
                (secrets, "token_hex"): lambda n=16: uuid4().hex[:2 * n],
                (secrets, "token_urlsafe"): lambda n=16: uuid4().hex[:n], (os, "urandom"): lambda n: bytes(n)}
     patches.update({(o, n): effect(n) for o, n in ((subprocess, "run"), (subprocess, "Popen"),
@@ -194,22 +202,50 @@ def recorded(hub, st, argv, me, verdict):
     for (o, n), v in patches.items():
         setattr(o, n, v)
     hub.current = lambda: copy.deepcopy(st)
-    out, err, code = io.StringIO(), io.StringIO(), 0
+    speaker_language(me)
+    out, err = io.StringIO(), io.StringIO()
     try:
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            hub.main(list(argv))
-    except Took:
-        code = "effect"
-    except SystemExit as e:
-        code = e.code if isinstance(e.code, int) or e.code is None else 1
-        if isinstance(e.code, str):
-            err.write(e.code)
-    except Exception as e:  # noqa: BLE001 — a crash is an outcome too
-        code = f"crash {type(e).__name__}: {e}"[:300]
+        code = entry(hub, argv, out, err)
     finally:
         for o, n, v in saved:
             setattr(o, n, v)
-    return {"exit": code or 0, "out": out.getvalue(), "err": err.getvalue(), "facts": facts, "effects": effects}
+    return {"exit": code, "out": out.getvalue(), "err": err.getvalue(), "facts": facts, "effects": effects}
+
+
+def speaker_language(me):
+    """The language a command speaks, as in its own process: a session's in English (the model reads it), the owner's
+    in HUB_LANG — asked anew for each command (core/i18n.current caches it per process)."""
+    from core import i18n
+    if me:
+        os.environ["HUB_SESSION"] = me
+    else:
+        os.environ.pop("HUB_SESSION", None)
+    i18n._current, i18n._retry_at, i18n._owner, i18n._owner_retry = None, None, None, None
+
+
+def entry(hub, argv, out, err):
+    """bin/hub's own entry (its `if __name__ == "__main__"`): the output without control characters, a refused fact
+    turns a success into exit code 1, sys.exit(text) prints the text and a newline to stderr. -> the exit code, or
+    "effect" (the command started something), or "crash …"."""
+    stdout, stderr = hub.Printable(out), hub.Printable(err)
+    try:
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            try:
+                hub.main(list(argv))
+            except SystemExit as e:
+                if hub.REJECTED and e.code in (None, 0):
+                    return 1
+                raise
+            return 1 if hub.REJECTED else 0
+    except Took:
+        return "effect"
+    except SystemExit as e:
+        if isinstance(e.code, str):
+            stderr.write(e.code + "\n")
+            return 1
+        return e.code or 0
+    except Exception as e:  # noqa: BLE001 — a crash is an outcome too
+        return f"crash {type(e).__name__}: {e}"[:300]
 
 
 def corpus(lang):

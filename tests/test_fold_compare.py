@@ -107,6 +107,20 @@ class Window(unittest.TestCase):
             self.assertEqual(seqs, [12, 13, 14, 15, 17])
             self.assertEqual(gaps, [(15, 17)])
 
+    @unittest.skipIf(os.name == "nt", "POSIX modes")
+    def test_the_window_is_a_copy_of_the_journal_for_the_user_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "journal-1-2.jsonl"), "w", encoding="utf-8", newline="\n") as f:
+                f.write('{"seq":1,"ts":1.0,"src":"core","type":"core.snapshot","entity":null,'
+                        '"data":{"why":"rotate","state":{}}}\n{"seq":2,"ts":2.0,"type":"x","data":{}}\n')
+            out = os.path.join(d, "events.jsonl")
+            was = os.umask(0o002)   # a machine's lenient umask
+            try:
+                self.assertEqual(fc.main(["window", d, out]), 0)
+            finally:
+                os.umask(was)
+            self.assertEqual(os.stat(out).st_mode & 0o077, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

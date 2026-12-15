@@ -130,12 +130,14 @@ def run(root, fix_clock=lambda clock: None):
     owner = {"channel": "cli", "owner": True}
 
     def tick(label, n=1, step=1.0):
-        for _ in range(n):
+        """n ticks; after each, the queue of deferred spawns in its own order (when each is due, from now) and the
+        host's calls of that tick."""
+        for i in range(n):
             t[0] += step
             hub.tick()
-        ticks.append([label, _plain(sorted(([round(w - t[0], 3), a] for w, a in hub.delayed), key=json.dumps), root),
-                      _plain(calls, root)])
-        calls.clear()
+            ticks.append([f"{label} ({i + 1})", _plain([[round(w - t[0], 3), a] for w, a in hub.delayed], root),
+                          _plain(calls, root)])
+            calls.clear()
 
     rec = hub.record
     rec("session.requested", "a", {"cwd": root, "session_id": "s-a", **owner})
