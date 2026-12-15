@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -196,6 +197,23 @@ public enum Vault {
                                 kSecUseDataProtectionKeychain as String: true]
         if let g = group, !g.isEmpty { q[kSecAttrAccessGroup as String] = g }
         SecItemDelete(q as CFDictionary)
+    }
+
+    // ---- the key of what the hub's page keeps on the phone (DataStore, spec d3626933 §5): one per hub, this device
+    // only, made at its first use and gone with forget() — a store's files left on the disk open no more
+
+    /// The hub's data key; made now when there is none. nil — the Keychain refused (the store keeps nothing then).
+    public static func dataKey(_ route: String) -> SymmetricKey? {
+        if let d = raw(route, "data"), d.count == 32 { return SymmetricKey(data: d) }
+        let k = SymmetricKey(size: .bits256)
+        var a = base(route, "data")
+        a[kSecValueData as String] = k.withUnsafeBytes { Data($0) }
+        a[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let rc = SecItemAdd(a as CFDictionary, nil)
+        // made at the same moment by another caller: its key is the one (never replaced — what it sealed would not open)
+        if rc == errSecDuplicateItem, let d = raw(route, "data"), d.count == 32 { return SymmetricKey(data: d) }
+        if rc != errSecSuccess { NSLog("HubVault data key: \(rc)") }
+        return rc == errSecSuccess ? k : nil
     }
 
     /// The channel of a paired hub as pairing wrote it.
