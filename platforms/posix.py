@@ -1021,8 +1021,9 @@ def makedirs_private(path):
 
 
 def close_private(path):
-    """A private file of the hub readable only by its user: here the modes do that (core/perms.tighten closes them at
-    core start, makedirs_private touches no file). -> False: nothing to do."""
+    """A private file of the hub readable only by its user: here the modes do that - the keys keep the 0600 they were
+    made with, under the settings folder core/perms.secure closes; makedirs_private touches no file. -> False: nothing
+    to do."""
     return False
 
 

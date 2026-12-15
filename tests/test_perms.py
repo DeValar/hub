@@ -610,6 +610,8 @@ class CloseKeys(unittest.TestCase):
         state = tempfile.mkdtemp(prefix="keys-state-")
         self.addCleanup(platforms.current.rmtree, state)
         cfg = os.path.join(self.conf, "hub.json")
+        with open(cfg, "w") as f:
+            f.write("{}")
         with mock.patch.object(perms, "close_keys") as closed:
             perms.secure(state, cfg)
             closed.assert_called_once_with(self.conf)
@@ -619,6 +621,48 @@ class CloseKeys(unittest.TestCase):
             perms.secure(state, cfg)
             closed.assert_not_called()
         perms.wait()
+
+    def test_not_in_a_folder_that_is_not_the_hubs(self):
+        # HUB_CONFIG_DIR may name a folder another program keeps its own accounts.json in: no hub.json, not standard
+        state = tempfile.mkdtemp(prefix="keys-state-")
+        self.addCleanup(platforms.current.rmtree, state)
+        with mock.patch.object(perms, "close_keys") as closed:
+            perms.secure(state, os.path.join(self.conf, "hub.json"))
+        perms.wait()
+        closed.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACLs")
+    def test_the_core_start_closes_a_bus_key_an_earlier_hub_opened(self):
+        # the probe of the fix on a hub that is already hit: ssh-keygen's key with inheritance turned back on (the
+        # old `icacls /T`) under a folder another group reads -> hubd starts -> the key is closed and signs again
+        from core import daemon
+        if not shutil.which("ssh-keygen"):
+            self.skipTest("no ssh-keygen (OpenSSH Client)")
+        state = tempfile.mkdtemp(prefix="keys-state-")
+        self.addCleanup(platforms.current.rmtree, state)
+        with open(os.path.join(self.conf, "hub.json"), "w") as f:
+            f.write("{}")
+        os.mkdir(os.path.join(self.conf, "bus"))
+        key = os.path.join(self.conf, "bus", "key")
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True, capture_output=True,
+                       stdin=subprocess.DEVNULL)
+        for args in (["icacls", self.conf, "/grant", "*S-1-5-32-545:(OI)(CI)R"], ["icacls", key, "/inheritance:e"]):
+            subprocess.run(args, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+        data = os.path.join(state, "data")
+        with open(data, "wb") as f:
+            f.write(b"x")
+
+        def signs():
+            with open(data, "rb") as f:
+                return subprocess.run(["ssh-keygen", "-Y", "sign", "-f", key, "-n", "test"], stdin=f,
+                                      capture_output=True).returncode == 0
+        self.assertFalse(signs())   # "Bad permissions": the bus would stop
+        with mock.patch.dict(os.environ, {"HUB_STATE_DIR": state}), \
+                mock.patch("core.daemon.default_state_dir", return_value=state), \
+                mock.patch("core.lock.acquire", return_value=None), self.assertRaises(SystemExit):
+            daemon.main()   # stops at the lock: "already running"
+        perms.wait()
+        self.assertTrue(signs())
 
     def test_posix_leaves_them_to_the_modes(self):
         from platforms import posix

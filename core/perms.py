@@ -195,11 +195,15 @@ def secure(state_dir, config_path):
     in it are closed at once; deeper - in the background (a big hub has hundreds of thousands of files, and outsiders
     cannot get below a closed folder anyway). perms.keep - touch nothing; nor a state folder without the hub's marks (a
     wrong HUB_STATE_DIR naming a project); a settings folder other than the standard one - only with hub.json in it
-    and not as root. The hub's private files (KEYS) are closed on every OS (close_keys)."""
+    and not as root. The hub's private files (KEYS) go through close_keys on every OS, in the hub's settings folder only
+    (the standard one, or one with hub.json in it: HUB_CONFIG_DIR may name a folder another program keeps its files in)."""
     if kept(config_path):
         return []
     from core import catalog
-    close_keys(catalog.config_dir())
+    conf = catalog.config_dir()
+    if os.path.realpath(conf) == os.path.realpath(platforms.current.config_dir()) or \
+            os.path.isfile(os.path.join(conf, "hub.json")):
+        close_keys(conf)
     if not POSIX:
         return []
     from core import uninstall
@@ -223,14 +227,15 @@ def close_keys(config_dir):
     file there carries the rights of the folders above unless its ACL is protected: another program's group on the
     profile folders reached the keys, and the hub's own `icacls /T` (platforms.windows._reopen before 15.12) took the
     protection off the bus keys ssh-keygen made, so the bus stopped ("Bad permissions"). Each start checks the few
-    files and closes only those still open: a closed key stays closed, a rewritten token is closed again. On POSIX the
-    modes do that (tighten): nothing here. -> the names it closed."""
+    files and closes only those still open: a closed key stays closed, a token rewritten since (its new file takes the
+    folder's rights) is closed again. On POSIX nothing here: the keys keep the 0600 they were made with, under the
+    closed settings folder. Never stops the core: a failure is a line in the log. -> the names it closed."""
     closed = []
     for name in KEYS:
         try:
             if platforms.current.close_private(os.path.join(config_dir, name)):
                 closed.append(name)
-        except OSError as e:
+        except Exception as e:  # noqa: BLE001 — an OS or ctypes refusal on one file: the core starts all the same
             print(f"perms: {name} in the settings folder may stay readable by others: {e}", flush=True)
     if closed:
         print("perms: closed to other users and programs: " + ", ".join(closed), flush=True)

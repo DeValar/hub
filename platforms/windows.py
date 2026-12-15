@@ -576,52 +576,87 @@ def _reopen(path):
     file too, and a file closed on purpose (the bus keys: ssh-keygen gives them a protected ACL) got the inherited
     rights of the folders above - another program's group could read the hub's private keys, and ssh-keygen refused them
     ("Bad permissions"; probe on winstand, 15.12). On a folder icacls passes the inherited rights down by itself to
-    what inherits, and leaves a protected file as it is. Links are not followed: their folders are not the hub's."""
-    _reopen_one(path)
-    for top, dirs, _ in os.walk(path):
+    what inherits, and leaves a protected file as it is. A file or folder moved out of a closed temp folder (mkdtemp:
+    bus.make_keys' key.pub and enc.key) keeps the OWNER RIGHTS entries it inherited there: it is reopened alone too,
+    unless the folder above still passes OWNER RIGHTS down (then they are its own inheritance, and icacls on each file
+    would only spawn a process per file). Links are not followed: their folders are not the hub's."""
+    _reopen_one(path, _passes_owner_rights(os.path.dirname(path)), folder=True, unknown=True)
+    for top, dirs, files in os.walk(path):
         dirs[:] = [d for d in dirs if not _is_link(os.path.join(top, d))]
+        above = _passes_owner_rights(top)
         for d in dirs:   # before the walk lists it: a closed folder may not be readable yet
-            _reopen_one(os.path.join(top, d))
+            _reopen_one(os.path.join(top, d), above, folder=True)
+        for f in files:
+            if not os.path.islink(os.path.join(top, f)):
+                _reopen_one(os.path.join(top, f), above)
 
 
 def _is_link(path):
     return os.path.islink(path) or os.path.isjunction(path)
 
 
-def _reopen_one(folder):
-    """A folder made with a mode of 0o700 (a protected ACL with OWNER RIGHTS of its own): the inherited ACL back, OWNER
-    RIGHTS out. Any other folder is left as it is; one whose ACL cannot be read is opened as before (it may be one)."""
+def _passes_owner_rights(folder):
+    """Whether the folder has an OWNER RIGHTS entry its children may inherit (unknown: yes, leave them)."""
     try:
-        if not _owner_rights_own(_dacl(folder)):
+        return any(sid == "OW" for _, _, sid in _aces(_dacl(folder))[1])
+    except Exception:  # noqa: BLE001 — not read: its children's entries may well be their own inheritance
+        return True
+
+
+def _reopen_one(target, above, folder=False, unknown=False):
+    """The inherited ACL back and OWNER RIGHTS out, without /T, for: a folder made with a mode of 0o700 (a protected ACL
+    with OWNER RIGHTS of its own); a file or folder that inherits but holds OWNER RIGHTS its folder (`above` false) no
+    longer passes down. A protected file and anything else are left as they are. An ACL that cannot be read: only the
+    caller's own folder (`unknown`) is opened as before - a process that cannot read an ACL cannot change it either."""
+    try:
+        if not _needs_reopen(_dacl(target), above, folder):
             return
-    except Exception:  # noqa: BLE001 — not read (denied, a ctypes refusal): open it as before, never stop the walk
-        pass
+    except Exception:  # noqa: BLE001 — not read (denied, a ctypes refusal): never stop the walk
+        if not unknown:
+            return
     try:
-        r = run(["icacls", folder, "/inheritance:e", "/remove", "*S-1-3-4", "/C", "/Q"], 120,
+        r = run(["icacls", target, "/inheritance:e", "/remove", "*S-1-3-4", "/C", "/Q"], 120,
                 capture_output=True, stdin=subprocess.DEVNULL)
         if r.returncode:
-            print(f"the folder {folder} stays closed to the user's terminal: icacls exit {r.returncode}", flush=True)
+            print(f"{target} stays closed to the user's terminal: icacls exit {r.returncode}", flush=True)
     except (OSError, subprocess.SubprocessError) as e:
-        print(f"the folder {folder} stays closed to the user's terminal: {e}", flush=True)
+        print(f"{target} stays closed to the user's terminal: {e}", flush=True)
 
 
 def _aces(sddl):
     """The DACL of an SDDL text: (its flags, [(ace type, ace flags, SID), ...]). SIDs as the text has them: well-known
-    ones by alias (SY, BA, OW), the rest as S-1-..."""
+    ones by alias (SY, BA, OW), the rest as S-1-... Entries are split at the top level only: a conditional entry
+    (`(XA;;FR;;;WD;(Member_of {SID(BU)}))`) is one entry; one without a SID gets "" (no known account: not closed)."""
     m = re.match(r"D:([A-Z]*)", sddl or "")
-    flags = m.group(1) if m else ""
-    aces = []
-    for ace in re.findall(r"\(([^()]*)\)", sddl[m.end():] if m else ""):
-        part = ace.split(";")
-        if len(part) >= 6:
-            aces.append((part[0], part[1], part[5]))
-    return flags, aces
+    if not m:
+        return "", []
+    aces, depth, start = [], 0, 0
+    for i in range(m.end(), len(sddl)):
+        if sddl[i] == "(":
+            if depth == 0:
+                start = i + 1
+            depth += 1
+        elif sddl[i] == ")" and depth:
+            depth -= 1
+            if depth == 0:
+                part = sddl[start:i].split(";") + [""] * 6
+                aces.append((part[0], part[1], part[5]))
+    return m.group(1), aces
 
 
 def _owner_rights_own(sddl):
     """The ACL that os.mkdir(mode=0o700) gives (Python 3.12.4+): protected, with an OWNER RIGHTS entry of its own."""
     flags, aces = _aces(sddl)
     return "P" in flags and any(sid == "OW" and "ID" not in fl for _, fl, sid in aces)
+
+
+def _needs_reopen(sddl, above, folder):
+    """_reopen_one's choice: a folder closed by a mode, or an inheriting file/folder with OWNER RIGHTS entries the folder
+    above (`above`) no longer passes down."""
+    flags, aces = _aces(sddl)
+    if folder and _owner_rights_own(sddl):
+        return True
+    return "P" not in flags and not above and any(sid == "OW" for _, _, sid in aces)
 
 
 _DENY = ("D", "OD", "XD")
