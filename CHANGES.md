@@ -93,6 +93,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   shrink. `tools/test.py` runs `tests/test_code_size.py`, and a red one names the file or function and how to split it;
   a new family of events, `hub` commands, page routes or bot commands goes into a module of its own, the big file gets
   only the line that registers it (CLAUDE.md, CONTRIBUTING.md "Size"). Nothing changes for a running hub.
+- In chat, Markdown links to Windows paths such as `[Open plan](D:/Reports/Plan.md)` now open in Files when the
+  file is available. Add `#L12` to the path to jump to line 12. Reload the page after updating. No restart needed
+  — thanks: @Enwimo (PR #200)
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
