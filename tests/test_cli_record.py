@@ -32,7 +32,7 @@ def git(*args):
 class CliRecord(unittest.TestCase):
     def test_every_command_does_what_mains_does(self):
         base = git("merge-base", "main", "HEAD")   # where the branch left main: only its own commits are measured
-        if not base or base == git("rev-parse", "HEAD"):   # main itself: its commit before
+        if base and base == git("rev-parse", "HEAD"):   # main itself: its commit before
             base = git("rev-parse", "--verify", "-q", "HEAD^1^{commit}")
         if not base:
             self.skipTest("no main in this clone")
