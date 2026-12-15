@@ -87,6 +87,10 @@ OWNER_CHANGED = T("core.busstate.owner_changed",
                   "owner_changed: the owner answered your question {qid} about {basis} in words ({id}) — they may have "
                   "changed the text: send it as they changed or approved it, in your own words: hub bus send {contact} "
                   "--text '…'")
+WHOLE_BASIS = T("core.busstate.basis_whole",
+                "basis_whole: {id} goes whole: it was written with --to {contact}, or it is the owner's answer to your "
+                "question about a request — hub bus send {contact} --text-from {id} without --text (your own words: "
+                "--text alone)")
 NO_TO_BASIS = T("core.busstate.basis_without_to",
                 "basis_without_to: {id} was written without --to {contact}: it may hold notes for you, not words for the "
                 "hub — send the words that go out verbatim: hub bus send {contact} --text-from {id} --text \"…\" (the "
@@ -2114,7 +2118,7 @@ def _send_request(st, ev, data, actions):
         # --to like the rest ("maps-hub; tell them the tiles are late, and don't mention the budget")
         loose = verbatim and msg.get("bus_to") is None and basis not in (idx.get("about") or {})
         if data.get("text") is not None and not loose:
-            return TEXT_ONE_OF
+            return forms.Why(WHOLE_BASIS.format(id=basis, contact=name), "basis_whole")
         if loose and data.get("text") is None:
             return forms.Why(NO_TO_BASIS.format(id=basis, contact=name), "basis_without_to")
         via = msg.get("bus_to_via")

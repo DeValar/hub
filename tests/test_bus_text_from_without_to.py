@@ -284,8 +284,23 @@ class TextFromWithoutTo(Stand, unittest.TestCase):
         self.ev("turn.started", liaison.NAME, src="hook", marker=m)
         o, why = self.send(text_from=m, text="Are the tiles ready?")
         self.assertIsNone(o)
-        self.assertIn("one of these is needed", str(why))
+        self.assert_whole(m, why)
         self.assertEqual(self.st["bus"]["out"], {})
+
+    def assert_whole(self, mid, why):
+        """The refusal says why: this message goes whole (both flags are there: not "one of these is needed")."""
+        self.assertEqual(forms.code_of(why), "basis_whole", why)
+        self.assertIn(f"hub bus send {CONTACT} --text-from {mid} without --text", str(why))
+        self.assertNotIn("one of these is needed", str(why))
+
+    def test_its_words_carry_no_files_from_another_message(self):
+        """Files go by --text-from with the words written for that hub (--to), or by --files-from with the liaison's
+        own --text: the words of a message without --to take none from another."""
+        m = self.to_liaison("Tell maps-hub: deploy is at 10:00")
+        self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+        o, why = self.send(text_from=m, text="deploy is at 10:00", files_from=m)
+        self.assertIsNone(o)
+        self.assertIn("--files-from goes with your own --text", str(why))
 
     def test_with_the_owners_answer_to_its_question_both_are_refused(self):
         m = self.to_liaison("Are the tiles ready?", bus_to=CONTACT, bus_to_via="local")
@@ -297,7 +312,7 @@ class TextFromWithoutTo(Stand, unittest.TestCase):
         self.ev("turn.started", liaison.NAME, src="hook", marker=mo)
         o, why = self.send(text_from=mo, text="Are the tiles of the north ready?")
         self.assertIsNone(o)
-        self.assertIn("one of these is needed", str(why))
+        self.assert_whole(mo, why)
 
 
 class AnEarlierCoresJournal(Stand, unittest.TestCase):
