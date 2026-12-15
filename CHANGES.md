@@ -84,6 +84,9 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Phone app (Android): a hub behind a sign-in page of another site (Cloudflare Access) no longer moves the loading
   screen's plates in view when the sign-in opens: the screen fades over the sign-in with its plates in place, and goes
   away fully however its fade ends. Comes with the next app build — thanks: @kalimullin (PR #182)
+- iPhone app: a file downloaded from Files (the sheet over the hub's page) now opens the share sheet ("Save to Files",
+  AirDrop, another app). Before, nothing appeared and the downloaded copy stayed in the app's storage. Comes with the
+  next app build
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
