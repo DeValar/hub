@@ -52,9 +52,10 @@ class Hold:
         self.at = self.event = self.since = None
         # the first line of a record of several (a fact and its rejection, core/journal.RECORD) waits for the rest
         # whatever the time: hubd died inside that write, and its start cuts the line - a reader past it would lose its place
+        # (an older core.journal in memory - the page during an update's self-check - writes no such records)
         last = len(events) - 1
-        part = next((i for i in range(last, max(-1, last - getattr(journal, "RECORD_MAX", 0)), -1)
-                     if journal.unfinished(events[i], last - i)), None)
+        part = next((i for i in range(last, max(-1, last - getattr(journal, "RECORD_MAX", 8)), -1)
+                     if journal.unfinished(events[i], last - i)), None) if hasattr(journal, "unfinished") else None
         if part is not None:
             return events[:part], starts[part]
         if not events or events[-1].get("type") in SETTLED or (settled is not None and events[-1].get("seq") == settled):
