@@ -185,8 +185,8 @@ class Hub:
             try:
                 archived = self.rotate(journal.load_state(state_dir, decisions=True))   # the decisions before it, too
                 if archived:   # None: no whole event, nothing moved and no "rotate" snapshot — the journal is the old one
-                    self.journal = journal.Journal(path)   # the new file: its numbers go on from its "rotate" snapshot
-                    self.stopped_head = head
+                    # the new file: its numbers go on from its "rotate" snapshot
+                    self.journal, self.stopped_head = journal.Journal(path), head
                     print(f"hubd: journal moved to {archived}", flush=True)
             except OSError as e:   # Windows: a reader holds the journal — start on it as it is, the tick tries again (rotate_if_big)
                 self.rotate_retry = self.clock() + RETRY_EVERY
@@ -425,10 +425,7 @@ class Hub:
         if type == "turn.started" and isinstance(data, dict):
             data = self.turn_cause(entity, data)
         ev = self.journal.event(type, entity, data, src=src, ts=self.clock(), dedup=dedup)
-        if by is not None:
-            ev["by"] = by
-        if file is not None:
-            ev[spool.FIELD] = file
+        ev.update({k: v for k, v in (("by", by), (spool.FIELD, file)) if v is not None})
         mod = self.corewrite.interceptor(ev) if self.corewrite.on() else None
         if mod is None and by is None and deny is None:
             actions = self.fold_write(ev)[0]
@@ -1384,9 +1381,8 @@ class Hub:
         head = self.previous_head()   # one read of the journal's end: a stop snapshot is a line of megabytes
         down = self.down_since(head)   # before the pulse below: it is read from the old one
         self.beat()   # the start may take long (a snapshot, git): `hub status` reads the pulse (core/spool.stalled)
-        spooled = sum(1 for p, e in spool.take(self.spool_dir)
-                      if isinstance(e, dict) and e.get("type") == "message.received" and p not in self.taken
-                      and req_key(e) not in self.recorded_reqs)
+        spooled = sum(1 for p, e in spool.take(self.spool_dir) if isinstance(e, dict) and e.get("type") == "message.received"
+                      and p not in self.taken and req_key(e) not in self.recorded_reqs)
         self.corewrite.new_pass()
         self.after_crash = self.unclean(head)
         if self.after_crash and self.stopped_head is None:
