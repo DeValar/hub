@@ -8778,34 +8778,6 @@ class PageInChrome(test_web.WebTest):
         self.assertLess(after[1], 4, (before, after))          # and the press took them to the end, not back to its start
         self.assertFalse(after[2])                             # arrived — no button
 
-    def test_a_tap_on_the_jump_button_leaves_a_trace_for_the_hub_log(self):
-        # on the owner's phone a tap on the button "did nothing" and left no trace: what the page saw at the button — the events
-        # and what took them, the feed's scroll before the tap, right after the jump and a moment later — goes to /api/trace
-        self.unread_session(steps=3, more=2, last=self.LONG)
-        self.settle()
-        calls = "JSON.stringify(window.__calls.filter((c) => c[0] === '/api/trace'))"
-        got = self.page({"size": [390, 741]}, {"touch": True}, {"go": f"http://127.0.0.1:{self.port}/#/s/a", "feed": "full"},
-                        {"wait": "Paragraph 59 about the beacon", "ms": 15000}, {"until": "!!document.querySelector('main > .jumpnew')", "ms": 8000},
-                        {"eval": self.PREP}, {"sleep": 600}, {"tap": "main > .jumpnew"}, {"sleep": 1600}, {"eval": calls})
-        sent = json.loads(got[-1]["eval"])
-        self.assertEqual(len(sent), 1, sent)
-        body = sent[0][1]
-        self.assertEqual(body["kind"], "jump")
-        out = body["data"]
-        rows = [r[1] for r in out["rows"]]
-        self.assertEqual(rows[0], "pointerdown", rows)
-        self.assertIn("touchstart", rows)
-        self.assertIn("touchend", rows)
-        self.assertIn("click", rows)
-        self.assertIn("/click", rows)                          # and the same click after the page's own handlers
-        self.assertTrue(all(r[5].endswith("@btn") for r in out["rows"]), out["rows"])   # every event went to the button
-        self.assertTrue(out["top"].endswith("@btn"), out)      # and the button lay on top where the finger came down
-        took, before, after = out["jump"]
-        self.assertGreater(before[1] - before[0] - before[2], 100, out)   # read above the end
-        self.assertGreater(after[0], before[0] + 100, out)                 # the jump led down (to the start of the long last reply)
-        self.assertEqual(out["end"], after, out)                           # and it stayed there
-        self.assertLessEqual(len(json.dumps(out)), 8 << 10)
-
     def test_the_jump_button_stays_while_a_working_session_moves_the_last_read_line(self):
         # a working session: a second after the owner sees the first unread the border moves (the core's "seen"), the counter of
         # the new starts again at none, and the button used to leave for a couple of seconds — fading with the pointer events

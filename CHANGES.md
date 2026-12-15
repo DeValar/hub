@@ -53,10 +53,6 @@ attaches to each session's next message only what it has not seen yet; the page 
 - The feed no longer rebuilds a message with a picture or a video on every update of the hub: such a row stays as it is
   while it does not change. In the Clean theme the "Reply" arrow over such a message no longer blinks under a still mouse
   while sessions are working. Reload the page, no restart needed — thanks: @eniwito (PR #177)
-- A press on "To the latest" now leaves one line in the hub's log (`web: trace jump …` in `hub-up.log`): what the page
-  saw at the button — the touch and click events and what took them, what lay on top, the feed's position before the
-  press, after it and a moment later. It helps find why a tap on a phone does nothing; the line stays in the hub's own log. Needs
-  `hub restart web`
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without

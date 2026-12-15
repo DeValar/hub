@@ -1,9 +1,7 @@
 """The "page" module: HTTP, checks, mailbox facts with the web channel, live updates. The core is not needed — we
 write the journal ourselves."""
 import tests  # noqa: F401 — hide the machine's settings (~/.config/hub-core), see tests/__init__.py
-import contextlib
 import http.client
-import io
 import json
 import os
 import re
@@ -886,22 +884,6 @@ class WebTest(unittest.TestCase):
                          ("page.held", "t1", ["voice"], "web"))
         for body in ({"tab": "t1"}, {"holds": []}, {"tab": "", "holds": []}):
             self.assertEqual(self.req("POST", "/api/hold", body)[0], 400)
-        self.assertEqual(self.spooled(), [])
-
-    def test_a_trace_of_the_page_goes_to_the_hub_log_as_one_line_and_nowhere_else(self):
-        # a press on a phone that "did nothing" left no trace: the page sends what it saw at the button (js/jumpdown.js),
-        # the server writes one line to its log — no event, nothing kept
-        self.seed()
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            code = self.req("POST", "/api/trace", {"kind": "jump", "data": {"rows": [[0, "touchstart", 1, 350, 700, "button.btn"]]}})[0]
-            bad = [self.req("POST", "/api/trace", body)[0] for body in (
-                {"kind": "other", "data": {}}, {"kind": "jump"}, {"kind": "jump", "data": []},
-                {"kind": "jump", "data": {"rows": ["x" * 9000]}})]
-        self.assertEqual(code, 200)
-        self.assertEqual(bad, [400, 400, 400, 413])
-        lines = [x for x in err.getvalue().splitlines() if x.startswith("web: trace")]
-        self.assertEqual(lines, ['web: trace jump {"rows":[[0,"touchstart",1,350,700,"button.btn"]]}'])
         self.assertEqual(self.spooled(), [])
 
     def test_slash_commands_of_the_core_are_the_same_facts_as_the_cli(self):
