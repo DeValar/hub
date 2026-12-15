@@ -255,6 +255,11 @@ main > .head h2, .head h2, .day, .sched-title, .tw-top h2 { font-family: var(--f
 .menu.has-sub > .menu-list { flex: 1 1 360px; min-width: 0; max-height: min(640px, 70vh); overflow: hidden auto; padding: var(--space-1); }
 .menu.has-sub > .menu-sub { flex: 0 1 300px; min-width: 0; max-height: min(640px, 70vh); overflow: hidden auto; padding: var(--space-1);
   border-inline-start: 1px solid var(--border); }
+/* The upward picker scrolls the levels above Default effort and the restart note. The outer overflow
+   remains a fallback on screens too short for the footer and even one row. */
+.menu.up .menu-sub { display: flex; flex-direction: column; }
+.menu-sub > .menu-levels { min-height: 3em; overflow: hidden auto; }
+.menu.up .menu-sub > :not(.menu-levels) { flex: none; }
 .menu-sub .menu-note { white-space: normal; }
 .menu-text.menu-head { color: var(--foreground); font-weight: 600; }
 .menu-back { color: var(--muted-foreground); }

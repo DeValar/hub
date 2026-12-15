@@ -103,6 +103,9 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Clean: a direction's board no longer scrolls down by itself while the hub works. It slid by the height of the summary
   line above the columns at every update, about once a second; now it stays where you left it. Classic looks as before.
   Reload the page, no restart needed — thanks: @eniwito (PR #195)
+- In the session's model menu, the rows stay in place as you move between models with different numbers of effort
+  levels. Previews work in an inactive window too. Longer lists scroll above "Default effort" and the restart
+  note. Reload the page after updating — thanks: @Enwimo (PR #187)
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
