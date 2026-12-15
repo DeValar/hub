@@ -238,13 +238,10 @@ def notice(proc, name, method, params):
 # --- orphans and conversations ------------------------------------------------------------------------------------
 def _name_of(host, session_id):
     """The session whose thread file (sessions/<name>/codex-threads.json) knows this core session id, or None."""
-    for path in glob.glob(os.path.join(glob.escape(host.state_dir), "sessions", "*", "codex-threads.json")):
-        try:
-            with open(path, encoding="utf-8") as f:
-                if session_id in (json.load(f) or {}):
-                    return os.path.basename(os.path.dirname(path))
-        except (OSError, ValueError, TypeError):
-            continue
+    from core import codexthreads
+    for path in codexthreads.paths(host.state_dir):
+        if session_id in codexthreads.read_quiet(path):
+            return os.path.basename(os.path.dirname(path))
     return None
 
 
@@ -258,7 +255,12 @@ def reap(host, pid, session_id):
 
 def has_thread(host, name, session_id):
     """The Codex conversation of this core session id is on disk: thread/resume continues it (otherwise a new thread)."""
-    thread = host._thread_of(name, session_id)
+    try:
+        thread = host._thread_of(name, session_id)
+    except ValueError:   # a damaged map (codexthreads.Damaged): nothing in it can be continued
+        return False
+    except OSError:   # the map cannot be read now: not known — the same conversation is tried (the spawn refuses while
+        return True   # it cannot read the map, CodexHost._resume_thread), not a new one in its place
     if not isinstance(thread, str) or not thread or any(c in thread for c in "/\\*?["):
         return False
     pattern = os.path.join(glob.escape(host.home), "sessions", "*", "*", "*", f"rollout-*-{thread}.jsonl")

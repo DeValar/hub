@@ -66,7 +66,7 @@ import time
 import uuid
 
 import platforms
-from core import codexcli, i18n, perms
+from core import codexcli, codexthreads, i18n, perms
 from hosts import (codex_cmds, codex_items, codex_liaison, codex_life, codex_limits, codex_mcp, codex_rules,
                    codex_set)
 from hosts.codex_items import TOOL_NAMES, answer as _answer, tool as _tool, tool_result as _tool_result  # noqa: F401
@@ -365,29 +365,71 @@ class CodexHost(StreamHost):
         return None, effort
 
     # --- the Codex thread at the host: core session id -> thread id ---------------------------------------------------
+    # (core/codexthreads: the map's one reader and its format)
     def _threads_path(self, name):
-        return os.path.join(self.state_dir, "sessions", name, "codex-threads.json")
+        return codexthreads.path(self.state_dir, name)
+
+    def _unsaved(self):
+        """session -> {core session id: thread}: links its map could not take yet (tests make hosts without __init__)."""
+        return vars(self).setdefault("map_unsaved", {})
 
     def _thread_of(self, name, session_id):
-        try:
-            with open(self._threads_path(name), encoding="utf-8") as f:
-                return json.load(f).get(session_id)
-        except (OSError, ValueError, AttributeError):
-            return None
+        """The thread that continues this conversation, or None (no map, no link). A damaged map raises
+        codexthreads.Damaged, one that cannot be read now OSError."""
+        held = self._unsaved().get(name, {}).get(session_id)
+        if held:
+            return held
+        got = codexthreads.load(self._threads_path(name)).get(session_id)
+        return got if isinstance(got, str) and got else None
 
-    def _remember(self, name, session_id, thread):
-        path = self._threads_path(name)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+    def thread_map_unreadable(self, name, session_id, **_):
+        """Why the session's thread map cannot be read now (core/daemon.wait_codex_map holds a resume meanwhile), or
+        None — readable, absent or damaged (those decide at the spawn)."""
         try:
-            with open(path, encoding="utf-8") as f:
-                known = json.load(f)
-        except (OSError, ValueError):
-            known = {}
-        known = known if isinstance(known, dict) else {}
-        known[session_id] = thread
-        with open(path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(known, f)
-        os.replace(path + ".tmp", path)
+            self._thread_of(name, session_id)
+        except codexthreads.Damaged:
+            return None
+        except OSError as e:
+            return repr(e)
+        return None
+
+    def _resume_thread(self, name, session_id, late=False):
+        """The thread a resume continues. A map that cannot be read now fails the spawn — a new thread in its place
+        would be another conversation, its link over the old one; hubd holds the next spawn while the map does not read
+        (core/daemon.wait_codex_map) and, past its wait, sends it late: then a new thread, the map itself untouched."""
+        try:
+            return self._thread_of(name, session_id)
+        except codexthreads.Damaged as e:   # nothing in it can be continued
+            print(f"codex: {name}: the thread map is damaged ({e}) — a new thread; the map is set aside at the next write",
+                  file=sys.stderr, flush=True)
+        except OSError as e:
+            if not late:
+                raise OSError(f"the Codex thread map cannot be read now ({e!r})") from e
+            print(f"codex: {name}: the thread map still cannot be read ({e!r}) — a new thread, the map is kept",
+                  file=sys.stderr, flush=True)
+        return None
+
+    def _remember(self, name, session_id=None, thread=None):
+        """The thread of this core session id into the session's map, keeping the others; a map that cannot be read
+        now stays as it is, the link is held here and written at the next try (another link, the turn's end, the
+        host's stop). No link given — only what is held."""
+        unsaved = self._unsaved()
+        links = {**unsaved.get(name, {}), **({session_id: thread} if session_id and thread else {})}
+        if not links:
+            return
+        try:
+            codexthreads.remember(self.state_dir, name, links)
+        except Exception as e:  # noqa: BLE001 — whatever stops the write, the link is not dropped
+            unsaved[name] = links
+            print(f"codex: {name}: the thread map is not written now ({e!r}) — kept, the link is held until the next write",
+                  file=sys.stderr, flush=True)
+            return
+        unsaved.pop(name, None)
+
+    def shutdown(self, wait=8.0, final=False):
+        for name in list(self._unsaved()):   # what the map could not take: one more try before hubd goes
+            self._remember(name)
+        return super().shutdown(wait, final)
 
     # --- launch -----------------------------------------------------------------------------------------------------
     def instructions(self, name, session_id, agent_file, **kw):
@@ -427,7 +469,7 @@ class CodexHost(StreamHost):
     def spawn(self, name, session_id, resume=False, cwd=None, mode=None, tools=(), project="all", kind="work",
               profile=None, about=None, agents=(), effort=None, model=None, executor_of=None, lang=None,
               minihub=False, uncommitted=None, bus=None, ui_lang=None, liaison=False, account=None, home=None,
-              hub_account=None, spec=None, spec_boss=False, critic=False, **_):
+              hub_account=None, spec=None, spec_boss=False, critic=False, thread_map_late=False, **_):
         codex_liaison.check(liaison, name=name, kind=kind)
         if critic:   # a critic (core/critic.py) reads only: Codex's read-only sandbox, never asking, its own profile
             mode = "dontAsk"
@@ -436,6 +478,8 @@ class CodexHost(StreamHost):
         if name in self.procs:
             _close(self.procs.pop(name))
         self.end_orphans(name)   # tree.end_orphans: what its previous process left (StreamHost.spawn)
+        # before any process of its own: it may refuse (OSError)
+        thread = self._resume_thread(name, session_id, late=thread_map_late) if resume else None
         cwd = existing_cwd(cwd)
         agent_file = self.agent_file(profile, name, about, ui_lang) if profile else None
         where, account = self.folder(name, account, home, hub_account)   # the Codex account pool: its CODEX_HOME
@@ -471,7 +515,6 @@ class CodexHost(StreamHost):
                                  **platforms.current.background())   # below the hub parts, as claude (streamjson)
         err.close()
         platforms.current.oom_first(popen.pid, OOM_SESSION)
-        thread = self._thread_of(name, session_id) if resume else None
         proc = CodexProcess(popen, session_id, resume=bool(thread))
         proc.host = self   # the slices' seams that need the host's settings (codex_rules: permissions.auto_allow)
         proc.model, proc.effort = self.pick(model, effort)
@@ -613,6 +656,7 @@ class CodexHost(StreamHost):
                 proc.usage = None   # the last model call measured the conversation before it
             facts.append(("session.compacted", name, {"ok": ok, "before": proc.compact_before, "after": None}))
             facts += [f for done in seams("compacted") for f in done(proc, name)]
+            self._remember(name)   # a held link (the turn's end below)
             self._flush(proc)
         elif method == "turn/completed":
             turn = p.get("turn") or {}
@@ -629,6 +673,7 @@ class CodexHost(StreamHost):
                 **({"context": last["inputTokens"]} if last.get("inputTokens") else {}),   # the length — the last call
                 **codex_limits.result(proc, turn)}))
             proc.spent = [0, 0]
+            self._remember(name)   # a link its thread map could not take before: written now, if the map reads again
             facts += [f for done in seams("turn_done") for f in done(proc, name, turn)]
             self._flush(proc)
         elif method == "thread/compacted" and proc.compacts and not proc.compacting:
@@ -962,6 +1007,12 @@ class MuxHost:
 
     def host_of(self, name):
         return self.where.get(name)
+
+    def thread_map_unreadable(self, name, session_id, engine=None, model=None, liaison=False, **_):
+        """CodexHost.thread_map_unreadable for a spawn the Codex half makes; a Claude one or a half not made yet — None."""
+        if self.half(engine, model, liaison) != "codex" or self._codex is None:
+            return None
+        return self._codex.thread_map_unreadable(name, session_id)
 
     def prepare_codex(self, home):
         """The Codex account pool's folders are the Codex half's (CodexHost.prepare_codex). While the half is not made

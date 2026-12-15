@@ -354,11 +354,8 @@ def run(cmd, text, prompt, schema, model, effort, timeout, run_env, cwd=None, de
 def take_command(state_dir, name, session_id, base=None, codex=None):
     """`hub take` on a hub on Codex: (command, environment) — `codex resume <thread>` in the hub's Codex folder, without
     questions and a sandbox, as the session runs at the core; this session has no thread — None."""
-    try:
-        with open(os.path.join(state_dir, "sessions", name, "codex-threads.json"), encoding="utf-8") as f:
-            thread = (json.load(f) or {}).get(session_id)
-    except (OSError, ValueError, AttributeError):
-        thread = None
+    from core import codexthreads
+    thread = codexthreads.thread_of(state_dir, name, session_id)
     if not thread:
         return None
     run_env = {**env(state_dir, base), "HUB_SESSION": name, "HUB_STATE_DIR": state_dir}
