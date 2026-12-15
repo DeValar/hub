@@ -204,15 +204,12 @@ class HubWindow(
     private fun stripFor(gone: Boolean) {
         strip.visibility = if (gone) View.GONE else View.VISIBLE
         web.layoutParams = (web.layoutParams as FrameLayout.LayoutParams).apply { topMargin = if (gone) 0 else dp(SWITCHER_DP) }
-        // the loading screen's plates where the page is: under the strip when it stays (until the page has said so they stand
-        // where its own switcher leaves them, at the top: the page of this hub's version takes the strip away). Once they are
-        // on the screen they stay: the loading screen covers the strip and the page, so a page that keeps the strip (an
-        // earlier hub's, another origin's) moves under it unseen, and the plates do not step
-        if (!placed) loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)
+        // the loading screen's plates where the page is, always: under the strip when it stays (until the page has said so
+        // they stand where its own switcher leaves them, at the top: the page of this hub's version takes the strip away).
+        // The hand-over to the page is flat on every loading screen of the window, also after "Try again" or the page's
+        // return. An earlier hub's page with several hubs (it keeps the strip) moves them 32 lower once, while they show
+        loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)
     }
-
-    /** The window has been drawn in its place (onScreenWhenPlaced): the loading screen's plates are seen. */
-    private var placed = false
 
     /** The hub's origin as the document-start script rules write it: the default port left out (http 80, https 443). */
     private fun ruleOrigin(): String = origin(hub.web)!!.removeSuffix(if (hub.web.startsWith("https:")) ":443" else ":80")
@@ -411,7 +408,6 @@ class HubWindow(
             override fun onPreDraw(): Boolean {
                 if (!insetsIn || container.isLayoutRequested) return true
                 unplaced()
-                placed = true
                 host.onScreen()
                 return true
             }

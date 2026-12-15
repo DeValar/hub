@@ -507,18 +507,18 @@ class LoadingScreen(unittest.TestCase):
         self.assertIn("stripFor(steps.stripGone ?: false)", finished)
         self.assertNotIn("steps.stripGone?.let { stripFor(it) }", finished)
 
-    def test_an_earlier_hubs_page_that_keeps_the_strip_does_not_step_on_the_screen(self):
+    def test_the_loading_screens_plates_follow_the_strip_so_the_hand_over_is_flat(self):
         # an earlier hub's page (several hubs, no switcher of its own) brings the strip back: the page moves 32 lower under
         # the loading screen, before it goes — also on the kept screen's way, which goes before the load's answer — and the
-        # loading screen's plates, once seen, stay where they are
+        # loading screen's plates go with it, also once seen: plates kept at the top would meet the page 32 lower at the
+        # hand-over, on this and on every later loading screen of the window ("Try again", the page brought back)
         kt = self.read(self.HUB, "HubWindow.kt")
         kept = self.body(kt, "private fun keptShown(view: WebView, since: Long)")
         self.assertIn("$STRIP_PROBE", kept)
         self.assertLess(kept.index(".stripGone?.let { stripFor(it) }"), kept.index("loading.ready()"))
         strip = self.body(kt, "private fun stripFor(gone: Boolean)")
-        self.assertIn("if (!placed) loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)", strip)
-        placed = self.body(kt, "private fun onScreenWhenPlaced()")
-        self.assertLess(placed.index("placed = true"), placed.index("host.onScreen()"))
+        self.assertIn("\n        loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)", strip)
+        self.assertNotIn("placed", strip)
 
     def test_a_sign_in_page_after_the_hubs_page_keeps_the_strip_when_the_hubs_are_given_again(self):
         # the hub page's answer (probed) is dropped when another origin's page (a sign-in) is shown: the hubs given again
