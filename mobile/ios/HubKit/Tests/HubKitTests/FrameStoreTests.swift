@@ -42,7 +42,7 @@ final class FrameStoreTests: XCTestCase {
         let k = try XCTUnwrap(s.read())
         XCTAssertGreaterThan(k.gen, g1)
         XCTAssertEqual(said(k), ["snapshot two"])
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(), ["current", "gen-\(k.gen)"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(), ["current", "gen-\(k.gen)", "last"])
         s.close()
         let again = FrameStore(dir: dir, key: key)   // counted on after a restart
         try again.begin(f("snapshot", "three"))
@@ -111,6 +111,39 @@ final class FrameStoreTests: XCTestCase {
         try s.begin(f("snapshot", "two"))
         XCTAssertGreaterThan(try XCTUnwrap(s.read()).gen, g)
         s.close()
+    }
+
+    func testAGenerationNumberIsNeverUsedAgainAfterADropAndARestart() throws {
+        let s = FrameStore(dir: dir, key: key)
+        try s.begin(f("snapshot", "one"))
+        s.append(f("patch", "old"))
+        s.close()
+        let g = try XCTUnwrap(s.read()).gen
+        let old = try Data(contentsOf: file("gen-\(g)/patches"))
+        s.drop()
+        let again = FrameStore(dir: dir, key: key)   // the app restarted: nothing of before in memory
+        try again.begin(f("snapshot", "two"))
+        again.close()
+        let k = try XCTUnwrap(again.read())
+        XCTAssertGreaterThan(k.gen, g)
+        try old.write(to: file("gen-\(k.gen)/patches"))   // a patches file of before put back under the new snapshot
+        XCTAssertEqual(said(FrameStore(dir: dir, key: key).read()), ["snapshot two"])
+    }
+
+    func testAFrameTooBigForTheReaderIsNotKept() throws {
+        let s = FrameStore(dir: dir, key: key)
+        try s.begin(f("snapshot", "s"))
+        XCTAssertFalse(s.append(FrameStore.Frame(event: "patch", data: Data(count: FrameStore.most))))
+        XCTAssertTrue(s.append(f("patch", "after")))
+        s.close()
+        XCTAssertEqual(said(FrameStore(dir: dir, key: key).read()), ["snapshot s", "patch after"])
+        let r = SseFrames()
+        let line = Data(("data: " + String(repeating: "x", count: 1024 * 1024) + "\n").utf8)
+        var refused = false
+        for _ in 0..<70 where !refused {
+            do { _ = try r.feed(line) } catch { refused = true }
+        }
+        XCTAssertTrue(refused, "a frame past the keeper's most was read")
     }
 
     func testTooBigOnceThePatchesOutgrowTheSnapshot() throws {

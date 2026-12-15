@@ -77,8 +77,7 @@ public final class Outbox {
         }
         let next = Entry(id: e.id, at: e.at, target: e.target, type: e.type, body: e.body, state: state, status: status,
                          answer: state == Self.waiting ? e.answer : answer)
-        write(next)
-        return next
+        return write(next) ? next : nil   // not on the disk: it stays there as it was
     }
 
     /// The entries to send again now, oldest first; a waiting one past retryFor turns stale here.
@@ -116,8 +115,7 @@ public final class Outbox {
         guard let e = get(id) else { return nil }
         if e.state == Self.waiting || e.state == Self.answered { return e }
         let next = Entry(id: e.id, at: now(), target: e.target, type: e.type, body: e.body, state: Self.waiting, status: 0, answer: Data())
-        write(next)
-        return next
+        return write(next) ? next : nil
     }
 
     public func drop(_ id: String) {

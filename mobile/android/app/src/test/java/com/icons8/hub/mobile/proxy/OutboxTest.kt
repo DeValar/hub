@@ -65,6 +65,17 @@ class OutboxTest {
         assertEquals(0, outbox.get(f.id)!!.answer.size)
     }
 
+    @Test fun aDiskThatTakesNothingThrowsNothing() {
+        val blocked = File(dir, "a-file").apply { writeText("x") }   // its folder cannot be made: every write fails
+        val o = Outbox(DataStore(File(blocked, "outbox"), key)) { clock }
+        assertNull(o.admit("POST", "/api/send", listOf(Outbox.HEADER to "0123456789abcdef"),
+            "{\"client_id\":\"0123456789abcdef\"}".toByteArray()))   // not kept: it goes as any request
+        assertNull(o.settle("outbox.0123456789abcdef", 200, ByteArray(0)))
+        assertEquals(404, AppRoutes.answer(null, o, "POST", "/__app/outbox/outbox.0123456789abcdef/again", null, true).status)
+        o.drop("outbox.0123456789abcdef")
+        assertTrue(o.due().isEmpty())
+    }
+
     @Test fun nothingOfTheWordsOnTheDisk() {
         outbox.admit("POST", "/api/send", listOf(Outbox.HEADER to "0123456789abcdef"),
             "{\"text\":\"the words of the owner\",\"client_id\":\"0123456789abcdef\"}".toByteArray())

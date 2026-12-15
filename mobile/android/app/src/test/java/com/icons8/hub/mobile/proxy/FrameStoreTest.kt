@@ -50,7 +50,7 @@ class FrameStoreTest {
         val k = s.read()!!
         assertTrue(k.gen > g1)
         assertEquals(listOf("snapshot two"), said(k))
-        assertEquals(listOf("current", "gen-${k.gen}"), dir.list()!!.sorted())
+        assertEquals(listOf("current", "gen-${k.gen}", "last"), dir.list()!!.sorted())
         s.close()
         FrameStore(dir, key).apply { begin(f("snapshot", "three")) }.also { assertTrue(it.read()!!.gen > k.gen) }.close()   // counted on after a restart
     }
@@ -113,6 +113,41 @@ class FrameStoreTest {
         s.begin(f("snapshot", "two"))
         assertTrue(s.read()!!.gen > g)
         s.close()
+    }
+
+    @Test fun aGenerationNumberIsNeverUsedAgainAfterADropAndARestart() {
+        val s = FrameStore(dir, key)
+        s.begin(f("snapshot", "one"))
+        s.append(f("patch", "old"))
+        s.close()
+        val g = s.read()!!.gen
+        val old = File(dir, "gen-$g/patches").readBytes()
+        s.drop()
+        val again = FrameStore(dir, key)   // the app restarted: nothing of before in memory
+        again.begin(f("snapshot", "two"))
+        again.close()
+        val k = again.read()!!
+        assertTrue(k.gen > g)
+        File(dir, "gen-$g").mkdirs()
+        File(dir, "gen-${k.gen}/patches").writeBytes(old)   // a patches file of before put back under the new snapshot
+        assertEquals(listOf("snapshot two"), said(FrameStore(dir, key).read()))
+    }
+
+    @Test fun aFrameTooBigForTheReaderIsNotKeptAndNothingThrowsOutOfAppend() {
+        val s = FrameStore(dir, key)
+        s.begin(f("snapshot", "s"))
+        assertFalse(s.append(FrameStore.Frame("patch", ByteArray(FrameStore.MOST))))
+        assertTrue(s.append(f("patch", "after")))
+        s.close()
+        assertEquals(listOf("snapshot s", "patch after"), said(FrameStore(dir, key).read()))
+        val r = SseFrames()
+        val line = ("data: " + "x".repeat(1024 * 1024) + "\n").toByteArray()
+        try {
+            repeat(70) { r.feed(line) }
+            throw AssertionError("a frame past the keeper's most was read")
+        } catch (e: IllegalStateException) {
+            // refused: the keeper starts its connection anew
+        }
     }
 
     @Test fun tooBigOnceThePatchesOutgrowTheSnapshot() {

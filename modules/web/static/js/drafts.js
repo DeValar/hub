@@ -49,6 +49,9 @@ function box(key, ttl, other = () => {}, delay = DELAY, restored = other) {
     const text = Object.keys(next).length ? JSON.stringify(next) : null;
     if (appData) appPut(key, text, 0);   // the app's own copy first: the storage below may throw (full)
     if (text) localStorage.setItem(key, text);
+    // in the app an emptied map stays as a record ("{}"): "no record" must mean only "the storage lost it" — else the
+    // app's copy of a sent draft, if its removal did not reach the app, would come back at the next start
+    else if (appData) localStorage.setItem(key, "{}");
     else localStorage.removeItem(key);
   };
   // the app's copy back when the storage has nothing of this map (see the top)

@@ -5,20 +5,25 @@
 // keep what they always kept (localStorage) and nothing here runs.
 //
 // The proxy answers /__app/… itself, never the hub. A value is the page's own text: the app does not read it.
-// Writes wait DELAY after the last change (typing writes once per pause) and go at once when the page is hidden. A
-// request with keepalive outlives the page going away, but the browser lets all of them together carry at most 64 KiB:
-// on the way out only the small values go (SMALL in all); a big one (a feed) is written while the page is in front.
+// A change waits at most DELAY (changes within it go as one write, the latest value of each name) and goes at once when
+// the page is hidden or going away. A request with keepalive outlives the page going away, but the browser lets all of
+// them together carry at most 64 KiB: on the way out only the small values go (SMALL in all); a big one (a feed) waits
+// for the page's next turn in front. One write of a name at a time, in order; one that the app did not take for a
+// reason that passes (no answer, its disk) is tried again, unless a newer value of the name came meanwhile.
 
 export const on = typeof navigator !== "undefined" && /\bAgentsHubData\/1\b/.test(navigator.userAgent);
 const KV = "/__app/kv", OUTBOX = "/__app/outbox";
 export const DELAY = 400;
+export const AGAIN = 2000;
 export const SMALL = 60 * 1024;
 const HEADERS = { "X-Hub": "1" };
 
 const waiting = new Map();   // name -> text, or null: to remove
-let timer = 0;
+const busy = new Set();      // names with a write on its way
+let timer = 0, leaving = false;
 
 const size = (s) => (s == null ? 0 : new TextEncoder().encode(s).length);
+const away = () => leaving || document.visibilityState === "hidden";
 
 // the kept values of these names ("feeds.*" — every value under "feeds."): {name: text}; {} when there is no store
 export async function load(names) {
@@ -33,39 +38,53 @@ export async function load(names) {
   }
 }
 
-// keep `text` under `name` (null — remove it): written after DELAY, or at once when the page is hidden
+// keep `text` under `name` (null — remove it): written within `delay`, or at once (0 — a sent draft's removal must
+// not wait; a page that is hidden or going away writes as on the way out)
 export function put(name, text, delay = DELAY) {
   if (!on) return;
   waiting.set(name, text ?? null);
-  // at once (a sent draft's removal must not wait); a hidden page may be going away: as on the way out
-  if (!delay) return void flush(document.visibilityState === "hidden");
-  if (!timer) timer = setTimeout(() => flush(false), delay);
+  if (!delay) return void flush(away());
+  later(delay);
 }
 
+function later(ms) {
+  if (!timer) timer = setTimeout(() => flush(away()), ms);
+}
+
+// -> the status of the app's answer, 0 — none
 function send(name, text, keepalive) {
   const url = `${KV}/${encodeURIComponent(name)}`;
   const init = text == null ? { method: "DELETE", headers: HEADERS, keepalive }
     : { method: "PUT", headers: { ...HEADERS, "Content-Type": "text/plain;charset=utf-8" }, body: text, keepalive };
-  return fetch(url, init).then((r) => r.ok, () => false);
+  return fetch(url, init).then((r) => r.status, () => 0);
 }
 
-// write what waits. leaving — the page is going away: only what fits the keepalive budget goes (the smallest first);
-// a big value stays waiting for the page's next turn in front — it was written before, when it changed, unless it
-// changed in the last DELAY
-export function flush(leaving = false) {
+// write what waits. out — the page is going away: only what fits the keepalive budget goes (the smallest first), and
+// a name whose earlier write is still on its way goes too (the page may not live to see it end); a big value stays
+// waiting for the page's next turn in front
+export function flush(out = false) {
   clearTimeout(timer);
   timer = 0;
   const all = [...waiting].sort((a, b) => size(a[1]) - size(b[1]));
   let budget = SMALL;
   const done = [];
   for (const [name, text] of all) {
+    if (busy.has(name) && !out) continue;   // after the one on its way (its end flushes again)
     const n = size(text) + name.length + 64;
-    if (leaving && n > budget) continue;
-    if (leaving) budget -= n;
+    if (out && n > budget) continue;
+    if (out) budget -= n;
     waiting.delete(name);
-    done.push(send(name, text, leaving));
+    busy.add(name);
+    done.push(send(name, text, out).then((status) => {
+      busy.delete(name);
+      // not taken for a reason that passes: again, unless a newer value came (a refusal — too big, full — stays refused)
+      const passing = status === 0 || status >= 500;
+      if (passing && !waiting.has(name)) waiting.set(name, text);
+      if (waiting.size) later(passing ? AGAIN : 0);
+      return status >= 200 && status < 300;
+    }));
   }
-  if (!leaving && waiting.size) timer = setTimeout(() => flush(false), DELAY);
+  if (!out && waiting.size) later(DELAY);
   return Promise.all(done);
 }
 
@@ -90,6 +109,12 @@ export const drop = (id) => fetch(`${OUTBOX}/${encodeURIComponent(id)}`, { metho
 export const kept = (response) => !!response && response.headers?.get?.("X-Hub-Outbox") === "kept";
 
 if (on) {
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(true); });
-  addEventListener("pagehide", () => flush(true));
+  // (these come first: this module is loaded before the ones that write through it, so their last writes on the way
+  // out already see the page leaving)
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flush(true);
+    else if (waiting.size) later(0);   // back in front: what the way out held back goes now
+  });
+  addEventListener("pagehide", () => { leaving = true; flush(true); });
+  addEventListener("pageshow", () => { leaving = false; if (waiting.size) later(0); });
 }

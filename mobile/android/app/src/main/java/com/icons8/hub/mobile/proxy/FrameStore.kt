@@ -32,10 +32,15 @@ class FrameStore(private val dir: File, private val key: SecretKey) {
     private var snapshotBytes = 0L
     private var out: FileOutputStream? = null
 
-    /** A new connection's first frame: a generation of its own, the one kept from now on. */
+    /** A new connection's first frame: a generation of its own, the one kept from now on (throws when its snapshot
+     *  could not reach the disk: nothing is kept then, the earlier generation stays). Its number is never used again,
+     *  a drop() and a restart between: the highest one used stays in `last` — a frame of before never opens under a
+     *  later snapshot. */
     fun begin(snapshot: Frame) = synchronized(lock) {
         close()
-        val next = maxOf(gen, pointer() ?: 0L) + 1
+        val next = maxOf(gen, pointer() ?: 0L, number("last") ?: 0L) + 1
+        dir.mkdirs()
+        write(File(dir, "last"), next.toString().toByteArray())
         val g = File(dir, "gen-$next")
         g.deleteRecursively()
         g.mkdirs()
@@ -50,13 +55,21 @@ class FrameStore(private val dir: File, private val key: SecretKey) {
         dir.listFiles()?.filter { it.name.startsWith("gen-") && it.name != "gen-$next" }?.forEach { it.deleteRecursively() }
     }
 
-    /** One more frame of the connection begun last; false when there is none to add to (begin first). */
+    /** One more frame of the connection begun last; false when there is none to add to (begin first), when it is bigger
+     *  than read() takes, or when it did not reach the disk — then nothing more is added until the next begin() (a
+     *  frame half written would stop the reading there anyway). */
     fun append(f: Frame): Boolean = synchronized(lock) {
         val o = out ?: return false
         val sealed = seal(gen, count, f)
-        o.write(ByteBuffer.allocate(4).putInt(sealed.size).array())
-        o.write(sealed)
-        o.flush()
+        if (sealed.size > MOST) return false
+        try {
+            o.write(ByteBuffer.allocate(4).putInt(sealed.size).array())
+            o.write(sealed)
+            o.flush()
+        } catch (e: java.io.IOException) {
+            close()
+            return false
+        }
         count++
         patchBytes += 4 + sealed.size
         true
@@ -104,7 +117,9 @@ class FrameStore(private val dir: File, private val key: SecretKey) {
         out = null
     }
 
-    private fun pointer(): Long? = try { File(dir, "current").readText().trim().toLong() } catch (e: Exception) { null }
+    private fun pointer(): Long? = number("current")
+
+    private fun number(name: String): Long? = try { File(dir, name).readText().trim().toLong() } catch (e: Exception) { null }
 
     private fun aad(g: Long, i: Int) = "$g:$i".toByteArray()
 

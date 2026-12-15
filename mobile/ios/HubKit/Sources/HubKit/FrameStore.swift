@@ -45,19 +45,23 @@ public final class FrameStore {
         self.key = key
     }
 
-    /// A new connection's first frame: a generation of its own, the one kept from now on.
+    /// A new connection's first frame: a generation of its own, the one kept from now on (throws when its snapshot could
+    /// not reach the disk: nothing is kept then, the earlier generation stays). Its number is never used again, a drop()
+    /// and a restart between: the highest one used stays in `last` — a frame of before never opens under a later snapshot.
     public func begin(_ snapshot: Frame) throws {
         lock.lock()
         defer { lock.unlock() }
         closeLocked()
-        let next = max(gen, pointer() ?? 0) + 1
-        let g = dir.appendingPathComponent("gen-\(next)")
-        try? FileManager.default.removeItem(at: g)
-        try FileManager.default.createDirectory(at: g, withIntermediateDirectories: true)
+        let next = max(gen, pointer() ?? 0, number("last") ?? 0) + 1
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var d = dir
         var v = URLResourceValues()
         v.isExcludedFromBackup = true
         try? d.setResourceValues(v)
+        try write(dir.appendingPathComponent("last"), Data(String(next).utf8))
+        let g = dir.appendingPathComponent("gen-\(next)")
+        try? FileManager.default.removeItem(at: g)
+        try FileManager.default.createDirectory(at: g, withIntermediateDirectories: true)
         let sealed = try seal(next, 0, snapshot)
         try write(g.appendingPathComponent("snapshot"), sealed)
         try write(dir.appendingPathComponent("current"), Data(String(next).utf8))
@@ -73,17 +77,20 @@ public final class FrameStore {
         }
     }
 
-    /// One more frame of the connection begun last; false when there is none to add to (begin first).
+    /// One more frame of the connection begun last; false when there is none to add to (begin first), when it is bigger
+    /// than read() takes, or when it did not reach the disk — then nothing more is added until the next begin() (a frame
+    /// half written would stop the reading there anyway).
     @discardableResult
     public func append(_ f: Frame) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard let out, let sealed = try? seal(gen, count, f) else { return false }
+        guard let out, let sealed = try? seal(gen, count, f), sealed.count <= Self.most else { return false }
         var n = UInt32(sealed.count).bigEndian
         do {
             try out.seekToEnd()
             try out.write(contentsOf: Data(bytes: &n, count: 4) + sealed)
         } catch {
+            closeLocked()
             return false
         }
         count += 1
@@ -143,8 +150,10 @@ public final class FrameStore {
         out = nil
     }
 
-    private func pointer() -> Int64? {
-        (try? String(contentsOf: dir.appendingPathComponent("current"), encoding: .utf8))
+    private func pointer() -> Int64? { number("current") }
+
+    private func number(_ name: String) -> Int64? {
+        (try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8))
             .flatMap { Int64($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
@@ -199,6 +208,7 @@ public final class SseFrames {
     private var data = Data()
     private var hasData = false
     private var lastCr = false
+    private var tooLong = false
 
     public init() {}
 
@@ -210,6 +220,7 @@ public final class SseFrames {
             lastCr = b == 0x0D
             if b == 0x0A || b == 0x0D {
                 if let f = end() { out.append(f) }
+                if tooLong { throw Failure.lineTooLong }
             } else {
                 line.append(b)
                 if line.count > FrameStore.most { throw Failure.lineTooLong }
@@ -237,6 +248,8 @@ public final class SseFrames {
         switch name {
         case "event": event = String(decoding: value, as: UTF8.self)
         case "data":
+            // a frame bigger than the keeper keeps is no frame of this stream (the line's own limit is the same)
+            if data.count + value.count + 1 > FrameStore.most { tooLong = true }
             if hasData { data.append(0x0A) }
             data.append(contentsOf: value)
             hasData = true

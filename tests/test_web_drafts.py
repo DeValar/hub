@@ -347,6 +347,19 @@ assert.equal(t.S.drafts.b, 'stays');
 assert.equal(t.events.includes('hub-sending'), false);
 """)
 
+    def test_in_the_app_the_only_draft_sent_does_not_come_back_when_its_removal_missed_the_apps_copy(self):
+        self.js(r"""
+app.on = true;
+let t = await tab();
+t.set('a', 'the only draft'); tick(500);
+const copy = app.kept.get('hub.drafts');
+t.set('a', '');                                            // sent: the map is empty now
+assert.equal(store.get('hub.drafts'), '{}');               // an emptied map stays a record in the app
+app.kept.set('hub.drafts', copy);                          // the app was killed before its copy heard of the removal
+t = await tab();
+assert.equal(t.S.drafts.a, undefined);
+""")
+
     def test_outside_the_app_nothing_goes_to_an_app_store(self):
         self.js(r"""
 let t = await tab();

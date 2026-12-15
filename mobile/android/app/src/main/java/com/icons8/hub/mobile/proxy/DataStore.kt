@@ -38,7 +38,7 @@ class DataStore(private val dir: File, private val key: SecretKey) {
     fun put(name: String, value: ByteArray) = synchronized(lock) {
         if (!NAME.matches(name)) throw BadName()
         if (value.size > VALUE_MAX) throw TooBig()
-        val others = kept().filter { it != name }.sumOf { file(it).length() - OVERHEAD }
+        val others = kept().filter { it != name }.sumOf { maxOf(0L, file(it).length() - OVERHEAD) }
         if (others + value.size > TOTAL_MAX) throw Full()
         dir.mkdirs()
         write(file(name), seal(name, value))

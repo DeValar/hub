@@ -61,6 +61,20 @@ final class OutboxTests: XCTestCase {
         XCTAssertEqual(outbox.get(f.id)?.answer.count, 0)
     }
 
+    func testADiskThatTakesNothingThrowsNothing() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let blocked = dir.appendingPathComponent("a-file")
+        try Data("x".utf8).write(to: blocked)   // its folder cannot be made: every write fails
+        let o = Outbox(store: DataStore(dir: blocked.appendingPathComponent("outbox"), key: key)) { [unowned self] in self.clock }
+        XCTAssertNil(o.admit(method: "POST", target: "/api/send", headers: [(Outbox.header, "0123456789abcdef")],
+                             body: Data(#"{"client_id":"0123456789abcdef"}"#.utf8)))
+        XCTAssertNil(o.settle("outbox.0123456789abcdef", status: 200, answer: Data()))
+        XCTAssertEqual(AppRoutes.answer(nil, o, method: "POST", target: "/__app/outbox/outbox.0123456789abcdef/again", body: nil,
+                                        marked: true).status, 404)
+        o.drop("outbox.0123456789abcdef")
+        XCTAssertTrue(o.due().isEmpty)
+    }
+
     func testNothingOfTheWordsOnTheDisk() throws {
         _ = outbox.admit(method: "POST", target: "/api/send", headers: [(Outbox.header, "0123456789abcdef")],
                          body: Data(#"{"text":"the words of the owner","client_id":"0123456789abcdef"}"#.utf8))

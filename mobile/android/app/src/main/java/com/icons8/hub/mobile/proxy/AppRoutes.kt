@@ -86,7 +86,7 @@ object AppRoutes {
         if (!Outbox.NAME.matches(id)) return error(400, "bad_name")
         return when {
             again && method == "POST" -> o.again(id)?.let { Answer(200, JSONObject().put("entry", json(it)).toString().toByteArray()) }
-                ?: error(404, "not_found")
+                ?: if (o.get(id) == null) error(404, "not_found") else error(507, "disk")
             !again && method == "DELETE" -> { o.drop(id); Answer(204) }
             else -> error(405, "method")
         }

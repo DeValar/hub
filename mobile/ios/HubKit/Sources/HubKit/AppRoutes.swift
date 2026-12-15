@@ -95,7 +95,7 @@ public enum AppRoutes {
         let id = again ? String(rest.dropLast("/again".count)) : rest
         guard Outbox.validId(id) else { return refuse(400, "bad_name") }
         if again, method == "POST" {
-            guard let e = o.again(id) else { return refuse(404, "not_found") }
+            guard let e = o.again(id) else { return o.get(id) == nil ? refuse(404, "not_found") : refuse(507, "disk") }
             return json(200, ["entry": entry(e)])
         }
         if !again, method == "DELETE" {

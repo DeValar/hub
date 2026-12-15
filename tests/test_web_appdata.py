@@ -34,6 +34,7 @@ globalThis.fetch = async (url, init = {}) => {
 };
 const m = await import('data:text/javascript;base64,' + Buffer.from(fs.readFileSync('modules/web/static/js/appdata.js', 'utf8')).toString('base64'));
 const hide = () => { document.visibilityState = 'hidden'; for (const fn of on['doc:visibilitychange'] || []) fn(); };
+const settle = () => new Promise((r) => setImmediate(r));   // the answers of the writes on their way
 '''.replace("AGENT", repr(agent))
         result = subprocess.run([NODE, "--input-type=module", "-e", prelude + body], cwd=ROOT, capture_output=True,
                                 text=True, encoding="utf-8", timeout=60)
@@ -58,11 +59,59 @@ m.put('hub.drafts', '{"a":{"text":"half"}}');
 hide();
 assert.deepEqual(sent.map((s) => [s.url, s.keepalive]).sort(), [['/__app/kv/hub.drafts', true], ['/__app/kv/route', true]]);
 assert.ok(sent.reduce((n, s) => n + (s.body?.length || 0), 0) < 64 * 1024);
-// back in front: the big one goes with the next pause
+await settle();
+// back in front: what the way out held back goes at once, with no change of its own
 document.visibilityState = 'visible';
-m.put('route', '#/s/tiles');
-tick(m.DELAY);
-assert.deepEqual(sent.slice(2).map((s) => [s.url, s.keepalive]).sort(), [['/__app/kv/feeds.maps', false], ['/__app/kv/route', false]]);
+for (const fn of on['doc:visibilitychange'] || []) fn();
+tick(0);
+assert.deepEqual(sent.slice(2).map((s) => [s.url, s.keepalive]), [['/__app/kv/feeds.maps', false]]);
+""")
+
+    def test_on_pagehide_a_write_at_once_goes_with_keepalive_though_the_page_still_reads_visible(self):
+        self.js(r"""
+for (const fn of on.pagehide || []) fn();                  // a reload: pagehide comes while still "visible"
+m.put('hub.drafts', '{"a":{"text":"typed just now"}}', 0);
+assert.deepEqual(sent.map((s) => [s.url, s.keepalive]), [['/__app/kv/hub.drafts', true]]);
+""")
+
+    def test_a_write_the_app_did_not_take_for_a_passing_reason_is_tried_again_a_refusal_is_not(self):
+        self.js(r"""
+let status = 0;
+answer = () => ({status, body: '{}'});
+m.put('hub.drafts', null, 0);                              // a sent draft's removal: no answer
+await settle();
+assert.equal(sent.length, 1);
+status = 204;
+tick(m.AGAIN);
+assert.deepEqual(sent.map((s) => s.method), ['DELETE', 'DELETE']);   // tried again
+await settle();
+tick(10000);
+assert.equal(sent.length, 2);                              // taken: no more
+status = 507;
+m.put('route', '#/s/a', 0); await settle();
+status = 204;
+m.put('route', '#/s/b');                                   // a newer value came meanwhile: it wins, not the failed one
+tick(m.AGAIN);
+await settle();
+assert.deepEqual(sent.slice(2).map((s) => s.body), ['#/s/a', '#/s/b']);
+status = 413;
+m.put('feeds.big', 'x', 0); await settle();
+tick(10000);
+assert.equal(sent.filter((s) => s.url === '/__app/kv/feeds.big').length, 1);   // refused (full): not again
+""")
+
+    def test_one_write_of_a_name_at_a_time_in_order(self):
+        self.js(r"""
+let release;
+answer = () => ({status: 204, body: ''});
+const slow = globalThis.fetch;
+globalThis.fetch = (url, init) => { if (!release) return new Promise((r) => { release = () => r(slow(url, init)); }); return slow(url, init); };
+m.put('route', '#/s/a', 0);
+m.put('route', '#/s/b', 0);                                // the first is still on its way: this one waits for it
+assert.deepEqual(sent.map((s) => s.body), []);
+release(); await settle();
+tick(m.DELAY); await settle();
+assert.deepEqual(sent.map((s) => s.body), ['#/s/a', '#/s/b']);
 """)
 
     def test_reads_and_the_outbox(self):

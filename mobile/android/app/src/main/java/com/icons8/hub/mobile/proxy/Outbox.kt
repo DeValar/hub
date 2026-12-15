@@ -34,12 +34,12 @@ class Outbox(private val store: DataStore, private val now: () -> Long = System:
             val id = name(cid)
             store.get(listOf(id)).let { if (it.isNotEmpty()) return read(id, it.getValue(id)) }   // the same send again
             val e = Entry(id, now(), target, type, body, WAITING, 0, ByteArray(0))
-            write(e)
-            return e
+            return if (write(e)) e else null   // not on the disk (full, too big): it goes as any request
         }
     }
 
-    /** What the hub said to an entry's try (status 0: no answer); -> the entry as it is now, null when it is gone. */
+    /** What the hub said to an entry's try (status 0: no answer); -> the entry as it is now, null when it is gone (or
+     *  its new state did not reach the disk: it stays as it was there). */
     fun settle(id: String, status: Int, answer: ByteArray): Entry? = synchronized(lock) {
         val e = get(id) ?: return null
         val state = when {
@@ -48,7 +48,7 @@ class Outbox(private val store: DataStore, private val now: () -> Long = System:
             status in 400..499 && status != 408 && status != 429 -> REFUSED
             else -> WAITING
         }
-        Entry(e.id, e.at, e.target, e.type, e.body, state, status, if (state == WAITING) e.answer else answer).also { write(it) }
+        Entry(e.id, e.at, e.target, e.type, e.body, state, status, if (state == WAITING) e.answer else answer).takeIf { write(it) }
     }
 
     /** The entries to send again now, oldest first; a waiting one past RETRY_MS turns stale here. */
@@ -70,17 +70,30 @@ class Outbox(private val store: DataStore, private val now: () -> Long = System:
 
     fun get(id: String): Entry? = store.get(listOf(id))[id]?.let { read(id, it) }
 
-    /** The person's "send again" (a refused, stale or paused one): waiting anew, its time from now. */
+    /** The person's "send again" (a refused, stale or paused one): waiting anew, its time from now; null when there is
+     *  no such entry or its new state did not reach the disk. */
     fun again(id: String): Entry? = synchronized(lock) {
         val e = get(id) ?: return null
         if (e.state == WAITING || e.state == ANSWERED) return e
-        Entry(e.id, now(), e.target, e.type, e.body, WAITING, 0, ByteArray(0)).also { write(it) }
+        Entry(e.id, now(), e.target, e.type, e.body, WAITING, 0, ByteArray(0)).takeIf { write(it) }
     }
 
-    fun drop(id: String) = synchronized(lock) { if (NAME.matches(id)) store.delete(id) }
+    fun drop(id: String) = synchronized(lock) {
+        try {
+            if (NAME.matches(id)) store.delete(id)
+        } catch (e: Exception) {
+            // its disk: the page asks again
+        }
+    }
 
-    private fun write(e: Entry) = store.put(e.id, JSONObject().put("at", e.at).put("target", e.target).put("type", e.type)
-        .put("body", b64(e.body)).put("state", e.state).put("status", e.status).put("answer", b64(e.answer)).toString().toByteArray())
+    /** -> false when it did not reach the disk (full, too big, a failing disk): the caller says so, nothing throws */
+    private fun write(e: Entry): Boolean = try {
+        store.put(e.id, JSONObject().put("at", e.at).put("target", e.target).put("type", e.type).put("body", b64(e.body))
+            .put("state", e.state).put("status", e.status).put("answer", b64(e.answer)).toString().toByteArray())
+        true
+    } catch (x: Exception) {
+        false
+    }
 
     private fun read(id: String, v: ByteArray): Entry? = try {
         val o = JSONObject(String(v))
