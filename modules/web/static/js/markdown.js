@@ -366,11 +366,15 @@ export function linkAll(node, cwd, known, session, jira, sessionNames) {
 // page"). A link with an absolute path is treated like a path in text: it leads to Files, and if it does not open it stays text.
 // [plan](file:///Users/me/docs/plan.md) is the same path: the hub opens nothing on the computer itself, Files shows it
 const HREF_PATH = /^~?\/(?:Users|private|tmp|opt|var|etc|home|data|Volumes)(?:\/[^/?#]+)+$/;
+// the path an address names: every %XX of it is a character of a name (file:///…/m%26n.png is m&n.png). decodeURI keeps
+// the escapes of & # ? + = : , ; @ $ as they are, so the link and the preview under the message asked for m%26n.png — a
+// file that is not there (and the lightbox named it so)
+const filePath = (raw) => decodeURIComponent(raw);
 export function linkHrefPaths(root, cwd, session = null) {
   for (const a of root.querySelectorAll("a[href], a[data-file-href]")) {
     // file:///abs/path (kept by the hook at the top, its href is gone): the same absolute path
     let raw = a.getAttribute("href") ?? a.dataset.fileHref.replace(/^file:\/\//i, "");
-    try { raw = decodeURI(raw); } catch { /* not a URL — the check below filters it out */ }
+    try { raw = filePath(raw); } catch { /* not a URL — the check below filters it out */ }
     const path = raw.replace(/:\d+(?::\d+)?$/, "");
     if (!HREF_PATH.test(path)) continue;
     const line = (raw.match(/:(\d+)(?::\d+)?$/) || [])[1];
@@ -388,7 +392,7 @@ const FILE_URL = /file:\/\/(\/[^\s<>"'`)\]]+)/g;
 function fileUrlPath(raw) {
   raw = raw.replace(/[.,:;!?]+$/, "");
   let path = raw;
-  try { path = decodeURI(raw); } catch { /* not a URL — the check below filters it out */ }
+  try { path = filePath(raw); } catch { /* not a URL — the check below filters it out */ }
   const line = (path.match(/:(\d+)(?::\d+)?$/) || [])[1];
   path = path.replace(/:\d+(?::\d+)?$/, "");
   return HREF_PATH.test(path) ? { path, line, text: `file://${raw}` } : null;

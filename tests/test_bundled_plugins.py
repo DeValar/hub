@@ -50,7 +50,7 @@ class Bundled(unittest.TestCase):
     def test_on_by_default_served_and_listed_as_bundled(self):
         self.h.seed()
         snap = self.snap()
-        self.assertIn({"name": "flow", "main": "main.js"}, snap["extensions"])
+        self.assertIn({"name": "flow", "main": "main.js", "css": ["flow.css"]}, snap["extensions"])   # its sheet in the page's <head>
         (p,) = [p for p in snap["plugins"] if p["name"] == "flow"]
         self.assertEqual((p["bundled"], p["source"], p["disabled"], p["missing"]), (True, None, False, False))
         self.assertTrue(p["description"] and p["icon"])
@@ -137,7 +137,7 @@ class Bundled(unittest.TestCase):
         with open(self.cfg, "w") as f:
             json.dump({"extensions": {"flow": {"path": self.tmp, "web": "evil.js"}}}, f)
         self.h.seed()
-        self.assertIn({"name": "flow", "main": "main.js"}, self.snap()["extensions"])
+        self.assertIn({"name": "flow", "main": "main.js", "css": ["flow.css"]}, self.snap()["extensions"])
 
     def test_no_text_sends_the_reader_to_a_usage_tab_of_settings(self):
         """"Usage" is a page of the ☰ menu, not a tab of Settings: the texts that say where the spending is (the module's
