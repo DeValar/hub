@@ -72,6 +72,11 @@ attaches to each session's next message only what it has not seen yet; the page 
   closes it at once, here and in the other tabs of the browser. Forgot it: `hub secret pin set` in a terminal of the
   computer. Agents use secrets as before, without the PIN. The tab no longer asks you to set a password for the hub:
   until a PIN is set, it is the PIN it asks for. Takes effect after `hub restart web`.
+- For pull requests: the code has a size limit you can check. A file holds at most 1000 code lines, a function a
+  complexity of at most 15; the few bigger ones already in the tree are recorded in `tools/code_size.json` and may only
+  shrink. `tools/test.py` runs `tests/test_code_size.py`, and a red one names the file or function and how to split it;
+  a new family of events, `hub` commands, page routes or bot commands goes into a module of its own, the big file gets
+  only the line that registers it (CLAUDE.md, CONTRIBUTING.md "Size"). Nothing changes for a running hub.
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
