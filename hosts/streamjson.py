@@ -7,6 +7,7 @@ Mac, Linux and Windows.
 
 The processes are children of hubd: if hubd dies, claude's stdin closes and it exits; a new hubd restarts the sessions through --resume.
 """
+import collections
 import itertools
 import json
 import os
@@ -131,6 +132,11 @@ UNSUPPORTED = "Unsupported control request subtype"   # Claude Code's answer to 
 # RELEASE_WAIT. host.done release is the host's fact of the exit; until then the process is leaving (StreamHost.leaving)
 RELEASE_WAIT = 20
 STOP_WAIT = 3   # release(now=True), a stop: the process is terminated at once, killed if it has not exited by then
+# a session's stdin is written by its own thread (StreamProcess._pump): a live process that stopped reading filled the pipe,
+# and the write under the core's tick held every session, the pulse and the timers until that process died
+INPUT_WAIT = 0.5   # s a write waits for its line when nothing is queued before it: a reading process takes it at once
+INPUT_MAX = 64 << 20   # bytes queued for a process that does not read: past that a write fails (host.error); a line
+# into an empty queue always goes (a message with several images is tens of MB)
 RELEASING = "releasing"           # release's answer: the wait goes on in the background, hubd does not write host.done
 AFTER_RELEASE = "after release"   # end_tree of a leaving process: its tree — when claude has exited, as before
 KIT_ASK = "kit-"   # request id of get_context_usage for the set (core/kit.py): kit-<pid>-<ns>
@@ -207,6 +213,12 @@ class StreamProcess:
         self.popen = popen
         self.sent = set()  # ids of messages already written to stdin: a repeat will not double them
         self.lock = threading.Lock()
+        self.input = collections.deque()   # lines for its stdin the writer thread (_pump) has not written yet
+        self.input_bytes = 0
+        self.input_ready = threading.Condition(self.lock)
+        self.input_thread = None   # the writer thread, from the first line
+        self.input_closing = False   # release closed its input: the writer closes the pipe after the queue
+        self.input_error = None   # the pipe broke (the process is gone): later lines fail at once
         self.recaps = 0       # /recap requested, no answer yet (Claude Code recap, 2026-10-03)
         self.compacts = 0     # /compact requested, no answer yet (2026-10-05); compact is what Claude Code said
         self.compact = {}
@@ -240,10 +252,92 @@ class StreamProcess:
         self.kit_init, self.kit_usage, self.kit_sent, self.kit_ask, self.kit_cwd = None, None, None, False, None
 
     def write(self, obj):
+        """A line to its stdin, in order. A pipe is written by the process's own thread (_pump): a live process that stopped
+        reading filled the pipe, and the write under hubd's tick stopped the whole core - every session, the pulse, the
+        timers. The caller waits for the line at most INPUT_WAIT while nothing is queued before it (a reading process
+        takes it at once; its failure is raised as before); past that the line waits in the queue and the core goes on.
+        A queue over INPUT_MAX, a failed or closed input - an error, as a write to a closed pipe was."""
         line = json.dumps(obj, ensure_ascii=False) + "\n"
+        fd = self._input_fd() if self.input_thread is None else None
+        if fd is None and self.input_thread is None:   # not a pipe (a stand-in of a test): written here, as always
+            with self.lock:
+                self.popen.stdin.write(line)
+                self.popen.stdin.flush()
+            return
+        data = line.replace("\n", os.linesep).encode("utf-8")   # what the text pipe (encoding utf-8) wrote
+        item = [data, threading.Event(), None]   # the bytes, written (or failed), the error
         with self.lock:
-            self.popen.stdin.write(line)
-            self.popen.stdin.flush()
+            if self.input_error is not None:
+                raise self.input_error
+            if self.input_closing:
+                raise ValueError("I/O operation on closed file")
+            if self.input and self.input_bytes + len(data) > INPUT_MAX:
+                raise OSError(f"the process does not read its input: {self.input_bytes} bytes are waiting")
+            alone = not self.input
+            self.input.append(item)
+            self.input_bytes += len(data)
+            if self.input_thread is None:
+                self.input_thread = threading.Thread(target=self._pump, args=(fd,), daemon=True,
+                                                     name=f"stdin-{getattr(self.popen, 'pid', '')}")
+                self.input_thread.start()
+            self.input_ready.notify()
+        if alone and item[1].wait(INPUT_WAIT) and item[2] is not None:
+            raise item[2]
+
+    def _input_fd(self):
+        """The descriptor of its stdin pipe; None for anything else (a test's StringIO or mock)."""
+        try:
+            fd = self.popen.stdin.fileno()
+        except (AttributeError, OSError, ValueError):
+            return None
+        return fd if isinstance(fd, int) and not isinstance(fd, bool) else None
+
+    def _pump(self, fd):
+        """The writer of its stdin: the queued lines in order, then the close the release asked for. Only this thread
+        writes and closes the pipe once it runs, so a write stuck on a process that does not read holds nobody else; it
+        ends when the process is gone (the pipe breaks) or after the close."""
+        while True:
+            with self.lock:
+                while not self.input and not self.input_closing:
+                    self.input_ready.wait()
+                if not self.input:
+                    break
+                item = self.input[0]
+            try:
+                view = memoryview(item[0])
+                while view:
+                    view = view[os.write(fd, view):]
+            except OSError as e:
+                with self.lock:
+                    self.input_error = e
+                    failed = list(self.input)
+                    self.input.clear()
+                    self.input_bytes = 0
+                for it in failed:
+                    it[2] = e
+                    it[1].set()
+                break
+            with self.lock:
+                self.input.popleft()
+                self.input_bytes -= len(item[0])
+            item[1].set()
+        try:
+            self.popen.stdin.close()
+        except (OSError, ValueError):
+            pass
+
+    def close_input(self):
+        """Close its stdin after what is queued (release: claude reads to the end and exits). A pipe with its writer
+        running is closed by that thread; a stuck write ends with the process (the pipe breaks)."""
+        with self.lock:
+            self.input_closing = True
+            self.input_ready.notify()
+            if self.input_thread is not None:
+                return
+        try:
+            self.popen.stdin.close()
+        except (OSError, ValueError, AttributeError):
+            pass
 
 
 ROSTER = ("The hub's agents are permanent professional sessions with their own tools. A task or a question in an agent's "
@@ -668,11 +762,11 @@ def _close(proc):
     # the tree before the pipes: a descendant with a copy of claude's stdout would hold the pipe closing (the reader thread's lock) until its death
     platforms.current.end_tree(proc.tree)
     proc.tree = None
-    for pipe in (proc.popen.stdin, proc.popen.stdout):
-        try:
-            pipe.close()
-        except (OSError, ValueError):
-            pass
+    proc.close_input()   # its writer thread closes stdin (a stuck write ends with the process)
+    try:
+        proc.popen.stdout.close()
+    except (OSError, ValueError):
+        pass
 
 
 class StreamHost(Trees):
@@ -1864,10 +1958,7 @@ class StreamHost(Trees):
                 print(f"streamjson: stopping {name}: {e!r}", file=sys.stderr, flush=True)
         if proc.leaving:   # already released: one wait and one fact; its fact is in the journal — nothing to wait for, as before
             return "released" if proc.reported else RELEASING
-        try:
-            proc.popen.stdin.close()
-        except OSError:
-            pass
+        proc.close_input()   # after what is queued for it: claude reads to the end and exits
         with self.lock:
             proc.kill_at = min(proc.kill_at or float("inf"), time.monotonic() + RELEASE_WAIT)
         proc.leaving = threading.Thread(target=self._let_go, args=(name, proc), name=f"release-{name}", daemon=True)

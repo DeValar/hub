@@ -39,6 +39,14 @@ def open_until(cond, ms=8000):
     return {"until": f"({OPEN_JS}, !!({cond}))", "ms": ms}
 
 
+# OPEN_FOLDS, and the folds the page draws later open as well. The catalog fold is drawn before the catalog, the updates
+# and the snapshot arrive, and each of them draws it anew from the page's memory of the owner's choice; that memory is
+# written by the fold's "toggle" event, which Chrome never delivers once a redraw has taken the node out of the page.
+# One OPEN_FOLDS just before such a redraw is lost, and the fold stays shut (a busy machine: 3 runs in 6 on any day)
+KEEP_FOLDS_OPEN = {"eval": f"({OPEN_JS}, new MutationObserver(() => {{ {OPEN_JS}; }})"
+                           ".observe(document.querySelector('main'), {childList: true, subtree: true}), 1)"}
+
+
 # how long to wait for Chrome to open the CDP port; if it does not, the test is skipped, not failed: under load
 # (load 40–65) it did not come up within 15 s, 7 tests failed with ECONNREFUSED, and the auto-update rolled back
 # because of the machine, not because of the code
@@ -7691,7 +7699,7 @@ class PageInChrome(test_web.WebTest):
                 mock.patch.object(market.Market, "stage", return_value=staged):
             got = self.page({"local": {"hub.settingsTab": "plugins"}},
                             {"go": f"http://127.0.0.1:{self.port}/#/settings"},
-                            {"until": "!!document.querySelector('details.plugin-avail')", "ms": 8000}, OPEN_FOLDS, {"wait": "owl-board"},
+                            {"until": "!!document.querySelector('details.plugin-avail')", "ms": 8000}, KEEP_FOLDS_OPEN, {"wait": "owl-board"},
                             {"wait": "The author did not provide: an icon, what it does, why"}, {"count": "[object"},
                             {"eval": "document.querySelectorAll('.plugin-entry .plugin-icon img').length"},
                             {"eval": "document.querySelectorAll('.plugin-entry .plugin-icon.letter').length"},
@@ -7734,7 +7742,7 @@ class PageInChrome(test_web.WebTest):
         with mock.patch.object(market.Market, "search", return_value=found):
             got = self.page({"local": {"hub.settingsTab": "plugins"}},
                             {"go": f"http://127.0.0.1:{self.port}/#/settings"},
-                            {"until": "!!document.querySelector('details.plugin-avail')", "ms": 8000}, OPEN_FOLDS, {"wait": "owl"},
+                            {"until": "!!document.querySelector('details.plugin-avail')", "ms": 8000}, KEEP_FOLDS_OPEN, {"wait": "owl"},
                             {"eval": names}, {"count": "Installed on 4 hubs"},
                             {"eval": "(() => { const s = document.querySelector('.plugin-order'); s.value = 'name';"
                                      " s.dispatchEvent(new Event('change')); return 1; })()"}, {"sleep": 300},
@@ -19876,7 +19884,7 @@ class PageInChrome(test_web.WebTest):
                 mock.patch.object(market.Market, "search", return_value=found):
             got = self.page({"local": {"hub.settingsTab": "plugins"}},
                             {"go": f"http://127.0.0.1:{self.port}/#/settings"},
-                            {"until": "!!document.querySelector('details.plugin-avail')", "ms": 8000}, OPEN_FOLDS, {"wait": "Fox"},
+                            {"until": "!!document.querySelector('details.plugin-avail')", "ms": 8000}, KEEP_FOLDS_OPEN, {"wait": "Fox"},
                             # an installed row has the link in its "…" menu (an item of the menu), a catalog row in its text
                             {"eval": "[...document.querySelectorAll('.plugin-row')].map(r => "
                                      "[r.querySelector('h4').textContent, [...r.querySelectorAll('a.plugin-repo, .sp-menu-list a')]"
