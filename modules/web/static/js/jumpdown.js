@@ -14,7 +14,7 @@ const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 // them, what lay on top where the finger came down, and the feed's scroll before the press, after the jump and a moment
 // later. Only presses that start on the button or within NEAR px of it; at most SENDS per page
 const KINDS = ["touchstart", "touchend", "touchcancel", "pointerdown", "pointerup", "pointercancel", "mousedown", "mouseup", "click"];
-const NEAR = 24, WAIT_MS = 1200, SENDS = 20, ROWS = 40;
+const NEAR = 24, WAIT_MS = 1200, HOLD_MS = 6000, SENDS = 20, ROWS = 40;
 const buttons = new Set();
 let trace = null, sends = 0;
 const round = (n) => Math.round(n);
@@ -25,7 +25,8 @@ const scroll = (f) => f ? [round(f.scrollTop), round(f.scrollHeight), round(f.cl
 const pointOf = (e) => { const p = e.changedTouches?.[0] || e; return [p.clientX, p.clientY]; };
 function nearOf(e) {
   for (const b of buttons) {
-    if (!b.isConnected) continue;
+    // one the owner can see: not leaving, not in a hidden view (a 0×0 box at the corner would take the taps there)
+    if (!b.isConnected || b.classList.contains("leaving") || !b.getClientRects().length) continue;
     if (b.contains(e.target)) return b;
     const [x, y] = pointOf(e), r = b.getBoundingClientRect();
     if (x >= r.left - NEAR && x <= r.right + NEAR && y >= r.top - NEAR && y <= r.bottom + NEAR) return b;
@@ -43,8 +44,11 @@ function note(e, late) {
     const f = feedOf(b);
     trace = { b, f, at: performance.now(), out: { btn: [r.left, r.top, r.right, r.bottom].map(round), view: [innerWidth, innerHeight],
       cls: b.className, top: what(document.elementFromPoint(x, y)), feed: scroll(f), rows: [] } };
-    setTimeout(flush, WAIT_MS);
   }
+  // the press is over WAIT_MS after its release (or its last event after it); while the finger or the button is down, HOLD_MS:
+  // one held long still gets its release, click and jump in the line
+  clearTimeout(trace.timer);
+  trace.timer = setTimeout(flush, /start|down/.test(e.type) ? HOLD_MS : WAIT_MS);
   // [ms from the start, the event, pointer type or touches, x, y, the target, cancelled by then] — `late` rows are the same
   // event after every handler of the page (the bubble at the window)
   if (trace.out.rows.length < ROWS) trace.out.rows.push([round(performance.now() - trace.at), (late ? "/" : "") + e.type,
@@ -77,9 +81,10 @@ export function jumpDown(onJump) {
     const keyed = e.detail === 0 && document.activeElement === node;
     const f = feedOf(node), was = scroll(f);
     onJump();
-    if (trace) {   // the jump itself: the scroll before and right after; flush() adds where it stands a moment later
-      trace.out.jump = [round(performance.now() - trace.at), was, scroll(f)];
-      requestAnimationFrame(() => requestAnimationFrame(() => { if (trace) trace.out.frame = scroll(f); }));
+    const tr = trace?.b === node ? trace : null;
+    if (tr) {   // the jump itself: the scroll before and right after; flush() adds where it stands a moment later
+      tr.out.jump = [round(performance.now() - tr.at), was, scroll(f)];
+      requestAnimationFrame(() => requestAnimationFrame(() => { if (trace === tr) tr.out.frame = scroll(f); }));
     }
     if (keyed) document.querySelector(".dock textarea")?.focus({ preventScroll: true });   // the button goes away — and the focus with it
   });
