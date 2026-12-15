@@ -2097,18 +2097,7 @@ def _send_request(st, ev, data, actions):
         if msg.get("bus_to") is not None and msg["bus_to"] != name:
             return T("core.busstate.wrong_basis", "wrong_contact: {id} was written for {other}, not for {name}"
                      ).format(id=basis, other=msg["bus_to"], name=name)
-        if any(o.get("basis") == basis and o.get("status") not in ("refused",) for o in bus["out"].values()) \
-                or (basis in bus["requests"] and _live_answer(bus, bus["requests"][basis])):   # or the liaison's own words
-            return T("core.busstate.basis_sent", "{id} is already sent (or waits for a card)").format(id=basis)
-        # the owner answered the liaison's question about these words in words (a correction, or a yes with words): the
-        # text he saw is no longer the one to send — his, as he wrote it, goes in the liaison's words; for good (a
-        # later card may show his text: a press on it is no yes to the old words)
         idx = _asked(st)   # the owner's answers to the liaison's questions about sessions' requests
-        req = _asked_rec(st, basis) if source != "owner" else None
-        edit = (st.get("messages") or {}).get(_edited(idx, basis, req) or "") if req else None
-        if edit is not None:   # his words after his × name no question: the latest one it asked about these words
-            qid = edit.get("answers_question") or req["questions"][-1]["qid"]
-            return forms.Why(OWNER_CHANGED.format(qid=qid, id=edit["id"], basis=basis, contact=name), "owner_changed")
         # a message without --to may hold notes for the liaison beside the words (who asks, why, this hub's ids): only
         # one written for that hub goes out whole, whoever wrote it; of another, the words the liaison names with --text,
         # verbatim, as its author's (whose request it is, the thread — as by reference). The owner's answer to the
@@ -2117,6 +2106,21 @@ def _send_request(st, ev, data, actions):
         # coretext.said — and goes whole as before; his answer to any other question of the liaison is words without
         # --to like the rest ("maps-hub; tell them the tiles are late, and don't mention the budget")
         loose = verbatim and msg.get("bus_to") is None and basis not in (idx.get("about") or {})
+        # sent once: whole, to its one hub; of a message without --to, one part to each hub it has words for — a
+        # second to the same hub is a repeat (a retry with another cut): the liaison sends its words there in one
+        # piece, its own --text, or asks the session for them with --to
+        if any(o.get("basis") == basis and o.get("status") not in ("refused",) and (not loose or o.get("contact") == name)
+               for o in bus["out"].values()) \
+                or (basis in bus["requests"] and _live_answer(bus, bus["requests"][basis])):   # or the liaison's own words
+            return T("core.busstate.basis_sent", "{id} is already sent (or waits for a card)").format(id=basis)
+        # the owner answered the liaison's question about these words in words (a correction, or a yes with words): the
+        # text he saw is no longer the one to send — his, as he wrote it, goes in the liaison's words; for good (a
+        # later card may show his text: a press on it is no yes to the old words)
+        req = _asked_rec(st, basis) if source != "owner" else None
+        edit = (st.get("messages") or {}).get(_edited(idx, basis, req) or "") if req else None
+        if edit is not None:   # his words after his × name no question: the latest one it asked about these words
+            qid = edit.get("answers_question") or req["questions"][-1]["qid"]
+            return forms.Why(OWNER_CHANGED.format(qid=qid, id=edit["id"], basis=basis, contact=name), "owner_changed")
         if data.get("text") is not None and not loose:
             return forms.Why(WHOLE_BASIS.format(id=basis, contact=name), "basis_whole")
         if loose and data.get("text") is None:

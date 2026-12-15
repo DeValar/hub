@@ -18,6 +18,7 @@ from contextlib import redirect_stdout
 from core import buscli, busstate, clihelp, daemon, forms, i18n, liaison, reducer
 
 CONTACT, FP = "maps-hub", "hb1-abcdefghijklmnopqrstuvwxyz"
+OTHER = "geo-hub"
 S = {"channel": "session", "owner": False}
 L = {**S, "sender": liaison.NAME}
 FORM = {"questions": [{"question": "Send to maps-hub: «Are the tiles ready?»?", "header": "Bus", "multiSelect": False,
@@ -37,6 +38,8 @@ class Stand:
         self.st["bus"] = busstate.empty()
         self.st["bus"].update(enabled=True, crypto_ready=True, me={"fp": "hb1-me", "label": "Hub"})
         self.st["bus"]["contacts"][CONTACT] = {"fp": FP, "label": "Other hub", "status": "known", "verified": True}
+        self.st["bus"]["contacts"][OTHER] = {"fp": FP.replace("a", "b"), "label": "Third hub", "status": "known",
+                                             "verified": True}
 
     def ev(self, type_, entity=None, src="session", **data):
         """The event and the core's refusal of it (None — taken)."""
@@ -57,9 +60,9 @@ class Stand:
                                   owner=True))
         return self.mid()
 
-    def send(self, **what):
+    def send(self, contact=CONTACT, **what):
         """The liaison's `hub bus send maps-hub …` in its turn: (the outgoing record, the refusal)."""
-        why = self.ev("bus.send_requested", None, contact=CONTACT, **what, **L)
+        why = self.ev("bus.send_requested", None, contact=contact, **what, **L)
         return self.st["bus"]["out"].get(f"o{self.seq}"), why
 
     def assert_refused(self, mid, why, o):
@@ -255,6 +258,28 @@ class TextFromWithoutTo(Stand, unittest.TestCase):
                     self.assertIsNone(o)
                     self.assertEqual(forms.code_of(why), "text_not_in_basis", why)
                     self.assertIn("whole words", str(why))
+
+    def test_a_part_to_each_hub_never_twice_to_one(self):
+        """A message without --to may hold words for two hubs: a part goes to each; a second part (or the same words
+        again) to the same hub is a repeat. A message that goes whole goes once, to any hub."""
+        m = self.to_liaison("Tell maps-hub: deploy is at 10:00. Tell geo-hub: the tiles are late.")
+        self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+        o, why = self.send(text_from=m, text="deploy is at 10:00")
+        self.assertIsNone(why)
+        o, why = self.send(OTHER, text_from=m, text="the tiles are late")
+        self.assertIsNone(why)
+        self.assertEqual((o["contact"], o["source"], o["text"]), (OTHER, "maps", "the tiles are late"))
+        for contact, text in ((CONTACT, "the tiles are late"), (CONTACT, "deploy is at 10:00"),
+                              (OTHER, "deploy is at 10:00")):
+            with self.subTest(contact=contact, text=text):
+                o, why = self.send(contact, text_from=m, text=text)
+                self.assertIsNone(o)
+                self.assertEqual(str(why), f"{m} is already sent (or waits for a card)")
+        self.assertEqual(len(self.st["bus"]["out"]), 2)
+        mt = self.to_liaison("Are the tiles ready?", bus_to=CONTACT, bus_to_via="local")   # whole: once
+        self.ev("turn.started", liaison.NAME, src="hook", marker=mt)
+        self.assertIsNone(self.send(text_from=mt)[1])
+        self.assertEqual(str(self.send(text_from=mt)[1]), f"{mt} is already sent (or waits for a card)")
 
     def test_the_owners_and_the_hubs_words_without_to_go_verbatim_too(self):
         for m, source in ((self.owner_says("Tell maps-hub: the tiles are late"), "owner"),
