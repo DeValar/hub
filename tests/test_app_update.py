@@ -986,6 +986,8 @@ class ReturnRequest(Stand):
             return real(path, *a, **kw)
         self.installed("1.2.3", restart=False)   # v1.3.0 waits for the restart: "" would take the switch back
         waiting = self.read("layers", "next.json")
+        self.release("v1.4.0")
+        self.publish("v1.4.0")                   # a newer one meanwhile: the owner asked to go back, not forward
         self.ask("")
         with mock.patch("builtins.open", failing):
             self.assertEqual(self.run_pass(), "unread")
@@ -995,10 +997,12 @@ class ReturnRequest(Stand):
         events = self.events()
         self.assertEqual([e["data"]["text"] for e in events if e["type"] == "owner.notify"],
                          [self.updater()._t("core.update.rollback_unread")])
-        # the page is not told a bare "error" over the waiting restart: a look check draws it again, whole
-        self.assertEqual([e for e in events if e["type"] == "update.checked"], [])
-        from modules.update import update
-        self.assertEqual(update.due(self.state, self.clock[0], 3600, self.clock[0]), ("check", False))   # no owner's restart
+        # the page is drawn again by a look, whole: the waiting restart stays, nothing newer is installed
+        checked = [e["data"] for e in events if e["type"] == "update.checked"]
+        self.assertEqual(len(checked), 1, checked)
+        self.assertNotEqual(checked[0]["result"], "error")
+        self.assertFalse(self.exists("layers", "1.4.0-team"))
+        self.assertFalse(self.exists("update.now") or self.exists("update.install"))
 
     def test_a_request_that_names_no_version_returns_nothing(self):
         self.installed("1.2.3", restart=False)
