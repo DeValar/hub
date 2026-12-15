@@ -213,11 +213,13 @@ function castBlock(c, seq) {
   const box = el("div", "cast");
   const v = player({ seq, path: c.video.path, name: t("web.feed.screencast"), w: c.video.w, h: c.video.h });   // by the message: one file in two messages is two players
   const cap = el("div", "cast-caption");
-  const say = (s) => { cap.textContent = Number.isFinite(s) && s > 0 ? t("web.feed.screencast_length", { time: castClock(s) }) : t("web.feed.screencast"); };
+  const say = (s, to = cap) => { to.textContent = Number.isFinite(s) && s > 0 ? t("web.feed.screencast_length", { time: castClock(s) }) : t("web.feed.screencast"); };
   say(c.seconds);
   if (!(c.seconds > 0)) {   // the apps write "0:00" when they do not know the length: take it from the video
     if (v.readyState >= 1) say(v.duration);
-    else v.onloadedmetadata = () => say(v.duration);   // a property: a re-render replaces the handler, they do not pile up on the cached player
+    // a property: a re-render replaces the handler, they do not pile up on the cached player. The caption is the one where the
+    // player stands when the metadata comes: a row the feed kept (main.js mergeFeed) is not the row this build made
+    else v.onloadedmetadata = () => say(v.duration, v.closest(".cast")?.querySelector(".cast-caption") || cap);
   }
   box.append(v, cap);
   return box;

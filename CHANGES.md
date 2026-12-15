@@ -50,6 +50,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   question about a request, go as before. `hub send` with `--about` or `--for` next to `--to`, `--thread` or
   `--attach` is refused instead of putting those flags into the text. Only for hubs with the bus on; takes effect after
   `hub restart` — thanks: @DeValar (PR #175)
+- The feed no longer rebuilds a message with a picture or a video on every update of the hub: such a row stays as it is
+  while it does not change. In the Clean theme the "Reply" arrow over such a message no longer blinks under a still mouse
+  while sessions are working. Reload the page, no restart needed — thanks: @eniwito (PR #177)
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
