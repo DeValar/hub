@@ -53,6 +53,10 @@ attaches to each session's next message only what it has not seen yet; the page 
 - The feed no longer rebuilds a message with a picture or a video on every update of the hub: such a row stays as it is
   while it does not change. In the Clean theme the "Reply" arrow over such a message no longer blinks under a still mouse
   while sessions are working. Reload the page, no restart needed — thanks: @eniwito (PR #177)
+- A session whose Claude Code or Codex hangs and stops reading its input no longer freezes the whole hub. A message with
+  a picture to such a session held the core: other sessions got nothing and the schedule stood until that process was
+  stopped. Now the message waits for that session alone, the rest of the hub goes on, and a stop of the session ends it.
+  Takes effect after the update's restart.
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
