@@ -250,27 +250,18 @@ html.th-clean.th-clean-footcounts .aside-foot .counts [data-s="fail"]::before { 
 html.th-clean.th-clean-footcounts .aside-foot .slot-sidebar-footer { flex: 1 1 100%; min-height: var(--clean-menu-w); align-items: center;
   padding-inline-start: calc(var(--clean-menu-x) + var(--clean-menu-w) - 12px); }
 html.th-clean .aside-foot .slot-sidebar-footer { display: flex; justify-content: flex-end; flex: 1 1 0; min-width: 0; }
-/* "Enjoying Hub? Star on GitHub" (js/starcard.js): a warm card between the list and ☰ with the limits. No fade of its own: the list's
-   own bottom fade (.list[data-clean-fade~="down"]) runs out above it. 20 star, title 14/20, the rest 12/16, the button the size of every Clean button */
-html.th-clean .star-card { margin: 0 12px 4px; padding: 12px; border-radius: 12px; column-gap: 8px; background: var(--c-star-soft); color: var(--c-t1); }
+/* "Enjoying Hub?" (js/starcard.js, the layout in css/sidebar.css): the stack between the list and ☰ with the limits, as the
+   Figma component Clean/Enjoying stack draws it. No fade of its own: the list's own bottom fade (.list[data-clean-fade~="down"])
+   runs out above it. Title 14/20 Medium, line 12/16 Regular in the theme's font; the mockup's signs, the cross in --c-t2 */
+html.th-clean .star-card { margin: 0 12px; color: var(--c-t1); }
 html.th-clean .star-card::before { display: none; }
-html.th-clean .star-card .star-ic { margin-top: 0; }
-html.th-clean .star-card .star-ic.icon.kit-img[data-clean-mask] { color: var(--c-star); }   /* the theme's icons are masks: the colour is the text's */
-html.th-clean .star-x .icon.kit-img[data-clean-mask] { color: inherit; }
 html.th-clean .star-t { font: 500 var(--c-fs)/var(--c-lh) var(--font); letter-spacing: -0.1px; color: var(--c-t1); }
-html.th-clean .star-s { margin-top: 2px; font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); color: var(--c-t2); }
-html.th-clean .star-x { width: 24px; height: 24px; margin: -4px -4px 0 0; border-radius: 6px; color: var(--c-t2); }
-html.th-clean .star-go { margin-top: 12px; min-height: calc(24px * var(--c-rel)); padding: 3px 8px; border-radius: 8px; background: var(--foreground); color: var(--background);
-  font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); }
-html.th-clean .star-card :is(.star-go, .star-x):focus-visible { outline: 2px solid var(--c-ring); outline-offset: 2px; }
-html.th-clean .star-card[data-state="thanks"] { padding: 10px 12px; }
+html.th-clean .star-s { font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); color: var(--plate-t2); }
+html.th-clean .star-x { color: var(--c-t2); }
+html.th-clean .star-card :is(.star-go, .star-pr, .star-x):focus-visible { outline: 2px solid var(--c-ring); outline-offset: 2px; }
 @media (hover: hover) and (pointer: fine) {
-  html.th-clean .star-x:hover { background: var(--c-hover); color: var(--c-t1); }
-  html.th-clean .star-go:hover { background: color-mix(in oklch, var(--foreground) 85%, var(--background)); }
-}
-@media (pointer: coarse) {
-  html.th-clean .star-x { position: relative; width: 36px; height: 36px; margin: -10px -10px 0 0; }
-  html.th-clean .star-x::after { content: ""; position: absolute; inset: -4px; }   /* the look stays 36; the hit area is 44 */
+  html.th-clean .star-plate > a:hover { background-color: var(--c-hover); }
+  html.th-clean .star-x:hover { color: var(--c-t1); }
 }
 /* the row stays within its margins (on the left — ☰ with a dot): windows that do not fit entirely wrap to a second line and are cut off
    (height is exactly one line), the first ones — "5h" and "week" — stay; the full list is in the row tooltip */

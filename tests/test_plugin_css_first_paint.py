@@ -64,7 +64,8 @@ class PluginCss(PageInChrome):
         self.plugin(["web/narrow.css", "../x.css", "/etc/a.css", "web/a b.css", "web/n.js", "web/narrow.css", 7, "web/ok-2.css"])
         code, body = self.req("GET", "/")
         links = re.findall(rb'<link rel="stylesheet" href="(/ext/[^"]+)" data-plugin="([^"]+)"', body)
-        self.assertEqual(links, [(b"/ext/narrow/web/narrow.css", b"narrow"), (b"/ext/narrow/web/ok-2.css", b"narrow")])
+        # bundled Flow names its own sheet too
+        self.assertEqual(links, [(b"/ext/flow/flow.css", b"flow"), (b"/ext/narrow/web/narrow.css", b"narrow"), (b"/ext/narrow/web/ok-2.css", b"narrow")])
         self.assertEqual(self.req("GET", "/ext/narrow/web/narrow.css")[0], 200)
         self.assertLess(body.index(links[0][0]), body.index(b"</head>"))
         self.assertGreater(body.index(links[0][0]), body.rindex(b'<link rel="stylesheet" href="/static', 0, body.index(links[0][0])))   # after the core's own

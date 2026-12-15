@@ -103,7 +103,7 @@ def raw_shots(work, chrome_port, demo, shell_url, langs):
             def out(name, kind=kind, theme=theme, clip=clip, scale=scale):
                 return [{"shot": os.path.join(work, f"{kind}-{name}-{theme}.png"), "clip": clip, "scale": scale},
                         {"eval": rd.SCAN}]
-            steps += [{"size": [w, h], "scheme": theme}, {"touch": True}, {"local": {"hub.star": "gone", "hub.theme": '{"id":"core:clean"}'}},
+            steps += [{"size": [w, h], "scheme": theme}, {"touch": True}, {"local": {"hub.star": "gone", "hub.review": "gone", "hub.theme": '{"id":"core:clean"}'}},
                       {"go": demo, "look": None}, {"sleep": 2500}, {"eval": FIX}, {"eval": rd.NO_SETUP_BAR}, *out("hub"),
                       {"go": demo + "#/s/api", "look": None}, {"sleep": 2500}, {"eval": FIX}, {"eval": rd.NO_SETUP_BAR}, *out("ask"),
                       {"go": demo + "#/s/web", "look": None}, {"sleep": 2500}, {"eval": FIX}, {"eval": rd.NO_SETUP_BAR}, *out("work"),

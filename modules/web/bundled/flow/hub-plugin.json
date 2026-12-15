@@ -5,5 +5,6 @@
   "why": "At a glance you see where work is going on and who waits for whom; the replay shows how the day went",
   "version": "1.4.0",
   "hub": "^1.1",
-  "web": "main.js"
+  "web": "main.js",
+  "css": ["flow.css"]
 }

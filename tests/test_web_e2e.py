@@ -60,6 +60,14 @@ def inherited_test(test):
     return next(c for c in type(test).__mro__ if name in c.__dict__) is not type(test)
 
 
+STAR_SIGNS = ("(() => { const c = document.getElementById('star-card'), f = (n) => n && [n.getAttribute('viewBox'), Math.round(n.getBoundingClientRect().width),"
+              " n.querySelectorAll('path').length, n.querySelectorAll('*').length, getComputedStyle(n.querySelector('path')).fill];"
+              " return [f(c.querySelector('[data-plate=\"review\"] .star-sign svg')), f(c.querySelector('[data-plate=\"star\"] .star-sign svg')),"
+              " [...c.querySelectorAll('.star-x')].map((x) => f(x.querySelector('svg'))), c.querySelectorAll('use, .kit-img').length]; })()")
+# the designer's three signs: Product Hunt's mark (its red, the P cut out of the circle), the filled star in the star's yellow, the
+# cross 12 in the colour of the cross's text — one path each, the same in Classic and Clean
+STAR_SIGNS_SEEN = [["0 0 22 22", 22, 1, 1, "rgb(255, 94, 80)"], ["0 0 18 18", 18, 1, 1, "rgb(255, 191, 36)"]]
+
 class PageInChrome(test_web.WebTest):
     def setUp(self):
         # a class named whole (`tests.test_web_e2e.CleanTheme`) loads everything it inherits; load_tests below keeps only
@@ -1149,7 +1157,7 @@ class PageInChrome(test_web.WebTest):
         self.ev("session.started", "a", session_id="s-a")
         self.turn("a", "where is the lighthouse?", said="Kept answer about the lighthouse")
         url = f"http://127.0.0.1:{self.port}/#/s/a"
-        kept = "localStorage.getItem('hub.first_screen.v1')"
+        kept = "localStorage.getItem('hub.first_screen.v2')"
         got = self.page({"go": url}, {"wait": "Kept answer about the lighthouse", "ms": 15000}, {"go": "about:blank"},
                         {"go": url}, {"wait": "Kept answer about the lighthouse", "ms": 15000}, {"eval": kept})
         self.assertIsNone(got[-1]["eval"], "a browser keeps nothing")
@@ -1177,6 +1185,104 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"go": "about:blank"}, {"go": url, "init": self.APP_CACHE},
                         {"wait": "Answer of the new conversation", "ms": 15000}, {"eval": self.FEED_ASKED})
         self.assertIn("0", got[-1]["eval"], "a conversation the kept rows are not of: its whole feed")
+
+    # the app's kept entry made two ways from the live page: the whole snapshot (what the store held before) and the first
+    # screen's view (appcache.pack); window.__kept — the feeds kept, once both are in the store
+    KEEP_BOTH = ("Promise.all([import('/static/js/appcache.js'), import('/static/js/timeline.js'), import('/static/js/state.js')])"
+                 ".then(([a, t, s]) => { const f = t.keptFeeds(a.FEEDS, a.ROWS), { timelines, ...whole } = s.S.snap;"
+                 " localStorage.setItem('test.whole', JSON.stringify({ v: 2, at: Date.now(), snap: whole, feeds: f }));"
+                 " localStorage.setItem('test.packed', a.pack(s.S.snap, f)); window.__kept = f.map((x) => x.name).sort(); }); 1")
+    # the list and the open chat as drawn; the digits aside (an "ago" may turn between two loads)
+    DRAWN = "[document.getElementById('list').outerHTML, document.getElementById('main').outerHTML].map((h) => h.replace(/\\d+/g, '#'))"
+
+    def kept_start(self, url, entry, theme):
+        """The app's cold start with no hub to answer, from the entry the test put at `entry`: what it draws."""
+        keep = f"localStorage.setItem('hub.first_screen.v2', localStorage.getItem('{entry}'));"
+        got = self.page({"local": {"hub.theme": json.dumps({"id": theme})}}, {"go": "about:blank"},
+                        {"go": url, "init": self.APP_CACHE + self.NO_STREAM + keep},
+                        {"until": "document.documentElement.classList.contains('from-cache')"
+                                  " && !!document.querySelector('.feed')?.textContent.includes('Answer about the north pier')", "ms": 8000},
+                        {"sleep": 600}, {"eval": self.DRAWN})
+        self.assertTrue(got[3]["until"], f"{entry} in {theme}: no kept screen")
+        return got[-1]["eval"]
+
+    def test_the_kept_first_screen_draws_what_the_whole_snapshot_draws(self):
+        # a big hub kept nothing (#179): its whole snapshot was over the store's cap. The app now keeps the first screen's
+        # view — the sessions' fields the list and the chat draw, the live jobs, the delivery states of the kept rows — and
+        # the screen drawn from it is the one drawn from the whole snapshot, in Classic and in Clean
+        import time as _t
+        for n in ("pier", "dock", "crane", "buoy", "tug"):
+            self.ev("session.requested", n, session_id=f"s-{n}", cwd=f"/w/{n}", about=f"Keeps the {n}", **self.OWNER)
+            self.ev("session.started", n, session_id=f"s-{n}")
+        self.turn("pier", "how is the north pier?", said="Answer about the north pier")
+        self.ev("permission.requested", "pier", request_id="r1", tool="AskUserQuestion", interactive=True,
+                input={"questions": [{"question": "Paint it?", "options": [{"label": "Yes"}, {"label": "No"}]}]})
+        self.ev("permission.answered", "pier", request_id="r1", behavior="allow", answers={"Paint it?": "Yes"},
+                client_id="c1", **self.OWNER)                          # its answered[]: nothing the screen draws
+        self.j.append("message.received", None, {"to": "pier", "text": "and the south one?", **self.OWNER})   # queued
+        self.ev("schedule.set", "pier-daily", session="pier", every="1d", prompt="Walk the pier", channel="cli", owner=True)
+        self.ev("schedule.set", "pier-old", session="pier", every="1d", prompt="Old walk", channel="cli", owner=True)
+        self.j.append("schedule.remove_requested", "pier-old", {"channel": "cli", "owner": True}, ts=_t.time())
+        self.turn("dock", "check the dock", said="Answer about the dock", done=False)   # busy, with a "working on"
+        self.ev("session.recap", "dock", text="Measures the dock", by="watch", channel="core")
+        self.turn("crane", "lift it", said="Answer about the crane")    # an unread reply
+        self.ev("session.parked", "buoy", channel="core", why="idle")
+        self.j.append("catalog.loaded", None, {"tools": {"stripe@s": {"kind": "plugin", "risk": ["money"], "path": "/x"}}})
+        self.ev("turn.started", "tug", marker=None, prompt_head="x")      # a tool and a question waiting for the owner
+        self.ev("tools.requested", "tug", tool="stripe@s", why="invoice", channel="session", owner=False, sender="tug")
+        self.ev("tools.granted", "tug", tool="stripe@s", channel="session", owner=False, sender="hub")   # the owner decides
+        self.ev("permission.requested", "tug", request_id="r2", tool="AskUserQuestion", interactive=True,
+                input={"questions": [{"question": "Tow it?", "options": [{"label": "Yes"}, {"label": "No"}]}]})
+        url = f"http://127.0.0.1:{self.port}/#/s/pier"
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/crane", "init": self.APP_CACHE},
+                        {"wait": "Answer about the crane", "ms": 15000}, {"eval": "location.hash = '#/s/pier'; 1"},
+                        {"wait": "Answer about the north pier", "ms": 15000}, {"sleep": 1500}, {"eval": self.KEEP_BOTH},
+                        {"until": "window.__kept", "ms": 10000}, {"eval": "[localStorage.getItem('test.packed'), window.__kept]"})
+        packed, kept = got[-1]["eval"]
+        self.assertEqual(kept, ["crane", "pier"])
+        view = json.loads(packed)["snap"]
+        by = {s["name"]: s for s in view["sessions"]}
+        # what grows with the hub is not kept: the answers a session got, the ended jobs, the states of rows not kept
+        self.assertNotIn("answered", by["pier"])
+        self.assertEqual([j["id"] for j in view["schedule"]], ["pier-daily"])
+        self.assertTrue(view["messages"])
+        self.assertEqual([r["state"] for r in by["tug"]["requests"]], ["needs-owner"])
+        self.assertEqual(by["dock"]["recap"]["text"], "Measures the dock")
+        for theme in ("core:classic", "core:clean"):
+            self.assertEqual(self.kept_start(url, "test.packed", theme), self.kept_start(url, "test.whole", theme), theme)
+
+    def test_a_hub_over_the_old_cap_still_has_its_kept_screen(self):
+        # #179: a hub whose snapshot without feeds is over the store's cap (MAX) kept nothing — every cold start waited for
+        # the network. Its first screen is kept now; an entry of the earlier page (the whole snapshot) is gone at the first save
+        import time as _t
+        self.ev("session.requested", "pier", session_id="s-pier", cwd="/w", **self.OWNER)
+        self.ev("session.started", "pier", session_id="s-pier")
+        self.turn("pier", "how is the north pier?", said="Answer about the north pier")
+        self.ev("session.requested", "dock", session_id="s-dock", cwd="/w", **self.OWNER)
+        self.ev("session.started", "dock", session_id="s-dock")
+        text = "Walk the dock and write what changed since the last walk. " * 90
+        for i in range(400):   # a week of ended jobs, as a busy hub has (the issue's: 873 done and removed)
+            self.j.append("schedule.set", f"walk-{i}", {"session": "dock", "at": _t.time() + 3600, "prompt": text, "channel": "cli", "owner": True})
+            self.j.append("schedule.remove_requested", f"walk-{i}", {"channel": "cli", "owner": True}, ts=_t.time())
+        self.settle()   # the page gets the big hub once, not a snapshot per job
+        url = f"http://127.0.0.1:{self.port}/#/s/pier"
+        old = "localStorage.setItem('hub.first_screen.v1', JSON.stringify({ v: 1, snap: { sessions: [] }, feeds: [] }));"
+        size = ("import('/static/js/state.js').then((s) => { const { timelines, ...rest } = s.S.snap;"
+                " window.__size = JSON.stringify(rest).length; }); 1")
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.APP_CACHE + old},
+                        {"wait": "Answer about the north pier", "ms": 30000}, {"eval": size}, {"until": "window.__size", "ms": 10000},
+                        {"eval": "import('/static/js/appcache.js').then((a) => { window.__max = a.MAX; }); 1"},
+                        {"until": "window.__max", "ms": 10000}, {"eval": "[window.__size, window.__max]"}, {"go": "about:blank"})
+        whole, cap = got[-2]["eval"]
+        self.assertGreater(whole, cap, "the hub of this test is over the cap")
+        got = self.page({"go": url, "init": self.APP_CACHE + self.NO_STREAM},
+                        {"until": "document.documentElement.classList.contains('from-cache')"
+                                  " && !!document.querySelector('.feed')?.textContent.includes('Answer about the north pier')", "ms": 8000},
+                        {"eval": "[localStorage.getItem('hub.first_screen.v1'), localStorage.getItem('hub.first_screen.v2').length]"})
+        self.assertTrue(got[1]["until"], "the big hub is on the screen with no hub to answer")
+        gone, kept = got[-1]["eval"]
+        self.assertIsNone(gone, "the earlier page's entry is gone")
+        self.assertLess(kept, cap)
 
     def test_a_page_the_app_started_from_an_earlier_document_reloads_once(self):
         # the app answers the hub's document from its store at once (an earlier copy) and asks the hub beside: a page whose
@@ -9819,10 +9925,19 @@ class PageInChrome(test_web.WebTest):
         said = f"Here: {pathlib.Path(root, 'proj/shots/m&n.png').as_uri()}"
         self.ev("session.said", "a", text=said)
         self.ev("turn.result", "a", text=said)
+        # The address in the text (file:///…/m%26n.png) was read with decodeURI, which keeps an escaped "&": the page asked
+        # where m%26n.png leads — nowhere, so the address stayed text — and until that answer the preview under it asked
+        # for m%26n.png, so a click then (a slow page: the nightly run) named that. Now the address becomes a link to the
+        # file, and the preview asks for the file itself
+        linked = "[...document.querySelectorAll('.feed a[data-path]')].map((a) => a.dataset.path.split('/').pop())"
         got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"wait": "Here"},
+                        {"until": f"{linked}.length > 0", "ms": 8000}, {"eval": linked},
                         {"until": "!!document.querySelector('.feed .thumbs img')"},
+                        {"eval": "decodeURIComponent(document.querySelector('.feed .thumbs img').getAttribute('src').split('path=')[1].split('&')[0])"},
                         {"eval": "document.querySelector('.feed .thumbs img').click(), 1"}, {"sleep": 200},
                         {"eval": "document.querySelector('.lightbox .lb-name')?.textContent"})
+        self.assertEqual(got[3]["eval"], ["m&n.png"], got[2])
+        self.assertEqual(got[5]["eval"].split("/").pop(), "m&n.png")
         self.assertEqual(got[-1]["eval"], "m&n.png")
 
     def test_a_picture_path_that_is_not_a_file_stays_text_once_the_server_answers(self):
@@ -14584,10 +14699,17 @@ class PageInChrome(test_web.WebTest):
         # "Hubs on this computer" came with its own request and was put into the tab when it answered, pushing down everything
         # under it (the Advanced block and the line after it, 0.009 on a desktop); the frame (title, hint, room for the
         # usual one hub, the Advanced line) is there at once and the list only fills it
+        # The stand is most hubs: no "Phone" block under it. A team tree's embed names a hub-connect server, and that block,
+        # come with its own answer while the list was held, moved the line by its own height — not what is checked here
+        from unittest import mock
+        nobuild = mock.patch("core.embed.file", lambda rel, repo=None: None)
+        nobuild.start()
+        self.addCleanup(nobuild.stop)
         slow = ("const f = window.fetch; window.fetch = (u, o) => String(u).includes('/api/instances') "
                 "? new Promise((go) => setTimeout(() => go(f(u, o)), 1500)) : f(u, o);")
         probe = ("(() => { const w = document.querySelector('.instances-wrap'); if (!w) return null; const hint = [...document.querySelectorAll('.settings-groups > p.hint')].pop(); "
-                 "return [!!w.querySelector('.inst-wait'), !!w.querySelector('section.instances:not(.inst-wait)'), hint ? Math.round(hint.getBoundingClientRect().top) : null]; })()")
+                 "return [!!w.querySelector('.inst-wait'), !!w.querySelector('section.instances:not(.inst-wait)'), hint ? Math.round(hint.getBoundingClientRect().top) : null, "
+                 "document.querySelector('.phone-wrap')?.childElementCount ?? 0]; })()")
         got = self.page({"go": f"http://127.0.0.1:{self.port}/#/settings/general", "look": None, "init": slow},
                         {"until": "!!document.querySelector('.instances-wrap .inst-wait')", "ms": 6000}, {"eval": probe},
                         {"until": "!!document.querySelector('.instances-wrap section.instances:not(.inst-wait)')", "ms": 8000}, {"eval": probe})
@@ -14595,6 +14717,7 @@ class PageInChrome(test_web.WebTest):
         before, after = got[2]["eval"], got[4]["eval"]
         self.assertEqual(before[:2], [True, False], before)    # the frame, not the list yet
         self.assertEqual(after[:2], [False, True], after)      # the list came, the frame is gone
+        self.assertEqual([before[3], after[3]], [0, 0], (before, after))   # nothing else came into the tab meanwhile
         # the line under the block is where the frame put it, give or take the one row the frame keeps room for (this test hub lists no hub)
         self.assertLessEqual(abs(after[2] - before[2]), 70, (before, after))
 
@@ -17456,18 +17579,29 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(evals[6], False)
         self.assertEqual(evals[7], False)   # opened — the core learned it was read
 
-    # records from the first script on: every layout shift (not after input) with the nodes that moved, and, on each frame
-    # where the Flow view is in the page, where its title, controls and canvas stand
+    # records from the first script on: every layout shift (not after input) with the nodes that moved (where from, where to,
+    # when, and what the page's main column held then — a red names its cause), and, on each frame where the Flow view is
+    # in the page, where its title, controls and canvas stand
     FLOW_TRACE = ("window.__shifts = []; window.__frames = []; "
+                  "const box = (r) => [r.x, r.y, r.width, r.height].map(Math.round).join(','); "
                   "new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) "
                   "window.__shifts.push([Math.round(e.value * 1000) / 1000, (e.sources || []).map((x) => "
-                  "x.node ? (x.node.className || x.node.nodeName || '') + '' : '?').join(' ')]); })"
+                  "(x.node ? (x.node.className || x.node.nodeName || '') + '' : '?') + ` ${box(x.previousRect)}>${box(x.currentRect)}`).join(' ') "
+                  "+ ` @${Math.round(e.startTime)} main: ` + [...(document.querySelector('main')?.children || [])].filter((c) => c.getClientRects().length)"
+                  ".map((c) => `${c.className}:${Math.round(c.getBoundingClientRect().height)}`).join(' ')]); })"
                   ".observe({type: 'layout-shift', buffered: true}); "
                   "const at = (q) => { const n = document.querySelector(q); if (!n) return null; const b = n.getBoundingClientRect(); "
                   "return b.width && b.height ? [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)] : null; }; "
                   "const tick = () => { if (document.querySelector('.flow')) window.__frames.push(['.flow-bar h2', '.flow-controls', "
                   "'.flow canvas'].map(at)); if (window.__frames.length < 400) requestAnimationFrame(tick); }; "
                   "requestAnimationFrame(tick);")
+    # a slow page (the nightly run under load): a stylesheet the page adds to <head> while it runs comes 1.5 s late —
+    # what the view needs from its first frame is in the page's own <head>; __late counts the sheets still held
+    LATE_SHEETS = ("window.__late = 0; { const a0 = HTMLHeadElement.prototype.append; HTMLHeadElement.prototype.append = function (...n) { "
+                   "const late = n.filter((x) => x instanceof HTMLLinkElement && x.rel === 'stylesheet'); "
+                   "if (!late.length) return a0.apply(this, n); window.__late += late.length; "
+                   "setTimeout(() => { a0.apply(this, late); window.__late -= late.length; }, 1500); "
+                   "return a0.apply(this, n.filter((x) => !late.includes(x))); }; } ")
 
     def test_flow_opens_without_layout_shifts_and_shows_its_controls_from_the_first_frame(self):
         # owner's requirement for the Flow screen: no layout shifts while it loads, the controls that can be shown are
@@ -17483,11 +17617,13 @@ class PageInChrome(test_web.WebTest):
             for width, height in ((390, 844), (1440, 900)):
                 got = self.page({"go": "about:blank", "look": None}, {"local": {"hub.theme": json.dumps({"id": theme})}},
                                 {"shot": os.path.join(self.state, "flow-cls.png"), "width": width, "height": height},
-                                {"go": f"{base}/#/flow", "look": None, "init": self.FLOW_TRACE},
-                                {"until": "!!document.querySelector('.flow canvas')", "ms": 10000}, {"sleep": 2000},
+                                {"go": f"{base}/#/flow", "look": None, "init": self.LATE_SHEETS + self.FLOW_TRACE},
+                                {"until": "!!document.querySelector('.flow canvas')", "ms": 10000},
+                                {"until": "window.__late === 0", "ms": 10000}, {"sleep": 1000},
                                 {"eval": "[window.__shifts, window.__frames]"})
                 what = (theme, width)
                 self.assertTrue(got[4]["until"], what)
+                self.assertTrue(got[5]["until"], (what, "a held stylesheet never landed"))
                 shifts, frames = got[-1]["eval"]
                 # Google's "good" limit for the whole load (the page around the view moves a little as the list fills)
                 self.assertLessEqual(round(sum(v for v, _ in shifts), 3), 0.1, (what, shifts))
@@ -21283,11 +21419,30 @@ class PageInChrome(test_web.WebTest):
         self.assertIn("a:work", got[2]["eval"])
         self.assertFalse(got[-1]["eval"])
 
-    # the "Star on GitHub" card over the footer of the list: what it is, and where it stands
-    STAR = ("(() => { const c = document.getElementById('star-card'); if (!c) return null; const a = c.querySelector('a');"
-            " return [c.querySelector('.star-t')?.textContent, a?.textContent, a?.getAttribute('href'), a?.target, a?.rel,"
-            " c.previousElementSibling?.id, c.nextElementSibling?.id, localStorage.getItem('hub.star'), c.dataset.state]; })()")
-    STAR_NO_TAB = "(document.addEventListener('click', (e) => { if (e.target.closest('.star-go')) e.preventDefault(); }, true), 1)"   # the tests open no GitHub
+    # the "Enjoying Hub?" stack over the footer of the list (js/starcard.js): its plates in the order of the page (the front one
+    # first), each with its title, line and link; where the stack stands; what this browser keeps; whether it is open
+    STAR = ("(() => { const c = document.getElementById('star-card'); if (!c) return null;"
+            " const plates = [...c.querySelectorAll('.star-plate')].map((p) => { const a = p.querySelector('a');"
+            " return [p.dataset.plate, a?.querySelector('.star-t')?.textContent, a?.querySelector('.star-s')?.textContent,"
+            " a?.getAttribute('href'), a?.target, a?.rel]; });"
+            " return {plates, around: [c.previousElementSibling?.id, c.nextElementSibling?.id], open: c.dataset.open === '1',"
+            " kept: [localStorage.getItem('hub.star'), localStorage.getItem('hub.review')]}; })()")
+    # which controls a pointer reaches at their centre (not covered by the other plate), and whether the plates overlap
+    STAR_HIT = ("(() => { const c = document.getElementById('star-card'); if (!c) return null;"
+                " const hit = (s) => { const n = c.querySelector(s); if (!n) return null; const r = n.getBoundingClientRect();"
+                " const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!h && (h === n || n.contains(h)); };"
+                " const box = (s) => c.querySelector(s)?.getBoundingClientRect();"
+                " const s = box('[data-plate=\"star\"]'), r = box('[data-plate=\"review\"]');"
+                " return {review: [hit('[data-plate=\"review\"] .star-pr'), hit('[data-plate=\"review\"] .star-x')],"
+                " star: [hit('[data-plate=\"star\"] .star-go'), hit('[data-plate=\"star\"] .star-x')],"
+                " peek: s && r ? Math.round(r.top - s.top) : null, apart: s && r ? s.bottom <= r.top + 0.5 : null,"
+                " heights: [s && Math.round(s.height), r && Math.round(r.height)], gap: s && r ? Math.round(r.top - s.bottom) : null,"
+                " widths: [s && Math.round(s.width), r && Math.round(r.width)], card: Math.round(c.getBoundingClientRect().width)}; })()")
+    STAR_NO_TAB = "(document.addEventListener('click', (e) => { if (e.target.closest('.star-go, .star-pr')) e.preventDefault(); }, true), 1)"   # the tests open no GitHub, no Product Hunt
+    # a plate is one link: its title and line inside it, its own page in a new tab with no opener
+    REVIEW = ["review", "Review on Product Hunt", "Takes a minute, helps a lot", "https://www.producthunt.com/products/hub-20/reviews",
+              "_blank", "noopener noreferrer"]
+    STARRED = ["star", "Star on GitHub", "Help developers find Hub", "https://github.com/icons8/hub", "_blank", "noopener noreferrer"]
 
     def star_stand(self):
         self.ev("session.requested", "hub", session_id="s-h", cwd="/h", kind="hub", channel="cli", owner=True)
@@ -21313,63 +21468,186 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"until": "!!document.getElementById('star-card')", "ms": 8000}, {"eval": self.STAR},
                         {"eval": "[...document.getElementById('star-card').querySelectorAll('button, a')].map((b) => b.className)"})
         self.assertTrue(got[0]["until"])
-        # the text, a plain link to the repository in a new tab with no opener, the place: the list, the card, then the footer
-        self.assertEqual(got[1]["eval"], ["Enjoying Hub?", "Star on GitHub", "https://github.com/icons8/hub", "_blank",
-                                         "noopener noreferrer", "list", "aside-foot", None, "ask"])
-        self.assertEqual(got[2]["eval"], ["star-x", "btn solid star-go"])   # the order of Tab: the cross, then the button
-        got = self.page({"eval": "(document.querySelector('.star-x').click(), 1)"}, {"until": "!document.getElementById('star-card')"},
-                        {"eval": "localStorage.getItem('hub.star')"}, {"go": "about:blank"}, {"go": url},
+        # two plates, the review in front (first), the star behind it; plain links in a new tab with no opener; the place: the
+        # list, the stack, then the footer
+        self.assertEqual(got[1]["eval"], {"plates": [self.REVIEW, self.STARRED], "around": ["list", "aside-foot"], "open": False,
+                                          "kept": [None, None]})
+        # the order of Tab: the front plate's cross and link, then the plate behind
+        self.assertEqual(got[2]["eval"], ["star-x", "star-pr", "star-x", "star-go"])
+        # each cross closes only its own plate, for good in this browser: the other one stays, alone, and a reload changes nothing
+        got = self.page({"eval": "(document.querySelector('[data-plate=\"review\"] .star-x').click(), 1)"},
+                        {"until": "document.querySelectorAll('#star-card .star-plate').length === 1"}, {"eval": self.STAR},
+                        {"go": "about:blank"}, {"go": url}, {"until": "!!document.getElementById('star-card')", "ms": 8000},
+                        {"sleep": 500}, {"eval": self.STAR})
+        self.assertTrue(got[1]["until"])
+        self.assertEqual(got[2]["eval"]["plates"], [self.STARRED])
+        self.assertEqual(got[2]["eval"]["kept"], [None, "gone"])
+        self.assertEqual(got[-1]["eval"]["plates"], [self.STARRED])
+        got = self.page({"eval": "(document.querySelector('[data-plate=\"star\"] .star-x').click(), 1)"},
+                        {"until": "!document.getElementById('star-card')"}, {"eval": "localStorage.getItem('hub.star')"},
+                        {"go": "about:blank"}, {"go": url},
                         {"until": "!!document.querySelector('#list li[data-m=\"hub\"]')"}, {"sleep": 800}, {"eval": self.STAR})
         self.assertTrue(got[1]["until"])
         self.assertEqual(got[2]["eval"], "gone")
-        self.assertIsNone(got[-1]["eval"])   # reloaded: the hub has answered, the card does not return
+        self.assertIsNone(got[-1]["eval"])   # reloaded: the hub has answered, both plates were closed, nothing returns
 
-    def test_the_star_button_opens_the_repository_says_thanks_and_goes_for_good(self):
-        # the button is a link; after the click "Thanks for the star" for 3 s, then the card leaves and stays away
+    def test_the_star_stack_shows_one_plate_and_opens_both_under_the_pointer(self):
+        # Like a stack of notices: at rest only the front plate (the review) can be used, with no cross; the star plate is an
+        # empty strip 40 high and 95% wide behind it, 10 of it over the front one. The pointer over the stack opens it: both
+        # plates whole, 60 high, 8 apart, each with its cross; the pointer away folds it again
+        self.star_stand()
+        self.star_answer()
+        got = self.page({"size": [1440, 900]}, {"go": f"http://127.0.0.1:{self.port}/#/"},
+                        {"until": "!!document.getElementById('star-card')", "ms": 8000}, {"sleep": 400}, {"eval": self.STAR_HIT},
+                        {"hover": "#star-card [data-plate=\"review\"] .star-s"}, {"sleep": 500}, {"eval": self.STAR_HIT},
+                        {"hover": "#aside-foot"}, {"sleep": 500}, {"eval": self.STAR_HIT})
+        folded, opened, again = got[4]["eval"], got[7]["eval"], got[-1]["eval"]
+        self.assertEqual(folded["review"], [True, False])    # the front plate: its link; its cross shows only when open
+        self.assertEqual(folded["star"], [False, False])     # the one behind: covered
+        self.assertFalse(folded["apart"])
+        self.assertEqual((folded["peek"], folded["heights"]), (10, [40, 60]), folded)
+        self.assertEqual(folded["widths"][1], folded["card"])
+        self.assertAlmostEqual(folded["widths"][0], folded["card"] * 0.95, delta=1)
+        self.assertEqual(opened["review"], [True, True])
+        self.assertEqual(opened["star"], [True, True])       # under the pointer both are whole and can be used
+        self.assertTrue(opened["apart"], opened)
+        self.assertEqual((opened["heights"], opened["gap"], opened["widths"]), ([60, 60], 8, [opened["card"]] * 2), opened)
+        self.assertEqual(again["star"], [False, False])      # the pointer left: folded again
+        self.assertFalse(again["apart"])
+
+    def test_a_tap_opens_the_star_stack_on_a_touch_screen_and_a_tap_elsewhere_folds_it(self):
+        # no pointer to hover on a phone: the first tap on the folded stack opens it (it does not follow the front link: the
+        # person has not seen the plates yet); open, a tap on a plate is its link; a tap elsewhere folds it. Open, the stack
+        # is as wide as folded, the whole column
+        self.star_stand()
+        self.star_answer()
+        got = self.page({"size": [390, 844]}, {"touch": True}, {"go": f"http://127.0.0.1:{self.port}/#/sessions"},
+                        {"until": "!!document.getElementById('star-card')?.offsetWidth", "ms": 8000}, {"sleep": 400},
+                        {"eval": self.STAR_HIT}, {"eval": "window.__went = 0; document.addEventListener('click', (e) => {"
+                                                          " if (e.target.closest('.star-pr, .star-go')) { window.__went += !e.defaultPrevented; e.preventDefault(); } }); 1"},
+                        {"tap": "#star-card [data-plate=\"review\"] .star-s"}, {"sleep": 400},
+                        {"eval": self.STAR_HIT}, {"eval": "[document.getElementById('star-card').dataset.open, window.__went]"},
+                        {"tap": "#aside-foot"}, {"sleep": 400}, {"eval": self.STAR_HIT}, {"touch": False})
+        self.assertEqual(got[5]["eval"]["star"], [False, False])
+        self.assertEqual(got[5]["eval"]["review"], [True, False])
+        self.assertEqual(got[9]["eval"]["star"], [True, True])
+        self.assertEqual(got[9]["eval"]["widths"], [got[9]["eval"]["card"]] * 2)
+        self.assertEqual(got[10]["eval"], ["1", 0])   # opened, the link was not followed
+        self.assertEqual(got[-2]["eval"]["star"], [False, False])
+
+    def test_a_link_of_the_star_stack_opens_its_page_and_closes_only_its_plate(self):
+        # each plate's link opens its page in a new tab and closes that plate for good, with no thank-you line (the page cannot
+        # know the star or the review was given); the other plate stays
         self.star_stand()
         self.star_answer()
         url = f"http://127.0.0.1:{self.port}/#/"
         got = self.page({"go": url}, {"until": "!!document.getElementById('star-card')", "ms": 8000}, {"eval": self.STAR_NO_TAB},
                         {"eval": "(document.querySelector('.star-go').click(), 1)"},
-                        {"until": "document.getElementById('star-card')?.dataset.state === 'thanks'"}, {"eval": self.STAR},
-                        {"eval": "document.getElementById('star-card').innerText.trim()"},
-                        {"until": "!document.getElementById('star-card')", "ms": 8000}, {"eval": self.STAR},
-                        {"eval": "localStorage.getItem('hub.star')"}, {"go": "about:blank"}, {"go": url},
+                        {"until": "document.querySelectorAll('#star-card .star-plate').length === 1"}, {"eval": self.STAR},
+                        {"eval": "(document.querySelector('.star-pr').click(), 1)"}, {"until": "!document.getElementById('star-card')"},
+                        {"eval": "[localStorage.getItem('hub.star'), localStorage.getItem('hub.review')]"},
+                        {"go": "about:blank"}, {"go": url},
                         {"until": "!!document.querySelector('#list li[data-m=\"hub\"]')"}, {"sleep": 800}, {"eval": self.STAR})
         self.assertTrue(got[4]["until"])
-        self.assertEqual(got[5]["eval"][-1], "thanks")
-        self.assertEqual(got[5]["eval"][-2], "gone")   # written at the click: a reload during the 3 s does not bring the card back
-        self.assertEqual(got[6]["eval"], "Thanks for the star")
+        self.assertEqual(got[5]["eval"]["plates"], [self.REVIEW])
+        self.assertEqual(got[5]["eval"]["kept"], ["gone", None])
         self.assertTrue(got[7]["until"])
-        self.assertIsNone(got[8]["eval"])
-        self.assertEqual(got[9]["eval"], "gone")
+        self.assertEqual(got[8]["eval"], ["gone", "gone"])
         self.assertIsNone(got[-1]["eval"])
 
-    def test_the_star_card_in_classic_draws_the_pages_own_icons(self):
-        # Classic: the star and the cross are the sprite's icons (m_outlined, like every other sign of the page), not masks of Clean's files
+    def test_a_browser_that_closed_the_former_star_card_sees_only_the_review(self):
+        # the former card (one plate, a star) wrote hub.star = "gone": that answer stays — the star does not come back; the
+        # review is a new question, so its plate shows, alone
+        self.star_stand()
+        self.star_answer()
+        got = self.page({"go": "about:blank"}, {"local": {"hub.star": "gone"}}, {"go": f"http://127.0.0.1:{self.port}/#/"},
+                        {"until": "!!document.getElementById('star-card')", "ms": 8000}, {"sleep": 400}, {"eval": self.STAR})
+        self.assertEqual(got[-1]["eval"]["plates"], [self.REVIEW])
+        self.assertEqual(got[-1]["eval"]["kept"], ["gone", None])
+
+    def test_a_mouse_click_on_a_plate_does_not_keep_the_star_stack_open_after_the_mouse_leaves(self):
+        # a real click on the front link (the tab is not opened here) closes that plate and hands the focus to the other one's
+        # cross; the mouse then leaves: the stack folds, the cross hides — a click's focus is not the keyboard's
+        self.star_stand()
+        self.star_answer()
+        crossed = "getComputedStyle(document.querySelector('#star-card .star-x')).opacity"
+        got = self.page({"size": [1440, 900]}, {"go": f"http://127.0.0.1:{self.port}/#/"},
+                        {"until": "!!document.getElementById('star-card')?.offsetWidth", "ms": 8000}, {"sleep": 400},
+                        {"eval": self.STAR_NO_TAB}, {"hover": "#star-card [data-plate=\"review\"] .star-s"}, {"sleep": 300},
+                        {"mclick": "#star-card [data-plate=\"review\"] .star-s"},
+                        {"until": "document.querySelectorAll('#star-card .star-plate').length === 1", "ms": 8000},
+                        {"eval": "document.activeElement.className"},
+                        {"hover": "main"}, {"sleep": 500}, {"eval": crossed})
+        self.assertTrue(got[8]["until"])
+        self.assertEqual(got[9]["eval"], "star-x")          # the focus went to the plate that stays
+        self.assertEqual(got[12]["eval"], "0")              # the mouse left: folded, though the focus is inside
+
+    def test_enter_on_the_star_stacks_link_follows_it_after_a_finger_scrolled_away(self):
+        # a finger pressed on the folded stack and the press became a scroll (no click): Enter on the link later follows it
+        self.star_stand()
+        self.star_answer()
+        ptr = "(document.querySelector('#star-card .star-s').dispatchEvent(new PointerEvent('%s', {bubbles: true, pointerType: 'touch', isPrimary: true})), 1)"
+        got = self.page({"size": [1440, 900]}, {"go": f"http://127.0.0.1:{self.port}/#/"},
+                        {"until": "!!document.getElementById('star-card')?.offsetWidth", "ms": 8000},
+                        {"eval": "window.__went = 0; document.addEventListener('click', (e) => {"
+                                 " if (e.target.closest('.star-pr, .star-go')) { window.__went += !e.defaultPrevented; e.preventDefault(); } }); 1"},
+                        {"eval": ptr % "pointerdown"}, {"eval": ptr % "pointercancel"},
+                        {"eval": "(document.querySelector('#star-card .star-pr').focus(), 1)"}, {"key": "Enter"}, {"sleep": 300},
+                        {"eval": "window.__went"})
+        self.assertEqual(got[-1]["eval"], 1)
+
+    def test_the_star_stack_shows_a_longer_language_whole_at_the_lists_width(self):
+        # Russian at the list's default width on a wide screen: the plates' lines are longer than one line there and wrap,
+        # none loses its end to an ellipsis; folded, the plate behind still peeks out by 10 over the taller front one
+        cfg = os.path.join(self.state, "hub-lang.json")
+        with open(cfg, "w") as f:
+            json.dump({"update": {"enabled": False}, "language": "ru"}, f)
+        env = mock.patch.dict(os.environ, {"HUB_CONFIG": cfg})
+        env.start()
+        self.addCleanup(env.stop)
+        ru = json.loads((pathlib.Path(__file__).resolve().parent.parent / "i18n" / "ru.json").read_text(encoding="utf-8"))
+        self.star_stand()
+        self.star_answer()
+        whole =("(() => { const c = document.getElementById('star-card'); return [...c.querySelectorAll('.star-t, .star-s')]"
+                 ".map((n) => [n.textContent, n.scrollWidth <= n.clientWidth + 0.5 && n.getBoundingClientRect().right"
+                 " <= n.closest('a').getBoundingClientRect().right]); })()")
+        for theme in ("classic", "clean"):
+            got = self.page({"size": [1440, 900]}, {"go": "about:blank", "look": None}, {"local": {"hub.theme": json.dumps({"id": f"core:{theme}"})}},
+                            {"go": f"http://127.0.0.1:{self.port}/#/"}, {"until": "!!document.getElementById('star-card')?.offsetWidth", "ms": 8000},
+                            {"sleep": 400}, {"eval": self.STAR_HIT}, {"eval": "(document.getElementById('star-card').dataset.open = '1', 1)"},
+                            {"sleep": 300}, {"eval": whole})
+            folded, lines = got[6]["eval"], got[-1]["eval"]
+            self.assertEqual([t for t, _ in lines], [ru[k] for k in ("web.star.review", "web.star.review_line", "web.star.go",
+                                                                     "web.star.star_line")], theme)
+            self.assertEqual([ok for _, ok in lines], [True] * 4, (theme, lines))
+            self.assertEqual(folded["peek"], 10, (theme, folded))
+            self.assertEqual(folded["review"], [True, False], (theme, folded))
+
+    def test_the_star_card_in_classic_draws_the_designers_signs(self):
+        # Classic: the plates carry the mockup's own signs (inline, not the sprite's star and cross): the review, the star, the crosses
         self.star_stand()
         self.star_answer()
         got = self.page({"go": f"http://127.0.0.1:{self.port}/#/"}, {"until": "!!document.getElementById('star-card')", "ms": 8000},
-                        {"eval": "(() => { const c = document.getElementById('star-card'); return [c.querySelector('.star-ic use')?.getAttribute('href'),"
-                                 " c.querySelector('.star-x use')?.getAttribute('href'), c.querySelectorAll('[class*=\"-ic\"]:not(svg)').length,"
-                                 " getComputedStyle(c.querySelector('.star-ic')).fill]; })()"})
+                        {"eval": "(document.getElementById('star-card').dataset.open = '1', 1)"}, {"sleep": 300},
+                        {"eval": STAR_SIGNS}, {"eval": "getComputedStyle(document.querySelector('#star-card .star-x')).color"})
         self.assertTrue(got[1]["until"])
-        icons = got[-1]["eval"]
-        self.assertTrue(icons[0].endswith("#i-star"), icons)
-        self.assertTrue(icons[1].endswith("#i-close"), icons)
-        self.assertEqual(icons[2], 0)   # no span drawn by a mask
-        self.assertEqual(icons[3], "rgb(229, 161, 0)")   # the star's yellow
+        review, star, crosses, sprite = got[-2]["eval"]
+        self.assertEqual([review, star], STAR_SIGNS_SEEN)
+        self.assertEqual(crosses, [["0 0 12 12", 12, 1, 1, got[-1]["eval"]]] * 2)
+        self.assertEqual(sprite, 0)   # no sprite icon and no mask in the stack
 
     def test_the_cross_of_the_star_card_is_a_44_px_target_on_a_touch_screen_and_looks_the_same(self):
-        # the cross is drawn 36 px on a touch screen; a hidden zone of 4 px around it makes the tap target 44 (Classic and Clean)
+        # the cross is a 20 px circle on every screen; on a touch screen a hidden zone of 12 px around it makes the tap target
+        # 44 (Classic and Clean; on the right the screen's edge cuts the zone short). It shows on an open stack only
         self.star_stand()
         self.star_answer()
-        probe = ("(() => { const x = document.querySelector('.star-x'); const r = x.getBoundingClientRect();"
+        probe = ("(() => { document.getElementById('star-card').dataset.open = '1';"
+                 " const x = document.querySelector('.star-x'); const r = x.getBoundingClientRect();"
                  " const hit = (dx, dy) => !!document.elementFromPoint(dx, dy)?.closest('.star-x');"
                  " const a = getComputedStyle(x, '::after');"
                  " return {size: [r.width, r.height], zone: [parseFloat(a.width), parseFloat(a.height)],"
-                 " inside: [hit(r.left - 3, r.top - 3), hit(r.right + 3, r.top - 3), hit(r.left - 3, r.bottom + 3), hit(r.right + 3, r.bottom + 3)],"
-                 " outside: [hit(r.left - 6, r.top + 18), hit(r.left + 18, r.bottom + 6)]}; })()")
+                 " inside: [hit(r.left - 11, r.top - 11), hit(r.right + 3, r.top - 11), hit(r.left - 11, r.bottom + 11), hit(r.right + 3, r.bottom + 11)],"
+                 " outside: [hit(r.left - 14, r.top + 10), hit(r.left + 10, r.bottom + 14)]}; })()")
         for look in ("classic", "clean-light"):
             with self.subTest(look=look):
                 got = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank", **({"look": None} if look != "classic" else {})},
@@ -21377,39 +21655,43 @@ class PageInChrome(test_web.WebTest):
                                 {"go": f"http://127.0.0.1:{self.port}/#/sessions", **({"look": None} if look != "classic" else {})},   # a phone: the list is a screen of its own
                                 {"until": "!!document.getElementById('star-card')?.offsetWidth", "ms": 8000}, {"sleep": 300}, {"eval": probe}, {"touch": False})
                 seen = got[-2]["eval"]
-                self.assertEqual(seen["size"], [36, 36])   # the look does not change
+                self.assertEqual(seen["size"], [20, 20])   # the look does not change
                 self.assertEqual(seen["zone"], [44, 44])
                 self.assertEqual(seen["inside"], [True] * 4)   # the corners of the 44 px square belong to the cross
                 self.assertEqual(seen["outside"], [False] * 2)   # and not a pixel more
 
     def test_a_middle_click_answers_the_star_card_like_a_click(self):
-        # a middle click gives no `click` (only `auxclick`): on the cross it closes the card, on the button it opens the tab
-        # and the card says thanks, so the person is not asked again
+        # a middle click gives no `click` (only `auxclick`): on a cross it closes that plate, on a link it opens the tab and
+        # closes that plate, so the person is not asked again
         self.star_stand()
         self.star_answer()
         url = f"http://127.0.0.1:{self.port}/#/"
         middle = "(document.querySelector('%s').dispatchEvent(new MouseEvent('auxclick', {button: 1, bubbles: true, cancelable: true})), 1)"
         got = self.page({"go": url}, {"until": "!!document.getElementById('star-card')", "ms": 8000}, {"eval": self.STAR_NO_TAB},
-                        {"eval": middle % ".star-x"}, {"until": "!document.getElementById('star-card')", "ms": 8000},
-                        {"eval": "localStorage.getItem('hub.star')"}, {"eval": "localStorage.removeItem('hub.star')"},
-                        {"go": "about:blank"}, {"go": url}, {"until": "!!document.getElementById('star-card')", "ms": 8000},
-                        {"eval": self.STAR_NO_TAB}, {"eval": middle % ".star-go"},
-                        {"until": "document.getElementById('star-card')?.dataset.state === 'thanks'"},
+                        {"eval": middle % "[data-plate=\"review\"] .star-x"},
+                        {"until": "!document.querySelector('#star-card [data-plate=\"review\"]')", "ms": 8000},
+                        {"eval": "localStorage.getItem('hub.review')"}, {"eval": middle % ".star-go"},
+                        {"until": "!document.getElementById('star-card')", "ms": 8000},
                         {"eval": "localStorage.getItem('hub.star')"})
         self.assertTrue(got[4]["until"])
         self.assertEqual(got[5]["eval"], "gone")
-        self.assertTrue(got[12]["until"])
+        self.assertTrue(got[7]["until"])
         self.assertEqual(got[-1]["eval"], "gone")
 
     def test_the_focus_goes_to_the_session_list_when_the_star_card_closes(self):
-        # the cross (or the button) had the focus and leaves with the card: the focus stays on the page, in the list, not on <body>
+        # the cross had the focus and leaves with its plate: the focus goes to the plate that stays (its cross), and when the last
+        # plate leaves, to the list — never to <body>
         self.star_stand()
         self.star_answer()
         got = self.page({"go": f"http://127.0.0.1:{self.port}/#/"}, {"until": "!!document.getElementById('star-card')", "ms": 8000},
                         {"eval": "(document.querySelector('.star-x').focus(), 1)"}, {"key": "Enter"},
-                        {"until": "!document.getElementById('star-card')", "ms": 8000},
+                        {"until": "document.querySelectorAll('#star-card .star-plate').length === 1", "ms": 8000},
+                        {"eval": "[document.activeElement.className, document.activeElement.closest('.star-plate')?.dataset.plate]"},
+                        {"key": "Enter"}, {"until": "!document.getElementById('star-card')", "ms": 8000},
                         {"eval": "[document.activeElement.id, document.activeElement === document.body]"})
         self.assertTrue(got[4]["until"])
+        self.assertEqual(got[5]["eval"], ["star-x", "star"])
+        self.assertTrue(got[7]["until"])
         self.assertEqual(got[-1]["eval"], ["list", False])
 
     def test_active_keeps_the_hub_pinned_on_top_in_any_state(self):
@@ -29986,9 +30268,9 @@ class CleanTheme(PageInChrome):
                                 {**go, "init": self.AS_APP}, ready, {"eval": self.EDGES},
                                 {"touch": False})[-2]
                 app, browser = json.loads(app["eval"]), json.loads(browser["eval"])
-                self.assertEqual(browser, {"app": False, "vp": "width=device-width, initial-scale=1",
+                self.assertEqual(browser, {"app": False, "vp": "width=device-width, initial-scale=1, interactive-widget=resizes-content",
                                            "radius": "16px" if theme == "clean" else "0px", "top": "none", "list": "none"})
-                self.assertEqual(app, {"app": True, "vp": "width=device-width, initial-scale=1, viewport-fit=cover",
+                self.assertEqual(app, {"app": True, "vp": "width=device-width, initial-scale=1, interactive-widget=resizes-content, viewport-fit=cover",
                                        "radius": "0px", "top": "solid", "list": "solid"})
 
     # ---- the phone app's "back": the screen follows the finger (js/swipeback.js)
@@ -32621,16 +32903,18 @@ class CleanTheme(PageInChrome):
                     self.page({"size": [width, 800], "scheme": theme}, *steps)
 
     def test_the_star_card_is_a_warm_plate_in_both_clean_themes_and_tab_reaches_the_cross_and_the_button(self):
-        # Clean: the plate is the star's yellow at 14% (light) / 16% (dark) — the --c-star-soft token; the list's own fade runs under
-        # the card, so the card draws no gradient of its own; one key press moves the focus: the cross, then the button
+        # Clean: a plate is the star's yellow over the list's colour, solid (the plate behind must not show through the one in
+        # front); the list's own fade runs under the stack, so it draws no gradient of its own; one key press moves the focus:
+        # the front plate's cross, then its link
         self.star_answer("hub")
-        probe = ("(() => { const c = document.getElementById('star-card'), cs = getComputedStyle(c), ic = getComputedStyle(c.querySelector('.star-ic')),"
+        probe = ("(() => { const c = document.getElementById('star-card'), p = c.querySelector('.star-plate'), cs = getComputedStyle(p),"
+                 " ic = getComputedStyle(c.querySelector('[data-plate=\"star\"] .star-ic')),"
                  " a = c.getBoundingClientRect(), aside = document.querySelector('aside').getBoundingClientRect(),"
                  " foot = document.getElementById('aside-foot').getBoundingClientRect();"
-                 " return [document.documentElement.classList.contains('th-clean-dark'), cs.backgroundColor.match(/\\/ ([0-9.]+)\\)/)?.[1],"
-                 " ic.backgroundColor, getComputedStyle(c, '::before').display, c.scrollWidth <= c.clientWidth,"
+                 " return [document.documentElement.classList.contains('th-clean-dark'), cs.backgroundColor.match(/\\/ ([0-9.]+)\\)/)?.[1] ?? null,"
+                 " ic.color, getComputedStyle(c, '::before').display, p.querySelector('a').scrollWidth <= p.querySelector('a').clientWidth,"
                  " a.left >= aside.left && a.right <= aside.right, a.bottom <= foot.top + 1, getComputedStyle(c.querySelector('.star-go')).backgroundColor]; })()")
-        for theme, alpha, star, dark in (("core:clean-light", "0.14", "rgb(229, 161, 0)", False), ("core:clean-dark", "0.16", "rgb(242, 179, 61)", True)):
+        for theme, alpha, star, dark in (("core:clean-light", None, "rgb(255, 191, 36)", False), ("core:clean-dark", None, "rgb(255, 191, 36)", True)):
             with self.subTest(theme=theme):
                 got = self.page({"go": "about:blank"}, {"local": {"hub.theme": json.dumps({"id": theme})}},
                                 {"go": f"http://127.0.0.1:{self.port}/#/"},
@@ -32638,25 +32922,29 @@ class CleanTheme(PageInChrome):
                                 {"eval": "(document.querySelector('.star-x').focus(), 1)"}, {"key": "Tab"},
                                 {"eval": "document.activeElement.className"})
                 self.assertTrue(got[3]["until"])
-                self.assertEqual(got[-1]["eval"], "btn solid star-go")
+                self.assertEqual(got[-1]["eval"], "star-pr")
                 seen = got[5]["eval"]
                 self.assertEqual(seen[0], dark)
                 self.assertEqual(seen[1], alpha)
                 self.assertEqual(seen[2], star)
                 self.assertEqual(seen[3:7], ["none", True, True, True])   # no own gradient, nothing runs out of the card, it sits above the footer
 
-    def test_the_star_card_in_clean_uses_the_themes_star_and_cross(self):
-        # Clean: the star and the cross are the theme's icons (Forma), masked and coloured by the text: the star yellow, the cross grey
+    def test_the_star_card_in_clean_draws_the_designers_signs_in_both_themes(self):
+        # Clean: the same signs as in Classic, the cross in the theme's --c-t2 (light and dark)
         self.star_answer("hub")
-        got = self.page({"go": "about:blank"}, {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
-                        {"go": f"http://127.0.0.1:{self.port}/#/"},
-                        {"until": "!!document.querySelector('#star-card .star-ic[data-clean-mask]')", "ms": 8000},
-                        {"eval": "(() => { const c = document.getElementById('star-card'), s = c.querySelector('.star-ic'), x = c.querySelector('.star-x .icon');"
-                                 " const has = (n, f) => [n.style.backgroundImage, n.style.getPropertyValue('--clean-mask')].join(' ').includes(f);"
-                                 " return [has(s, '/clean/i/star.svg'), has(x, '/clean/i/close.svg'),"
-                                 " getComputedStyle(s).backgroundColor, getComputedStyle(x).backgroundColor === getComputedStyle(c.querySelector('.star-x')).color]; })()"})
-        self.assertTrue(got[3]["until"])
-        self.assertEqual(got[-1]["eval"], [True, True, "rgb(229, 161, 0)", True])
+        for theme in ("core:clean-light", "core:clean-dark"):
+            with self.subTest(theme=theme):
+                got = self.page({"go": "about:blank"}, {"local": {"hub.theme": json.dumps({"id": theme})}},
+                                {"go": f"http://127.0.0.1:{self.port}/#/"},
+                                {"until": "!!document.getElementById('star-card') && document.documentElement.classList.contains('th-clean')", "ms": 8000},
+                                {"eval": "(document.getElementById('star-card').dataset.open = '1', 1)"}, {"sleep": 300}, {"eval": STAR_SIGNS},
+                                {"eval": "(() => { const p = document.createElement('i'); p.style.color = 'var(--c-t2)'; document.body.append(p);"
+                                         " const c = getComputedStyle(p).color; p.remove(); return c; })()"})
+                self.assertTrue(got[3]["until"])
+                review, star, crosses, sprite = got[-2]["eval"]
+                self.assertEqual([review, star], STAR_SIGNS_SEEN)
+                self.assertEqual(crosses, [["0 0 12 12", 12, 1, 1, got[-1]["eval"]]] * 2)
+                self.assertEqual(sprite, 0)
 
     def test_the_away_item_of_the_menu_has_the_forma_icon_in_clean_light_and_dark(self):
         # Clean draws its own icons (the Forma pack): the "Away…" item takes clean/i/away.svg, in the dark theme clean/id/away.svg
