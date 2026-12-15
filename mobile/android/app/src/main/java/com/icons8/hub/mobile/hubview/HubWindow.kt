@@ -21,6 +21,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
@@ -80,10 +81,10 @@ class HubWindow(
         fun closed(id: String, why: String)
         /** "Try again" on the window's loading screen. */
         fun retry(id: String) {}
-        /** The page is there (the plugin keeps how many files it took: the next open's bar goes by them). */
-        fun ready(id: String) {}
         /** The page's process is gone (the system took it for memory, or it crashed): this window can show nothing more. */
         fun gone(id: String) {}
+        /** The window is on the screen, its own skeleton over it: the launch's skeleton under it can go. */
+        fun onScreen() {}
     }
 
     /** The phone's hubs (id, name) for the strip's list: given again each time the shell shows the window — a hub added
@@ -139,7 +140,10 @@ class HubWindow(
     init {
         WebView.setWebContentsDebuggingEnabled(debuggable())
         val background = if (dark) Color.rgb(0x12, 0x12, 0x14) else Color.WHITE
-        container.setBackgroundColor(background)
+        // the system bars' places (the window is edge to edge and padded by them) show the container: the loading screen's
+        // ground while it covers the window, so the bars and the plates are one ground; the page's colour after it
+        container.setBackgroundColor(loading.ground)
+        loading.onCover = { container.setBackgroundColor(if (it) loading.ground else background) }
         configure()
         web.setBackgroundColor(background)   // no white flash before the page paints
         // the page lives below the strip with the hub's name; the loading screen covers both (stripFor may take the strip away)
@@ -148,11 +152,17 @@ class HubWindow(
         strip = switcher(background)
         container.addView(strip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(SWITCHER_DP), Gravity.TOP))
         container.addView(loading, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // the strip as the page of this hub's version will have it: with the message listener the page heads its list with
+        // its own switcher and the strip goes as soon as its document is in — the page and the loading screen's plates stand
+        // where they will be from the first frame, not 32 lower until the page's answer (as the iOS window's pageMenus).
+        // An earlier hub's page brings the strip back by its answer (onPageFinished)
+        stripFor(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
         // the safe area, each side on its own (a cutout, the gesture bar, a fold's bar), and the keyboard: the window is
         // edge to edge, the page itself sets no viewport-fit=cover — it lives inside the padding
         ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
             bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            insetsIn = true
             pad()
             WindowInsetsCompat.CONSUMED
         }
@@ -160,6 +170,8 @@ class HubWindow(
     }
 
     private var bars = Insets.NONE
+    /** The system's bars have come (the window is padded by them): its plates stand where the launch's cover has them. */
+    private var insetsIn = false
     private var ime = 0
     private val at = IntArray(2)
     /** pad() on the main loop's next turn, once however many layout passes asked for it */
@@ -197,6 +209,11 @@ class HubWindow(
     private fun stripFor(gone: Boolean) {
         strip.visibility = if (gone) View.GONE else View.VISIBLE
         web.layoutParams = (web.layoutParams as FrameLayout.LayoutParams).apply { topMargin = if (gone) 0 else dp(SWITCHER_DP) }
+        // the loading screen's plates where the page is, always: under the strip when it stays (until the page has said so
+        // they stand where its own switcher leaves them, at the top: the page of this hub's version takes the strip away).
+        // The hand-over to the page is flat on every loading screen of the window, also after "Try again" or the page's
+        // return. An earlier hub's page with several hubs (it keeps the strip) moves them 32 lower once, while they show
+        loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)
     }
 
     /** The hub's origin as the document-start script rules write it: the default port left out (http 80, https 443). */
@@ -377,6 +394,7 @@ class HubWindow(
             (activity.findViewById<ViewGroup>(android.R.id.content)).addView(container,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
+        onScreenWhenPlaced()
         ViewCompat.requestApplyInsets(container)
         back.remove()
         activity.onBackPressedDispatcher.addCallback(activity, back)
@@ -385,8 +403,39 @@ class HubWindow(
         web.onResume()
     }
 
+    /** The launch's cover under the window goes in the frame the window is first drawn inside the system's bars (its insets
+     *  in, its layout done): not at its adding, when a frame may still show it unpadded or not laid out — the plates would
+     *  step for a frame. A window that never gets its insets leaves the cover to its own time limit. */
+    private fun onScreenWhenPlaced() {
+        unplaced()
+        val tree = container.viewTreeObserver
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!insetsIn || container.isLayoutRequested) return true
+                unplaced()
+                host.onScreen()
+                return true
+            }
+        }
+        tree.addOnPreDrawListener(listener)
+        placing = tree to listener
+    }
+
+    /** The wait for the first placed frame, if any: taken off the observers that may hold it (a window hidden or ended before
+     *  that frame must not leave it on the activity's, running every frame and holding the window). */
+    private var placing: Pair<ViewTreeObserver, ViewTreeObserver.OnPreDrawListener>? = null
+
+    /** From the observer it was put on and from the container's own now: one taken before the container was attached is
+     *  a floating one, merged into the window's at the attach (its listeners move there, it is no longer alive). */
+    private fun unplaced() {
+        val (tree, listener) = placing ?: return
+        placing = null
+        for (t in listOf(tree, container.viewTreeObserver)) if (t.isAlive) t.removeOnPreDrawListener(listener)
+    }
+
     /** Off the screen, alive: the page goes on hidden (its stream lets go after a while, api.js), shown again by show(). */
     fun hide() {
+        unplaced()
         fold?.stop()
         fold = null
         back.remove()
@@ -410,9 +459,9 @@ class HubWindow(
         if (TO.matches(to)) web.evaluateJavascript("location.hash = ${PageScript.string("#/$to")}", null)
     }
 
-    /** The page: loaded (again after "Try again"); expected — its files last time, for the bar. */
-    fun start(expected: Int) {
-        loading.loading(expected)
+    /** The page: loaded (again after "Try again"). */
+    fun start() {
+        loading.loading()
         val secret = hub.launchSecret
         if (secret == null) {
             web.loadUrl(hub.start)
@@ -484,10 +533,15 @@ class HubWindow(
 
         private fun keptShown(view: WebView, since: Long) {
             if (loading.stage != LoadingView.Stage.LOADING || SystemClock.elapsedRealtime() - since > KEPT_FOR) return
-            view.evaluateJavascript("document.documentElement.classList.contains('from-cache')") { v ->
+            view.evaluateJavascript("document.documentElement.classList.contains('from-cache') + ',' + $STRIP_PROBE") { v ->
                 if (loading.stage != LoadingView.Stage.LOADING) return@evaluateJavascript
-                if (v == "true") {
+                val answer = v?.trim('"') ?: ""
+                if (answer.startsWith("true,")) {
                     Log.i(TAG, "kept screen in ${SystemClock.elapsedRealtime() - since} ms")
+                    // the strip as this page has it, before the loading screen goes: an earlier hub's page that keeps it
+                    // does not move 32 lower on the screen when its load says so
+                    PageProbe.steps(answer.substringAfter(','), false, hubs.size,
+                        WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)).stripGone?.let { stripFor(it) }
                     loading.ready()
                 } else view.postDelayed({ keptShown(view, since) }, 150)
             }
@@ -499,18 +553,22 @@ class HubWindow(
                 view.clearHistory()   // everything before this page: the form and its tries
             }
             if (origin(url) != origin(hub.web)) {
-                // a hub by address: its sign-in page is another origin (Cloudflare Access): the window shows it
+                // a hub by address: its sign-in page is another origin (Cloudflare Access): the window shows it — with the
+                // strip, the hub's name and the way to the other hubs over a page that has neither. The hub page's last
+                // answer is no longer the page's: the hubs given again (hubs) must not take the strip away over this one
+                probed = null
+                stripFor(false)
                 if (hub.direct && loading.stage == LoadingView.Stage.LOADING) loading.ready()
                 return
             }
             // "Hubs" in ☰ (class app-switch) and its own switcher of hubs (meta hub-app-switcher "page") decide the strip —
-            // for every document of the hub, also one that comes after a sign-in the window already shows (PageProbe)
-            view.evaluateJavascript("document.styleSheets.length + ',' + document.documentElement.classList.contains('app-switch') + ',' + " +
-                "((document.querySelector('meta[name=hub-app-switcher]') || {}).content || '')") { v ->
+            // for every document of the hub, also one that comes after a sign-in the window already shows (PageProbe); a
+            // document of the hub's origin that is not its page (no styles: the proxy's error page) keeps the strip too
+            view.evaluateJavascript(STRIP_PROBE) { v ->
                 probed = v
                 val steps = PageProbe.steps(v, loading.stage == LoadingView.Stage.LOADING, hubs.size,
                     WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
-                steps.stripGone?.let { stripFor(it) }
+                stripFor(steps.stripGone ?: false)
                 if (steps.waits) {
                     loading.waitingState()
                     waitForState(view, SystemClock.elapsedRealtime())
@@ -521,23 +579,23 @@ class HubWindow(
         /** The loading screen stays until the page shows the hub's state, not only its files; in STATE_FOR — why not. */
         private fun waitForState(view: WebView, since: Long) {
             if (loading.stage != LoadingView.Stage.STATE) return
-            view.evaluateJavascript(STATE_PROBE) { v ->
+            view.evaluateJavascript("[$STATE_PROBE, $DRAWN_PROBE].join(',')") { v ->
                 if (loading.stage != LoadingView.Stage.STATE) return@evaluateJavascript
-                val s = v?.trim('"') ?: ""
+                val a = (v?.trim('"') ?: "").split(',')
+                val s = a.getOrNull(0) ?: ""
+                if (a.getOrNull(1) == "true" && loading.covering) loading.drawn()   // the page's first screen is there: the ground goes, once
                 val took = SystemClock.elapsedRealtime() - since
                 when {
                     s == "ok" || s == "old" || s == "cached" || s == "signin" -> {
                         Log.i(TAG, "state ($s) in $took ms")
                         loading.ready()
-                        // the page's files counted for the next open's bar: not when it came from the phone (a few), not
-                        // the sign-in form's one
-                        if (s != "cached" && s != "signin") host.ready(hub.id)
                     }
                     took > STATE_FOR -> {
                         Log.w(TAG, "state not in ${STATE_FOR / 1000} s ($s)")
                         loading.failed("state")
                     }
-                    else -> view.postDelayed({ waitForState(view, since) }, 250)
+                    // looked at often until the first screen is drawn (the ground is over it), then as before
+                    else -> view.postDelayed({ waitForState(view, since) }, if (loading.covering) 50L else 250L)
                 }
             }
         }
@@ -686,6 +744,10 @@ class HubWindow(
         const val SWITCHER_DP = 32   // the strip of a phone with several hubs: a line, the whole width is the touch
         const val STATE_FOR = 45_000L   // ms the hub's first state may take after its page (megabytes on a big hub)
         const val KEPT_FOR = 15_000L    // ms the page's kept screen is looked for before its load (then the load decides)
+        /** The page's answer for the strip (PageProbe.steps): its styles, "Hubs" in ☰ (class app-switch) and its own
+         *  switcher of hubs (meta hub-app-switcher "page"). */
+        const val STRIP_PROBE = "document.styleSheets.length + ',' + document.documentElement.classList.contains('app-switch') + ',' + " +
+            "((document.querySelector('meta[name=hub-app-switcher]') || {}).content || '')"
         // the page's own mark of its first state (as the iOS window's): "ok" — the list is drawn from the hub's first
         // snapshot (html[data-snap] is "1"; the connection mark goes on earlier, when the stream opens, seconds before
         // the snapshot on a big hub); a page that has the attribute but not its value yet is still waiting ("wait", or
@@ -700,6 +762,16 @@ class HubWindow(
             " const s = d.dataset.s || 'wait', r = document.documentElement;" +
             " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;" +
             " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()"
+        /** The page has drawn its first screen: its scripts run (html[data-snap] on) and its list shows something: the list's
+         *  skeleton on the screen (#sk-list laid out, its ancestors shown too — not a chat opened by a link or a push over a
+         *  hidden list — and fully there: an earlier hub fades it in after 300 ms) or, a page without one (Classic, a wider
+         *  window, a chat), the list from the first snapshot (data-snap "1"). Before it the window's ground covers an empty
+         *  list with no sign of loading. The "Hub ▾" row of a page that switches hubs itself comes with the first snapshot
+         *  over the same skeleton, as in a browser: it is not waited for (shell/skeleton.json is measured from that page
+         *  before it). As the iOS window's drawnProbe. */
+        const val DRAWN_PROBE = "(() => { const r = document.documentElement; if (!r.hasAttribute('data-snap')) return false;" +
+            " if (r.dataset.snap === '1') return true; const k = document.getElementById('sk-list');" +
+            " return !!k && k.getClientRects().length > 0 && getComputedStyle(k).opacity === '1'; })()"
         val TO = Regex("^s/[A-Za-z0-9._-]{1,80}(/q\\d{1,9})?$")
 
         /** The hub's own WebView profile (its cookies, storage, cache), deleted when the hub is forgotten. */

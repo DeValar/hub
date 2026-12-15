@@ -480,34 +480,51 @@ test("started again with the hub out of reach: the hub as last seen, then live o
 });
 
 // the owner (08.12): the loading screen went with the page's files, the hub's state came long after — an empty list
-// with no sign of loading. Now the screen stays, saying the sessions are on their way, until the page has drawn them
-test("a slow first state: the loading screen stays until the list is drawn", { skip, timeout: 120000 }, async () => {
-  fs.writeFileSync(path.join(tmp, "slow-stream"), "8");   // the stand holds the page's stream this long
+// with no sign of loading. An empty window for a second or two reads as a hang, so the window shows the screen that is
+// coming instead: its own skeleton (the page's plates, shell/skeleton.json) from its first frame, then the page's skeleton
+// until it has drawn the list; no bar or spinner, the hub's name and its step only on a long wait
+test("a slow first state: no screen over the page's skeleton until the list is drawn", { skip, timeout: 120000 }, async () => {
+  fs.writeFileSync(path.join(tmp, "hold-stream"), "");   // the stand holds the page's stream until the test lets it go
   try { await nothingKept(async () => {
+    // ordered by what happens, not by the device's speed (one uiautomator dump takes seconds on a slow stand): the first
+    // dump that holds the window's loading screen (its one label) holds its skeleton too; its words come only after
+    // LoadingView.LATE from the window's own start, which is after the tap — a dump that ended sooner shows none
+    const late = 3000;
+    const t0 = Date.now();
     await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
+    const early = [];
+    const first = await until("the window's loading screen", () => {
+      const x = screen();
+      if (Date.now() - t0 < late) early.push(x);
+      return /content-desc="Stand hub, Loading the hub…"/.test(x) && x;
+    }, 60000);
+    assert.match(first, /hub-skeleton/, "the skeleton with the window's first screen, not an empty window");
+    for (const x of early) assert.ok(!words(x), "no words over the skeleton in its first seconds");
+    console.log(`HUBE2E dumps before the long wait's words could come: ${early.length}`);
     const port = await until("the window", async () => {
       const t = await (await fetch(`http://127.0.0.1:${devtools}/json`)).json();
       return t.map((x) => x.url).find((u) => u.startsWith("http://127.0.0.1:"))?.split(":")[2].replace(/\D.*$/, "");
     });
-    const waiting = await until("the screen says the sessions are on their way", async () => {
-      if (!screen().includes("Getting the hub's sessions")) return false;
-      return await cdp(`127.0.0.1:${port}`, "({ sheets: document.styleSheets.length, s: document.querySelector('#conn .dot')?.dataset.s })");
-    }, 20000);
-    assert.ok(waiting.sheets > 5 && waiting.s === "wait", `the page's files in, no state yet: ${JSON.stringify(waiting)}`);
-    await until("the screen gone", () => !/Getting the hub's sessions|Loading the hub|Connecting/.test(screen()), 30000);
-    const s = await cdp(`127.0.0.1:${port}`, "document.querySelector('#conn .dot')?.dataset.s");
-    assert.ok(["ok", "warn"].includes(s), `the state there when the screen went: ${s}`);
+    // the window's loading screen goes once the page has drawn its own skeleton, while the stand still holds the state
+    // (hold-stream): its words, if the wait was long enough for them, go with it
+    const gone = await until("the window's loading screen gone", () => { const x = screen(); return !/content-desc="Stand hub, Loading the hub…"/.test(x) && x; }, 60000);
+    assert.ok(!/text="Try again"/.test(gone), "gone to the page, not stopped");
+    const waiting = await cdp(`127.0.0.1:${port}`, "({ sheets: document.styleSheets.length, s: document.querySelector('#conn .dot')?.dataset.s })");
+    assert.ok(waiting?.sheets > 5 && waiting.s === "wait", `the page's skeleton shown before its state: ${JSON.stringify(waiting)}`);
+    assert.ok(!words(gone), "no screen of the window's own over the skeleton");
+    fs.rmSync(path.join(tmp, "hold-stream"), { force: true });
+    await until("the state came", async () => ["ok", "warn"].includes(await cdp(`127.0.0.1:${port}`, "document.querySelector('#conn .dot')?.dataset.s")), 30000);
   }); } finally {
-    fs.rmSync(path.join(tmp, "slow-stream"), { force: true });
+    fs.rmSync(path.join(tmp, "hold-stream"), { force: true });
   }
   adb("shell", "input", "keyevent", "KEYCODE_BACK");
   await until("back in the list", () => cdp("localhost", "document.querySelector('h1')?.textContent"));
 });
 
 // the owner's recording (11.12): the stream had opened, so the page's connection mark said "ok", and the loading screen
-// went — the first snapshot (the sessions) came many seconds later. Now the screen goes with the list the page draws
-// from the first snapshot (html[data-snap]): the stand opens the stream at once and holds its first snapshot
-test("a stream opened, its first snapshot late: the loading screen stays until the list is drawn", { skip, timeout: 120000 }, async () => {
+// went — the first snapshot (the sessions) came many seconds later. Now there is no screen: the page's skeleton
+// stands until its list from the first snapshot (html[data-snap]); the stand opens the stream at once and holds the snapshot
+test("a stream opened, its first snapshot late: no screen over the skeleton until the list is drawn", { skip, timeout: 120000 }, async () => {
   fs.writeFileSync(path.join(tmp, "late-snapshot"), "10");
   try { await nothingKept(async () => {
     await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
@@ -515,17 +532,18 @@ test("a stream opened, its first snapshot late: the loading screen stays until t
       const t = await (await fetch(`http://127.0.0.1:${devtools}/json`)).json();
       return t.map((x) => x.url).find((u) => u.startsWith("http://127.0.0.1:"))?.split(":")[2].replace(/\D.*$/, "");
     });
-    const waiting = await until("the stream open, no snapshot yet, the screen still there", async () => {
-      if (!screen().includes("Getting the hub's sessions")) return false;
+    const waiting = await until("the stream open, no snapshot yet", async () => {
       const p = await cdp(`127.0.0.1:${port}`, "({ s: document.querySelector('#conn .dot')?.dataset.s, snap: document.documentElement.getAttribute('data-snap') })");
-      return p.s === "ok" && p;
+      return p?.s === "ok" && p;
     }, 20000);
     assert.equal(waiting.snap, "", `the connection mark is on, the first snapshot is not: ${JSON.stringify(waiting)}`);
     await sleep(2000);
-    assert.ok(screen().includes("Getting the hub's sessions"), "the screen holds while the connection mark is on and the list is not");
-    await until("the screen gone", () => !/Getting the hub's sessions|Loading the hub|Connecting/.test(screen()), 30000);
-    const p = await cdp(`127.0.0.1:${port}`, "({ snap: document.documentElement.dataset.snap, rows: document.querySelectorAll('[data-session], .srow, .feed [data-key]').length })");
-    assert.equal(p.snap, "1", `the list was there when the screen went: ${JSON.stringify(p)}`);
+    assert.ok(!words(screen()), "no screen over the skeleton while the list is not drawn");
+    const p = await until("the list drawn", async () => {
+      const x = await cdp(`127.0.0.1:${port}`, "({ snap: document.documentElement.dataset.snap, rows: document.querySelectorAll('[data-session], .srow, .feed [data-key]').length })");
+      return x?.snap === "1" && x;
+    }, 30000);
+    assert.equal(p.snap, "1", `the list came after the snapshot: ${JSON.stringify(p)}`);
   }); } finally {
     fs.rmSync(path.join(tmp, "late-snapshot"), { force: true });
   }
@@ -658,6 +676,9 @@ function screen() {
   adb("shell", "uiautomator", "dump", "/sdcard/hub-ui.xml");
   return adb("shell", "cat", "/sdcard/hub-ui.xml");
 }
+
+// the loading screen's words shown as text (its one label for a screen reader, content-desc, names the same the whole wait)
+const words = (xml) => /text="[^"]*(Getting the hub's sessions|Loading the hub|Connecting)/.test(xml);
 
 function tapText(xml, text) {
   const m = new RegExp(`text="${text}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`).exec(xml);

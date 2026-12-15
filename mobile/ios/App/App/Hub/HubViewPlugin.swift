@@ -22,7 +22,17 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "close", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "drop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "launched", returnType: CAPPluginReturnPromise),
     ]
+
+    /// The shell has started and shows its own screen (no hub opens by itself, a link asks first, a hub failed to open):
+    /// the launch's skeleton over it goes.
+    @objc func launched(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            (self?.bridge?.viewController as? HubBridgeController)?.uncover(fade: true)
+            call.resolve()
+        }
+    }
 
     /// One hub's window and what serves it; `sig` — what it was opened with (another channel or address: opened anew).
     /// Its proxy's events come here (`LoopbackProxy.Events`), for this window only. All on the main thread.
@@ -33,7 +43,8 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         let sig: String
         var pending: CAPPluginCall?
         var retry: (() -> Void)?
-        var brought = 0
+        /// the hello under way (a token of its ask), nil — none: answered, failed or out of its time
+        var asking: UUID?
         /// the window's refusal ("revoked", a changed key) is said once: the hello, the kept files' ask and the page's own
         /// requests may all meet it
         var told = false
@@ -66,13 +77,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
 
-        func answered() {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, let p = self.plugin, p.isLive(self) else { return }
-                self.brought += 1
-                self.window.loading.progress(self.brought)
-            }
-        }
+        func answered() {}
 
         func lost(_ proxy: LoopbackProxy) { plugin?.lost(proxy) }
 
@@ -104,6 +109,8 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
     /// some 80–150 MB with a long feed; three keep the app well inside an iPhone's limit while switching between the two
     /// or three hubs a person works with is instant.
     static let liveMost = 3
+    /// The time the hub's hello may take: a hub that takes the connection and stays silent ends in "Try again".
+    static let helloFor: TimeInterval = 30
 
     override public func load() {
         let c = NotificationCenter.default
@@ -322,6 +329,15 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         func signedIn() {}
     }
 
+    /// The hello failed or never came: the window says why, with "Try again" (the hello anew).
+    private func helloFailed(_ call: CAPPluginCall, _ e: Live, _ reason: String) {
+        e.window.loading.failed(reason)
+        e.retry = { [weak self] in
+            e.window.loading.connecting()
+            self?.hello(call, e, beside: false)
+        }
+    }
+
     /// Asks the hub's hello (again after "Try again"), then loads its page — or says why not. On the main thread.
     /// `beside`: the page is started at once (the phone keeps its document) and the hello only says no, or that the app
     /// is old.
@@ -331,6 +347,17 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         if beside {   // the page from the phone at once; the open call is answered when the hello is in
             client.warm(files: false, count: 3)   // its first requests to the hub find connections ready, as after a hello
             startPage(e)
+        }
+        // a hub that takes the connection and never answers: the hello has helloFor, then the window says the hub is out
+        // of reach, with "Try again" (a late answer is let go). Not beside a page from the phone: it shows its own state
+        let ask = UUID()
+        e.asking = ask
+        if !beside {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.helloFor) { [weak self] in
+                guard let self, self.isLive(e), e.asking == ask else { return }
+                e.asking = nil
+                self.helloFailed(call, e, "unreachable")
+            }
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let answer: Hello.Answer
@@ -349,7 +376,8 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
             } catch {
                 let reason = (error as? ChannelFailure)?.reason ?? "channel"
                 return DispatchQueue.main.async {
-                    guard let self else { return }
+                    guard let self, e.asking == ask else { return }   // too late: the window said the hub is out of reach
+                    e.asking = nil
                     if reason == "key_changed" {   // the list says it (the call answered first: its closing says "closed")
                         self.answer(call, e) { $0.reject(reason, reason) }
                         return self.tell(e, "failed", reason)
@@ -357,16 +385,13 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
                     guard self.isLive(e) else { return }
                     // the page on its way from the phone shows the channel's state itself; the call is answered as opened
                     if beside { return self.begin(call, e, updateApp: false, started: true) }
-                    e.window.loading.failed(reason)
-                    e.retry = { [weak self] in
-                        e.window.loading.connecting()
-                        self?.hello(call, e, beside: false)
-                    }
+                    self.helloFailed(call, e, reason)
                 }
             }
             if case .ok = answer, !beside { client.warm(files: false, count: 3) }   // the page's first requests find them ready
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, e.asking == ask else { return }   // too late: the window said the hub is out of reach
+                e.asking = nil
                 switch answer {
                 case .hubTooOld:
                     self.answer(call, e) { $0.reject("hub_old", "hub_old") }   // the list says it
@@ -424,8 +449,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func startPage(_ e: Live) {
-        e.brought = 0
-        e.window.start(expected: UserDefaults.standard.integer(forKey: "hub.pages.\(e.id)"))
+        e.window.start()
     }
 
     // ---- the open call: answered once — when the page starts, or with why not (the window closed first: "closed").
@@ -477,10 +501,6 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         w.onClosed = { [weak self] id, why in self?.closed(id, why) }
         w.onRetry = { [weak self] id in self?.live[id]?.retry?() }
         w.onGone = { [weak self] id in self?.gone(id) }
-        w.onReady = { [weak self] id in
-            guard let e = self?.live[id] else { return }
-            UserDefaults.standard.set(e.brought, forKey: "hub.pages.\(id)")
-        }
         live[hub.id] = e
         bringUp(e, in: host, hubs: nil)
         guard let then else {
@@ -507,6 +527,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
             host.view.addSubview(w.view)
             w.didMove(toParent: host)
         }
+        (host as? HubBridgeController)?.uncover(fade: false)   // the window's own skeleton is over it now: the same plates
         w.shownAgain()
         trim(keep: Self.liveMost)
     }

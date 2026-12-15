@@ -77,6 +77,22 @@ export function feedSkeletonDone(name, arrived = false) {
 }
 export const takeReveal = (name) => reveal.delete(name);
 
+// the list's band (index.html) sweeps on the wall clock's phase — where it is at a moment is (Unix ms % one sweep) — not from when
+// this page happened to style it: the phone app draws the same band over its own skeleton before the page is there (mobile/shell,
+// skeleton.json "shine") on that same phase, so at the hand-over the two bands are one and nothing jumps. A list shown again (back
+// from a chat: display none starts the animation over) takes the phase again
+export function alignListBand(band = document.querySelector("#sk-list > .sk-shine")) {
+  const sweep = sweepMs();
+  if (!band || !sweep) return;
+  // startTime is on the document's timeline (ms from performance.timeOrigin): progress = (now - start) / sweep, so a start of
+  // -(timeOrigin % sweep) puts the band where (timeOrigin + now) % sweep says
+  for (const a of band.getAnimations()) if (/^sk-shine/.test(a.animationName || "")) a.startTime = -(performance.timeOrigin % sweep);
+}
+alignListBand();
+document.addEventListener("animationstart", (e) => {
+  if (/^sk-shine/.test(e.animationName) && e.target instanceof Element && e.target.matches("#sk-list > .sk-shine")) alignListBand(e.target);
+}, true);
+
 // the list's plates (index.html) have shown once: they stay shown. A hidden list (a phone in a chat) is display: none, which
 // starts a CSS animation over when it shows again — back from a chat the list was empty for 300 ms more, then the plates popped
 document.addEventListener("animationend", (e) => {
