@@ -102,6 +102,10 @@ saves a round of review.
   key, an event, a slot) goes into [EXTENDING.md](EXTENDING.md) with the version it belongs to in `core/version.py`
   (`PLUGIN_API` or `MODULE_API`), a new setting into EXTENDING.md too; a new command or flag of `hub` goes into its
   help, `core/hubhelp.txt`.
+- **Size.** A red `tests/test_code_size.py` names the file or function that grew and how to split it: a family of cases
+  into a function or a module of its own, then `python3 tools/code_size.py --update` to lower the record. The record is
+  never raised, so a growth is split, not written down; the test is red too when the record is left more than 20 lines
+  above the code (lower it with `--update`).
 - **Tests that prove it.** A test fails on the old code because of the behavior, not because of a renamed function. Data
   shapes come from the real program or journal, not made up. Tests follow the portability rules below.
 - **Nothing personal.** No names, company, your projects, quotes or examples from your own work in code, comments, tests
@@ -188,7 +192,10 @@ template asks which systems ran them and which did not; "not checked" is a fine 
   several places; everything that shows state reads it from the core.
 - The model only reports facts; hooks only record events. Neither the core nor the hooks steer the model. Reliable things
   (starting sessions, delivery, routing) are done by the core, not by instructions to sessions.
-- Simple and small. Fragility and complexity are defects; look for the simpler solution.
+- Small by measure: a file holds at most 1000 code lines, a function a complexity of at most 15 (`tools/code_size.py`,
+  checked by `tests/test_code_size.py`; a bigger one already recorded may only shrink). A new family of events, `hub`
+  commands, page routes or bot commands is a module of its own; the big file gets only the line that registers it.
+  Fragility is a defect too; look for the simpler solution.
 - Security over convenience. Sessions run in `bypassPermissions` (see [SECURITY.md](SECURITY.md)); name the access, keys and
   data your change touches, and do not weaken the approval gates.
 - Keep the repository free of personal material: no names, internal addresses, keys or machine-specific paths in code,

@@ -735,6 +735,42 @@ def _ssh_command():
 
 # --- hub doctor ------------------------------------------------------------------------------------------------------
 
+RELAY_LOOPS = ("hand", "take")   # the transport's two loops: sending, the long poll (modules/bus_relay)
+
+
+def relay_report_old(part):
+    """A report of a transport before the split: one "ok" and one "error" for both loops, none of its own per loop."""
+    part = part or {}
+    return not any(isinstance(part.get(k), dict) for k in RELAY_LOOPS) and ("ok" in part or "error" in part)
+
+
+def relay_rows(part, url):
+    """[(ok|warn, text)] of the relay transport's report (busd.read_relay_status): each loop by itself — a failing one
+    with its last error, one not heard from yet as unknown; both working — one line with the older of their successes.
+    A report of a transport before the split (one "ok" and "error" for both loops) reads as it did."""
+    part = part or {}
+    if relay_report_old(part):
+        err = part.get("error") or {}
+        if err and (err.get("ts") or 0) >= (part.get("ok") or 0):
+            return [("warn", i18n.t("bus.doctor.relay_error", url=url, code=err.get("code"),
+                                    text=str(err.get("text") or "")[:200]))]
+        return [("ok", i18n.t("bus.doctor.relay_ok", url=url, when=_when(part.get("ok"))))]
+    failed = {"hand": "bus.doctor.relay_send_failed", "take": "bus.doctor.relay_take_failed"}
+    unknown = {"hand": "bus.doctor.relay_send_unknown", "take": "bus.doctor.relay_take_unknown"}
+    rows, oks = [], []
+    for loop in RELAY_LOOPS:
+        p = part.get(loop) if isinstance(part.get(loop), dict) else {}
+        err = p.get("error") if isinstance(p.get("error"), dict) else {}
+        if err and (err.get("ts") or 0) >= (p.get("ok") or 0):
+            rows.append(("warn", i18n.t(failed[loop], url=url, when=_when(err.get("ts")), code=err.get("code"),
+                                        text=str(err.get("text") or "")[:200])))
+        elif not p.get("ok"):
+            rows.append(("warn", i18n.t(unknown[loop], url=url)))
+        else:
+            oks.append(p["ok"])
+    return rows or [("ok", i18n.t("bus.doctor.relay_ok", url=url, when=_when(min(oks))))]
+
+
 def doctor_rows(state_dir, st, config_dir=None, now=None):
     """[(ok|warn|fail, what, details)] of the hub bus for `hub doctor`: off — one line; on — the keys and the library
     as the core sees them, OpenSSH, the relay and its transport, the links and joins in progress, the last failed setup
@@ -769,16 +805,9 @@ def doctor_rows(state_dir, st, config_dir=None, now=None):
     if not relay:
         rows.append(("warn", what, why("no_relay")))
     else:
-        part = busd.read_relay_status(state_dir) or {}
-        err = part.get("error") or {}
         if relay.get("bus_v") is not None and relay["bus_v"] < 2:
             rows.append(("warn", what, why("old_relay") + f" ({relay.get('url')})"))
-        if err and (err.get("ts") or 0) >= (part.get("ok") or 0):
-            rows.append(("warn", what, i18n.t("bus.doctor.relay_error", url=relay.get("url"), code=err.get("code"),
-                                              text=str(err.get("text") or "")[:200])))
-        else:
-            rows.append(("ok", what, i18n.t("bus.doctor.relay_ok", url=relay.get("url"),
-                                            when=_when(part.get("ok")) if part.get("ok") else "-")))
+        rows += [(level, what, text) for level, text in relay_rows(busd.read_relay_status(state_dir), relay.get("url"))]
     links = [r for r in (b.get("links") or {}).values() if r.get("state") == "open" and (r.get("exp") or 0) > now]
     joins = [j for j in (b.get("joins") or {}).values() if j.get("state") in ("active", "expired", "cancelling")]
     if links or joins:
