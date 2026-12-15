@@ -10262,12 +10262,14 @@ class PageInChrome(test_web.WebTest):
     def test_what_the_owner_reads_stays_put_when_a_picture_goes_back_into_a_row_that_stayed(self):
         # PR #177 review: a row that stays on a redraw gets its picture back after the build took it out, and Safari lays that
         # picture out a frame later as well. The page here is as in Safari, and every picture put into a node of the page (not
-        # only a row with a new key) is not laid out for 60 ms (about two frames). Where the redraw leaves its rows, the layout that the browser
+        # only a row with a new key) is not laid out until two frames have passed (counted in frames, not in ms: a slow machine
+        # draws fewer frames in 60 ms). Where the redraw leaves its rows, the layout that the browser
         # does next must not find any of them shorter than it was: what the reader's place can follow only by luck of the timing
         # (Safari showed a jump of 184 px), so the test looks at the rows themselves
         short = self.reader_stays_put_over_pictures(
             "const lay = (n) => { if (!n.isConnected) return; const ims = n.tagName === 'IMG' ? [n] : [...n.querySelectorAll('img')], row = n.closest('[data-key]');"
-            "for (const im of ims) im.animate({ height: ['0px', '0px'], maxHeight: ['0px', '0px'] }, 60);"   # no trace in the markup
+            "for (const im of ims) { const an = im.animate({ height: ['0px', '0px'], maxHeight: ['0px', '0px'] }, 1e5);"   # no trace in the markup
+            "requestAnimationFrame(() => requestAnimationFrame(() => an.cancel())); }"
             "if (ims.length && row) queueMicrotask(() => { const was = (window.__orig || {})[row.dataset.key], now = Math.round(row.getBoundingClientRect().height);"
             "if (was && now < was - 20) window.__short.push([row.dataset.key, was, now]); }); };"
             "for (const [proto, name] of [[Node.prototype, 'insertBefore'], [Node.prototype, 'appendChild'], [Element.prototype, 'append']]) {"

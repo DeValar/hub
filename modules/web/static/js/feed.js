@@ -1207,8 +1207,8 @@ KINDS.outgoing = (it) => {
   const b = r.querySelector(":scope > .b");
   if (it.text != null) {
     // the word shows only if the core takes longer than a blink (feed.css); the delay counts from the send (a voice
-    // message: not from the hold), not from this build — a row with a picture is built anew on every redraw (main.js
-    // stamp), and the word must not blink
+    // message: not from the hold), not from this build — a row that changed (or whose picture failed and was made anew) is
+    // built anew on a redraw (main.js mergeFeed), and the word must not blink
     // the head keeps the core's line, unseen (the same width and height as that row's), with the word over it
     const w = el("span", "outgoing-sending", t("web.feed.outgoing_sending"));
     const late = Math.max(0, 400 - Math.round(Date.now() - (it.left || Date.now())));
