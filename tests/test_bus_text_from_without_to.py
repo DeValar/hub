@@ -6,13 +6,15 @@ go out with `--text-from mN --text "…"`: verbatim from mN (text_not_in_basis o
 it is and the thread stay those of mN, also in a turn on two sessions' words —, or asks the session for them with --to.
 With a message written with --to, or with the owner's answer, both flags are refused. The owner's answer to the liaison's question (his words in
 its form, his words the core links to that question, the hub passing them with --card) is his words alone: it still goes
-by reference."""
+by reference. These are the rules of a core that says so in core.started (bus_verbatim): an earlier core's journal folds
+by its own."""
 import tests  # noqa: F401 — do not see the machine's settings
 import io
+import types
 import unittest
 from contextlib import redirect_stdout
 
-from core import buscli, busstate, clihelp, forms, i18n, liaison, reducer
+from core import buscli, busstate, clihelp, daemon, forms, i18n, liaison, reducer
 
 CONTACT, FP = "maps-hub", "hb1-abcdefghijklmnopqrstuvwxyz"
 S = {"channel": "session", "owner": False}
@@ -21,9 +23,12 @@ FORM = {"questions": [{"question": "Send to maps-hub: «Are the tiles ready?»?"
                        "options": [{"label": "Send", "description": ""}, {"label": "Don't send", "description": ""}]}]}
 
 
-class TextFromWithoutTo(unittest.TestCase):
+class Stand:
+    MARK = {"bus_verbatim": 1}   # a core of these rules (core/daemon.started_data)
+
     def setUp(self):
         self.st, self.seq = reducer.empty(), 0
+        self.ev("core.started", None, src="core", **self.MARK)
         for n, extra in (("maps", {}), ("api", {}), ("hub", {"kind": "hub"}), (liaison.NAME, {})):
             self.ev("session.requested", n, cwd=f"/{n}", session_id=n, channel="web", owner=True, **extra)
             self.ev("session.started", n)
@@ -63,6 +68,8 @@ class TextFromWithoutTo(unittest.TestCase):
         self.assertIn(f"hub bus send {CONTACT} --text-from {mid} --text", str(why))   # the way that keeps whose it is
         self.assertEqual(self.st["bus"]["out"], {})
 
+
+class TextFromWithoutTo(Stand, unittest.TestCase):
     # --- refused ------------------------------------------------------------------------------------------------
 
     def test_a_sessions_message_without_to_is_not_sent_by_reference(self):
@@ -187,6 +194,43 @@ class TextFromWithoutTo(unittest.TestCase):
         o, why = self.send(text_from=mo, text="Are the tiles of the north ready?")
         self.assertIsNone(o)
         self.assertIn("one of these is needed", str(why))
+
+
+class AnEarlierCoresJournal(Stand, unittest.TestCase):
+    """A journal folds by the rules of the core that wrote it: an earlier core (no bus_verbatim in core.started) sent a
+    message without --to whole by --text-from and took one of the two flags only; a replay of its journal does the same.
+    A core of these rules marks its start, and a core rolled back to an earlier one folds by the earlier rules again."""
+    MARK = {}
+
+    def test_an_earlier_core_sent_a_message_without_to_whole(self):
+        m = self.to_liaison("Tell maps-hub: deploy is at 10:00")
+        self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+        o, why = self.send(text_from=m)
+        self.assertIsNone(why)
+        self.assertEqual((o["basis"], o["source"], o["text"]), (m, "maps", "Tell maps-hub: deploy is at 10:00"))
+
+    def test_an_earlier_core_took_one_of_the_two_flags(self):
+        m = self.to_liaison("Tell maps-hub: deploy is at 10:00")
+        self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+        o, why = self.send(text_from=m, text="deploy is at 10:00")
+        self.assertIsNone(o)
+        self.assertEqual(str(why), str(busstate.TEXT_ONE_OF))
+
+    def test_the_mark_turns_the_rules_on_and_a_rollback_off(self):
+        m = self.to_liaison("Tell maps-hub: deploy is at 10:00")
+        self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+        self.ev("core.started", None, src="core", bus_verbatim=1)
+        o, why = self.send(text_from=m)
+        self.assertIsNone(o)
+        self.assertEqual(forms.code_of(why), "basis_without_to", why)
+        self.ev("core.started", None, src="core")   # rolled back to an earlier core
+        o, why = self.send(text_from=m)
+        self.assertIsNone(why)
+        self.assertEqual(o["text"], "Tell maps-hub: deploy is at 10:00")
+
+    def test_this_core_marks_its_start(self):
+        fake = types.SimpleNamespace(app_release=lambda: None, host=None)
+        self.assertEqual(daemon.Hub.started_data(fake).get("bus_verbatim"), 1)
 
 
 class Usage(unittest.TestCase):

@@ -2064,7 +2064,10 @@ def _send_request(st, ev, data, actions):
     if agent is not None and not (isinstance(agent, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", agent)):
         return T("core.busstate.agent_hint", "the addressee hint is a session name")
     basis, via, source, asker, auto, answers = data.get("text_from"), None, liaison.NAME, None, False, []
-    if basis is None and data.get("text") is None:
+    # both flags, and the refusal of a message without --to by reference: only by a core that says so in core.started
+    # (bus_verbatim) — an earlier core's journal folds by its rules: one of the two, any message by reference whole
+    verbatim = bool(st.get("bus_verbatim"))
+    if basis is None and data.get("text") is None or not verbatim and basis is not None and data.get("text") is not None:
         return TEXT_ONE_OF
     if basis is not None:
         msg = (st.get("messages") or {}).get(basis)
@@ -2106,7 +2109,8 @@ def _send_request(st, ev, data, actions):
         # verbatim, as its author's (whose request it is, the thread — as by reference). The owner's answer to the
         # liaison's question (in its form, his words the core links to it, the hub passing them with --card) is his
         # words alone — the core's head is not in coretext.said — and goes whole as before
-        loose = msg.get("bus_to") is None and not msg.get("answers_question") and basis not in (idx.get("about") or {})
+        loose = verbatim and msg.get("bus_to") is None and not msg.get("answers_question") \
+            and basis not in (idx.get("about") or {})
         if data.get("text") is not None and not loose:
             return TEXT_ONE_OF
         if loose and data.get("text") is None:

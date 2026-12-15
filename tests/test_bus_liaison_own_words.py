@@ -22,6 +22,7 @@ FORM = {"questions": [{"question": "Send to bee: «Deploy is at 10:00»?", "head
 class OwnWordsKeepTheSessionsThread(unittest.TestCase):
     def setUp(self):
         self.a, self.b, self.wire = acquainted()
+        self.a.rec("core.started", {"bus_verbatim": 1})   # a core of these rules (core/daemon.started_data)
         self.nb = next(iter(self.b.bus["contacts"]))
         first = ask(self.a, self.wire, "api", "Which schema does /v1/items take?")   # a live thread api <-> bee
         self.thread = first["thread"]

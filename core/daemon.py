@@ -2280,9 +2280,10 @@ class Hub:
         the release under a build of edits) — the fold ends an update's "waits for the restart" of that version (no wait
         for the update's first pass, which comes after the migration and the server); lead_tools: a lead's tools pass to
         its executors (core/tools.lead_of), its number the version of those rules; owner_layout: the hub arranges the
-        groups on the owner's word (core/layout.set_layout)."""
+        groups on the owner's word (core/layout.set_layout); bus_verbatim: of a message to the liaison without --to only
+        the words it names go out, with --text-from mN --text (core/busstate._send_request)."""
         rel = self.app_release()
-        return {"pid": os.getpid(), "i18n": 1, "lead_tools": 2, "owner_layout": 1,
+        return {"pid": os.getpid(), "i18n": 1, "lead_tools": 2, "owner_layout": 1, "bus_verbatim": 1,
                 "host": getattr(self.host, "kind", "stream"),
                 **({"release": rel[0]} if rel else {}), **({"release_base": rel[1]} if rel and rel[1] != rel[0] else {})}
 
