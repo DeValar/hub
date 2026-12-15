@@ -905,6 +905,143 @@ class Return(Stand):
         self.assertFalse(self.exists("layers", "next.json"))
 
 
+def long_version(n, tail="a"):
+    """A code layer's version n characters long (core/appcode.NAME allows up to 64)."""
+    head = "1.2.3-nightly."
+    return head + tail * (n - len(head))
+
+
+class ReturnRequest(Stand):
+    """`hub update rollback` and the page's "Return <version>" through the request the update process takes."""
+
+    def installed(self, previous, restart=True):
+        """v1.3.0 installed over the seed (taken by a restart, or waiting for one); the previous one named `previous`."""
+        self.release("v1.3.0")
+        self.publish("v1.3.0")
+        self.updater().check(apply=True, manual=True)
+        if restart:
+            appcode.take_next(self.state)
+        self.history(previous)
+        self.events()
+
+    def history(self, version):
+        write(os.path.join(self.codes(), "history.json"), json.dumps([{"name": "1.2.3-team", "version": version}]))
+
+    def ask(self, version):
+        from modules.update import update
+        self.assertTrue(update.ask_rollback(self.state, version, True))
+
+    def run_pass(self):
+        from modules.update import update
+        return update.rollback_pass(self.state, self.updater)
+
+    def returned_to(self):
+        return self.exists("layers", "next.json") and self.read("layers", "next.json")["name"]
+
+    def test_the_whole_version_is_returned_to_whatever_its_length(self):
+        # the audit's finding: the update process read the request's first 40 characters, a version may have 64
+        self.installed("1.2.3")
+        for n in (40, 41, 64):
+            for v in ("", "v"):
+                with self.subTest(n=n, v=v):
+                    version = long_version(n)
+                    self.history(version)
+                    self.ask(v + version)
+                    self.assertEqual(self.run_pass(), "rolled-back")
+                    self.assertEqual(self.returned_to(), "1.2.3-team")
+                    self.assertFalse(self.exists("update.rollback"))
+                    os.unlink(os.path.join(self.codes(), "next.json"))
+
+    def test_a_version_sharing_the_first_40_characters_is_not_the_one_asked_for(self):
+        self.installed(long_version(40))
+        self.ask(long_version(41))   # the button of another release whose name goes on
+        self.assertEqual(self.run_pass(), "moved")
+        self.assertFalse(self.returned_to())
+        self.assertTrue(self.events("owner.notify"))
+        self.history(long_version(64))
+        self.ask(long_version(40) + "b" * 24)
+        self.assertEqual(self.run_pass(), "moved")
+        self.assertFalse(self.returned_to())
+
+    def test_a_history_changed_since_the_button_goes_nowhere(self):
+        self.installed(long_version(50))
+        self.ask(long_version(50))
+        self.history(long_version(50, "b"))   # another return or install meanwhile
+        self.assertEqual(self.run_pass(), "moved")
+        self.assertFalse(self.returned_to())
+
+    def test_the_commands_request_without_a_version_returns_to_the_previous_one(self):
+        self.installed(long_version(64))
+        self.ask("")
+        self.assertEqual(self.run_pass(), "rolled-back")
+        self.assertEqual(self.returned_to(), "1.2.3-team")
+
+    def test_a_request_that_cannot_be_read_returns_nothing_and_cancels_no_waiting_layer(self):
+        import builtins
+        real = builtins.open
+
+        def failing(path, *a, **kw):
+            if os.path.basename(str(path)).startswith("update.rollback"):
+                raise PermissionError(13, "denied", str(path))
+            return real(path, *a, **kw)
+        self.installed("1.2.3", restart=False)   # v1.3.0 waits for the restart: "" would take the switch back
+        waiting = self.read("layers", "next.json")
+        self.ask("")
+        with mock.patch("builtins.open", failing):
+            self.assertEqual(self.run_pass(), "unread")
+        self.assertEqual(self.read("layers", "next.json"), waiting)
+        self.assertFalse(self.exists("update.rollback"))
+        self.assertFalse(self.exists("update.rollback.taken"))
+        data = self.events("update.checked")[-1]["data"]
+        self.assertEqual(data["result"], "error")
+        self.assertIn("rollback", data["error"])
+
+    def test_a_request_that_names_no_version_returns_nothing(self):
+        self.installed("1.2.3", restart=False)
+        waiting = self.read("layers", "next.json")
+        for raw in (b"../x", b"\xff\xfe1.2.3", b"1" * 2000, long_version(65).encode(), b" \n"):
+            with self.subTest(raw=raw[:20]):
+                with open(os.path.join(self.state, "update.rollback"), "wb") as f:
+                    f.write(raw)
+                self.assertEqual(self.run_pass(), "unread")
+                self.assertEqual(self.read("layers", "next.json"), waiting)
+
+    def test_a_request_written_while_one_is_read_waits_for_the_next_pass(self):
+        # the request is taken before it is read: a second "Return" between the read and the removal is not lost
+        import builtins
+        from modules.update import update
+        real = builtins.open
+        self.installed("1.2.3")
+
+        asked = []
+
+        def meanwhile(path, *a, **kw):   # the first read of the request: another one comes right then
+            if os.path.basename(str(path)).startswith("update.rollback") and not asked:
+                asked.append(path)
+                update.ask_rollback(self.state, "1.1.0", True)
+            return real(path, *a, **kw)
+        self.ask("1.2.3")
+        with mock.patch("builtins.open", meanwhile):
+            self.assertEqual(self.run_pass(), "rolled-back")
+        with open(os.path.join(self.state, "update.rollback")) as f:
+            self.assertEqual(f.read(), "1.1.0")
+
+    def test_two_writers_do_not_share_a_temporary_file(self):
+        # a fixed "<flag>.part" let one writer rename the other's half (or fail on it)
+        os.makedirs(os.path.join(self.state, "update.rollback.part"))
+        self.ask("1.2.3")
+        with open(os.path.join(self.state, "update.rollback")) as f:
+            self.assertEqual(f.read(), "1.2.3")
+        self.assertEqual(sorted(n for n in os.listdir(self.state) if n.startswith("update.rollback")),
+                         ["update.rollback", "update.rollback.part"])
+
+    def test_no_request_is_no_pass(self):
+        made = []
+        from modules.update import update
+        self.assertIsNone(update.rollback_pass(self.state, lambda: made.append(1)))
+        self.assertEqual(made, [])
+
+
 class FirstStart(Stand):
     def test_the_first_start_installs_the_latest_layer_without_a_button(self):
         from modules.update import layer

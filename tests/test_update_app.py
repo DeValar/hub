@@ -1387,13 +1387,17 @@ class Cli(unittest.TestCase):
 
     def test_hub_update_rollback_on_a_code_layer_names_its_version(self):
         layer = {"format": "app", "layout": "layer", "runtime": 1}
-        for version in ("1.2.3", "v1.2.3", "1.2.3-nightly.202611071200.abcdef123"):
+        full = "1.2.3-nightly.202611071200." + "a" * 37   # 64 characters, as many as a layer's version may have
+        for version in ("1.2.3", "v1.2.3", "1.2.3-nightly.202611071200.abcdef123", full, "v" + full):
             r, state = self.run_hub(layer, "rollback", version)
             self.assertEqual(r.returncode, 0, r.stderr)
             with open(os.path.join(state, "update.rollback")) as f:
                 self.assertEqual(f.read(), version)
-        r, state = self.run_hub(layer, "rollback", "../x")
-        self.assertNotEqual(r.returncode, 0)
+            self.assertEqual([n for n in os.listdir(state) if n.startswith("update.rollback")], ["update.rollback"])
+        for bad in ("../x", ""):   # "" — `rollback "$V"` with V unset: a mistake, not "the previous one, whichever"
+            r, state = self.run_hub(layer, "rollback", bad)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertFalse(os.path.exists(os.path.join(state, "update.rollback")))
 
     def test_hub_update_rollback_is_only_for_an_app(self):
         r, state = self.run_hub(None, "rollback")

@@ -1403,6 +1403,15 @@ class Updater:
                               previous=prev.get("version") or prev["commit"][:7]))
         return "rolled-back"
 
+    def rollback_unread(self, why):
+        """A rollback request that cannot be read whole (take_rollback): no rollback and no cancel of a waiting switch —
+        which release the owner saw is not known; the page says why, with the button as it is. -> 'unread'."""
+        self.info, self.manual = {}, True
+        self._app_info()
+        self.put("update.checked", None, {"result": "error", "error": f"the rollback did not start: {why}"[:300],
+                                          **self.info})
+        return "unread"
+
     def local_edits_switch(self, to):
         """The owner's "Take off" ("off") or "Put back" ("on") of the hub's own edits of the core (takeoff.py), under the
         machine lock, as a merge of an update: no run of the tests goes over the code while it moves. The result goes to
@@ -1556,11 +1565,73 @@ def hub_cli(state_dir, args):
 
 
 def ask(state_dir, flag, word):
-    """A flag for this process (the page, the command): written whole or not at all — it is read every 15 s."""
+    """A flag for this process (the page, the command): written whole or not at all — it is read every 15 s. Through a
+    temporary file of its own: two writers at once do not take each other's half (the later word stays)."""
     path = os.path.join(state_dir, flag)
-    with open(path + ".part", "w") as f:
-        f.write(word)
-    os.replace(path + ".part", path)
+    fd, part = tempfile.mkstemp(prefix=flag + ".", suffix=".part", dir=state_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(word)
+        os.replace(part, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(part)
+        raise
+
+
+class Unread(Exception):
+    """A rollback request that cannot be read whole: no rollback — the release the owner saw is not known."""
+
+
+ROLLBACK_MAX = 1024   # bytes of a rollback request read at most: a version is far shorter (core/appcode.version_ok)
+
+
+def ask_rollback(state_dir, version, layered):
+    """`hub update rollback [<version>]` and the page's "Return <version>": the request for this process. version — the
+    release the owner saw on the button, "" — the command's "the previous one, whichever". -> False: not a version of
+    this kind of app (nothing written)."""
+    from core import appcode
+    if version and not appcode.version_ok(version, layered):
+        return False
+    ask(state_dir, ROLLBACK_FLAG, version)
+    return True
+
+
+def take_rollback(state_dir):
+    """The rollback request, taken before it is read: a request written meanwhile stays whole for the next pass.
+    -> None (no request), the release expected ("" — the command's "the previous one"). Unread: it was taken but cannot
+    be read or is not a version — nothing is guessed in its place. A version of either kind passes (the writer checked
+    it against the app's layout; whether it is the previous release is roll_back's)."""
+    from core import appcode
+    path = os.path.join(state_dir, ROLLBACK_FLAG)
+    taken = path + ".taken"
+    try:
+        os.replace(path, taken)
+    except FileNotFoundError:
+        return None
+    try:
+        with open(taken, "rb") as f:
+            raw = f.read(ROLLBACK_MAX + 1)
+    except OSError as e:
+        raise Unread(f"the request could not be read: {e!r}") from None
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(taken)
+    expect = raw[:ROLLBACK_MAX].decode("utf-8", "replace").strip()
+    if len(raw) > ROLLBACK_MAX or raw and not expect or expect and not (
+            appcode.version_ok(expect, True) or appcode.version_ok(expect, False)):
+        raise Unread(f"the request names no version: {expect[:70]!r}")
+    return expect
+
+
+def rollback_pass(state_dir, updater):
+    """The loop's turn of a rollback request (take_rollback); updater makes the Updater, only when there is one.
+    -> its roll_back's result, 'unread' or None (no request)."""
+    try:
+        expect = take_rollback(state_dir)
+    except Unread as e:
+        return updater().rollback_unread(str(e))
+    return None if expect is None else updater().roll_back(expect)
 
 
 def edits_flag(state_dir, cfg, repo=REPO, **kw):
@@ -1684,13 +1755,8 @@ def main():
         app = isinstance((cfg.get("update") or {}).get("app"), dict)
         if (app or layered) and os.path.exists(os.path.join(state_dir, ROLLBACK_FLAG)):   # `hub update rollback`, "Return …"
             try:
-                with open(os.path.join(state_dir, ROLLBACK_FLAG)) as f:
-                    expect = f.read().strip()[:40]   # the release the owner saw on the button, or "" (the command)
-            except OSError:
-                expect = ""
-            os.unlink(os.path.join(state_dir, ROLLBACK_FLAG))
-            try:
-                print(f"update: rollback — {make(REPO, state_dir, cfg).roll_back(expect)}", flush=True)
+                print(f"update: rollback — {rollback_pass(state_dir, lambda: make(REPO, state_dir, cfg))}",
+                      flush=True)
             except Exception as e:  # noqa: BLE001 — git, disk: the owner asks again
                 print(f"update: the rollback failed: {e!r}", flush=True)
         if layered and os.path.exists(os.path.join(state_dir, "update", "own-apply.json")):   # `hub app apply`
