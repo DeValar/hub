@@ -2,7 +2,10 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<!-- resizes-content: on Android/Chromium the virtual keyboard shrinks the viewport itself (100dvh follows it), instead of
+     only the visual viewport while the layout stays full height — the bottom composer and the dock stay docked above the
+     keyboard and the feed does not get pushed off-screen. Safari ignores the attribute, unaffected. -->
 <title data-i18n="web.hub.default_title">Session hub</title>
 <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon/tab-16.png">
 <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon/tab-32.png">

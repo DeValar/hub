@@ -5,6 +5,26 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
+## 2026-12-15
+- The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
+  The page now shrinks above the keyboard, so the header stays, the feed keeps its last message in view and the input
+  sits right on the keyboard. Desktop browsers, Safari and the phone app look as before. Reload the page, no restart
+  needed — thanks: @x6y9kax (PR #174)
+- Phone app (Android): with the keyboard up the hub's page reaches the keyboard's top again on phones that cut the window
+  above the keyboard (Android 17 among them); it was a thin strip under the header with emptiness below. Comes with the
+  next app build.
+- "Enjoying Hub?" at the bottom of the session list is now a small stack of two plates: in front, a review of the hub
+  on Product Hunt; behind it, a star on GitHub. A mouse over the stack or a tap on it opens both, each with its own
+  cross; a plate goes away for good in this browser after its link or its cross, the other one stays. A browser that
+  already closed the star card sees only the review. The README asks for a review under the Product Hunt badge too.
+  Reload the page — thanks: @elenalo91 (PR #173)
+- The phone app opens a big hub on its last screen at once — the session list and the last chats — instead of waiting
+  for the network at every start. The app kept that screen only while the whole hub fit its store, and a hub with a few
+  hundred sessions or a long schedule did not: now it keeps only what that screen draws (the sessions' rows, the jobs
+  still running, the delivery marks of the kept rows), about half the size or less. The finished jobs of the schedule's
+  folded list come with the live hub, seconds later. Nothing to enable: the page takes it after the update; the first
+  start after it waits for the network once — thanks: @visualpharm
+
 ## 2026-12-14
 - Files over the hub bus now arrive through a relay that sits behind a proxy which sends answers in pieces (Cloudflare,
   a reverse proxy that compresses answers). Such a proxy sends the file's bytes without their length, and the receiving
