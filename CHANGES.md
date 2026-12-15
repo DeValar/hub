@@ -100,6 +100,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   Windows still held the message's file). The core now notes which waiting file each message came from and skips that
   file when it starts again; two sends of the same text still arrive as two messages. A file the disk failed to read
   once no longer moves aside: the core reads it again. Takes effect after the update's restart.
+- Clean: a direction's board no longer scrolls down by itself while the hub works. It slid by the height of the summary
+  line above the columns at every update, about once a second; now it stays where you left it. Classic looks as before.
+  Reload the page, no restart needed — thanks: @eniwito (PR #195)
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
