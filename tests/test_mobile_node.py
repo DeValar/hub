@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 NODE = shutil.which("node")
 FILES = sorted((ROOT / "mobile" / "test").glob("*.test.mjs"))
-EXPECTED = ("grabs", "hubcolor", "ink", "pair", "qrpick", "rows", "screen", "shell", "stateprobe", "views")
+EXPECTED = ("grabs", "hubcolor", "ink", "pair", "qrpick", "rows", "screen", "shell", "skip", "stateprobe", "views")
 
 
 @unittest.skipUnless(NODE, "Node is required for the phone app's checks")

@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "package"))
 import mobile  # noqa: E402
@@ -30,6 +31,50 @@ class ReleaseCheck(unittest.TestCase):
         with self.assertRaises(mobile.Refused) as e:
             mobile.check(self.bundle, manifest)
         self.assertIn("READ_CONTACTS", str(e.exception))
+
+
+class AndroidBuild(unittest.TestCase):
+    """mobile.py android's Gradle step, the tools faked: which build type it makes and which file it hands over."""
+
+    def build(self, *flags):
+        work = self.enterContext(tempfile.TemporaryDirectory())
+        android, out = os.path.join(work, "android"), os.path.join(work, "out")
+        os.makedirs(android)
+        tasks = []
+
+        def run(cmd, cwd, env, quiet=False):
+            if cmd[0] == "./gradlew":
+                tasks.append(cmd[3])
+                kind = {"assembleDebug": "debug", "assembleE2e": "e2e"}[cmd[3]]
+                apk = os.path.join(android, "app", "build", "outputs", "apk", kind, f"app-{kind}.apk")
+                os.makedirs(os.path.dirname(apk), exist_ok=True)
+                with open(apk, "w") as f:
+                    f.write(kind)
+            return ""
+
+        fakes = {"run": run, "tools_env": lambda: {"ANDROID_HOME": "/srv/x/sdk"}, "clean_tree": lambda: True,
+                 "version_code": lambda: 7, "versions": lambda env: {}, "out": lambda *a, **k: "0" * 40, "ANDROID": android}
+        with mock.patch.multiple(mobile, **fakes):
+            code = mobile.main(["android", "--out", out, *flags])
+        return code, tasks, sorted(os.listdir(out)) if os.path.isdir(out) else []
+
+    def test_the_e2e_build_is_the_r8_shrunk_build_type_the_device_tests_run_on(self):
+        # the e2e build type (initWith release) was there and nothing built it: the device tests ran on the debug APK,
+        # without R8, so a class R8 renames (-keepnames) was never checked there
+        code, tasks, made = self.build("--e2e")
+        self.assertEqual((code, tasks), (0, ["assembleE2e"]))
+        apk = next(m for m in made if m.endswith(".apk"))
+        self.assertTrue(apk.endswith("-7-e2e.apk"), made)
+        self.assertIn(apk + ".json", made)
+
+    def test_without_a_flag_the_test_build_is_the_debug_apk_as_before(self):
+        code, tasks, made = self.build()
+        self.assertEqual((code, tasks), (0, ["assembleDebug"]))
+        self.assertTrue(any(m.endswith("-7-test.apk") for m in made), made)
+
+    def test_the_e2e_build_is_not_a_release(self):
+        code, tasks, made = self.build("--e2e", "--release")
+        self.assertEqual((code, tasks, made), (1, [], []))
 
 
 class LaunchColour(unittest.TestCase):
@@ -566,10 +611,26 @@ class LoadingScreen(unittest.TestCase):
         self.assertLess(t.index(".click()"), t.index('adb("shell", grab.script(dir, '))
         self.assertIn('adb("logcat", "-d", "-v", "monotonic", "-s", "HubWindow:I", "HubE2E:I")', check)
         self.assertIn("grab.grabs(log), w = grab.wait(log)", check)
+        # a failed screencap is said with its code, not read as a short file; the grabs (about 10 MB each) are few and go
+        # off the device once looked at, not at the end of the test
+        self.assertIn('assert.deepEqual(grab.failures(log), [], ', check)
+        self.assertIn("const late = 3000, count = 8;", t)
+        pulled = check.index('"exec-out", "cat", ')
+        self.assertLess(check.index('adb("shell", "rm", "-rf", dir);', pulled), check.index("const early = ", pulled))
+        self.assertIn("c=$?; if [ $c -eq 0 ]", self.read("e2e", "grabs.mjs"))
         self.assertIn("assert.ok(w.start !== null && w.shown !== null, ", check)
         self.assertIn("grab.inWait(list, w, late)", check)
         self.assertIn("const early = seen.filter((g) => pixels.loading(g.f));", check)
-        self.assertIn("t.skip(", check[check.index("if (early.length === 0) {"):])
+        # the skip is of the "no words" subtest only: a skip of the test itself would report every later failure of it as
+        # a skip (node 22 and 24), so "gone", the long wait's words and the state would go silent on a slow stand
+        sub = t[t.index('await t.test("no words over the skeleton in its first seconds", async (st) => {'):]
+        sub = sub[:sub.index("\n    });\n")]
+        self.assertIn("st.skip(", sub[sub.index("if (early.length === 0) {"):])
+        self.assertIn("for (const g of early) assert.ok(!pixels.words(g.f)", sub)
+        self.assertNotIn("t.skip(", t.replace("st.skip(", ""))
+        self.assertLess(t.index(".click()"), t.index('await t.test("no words over'))
+        self.assertLess(t.index("\n    });\n", t.index('await t.test("no words over')), t.index('until("the long wait\'s words"'))
+        self.assertTrue(os.path.exists(os.path.join(mobile.MOBILE, "test", "skip.test.mjs")))
         self.assertIn("assert.ok(early.length > 0 || grab.settled(inside, w).length === 0, ", check)
         self.assertNotIn("/proc/uptime", self.read("e2e", "grabs.mjs"))
         self.assertNotIn("early.push(f)", t)
@@ -585,11 +646,15 @@ class LoadingScreen(unittest.TestCase):
         self.assertLess(ground.index("postDelayed(late, LATE)"),
                         ground.index("if (isAttachedToWindow) counts() else countOnAttach = true"))
         self.assertIn("if (countOnAttach) counts()", self.body(kt, "override fun onAttachedToWindow()"))
-        self.assertIn('Log.i(HubWindow.TAG, "a wait starts, its words in $LATE ms")', self.body(kt, "private fun counts()"))
+        # both lines name their screen: the test reads the window it opened, not a line of another one
+        self.assertIn('Log.i(HubWindow.TAG, "a wait starts (screen $mark), its words in $LATE ms")',
+                      self.body(kt, "private fun counts()"))
+        self.assertLess(kt.index("val mark: String = "), kt.index("    init {"))
         self.assertIn("countOnAttach = false", self.body(kt, "private fun waited()"))
         hw = self.read(self.HUB, "HubWindow.kt")
         placed = self.body(hw, "private fun onScreenWhenPlaced()")
-        self.assertLess(placed.index('Log.i(TAG, "the window is on the screen")'), placed.index("host.onScreen()"))
+        self.assertLess(placed.index('Log.i(TAG, "the window is on the screen (screen ${loading.mark})")'),
+                        placed.index("host.onScreen()"))
         self.assertIn('const val TAG = "HubWindow"', hw)
         self.assertIn("const late = 3000, ", t)
         self.assertIn("const val LATE = 3000L", kt)
@@ -645,11 +710,15 @@ class LoadingScreen(unittest.TestCase):
         finished = self.body(kt, "override fun onPageFinished(view: WebView, url: String)")
         other = finished[finished.index("if (origin(url) != origin(hub.web)) {"):]
         other = other[:other.index("return\n")]
-        self.assertIn("stripFor(false, plates = !loading.skeleton.isShown)", other)
+        self.assertIn("stripFor(false, plates = !loading.platesUp)", other)
         cover = kt[kt.index("loading.onCover = {"):]
         cover = cover[:cover.index("\n        }\n")]
-        self.assertIn("if (!loading.skeleton.isShown) placePlates()", cover)
+        self.assertIn("if (!loading.platesUp) placePlates()", cover)
         self.assertNotIn("if (!it) placePlates()", cover)
+        # by what is set visible in the window, not isShown: that is false for a window not on the screen too
+        self.assertNotIn(".isShown", kt)
+        self.assertIn("val platesUp get() = visibility == View.VISIBLE && skeleton.visibility == View.VISIBLE",
+                      self.read(self.HUB, "LoadingView.kt"))
         # the failure hides the plates before it says it covers: onCover(true) from failed() finds them not shown
         failed = self.body(self.read(self.HUB, "LoadingView.kt"), "fun failed(reason: String)")
         self.assertLess(failed.index("skeleton.visibility = View.GONE"), failed.index("onCover?.invoke(true)"))

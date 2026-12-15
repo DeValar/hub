@@ -147,7 +147,7 @@ class HubWindow(
             container.setBackgroundColor(if (it) loading.ground else background)
             // plates kept where they were while they showed (stripFor) go under the strip now, unseen: the screen has gone,
             // or it stopped and shows its words on the bare ground (a failure's cancelled fade never ends in onCover(false))
-            if (!loading.skeleton.isShown) placePlates()
+            if (!loading.platesUp) placePlates()
         }
         configure()
         web.setBackgroundColor(background)   // no white flash before the page paints
@@ -425,7 +425,7 @@ class HubWindow(
             override fun onPreDraw(): Boolean {
                 if (!insetsIn || container.isLayoutRequested) return true
                 unplaced()
-                Log.i(TAG, "the window is on the screen")   // the device test places its screen grabs by it
+                Log.i(TAG, "the window is on the screen (screen ${loading.mark})")   // the device test places its grabs by it
                 host.onScreen()
                 return true
             }
@@ -571,7 +571,7 @@ class HubWindow(
                 // answer is no longer the page's: the hubs given again (hubs) must not take the strip away over this one.
                 // The loading screen fades over the sign-in, not over the hub's skeleton: its plates do not move in view
                 probed = null
-                stripFor(false, plates = !loading.skeleton.isShown)
+                stripFor(false, plates = !loading.platesUp)
                 if (hub.direct && loading.stage == LoadingView.Stage.LOADING) loading.ready()
                 return
             }

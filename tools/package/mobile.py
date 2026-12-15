@@ -2,10 +2,12 @@
 """The phone app's builds (mobile/, spec d3121706 §9): one script, steps in order, the first failure stops it, and a
 build sheet with the versions and sha256 of what it made.
 
-    tools/package/mobile.py android [--release] [--out DIR] [--google-services FILE]
+    tools/package/mobile.py android [--release | --e2e] [--out DIR] [--google-services FILE]
                                                               the APK of a test build, or the release AAB signed with
                                                               the upload key (through the hub's secrets); FILE — the
-                                                              project's Firebase config, put in for the build only
+                                                              project's Firebase config, put in for the build only;
+                                                              --e2e — the APK the device tests run on (mobile/e2e): the
+                                                              release as R8 shrinks it, with a test build's doors
     tools/package/mobile.py android-key                       make the upload key once and put it into the hub's
                                                               secrets (mobile-upload-keystore, mobile-upload-pass)
     tools/package/mobile.py check <aab|apk>                   the release checks alone
@@ -134,6 +136,8 @@ def version_code():
 
 
 def android(args):
+    if args.release and args.e2e:
+        raise Refused("--release or --e2e, not both: the e2e build has a test build's doors")
     env = tools_env()
     if args.release and not clean_tree():
         raise Refused("a release build only from a clean tree (git status shows changes)")
@@ -158,7 +162,9 @@ def android(args):
         raise Refused("a release without --link-hosts: the camera would not open a hub's pairing QR in the app")
     if hosts:
         props.append(f"-PhubLinkHosts={','.join(hosts)}")
-    task = "bundleRelease" if args.release else "assembleDebug"
+    # the e2e build type (build.gradle): initWith release, so what R8 removes or renames breaks a device test
+    kind = "release" if args.release else "e2e" if args.e2e else "debug"
+    task = {"release": "bundleRelease", "e2e": "assembleE2e", "debug": "assembleDebug"}[kind]
     run(["./gradlew", "--no-daemon", "-q", task, "testDebugUnitTest", *props], ANDROID, env)
     os.makedirs(args.out, exist_ok=True)
     if args.release:
@@ -168,11 +174,12 @@ def android(args):
         sign_via_secrets(target)
         check(target)
     else:
-        built = os.path.join(ANDROID, "app", "build", "outputs", "apk", "debug", "app-debug.apk")
-        target = os.path.join(args.out, f"hub-{pkg['version']}-{version_code()}-test.apk")
+        built = os.path.join(ANDROID, "app", "build", "outputs", "apk", kind, f"app-{kind}.apk")
+        target = os.path.join(args.out, f"hub-{pkg['version']}-{version_code()}-{'e2e' if args.e2e else 'test'}.apk")
         shutil.copyfile(built, target)
     sheet = {"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "core": out(["git", "rev-parse", "HEAD"]),
-             "clean": clean_tree(), "kind": "release" if args.release else "test", "version_code": version_code(),
+             "clean": clean_tree(), "kind": {"release": "release", "e2e": "e2e", "debug": "test"}[kind],
+             "version_code": version_code(),
              "versions": versions(env), "link_hosts": hosts, "file": os.path.basename(target),
              "bytes": os.path.getsize(target),
              "sha256": sha256(target)}
@@ -507,6 +514,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("android")
     a.add_argument("--release", action="store_true")
+    a.add_argument("--e2e", action="store_true", help="the APK the device tests run on: the release as R8 shrinks it, "
+                   "with a test build's doors (mobile/e2e)")
     a.add_argument("--out", default=os.path.join(ROOT, "dist", "mobile"))
     a.add_argument("--google-services", help="the Firebase config of the project (google-services.json): FCM pushes")
     a.add_argument("--link-hosts", help="the hub-connect servers' hosts whose pairing QR opens this app (h1,h2)")

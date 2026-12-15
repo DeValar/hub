@@ -2,7 +2,10 @@
 // channel (test/fakehub.py), the test build of the app, and the paths a person takes — pairing by a link, the window
 // over the channel, the launch secret, the hub's key changed, a push shown, tapped and taken away, unpairing.
 //
-//   HUB_E2E_SERIAL=emulator-5560 HUB_E2E_APK=dist/mobile/hub-…-test.apk node --test --test-concurrency=1 e2e/
+//   HUB_E2E_SERIAL=emulator-5560 HUB_E2E_APK=dist/mobile/hub-…-e2e.apk node --test --test-concurrency=1 e2e/
+//
+// The APK is `tools/package/mobile.py android --e2e`: the release as R8 shrinks it, with a test build's doors, so that
+// what R8 removes or renames breaks a test here, not a phone.
 //
 // Without HUB_E2E_SERIAL the tests skip. The emulator is the caller's (only `adb -s <serial>`: others may run theirs).
 import assert from "node:assert/strict";
@@ -498,30 +501,37 @@ test("a slow first state: no screen over the page's skeleton until the list is d
     // its count's start and its first frame on the screen (grabs.mjs): one log, one clock. A grab counts by when the
     // screen was taken, not by when 10 MB of it reached the computer; one that shows the loading screen (its skeleton,
     // by its pixels) after the window's first frame and before LATE shows none of its words
-    const late = 3000, count = 16;
+    const late = 3000, count = 8;   // about 10 MB each on the device, for a moment: removed once looked at
     adb("shell", "rm", "-rf", dir);
     adb("shell", "mkdir", "-p", dir);
     adb("logcat", "-c");
     await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
-    adb("shell", grab.script(dir, count, 8));
-    const log = adb("logcat", "-d", "-v", "monotonic", "-s", "HubWindow:I", "HubE2E:I");
-    const list = grab.grabs(log), w = grab.wait(log);
-    assert.ok(w.start !== null && w.shown !== null, `the window logged its count's start and its first frame: ${JSON.stringify(w)}`);
-    const inside = grab.inWait(list, w, late);
-    const seen = inside.map((g) => ({ ...g, f: pixels.frame(execFileSync(path.join(ANDROID, "platform-tools", "adb"),
-      ["-s", SERIAL, "exec-out", "cat", `${dir}/${g.n}.raw`], { maxBuffer: 64 << 20 })) }));
-    const early = seen.filter((g) => pixels.loading(g.f));
-    const ms = (s) => Math.round((s - w.start) * 1000);
-    const when = `window on the screen at ${ms(w.shown)}; grabs ${list.map((g) => `${ms(g.from)}–${ms(g.to)}`).join(", ")}`;
-    console.log(`HUBE2E grabs (ms from the count's start): ${when}; inside: ${inside.length}, showing the loading screen: ${early.length}`);
-    // grabbed well after the window's first frame and before LATE, and none shows the skeleton: it is not there
-    assert.ok(early.length > 0 || grab.settled(inside, w).length === 0, `grabs inside the wait show no loading screen (${when})`);
-    if (early.length === 0) {
-      // the device grabbed nothing of the loading screen inside those seconds (none at all, or only in the window's first
-      // moment): nothing to look at, said as a skip — not a pass, not a red for the stand's speed; the rest goes on
-      t.skip(`no grab of the loading screen inside the wait on this device (${when}): "no words" not looked at`);
-    }
-    for (const g of early) assert.ok(!pixels.words(g.f), `no words over the skeleton in its first seconds (grab ${g.n})`);
+    // its own subtest: a skip there skips only "no words" (a skip of the test itself would turn every later failure of
+    // it into a skip too — node 22 and 24 report them so); a failure there still fails this test, and the rest goes on
+    await t.test("no words over the skeleton in its first seconds", async (st) => {
+      adb("shell", grab.script(dir, count, 6));
+      const log = adb("logcat", "-d", "-v", "monotonic", "-s", "HubWindow:I", "HubE2E:I");
+      assert.deepEqual(grab.failures(log), [], "every grab saved on the device (screencap's exit code)");
+      const list = grab.grabs(log), w = grab.wait(log);
+      assert.ok(w.start !== null && w.shown !== null, `the window logged its count's start and its first frame: ${JSON.stringify(w)}`);
+      const inside = grab.inWait(list, w, late);
+      const seen = inside.map((g) => ({ ...g, f: pixels.frame(execFileSync(path.join(ANDROID, "platform-tools", "adb"),
+        ["-s", SERIAL, "exec-out", "cat", `${dir}/${g.n}.raw`], { maxBuffer: 64 << 20 })) }));
+      adb("shell", "rm", "-rf", dir);   // looked at: nothing of them stays on the device for the rest of the test
+      const early = seen.filter((g) => pixels.loading(g.f));
+      const ms = (s) => Math.round((s - w.start) * 1000);
+      const when = `window on the screen at ${ms(w.shown)}; grabs ${list.map((g) => `${ms(g.from)}–${ms(g.to)}`).join(", ")}`;
+      console.log(`HUBE2E grabs (ms from the count's start): ${when}; inside: ${inside.length}, showing the loading screen: ${early.length}`);
+      // grabbed well after the window's first frame and before LATE, and none shows the skeleton: it is not there
+      assert.ok(early.length > 0 || grab.settled(inside, w).length === 0, `grabs inside the wait show no loading screen (${when})`);
+      if (early.length === 0) {
+        // the device grabbed nothing of the loading screen inside those seconds (none at all, or only in the window's
+        // first moment): nothing to look at, said as a skip of this check — not a pass, not a red for the stand's speed
+        st.skip(`no grab of the loading screen inside the wait on this device (${when}): "no words" not looked at`);
+        return;
+      }
+      for (const g of early) assert.ok(!pixels.words(g.f), `no words over the skeleton in its first seconds (grab ${g.n})`);
+    });
     // the page held, the wait goes on: its words come, and the same look finds them — it sees words when they are there
     await until("the long wait's words", () => pixels.words(capture()), 30000);
     // and the dump finds the screen while it shows: the "gone" check below can fail (the class keeps its name under R8)
