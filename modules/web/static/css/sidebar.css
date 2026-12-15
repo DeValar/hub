@@ -181,7 +181,9 @@ details.resting > .btn { margin: var(--space-1) var(--space-2); }
   .star-x:hover { color: var(--foreground); }
 }
 @media (pointer: coarse) {
-  .star-x::after { content: ""; position: absolute; inset: -12px; }   /* the look stays 20; the hit area is 44 */
+  /* the look stays 20; the hit area is 44, grown down and to the sides only: the cross's top is the edge of the stack (over the
+     front plate, the card's top; over the lower one, the gap), above it the list or the other plate take their own taps */
+  .star-x::after { content: ""; position: absolute; inset: 0 -12px -24px; }
 }
 /* Claude limits, like /usage: name and share, a bar, when it resets */
 .settings-sec { display: grid; gap: var(--space-2); }

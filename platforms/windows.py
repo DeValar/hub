@@ -572,13 +572,198 @@ def makedirs_private(path):
 
 
 def _reopen(path):
+    """Open the folder and the closed folders below it, one by one. Not `icacls /T`: that turns inheritance on for every
+    file too, and a file closed on purpose (the bus keys: ssh-keygen gives them a protected ACL) got the inherited
+    rights of the folders above - another program's group could read the hub's private keys, and ssh-keygen refused them
+    ("Bad permissions"; probe on winstand, 15.12). On a folder icacls passes the inherited rights down by itself to
+    what inherits, and leaves a protected file as it is. A folder moved out of a closed one keeps the OWNER RIGHTS
+    entries it inherited there: it is reopened too, unless the folder above still passes them down (its own
+    inheritance). Files are never touched: one moved out of a closed temp folder is closed by whoever moved it
+    (bus.generate - reopened, a private key would take the rights of the folders above). Links are not followed: their
+    folders are not the hub's."""
+    _reopen_one(path, _passes_owner_rights(os.path.dirname(path)), unknown=True)
+    for top, dirs, _ in os.walk(path):
+        dirs[:] = [d for d in dirs if not _is_link(os.path.join(top, d))]
+        above = _passes_owner_rights(top)
+        for d in dirs:   # before the walk lists it: a closed folder may not be readable yet
+            _reopen_one(os.path.join(top, d), above)
+
+
+def _is_link(path):
+    return os.path.islink(path) or os.path.isjunction(path)
+
+
+def _passes_owner_rights(folder):
+    """Whether the folder passes an OWNER RIGHTS entry down to its folders (unknown: yes, leave them)."""
     try:
-        r = run(["icacls", path, "/inheritance:e", "/remove", "*S-1-3-4", "/T", "/C", "/Q"], 120,
+        return any(sid == "OW" and "CI" in fl for _, fl, sid in _aces(_dacl(folder))[1])
+    except Exception:  # noqa: BLE001 — not read: its children's entries may well be their own inheritance
+        return True
+
+
+def _reopen_one(folder, above, unknown=False):
+    """The inherited ACL back and OWNER RIGHTS out, without /T, for: a folder made with a mode of 0o700 (a protected ACL
+    with OWNER RIGHTS of its own); a folder that inherits but holds OWNER RIGHTS its folder (`above` false) no longer
+    passes down. Any other folder is left as it is. An ACL that cannot be read: only the caller's own folder (`unknown`)
+    is opened as before - a process that cannot read an ACL cannot change it either."""
+    try:
+        if not _needs_reopen(_dacl(folder), above):
+            return
+    except Exception:  # noqa: BLE001 — not read (denied, a ctypes refusal): never stop the walk
+        if not unknown:
+            return
+    try:
+        r = run(["icacls", folder, "/inheritance:e", "/remove", "*S-1-3-4", "/C", "/Q"], 120,
                 capture_output=True, stdin=subprocess.DEVNULL)
         if r.returncode:
-            print(f"the folder {path} stays closed to the user's terminal: icacls exit {r.returncode}", flush=True)
+            print(f"the folder {folder} stays closed to the user's terminal: icacls exit {r.returncode}", flush=True)
     except (OSError, subprocess.SubprocessError) as e:
-        print(f"the folder {path} stays closed to the user's terminal: {e}", flush=True)
+        print(f"the folder {folder} stays closed to the user's terminal: {e}", flush=True)
+
+
+def _aces(sddl):
+    """The DACL of an SDDL text: (its flags, [(ace type, ace flags, SID), ...]). SIDs as the text has them: well-known
+    ones by alias (SY, BA, OW), the rest as S-1-... Entries are split at the top level only: a conditional entry
+    (`(XA;;FR;;;WD;(Member_of {SID(BU)}))`) is one entry; one without a SID gets "" (no known account: not closed)."""
+    m = re.match(r"D:([A-Z]*)", sddl or "")
+    if not m:
+        return "", []
+    aces, depth, start = [], 0, 0
+    for i in range(m.end(), len(sddl)):
+        if sddl[i] == "(":
+            if depth == 0:
+                start = i + 1
+            depth += 1
+        elif sddl[i] == ")" and depth:
+            depth -= 1
+            if depth == 0:
+                part = sddl[start:i].split(";") + [""] * 6
+                aces.append((part[0], part[1], part[5]))
+    return m.group(1), aces
+
+
+def _owner_rights_own(sddl):
+    """The ACL that os.mkdir(mode=0o700) gives (Python 3.12.4+): protected, with an OWNER RIGHTS entry of its own."""
+    flags, aces = _aces(sddl)
+    return "P" in flags and any(sid == "OW" and "ID" not in fl for _, fl, sid in aces)
+
+
+def _needs_reopen(sddl, above):
+    """_reopen_one's choice for a folder: closed by a mode, or inheriting OWNER RIGHTS entries the folder above
+    (`above`) no longer passes down."""
+    flags, aces = _aces(sddl)
+    if _owner_rights_own(sddl):
+        return True
+    return "P" not in flags and not above and any(sid == "OW" for _, _, sid in aces)
+
+
+_DENY = ("D", "OD", "XD")
+
+
+def _closed(sddl, me):
+    """A protected ACL that gives rights only to SYSTEM, Administrators and this user: what ssh-keygen accepts for a
+    private key and what close_private sets."""
+    flags, aces = _aces(sddl)
+    return "P" in flags and all(kind in _DENY or sid in ("SY", "BA", me) for kind, _, sid in aces)
+
+
+def close_private(path):
+    """A private file of the hub (a key, a token) readable only by this user: a protected ACL of SYSTEM,
+    Administrators and the user, by SID (names are localized, and a local account may share a domain user's name), as
+    ssh-keygen makes its keys. Rights another program gave on the folders above, and those `icacls /T` let down onto
+    the file (the hub's own _reopen before 15.12), go. -> True when it closed the file, False when it was closed or is
+    not there."""
+    if not os.path.isfile(path) or os.path.islink(path):
+        return False
+    me = _user_sid()
+    if _closed(_dacl(path), me):
+        return False
+    _set_dacl(path, f"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{me})")
+    return True
+
+
+_me = []
+
+
+def _user_sid():
+    """The SID of this process's user, as an SDDL text writes it (an alias for the few accounts that have one)."""
+    if not _me:
+        a, k32 = _advapi32(), _kernel32()
+        token = wintypes.HANDLE()
+        if not a.OpenProcessToken(k32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):   # TOKEN_QUERY
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            size = wintypes.DWORD()
+            a.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))   # TokenUser: first the size
+            buf = ctypes.create_string_buffer(size.value)
+            if not a.GetTokenInformation(token, 1, buf, size, ctypes.byref(size)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            text = wintypes.LPWSTR()
+            if not a.ConvertSidToStringSidW(ctypes.cast(buf, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.byref(text)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                sid = text.value
+            finally:
+                k32.LocalFree(text)
+        finally:
+            k32.CloseHandle(token)
+        _me.append(_aces(_round_trip(f"D:(A;;FA;;;{sid})"))[1][0][2])
+    return _me[0]
+
+
+def _dacl(path):
+    """The DACL of a file or folder as SDDL text."""
+    a, k32 = _advapi32(), _kernel32()
+    sd = ctypes.c_void_p()
+    err = a.GetNamedSecurityInfoW(path, 1, 4, None, None, None, None, ctypes.byref(sd))   # SE_FILE_OBJECT, DACL
+    if err:
+        raise ctypes.WinError(err)
+    try:
+        return _sd_text(sd)
+    finally:
+        k32.LocalFree(sd)
+
+
+def _sd_text(sd):
+    a, k32 = _advapi32(), _kernel32()
+    text = wintypes.LPWSTR()
+    if not a.ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, 4, ctypes.byref(text), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return text.value
+    finally:
+        k32.LocalFree(text)
+
+
+def _sd_of(sddl):
+    """A security descriptor made from SDDL text; the caller frees it (LocalFree)."""
+    sd = ctypes.c_void_p()
+    if not _advapi32().ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(sd), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return sd
+
+
+def _round_trip(sddl):
+    sd = _sd_of(sddl)
+    try:
+        return _sd_text(sd)
+    finally:
+        _kernel32().LocalFree(sd)
+
+
+def _set_dacl(path, sddl):
+    a, k32 = _advapi32(), _kernel32()
+    sd = _sd_of(sddl)
+    try:
+        present, defaulted, acl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
+        if not a.GetSecurityDescriptorDacl(sd, ctypes.byref(present), ctypes.byref(acl), ctypes.byref(defaulted)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        # DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION: the folders' rights stop at this file
+        err = a.SetNamedSecurityInfoW(path, 1, 0x80000004, None, None, acl, None)
+        if err:
+            raise ctypes.WinError(err)
+    finally:
+        k32.LocalFree(sd)
 
 
 def link_dir(src, link):
@@ -1312,6 +1497,7 @@ _FILE_APPEND_DATA = 0x0004
 _SYNCHRONIZE = 0x00100000
 _OPEN_ALWAYS = 4
 _k32 = None
+_a32 = None
 
 if os.name == "nt":
     import ctypes
@@ -1401,11 +1587,36 @@ def _kernel32():
                                                  wintypes.DWORD, wintypes.DWORD, H), H),
                                 ("GetDriveTypeW", (wintypes.LPCWSTR,), wintypes.UINT),
                                 ("QueryDosDeviceW", (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD), wintypes.DWORD),
+                                ("LocalFree", (ctypes.c_void_p,), ctypes.c_void_p),
                                 ("CloseHandle", (H,), wintypes.BOOL)):
             fn = getattr(k32, name)
             fn.argtypes, fn.restype = args, res
         _k32 = k32
     return _k32
+
+
+def _advapi32():
+    """The security calls (close_private, _reopen): read and set a file's ACL, the user's SID."""
+    global _a32
+    if _a32 is None:
+        a32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        H, P, D = wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD
+        PP = ctypes.POINTER(ctypes.c_void_p)
+        for name, args, res in (("OpenProcessToken", (H, D, ctypes.POINTER(H)), wintypes.BOOL),
+                                ("GetTokenInformation", (H, ctypes.c_int, P, D, ctypes.POINTER(D)), wintypes.BOOL),
+                                ("ConvertSidToStringSidW", (P, ctypes.POINTER(wintypes.LPWSTR)), wintypes.BOOL),
+                                ("GetNamedSecurityInfoW", (wintypes.LPCWSTR, ctypes.c_int, D, PP, PP, PP, PP, PP), D),
+                                ("SetNamedSecurityInfoW", (wintypes.LPWSTR, ctypes.c_int, D, P, P, P, P), D),
+                                ("ConvertSecurityDescriptorToStringSecurityDescriptorW",
+                                 (P, D, D, ctypes.POINTER(wintypes.LPWSTR), ctypes.POINTER(wintypes.ULONG)), wintypes.BOOL),
+                                ("ConvertStringSecurityDescriptorToSecurityDescriptorW",
+                                 (wintypes.LPCWSTR, D, PP, ctypes.POINTER(wintypes.ULONG)), wintypes.BOOL),
+                                ("GetSecurityDescriptorDacl", (P, ctypes.POINTER(wintypes.BOOL), PP,
+                                                               ctypes.POINTER(wintypes.BOOL)), wintypes.BOOL)):
+            fn = getattr(a32, name)
+            fn.argtypes, fn.restype = args, res
+        _a32 = a32
+    return _a32
 
 
 def has_browser(env, plat=None):

@@ -20,6 +20,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OS_BRANCH = re.compile(r"os\.name|sys\.platform|platform\.system|\bfcntl\b|\bmsvcrt\b|signal\.SIG|creationflags|"
                        r"killpg|start_new_session|os\.execv")
 CORE = ["core", "hosts", "hooks", os.path.join("bin", "hub-up"), os.path.join("bin", "hubd")]
+# ACLs as Windows writes them in SDDL (seen on the Windows stand): a folder made with a mode of 0o700, a folder that
+# inherits, a key as ssh-keygen makes it, and that key after `icacls <folder above> /inheritance:e /T`
+MODE_700 = "D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)"
+INHERITED = "D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-1-2-3-1001)"
+INHERITED_OW = "D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;OW)"   # below a folder closed by a mode
+STALE_OW = "D:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;OW)"   # a file moved out of such a folder keeps them
+KEYGEN = "D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1301bf;;;{me})"
+SPOILED = "D:AI(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1301bf;;;{me})(A;ID;FR;;;BU)(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;{me})"
 
 
 def interface(module):
@@ -209,7 +217,8 @@ class Platforms(unittest.TestCase):
             calls.append(args)
             return subprocess.CompletedProcess(args, 0, b"", b"")
         with tempfile.TemporaryDirectory() as top, mock.patch.object(windows, "run", icacls), \
-                mock.patch.object(windows, "_opened", set()), mock.patch.object(windows.threading, "Thread", self.Immediately):
+                mock.patch.object(windows, "_opened", set()), mock.patch.object(windows.threading, "Thread", self.Immediately), \
+                mock.patch.object(windows, "_dacl", return_value=MODE_700):
             fresh = os.path.join(top, "fresh")
             windows.makedirs_private(fresh)
             windows.makedirs_private(fresh)
@@ -218,7 +227,150 @@ class Platforms(unittest.TestCase):
             os.mkdir(old)
             windows.makedirs_private(old)
             windows.makedirs_private(old)
-            self.assertEqual(calls, [["icacls", old, "/inheritance:e", "/remove", "*S-1-3-4", "/T", "/C", "/Q"]])
+            self.assertEqual(calls, [["icacls", old, "/inheritance:e", "/remove", "*S-1-3-4", "/C", "/Q"]])
+
+    def reopen_on_a_fake_system(self, tree, root="", above=INHERITED):
+        """windows._reopen over a real folder tree whose ACLs are a dict {relative path: SDDL}: icacls on a folder
+        opens it and lets its inherited rights down (what inherited OWNER RIGHTS from it loses them), as Windows does.
+        -> (the relative paths icacls ran on, the paths whose ACL was read)."""
+        import tempfile
+        from unittest import mock
+        top = tempfile.mkdtemp(prefix="acl-")
+        self.addCleanup(windows.rmtree, top)
+        for rel, sddl in tree.items():
+            path = os.path.join(top, rel)
+            if rel.endswith("/"):
+                os.makedirs(path, exist_ok=True)
+            else:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as f:
+                    f.write("x")
+        acl = {os.path.normpath(os.path.join(top, rel)): sddl for rel, sddl in tree.items()}
+        acl[top] = above
+        calls, asked = [], []
+
+        def dacl(path):
+            asked.append(os.path.relpath(path, top))
+            return acl[os.path.normpath(path)]
+
+        def icacls(args, timeout, **kw):
+            self.assertEqual(args[2:], ["/inheritance:e", "/remove", "*S-1-3-4", "/C", "/Q"])   # never /T
+            calls.append(os.path.relpath(args[1], top))
+            acl[args[1]] = INHERITED
+            for path, sddl in acl.items():
+                if path.startswith(args[1] + os.sep) and sddl == INHERITED_OW:
+                    acl[path] = INHERITED
+            return subprocess.CompletedProcess(args, 0, b"", b"")
+        with mock.patch.object(windows, "run", icacls), mock.patch.object(windows, "_dacl", dacl):
+            windows._reopen(os.path.join(top, root) if root else top)
+        return calls, asked
+
+    def test_reopening_opens_closed_folders_one_by_one_and_leaves_closed_files(self):
+        # 15.12: `icacls <folder> /inheritance:e ... /T` turned inheritance on for every file below too: the bus keys,
+        # closed by ssh-keygen with a protected ACL, got the rights of the folders above (another program's group read
+        # them; ssh-keygen refused them, the bus stopped). Now each folder made closed by a mode gets icacls alone, with
+        # no /T (the inherited rights reach what inherits by themselves); no file is touched or even read
+        me = "S-1-5-21-1-2-3-1001"
+        calls, asked = self.reopen_on_a_fake_system({
+            "cfg/": MODE_700,
+            "cfg/hub.json": INHERITED_OW,                 # inherits from cfg: opened with it, no icacls of its own
+            "cfg/bus/": INHERITED_OW,
+            "cfg/bus/key": KEYGEN.format(me=me),          # ssh-keygen's protected key: left as it is
+            "cfg/bus/enc.key": STALE_OW,                  # moved out of a closed temp folder: closed by bus.generate
+            "cfg/plain/": INHERITED,
+            "cfg/plain/deep/": MODE_700,                  # a closed folder under an open one (the case of the recursion)
+            "cfg/plain/deep/f": INHERITED_OW,
+        }, root="cfg")
+        self.assertEqual(calls[0], "cfg")
+        self.assertEqual(sorted(calls), ["cfg", os.path.join("cfg", "plain", "deep")])
+        # the folder above (what it passes down), then the folder itself: the walk could not list a closed one
+        self.assertEqual(asked[:2], [".", "cfg"])
+        files = {os.path.join("cfg", "hub.json"), os.path.join("cfg", "bus", "key"), os.path.join("cfg", "bus", "enc.key"),
+                 os.path.join("cfg", "plain", "deep", "f")}
+        self.assertEqual(set(asked) & files, set())
+
+    def test_a_folder_moved_out_of_a_closed_one_is_reopened(self):
+        # it keeps the OWNER RIGHTS entries it inherited there while the folder above passes none: icacls on it alone
+        calls, _ = self.reopen_on_a_fake_system({"top/": INHERITED, "top/moved/": INHERITED_OW,
+                                                 "top/moved/f": INHERITED_OW}, root="top")
+        self.assertEqual(calls, [os.path.join("top", "moved")])
+
+    def test_reopening_follows_no_link(self):
+        import tempfile
+        target = tempfile.mkdtemp(prefix="acl-out-")
+        self.addCleanup(windows.rmtree, target)
+        from unittest import mock
+        with open(os.path.join(target, "f"), "w") as f:
+            f.write("x")
+        top = tempfile.mkdtemp(prefix="acl-")
+        self.addCleanup(windows.rmtree, top)
+        if not winsafe.try_symlink(target, os.path.join(top, "link"), target_is_directory=True):
+            self.skipTest(winsafe.NO_LINKS)
+        with mock.patch.object(windows, "_reopen_one") as one, mock.patch.object(windows, "_passes_owner_rights"):
+            windows._reopen(top)
+        self.assertEqual([c.args[0] for c in one.call_args_list], [top])
+
+    def test_owner_rights_the_folder_above_passes_down_are_left(self):
+        # under a folder that still passes OWNER RIGHTS (one outside the walk, closed by a mode) every file inherits
+        # them: icacls on each would be a process per file, and they are its own inheritance
+        calls, _ = self.reopen_on_a_fake_system({"cfg/": INHERITED_OW, "cfg/a": INHERITED_OW, "cfg/b": INHERITED_OW},
+                                                root="cfg", above=MODE_700)
+        self.assertEqual(calls, [])
+
+    def test_a_folder_whose_acl_cannot_be_read_is_opened_as_before(self):
+        # only the caller's own folder: below it, a process that cannot read an ACL cannot change it either
+        import tempfile
+        from unittest import mock
+        calls = []
+
+        def unreadable(path):
+            raise OSError(5, "Access is denied")
+        with tempfile.TemporaryDirectory() as top, mock.patch.object(windows, "_dacl", unreadable), \
+                mock.patch.object(windows, "run", lambda args, *a, **k: calls.append(args) or
+                                  subprocess.CompletedProcess(args, 0, b"", b"")):
+            os.mkdir(os.path.join(top, "inner"))
+            with open(os.path.join(top, "inner", "f"), "w") as f:
+                f.write("x")
+            windows._reopen(top)
+        self.assertEqual(calls, [["icacls", top, "/inheritance:e", "/remove", "*S-1-3-4", "/C", "/Q"]])
+
+    def test_what_counts_as_a_closed_private_file(self):
+        me = "S-1-5-21-1-2-3-1001"
+        self.assertTrue(windows._closed(KEYGEN.format(me=me), me))   # as ssh-keygen makes a key
+        self.assertTrue(windows._closed(f"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{me})(D;;FA;;;BU)", me))   # a deny is fine
+        self.assertFalse(windows._closed(SPOILED.format(me=me), me))   # inheritance back on: the group above reads it
+        self.assertFalse(windows._closed(f"D:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;{me})", me))   # not protected
+        self.assertFalse(windows._closed(f"D:P(A;;FA;;;SY)(A;;FA;;;{me})(A;;FR;;;S-1-5-21-9-9-9-1002)", me))
+        self.assertFalse(windows._closed(f"D:P(A;;FA;;;SY)(A;;FA;;;{me})(A;;FR;;;OW)", me))
+        # a conditional entry is one entry, and its SID counts (Everyone here): not closed
+        self.assertFalse(windows._closed(f"D:P(A;;FA;;;SY)(A;;FA;;;{me})(XA;;FR;;;WD;(Member_of {{SID(BU)}}))", me))
+        self.assertFalse(windows._closed(f"D:P(A;;FA;;;SY)(A;;FA;;;{me})(A;;FR)", me))   # an entry with no SID
+        self.assertTrue(windows._owner_rights_own(MODE_700))
+        self.assertFalse(windows._owner_rights_own(INHERITED))
+        self.assertFalse(windows._owner_rights_own(INHERITED_OW))   # inherited from a folder above
+        self.assertTrue(windows._needs_reopen(MODE_700, above=True))
+        self.assertTrue(windows._needs_reopen(INHERITED_OW, above=False))   # moved out of a closed folder
+        self.assertFalse(windows._needs_reopen(INHERITED_OW, above=True))   # its own inheritance
+        self.assertFalse(windows._needs_reopen(INHERITED, above=False))
+
+    def test_close_private_sets_a_protected_acl_by_sid_only_when_open(self):
+        import tempfile
+        from unittest import mock
+        me = "S-1-5-21-1-2-3-1001"
+        acl, sets = {}, []
+        with tempfile.TemporaryDirectory() as top, mock.patch.object(windows, "_user_sid", return_value=me), \
+                mock.patch.object(windows, "_dacl", lambda p: acl[p]), \
+                mock.patch.object(windows, "_set_dacl", lambda p, s: sets.append((p, s))):
+            key = os.path.join(top, "key")
+            with open(key, "w") as f:
+                f.write("x")
+            acl[key] = SPOILED.format(me=me)
+            self.assertTrue(windows.close_private(key))
+            self.assertEqual(sets, [(key, f"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{me})")])
+            acl[key] = KEYGEN.format(me=me)
+            self.assertFalse(windows.close_private(key))
+            self.assertFalse(windows.close_private(os.path.join(top, "none")))
+            self.assertEqual(len(sets), 1)
 
     def test_opening_an_old_folder_does_not_hold_the_caller(self):
         import tempfile
@@ -1155,6 +1307,116 @@ class WindowsAdapter(unittest.TestCase):
             with open(os.path.join(spool, name), encoding="utf-8") as f:
                 items.append(json.load(f))
         self.assertEqual([i["data"]["text"] for i in items], [raw.decode("oem")])
+
+
+@unittest.skipUnless(os.name == "nt", "Windows ACLs")
+class WindowsPrivateFiles(unittest.TestCase):
+    """The real ACLs: another program gives its group (here Users, S-1-5-32-545) inheritable read on a folder above the
+    hub's settings, as a sandbox does on the profile folders."""
+
+    def setUp(self):
+        import tempfile
+        self.top = tempfile.mkdtemp(prefix="acl-")
+        self.addCleanup(windows.rmtree, self.top)
+        # the profile side: the user's own rights and another group's read, passed down; no OWNER RIGHTS (mkdtemp
+        # gives them, a profile folder has none)
+        me = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True,
+                            check=True).stdout.strip().split(",")[-1].strip('"')
+        self.icacls(self.top, "/grant", f"*{me}:(OI)(CI)F")
+        self.icacls(self.top, "/grant", "*S-1-5-32-545:(OI)(CI)R")
+        self.icacls(self.top, "/remove:g", "*S-1-3-4")
+        self.cfg = os.path.join(self.top, "hub-core")
+        os.mkdir(self.cfg, 0o700)   # an older hub's settings folder, closed by a mode: _reopen runs icacls on it
+        os.mkdir(os.path.join(self.cfg, "bus"))
+
+    def icacls(self, *args):
+        r = subprocess.run(["icacls", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
+
+    def inherited(self, path):
+        """The entries of the path's ACL that came from the folders above (icacls marks them "(I)")."""
+        return [line for line in self.icacls(path).splitlines() if "(I)" in line]
+
+    def test_a_closed_key_stays_closed_when_its_folder_is_reopened(self):
+        # 15.12: _reopen ran `icacls <folder> /inheritance:e ... /T`: a key closed as ssh-keygen closes it (a protected
+        # ACL, no inherited entries) got Users:(I)(R) from the folder above
+        key = os.path.join(self.cfg, "bus", "key")
+        with open(key, "w") as f:
+            f.write("x")
+        self.icacls(key, "/inheritance:d")   # protected: the inherited entries kept as its own
+        self.icacls(key, "/remove:g", "*S-1-5-32-545")
+        self.assertEqual(self.inherited(key), [])
+        windows._reopen(self.cfg)
+        self.assertEqual(self.inherited(key), [])
+
+    def test_folders_made_closed_by_a_mode_are_opened_below_too(self):
+        # the case of the recursion: Python 3.12.4+ gives os.mkdir(mode=0o700) a protected ACL of SYSTEM,
+        # Administrators and OWNER RIGHTS; the user's own terminal could not read a folder the scheduled task made
+        old = os.path.join(self.cfg, "old")
+        os.mkdir(old, 0o700)
+        os.mkdir(os.path.join(old, "inner"), 0o700)
+        with open(os.path.join(old, "inner", "f"), "w") as f:
+            f.write("x")
+        if not windows._owner_rights_own(windows._dacl(old)):
+            self.skipTest("this Python makes a 0o700 folder with the inherited ACL")
+        windows._reopen(old)
+        for path in (old, os.path.join(old, "inner"), os.path.join(old, "inner", "f")):
+            self.assertFalse(windows._owner_rights_own(windows._dacl(path)), path)
+            self.assertNotEqual(self.inherited(path), [], path)
+
+    def test_the_bus_keys_are_made_closed_and_stay_closed(self):
+        # bus.generate writes key.pub and enc.key in a mkdtemp folder (closed by a mode) and moves them: they kept the
+        # OWNER RIGHTS entries they inherited there, and enc.key the rights of the folders above after a reopen. Now all
+        # three are closed to the user as they come in, and a reopen of the settings folder leaves them so
+        import shutil
+        from core import bus
+        if not shutil.which("ssh-keygen"):
+            self.skipTest("no ssh-keygen (OpenSSH Client)")
+        try:
+            bus.crypto()
+        except bus.Unavailable as e:
+            self.skipTest(f"no cryptography: {e}")
+        folder = os.path.join(self.cfg, "bus")
+        keys = bus.generate(folder)
+        windows._reopen(self.cfg)
+        me = windows._user_sid()
+        for name in bus.KEY_FILES:
+            path = os.path.join(folder, name)
+            self.assertTrue(windows._closed(windows._dacl(path), me), name)
+            self.assertEqual(self.inherited(path), [], name)
+        self.assertEqual(bus.load(folder).fp, keys.fp)
+        self.assertIsNone(bus.ssh_check(keys))   # ssh-keygen signs with it
+
+    def test_an_opened_key_is_closed_by_sid_and_signs_again(self):
+        # a hub whose key an earlier _reopen opened: at core start perms.close_keys closes it, ssh-keygen signs again
+        import shutil
+        from core import perms
+        if not shutil.which("ssh-keygen"):
+            self.skipTest("no ssh-keygen (OpenSSH Client)")
+        key, enc = os.path.join(self.cfg, "bus", "key"), os.path.join(self.cfg, "bus", "enc.key")
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True, stdin=subprocess.DEVNULL,
+                       capture_output=True)
+        with open(enc, "wb") as f:
+            f.write(b"\0" * 32)
+        data = os.path.join(self.top, "data")
+        with open(data, "wb") as f:
+            f.write(b"x")
+
+        def sign():
+            with open(data, "rb") as f:
+                r = subprocess.run(["ssh-keygen", "-Y", "sign", "-f", key, "-n", "test"], stdin=f, capture_output=True)
+            return r.returncode
+        self.assertEqual(sign(), 0)
+        self.icacls(key, "/inheritance:e")   # as the old _reopen did
+        self.assertNotEqual(self.inherited(key), [])
+        self.assertNotEqual(sign(), 0)   # "Bad permissions": the bus stops
+        self.assertEqual(perms.close_keys(self.cfg), [os.path.join("bus", "key"), os.path.join("bus", "enc.key")])
+        for path in (key, enc):
+            self.assertEqual(self.inherited(path), [], path)
+            self.assertTrue(windows._closed(windows._dacl(path), windows._user_sid()), path)
+        self.assertEqual(sign(), 0)
+        self.assertEqual(perms.close_keys(self.cfg), [])   # closed: the next start leaves them
 
 
 class DarkWake(unittest.TestCase):

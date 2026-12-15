@@ -85,8 +85,12 @@ class PageCache(WebTest):
 
     def test_the_page_points_every_file_at_its_version_and_maps_absolute_imports(self):
         ver, page = self.versioned()
-        links = re.findall(r'<link rel="stylesheet" href="([^"]+)"', page)
+        # the core's own sheets by the address; a plugin's (a bundled one's too: Flow names flow.css) comes from /ext/, a
+        # module's from /mod/, each marked data-plugin
+        tags = re.findall(r'<link rel="stylesheet" href="([^"]+)"([^>]*)>', page)
+        links = [h for h, _ in tags if not h.startswith(("/ext/", "/mod/"))]
         self.assertTrue(links and all(h.startswith((f"/static/v/{ver}/css/", f"/static/v/{ver}/clean/")) for h in links), links)
+        self.assertTrue(all("data-plugin=" in rest for h, rest in tags if h.startswith(("/ext/", "/mod/"))), tags)
         self.assertNotIn('="/static/js/', page)
         self.assertNotIn('="/static/css/', page)
         m = re.search(r'<script type="importmap">(.*?)</script>', page, re.S)
