@@ -29,7 +29,7 @@ ZONES = (
                 "core/pgpsig.py", "core/fetch.py", "core/wheels.py", "core/claudeinstall.py", "core/ownclaude.py", "core/codexinstall.py", "core/realclaude.py", "core/configwatch.py",
                 "core/specmode.py", "core/hubrun.py", "core/runjobs.py", "core/deputies.py", "core/deputyroute.py",
                 "core/critic.py", "core/criticflow.py",   # a critic reads only: its tools, its refusal of hub commands
-                "platforms/runwrap.py", "modules/secrets/", "modules/web/secretsweb.py")),
+                "platforms/runwrap.py", "modules/secrets/", "modules/web/secretsweb.py", "core/secretpin.py")),
     # ^ what a session may run or reach, who may answer for the owner, which plugins and programs are trusted, which
     # settings a session changed behind the owner's back, the vault of secrets and what hands its values out
     ("access", ("modules/tailnet/", "modules/cloudflare/", "modules/files/server.py", "core/remote.py", "core/jwt.py",

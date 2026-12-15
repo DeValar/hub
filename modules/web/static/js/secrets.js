@@ -12,6 +12,13 @@
 // use it, the note, the previous values. The window saves only what changed, over the version it showed (`rev`): a field
 // a session added while it was open is not lost (409, the window takes it in and keeps what was typed). A server of an
 // earlier release (no `fields: 1` in its answer) gets the window without fields of their own.
+//
+// The tab's PIN (core/secretpin.py, spec d3609612): `pin` in the answer. "unset" — the tab works as before and burns red
+// with "Set a PIN" on top; "locked" and "broken" — only the PIN's form (the server gives no list and refuses every
+// action, 403 code "pin"); "open" — as before, with "Lock", for `pin_left` seconds by the server's clock, stretched by
+// every action of the owner (a POST), not by this tab's own refresh. When it runs out, "Lock" is pressed, the server
+// answers 403 "pin", or another tab of this browser locked (BroadcastChannel), shut() takes away what was shown: the
+// list, the open window, a value held for a second press — and an answer that comes after it is dropped.
 import { el, icon } from "./dom.js";
 import { band, group, row as spRow, foldRow } from "./setrows.js";
 import { clock } from "./clock.js";
@@ -30,6 +37,39 @@ let root = null, info = null, asked = 0, error = "", said = "";
 let win = null;   // the open window: {m, isNew, dlg, rows, dirty, …}; the list is not redrawn under it
 let query = "";   // the search over the secrets
 let held = null;   // {name, field, value, timer}: the value of a refused copy, until the second press or HOLD
+let pinTimer = 0;   // the tab's PIN clock: when the server's time is up (or a pause of wrong tries is over), ask again
+let gen = 0;        // the lock's generation: an answer to a request of an earlier one is dropped
+let pinDraft = { a: "", b: "", c: "" };   // the PIN forms' fields across redraws (new, again, current)
+let pinSaid = "", pinChange = false;   // the PIN form's line (a refusal); the "Change" form under the PIN row is open
+const chan = typeof BroadcastChannel === "function" ? new BroadcastChannel("hub-secrets") : null;   // this hub's tabs
+chan?.addEventListener("message", (e) => { if (e.data === "lock") shut(false); else if (e.data === "open") load(true); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && info?.pin === "open") load(true); });
+
+// the PIN closed this browser (spec d3609612 §2.3): what was shown goes — the list, the window (what was typed in it
+// too), the value held for a second press; the state is asked again. tell — say so to the other tabs of this browser
+function shut(tell = true) {
+  gen += 1;
+  forget();
+  clearTimeout(pinTimer);
+  if (tell) chan?.postMessage("lock");
+  if (info && info.pin === "open") info = { ...info, pin: "locked", items: [] };
+  if (win) { win.dirty = false; win.dlg.close(); } else draw();
+  load(true);
+}
+
+// a refusal of the PIN (403 code "pin"): this browser is closed — the tab shuts
+function pinGone(r) {
+  if (r.status !== 403 || r.data?.code !== "pin") return false;
+  shut();
+  return true;
+}
+
+// the tab's clock: the server's time left, or the pause after wrong tries — then the state is asked again
+function clockPin() {
+  clearTimeout(pinTimer);
+  const s = info?.pin === "open" ? info.pin_left : info?.pin === "locked" ? info.pin_wait : 0;
+  if (s > 0) pinTimer = setTimeout(() => load(true), s * 1000 + 500);
+}
 
 // why the value fields are not here: Cloudflare is named, any other way that carries no value is "this way"
 function noValues() {
@@ -55,14 +95,22 @@ async function fetchInfo() {
 async function load(force = false) {
   if (!force && Date.now() - asked < AGAIN) return;
   asked = Date.now();
+  const was = info?.pin;
   info = await fetchInfo();
-  draw();
+  clockPin();
+  if (was === "open" && info && info.pin !== "open") {   // the time ran out, or the PIN changed elsewhere
+    gen += 1;
+    forget();
+    if (win) { win.dirty = false; win.dlg.close(); }   // its close draws
+    else draw();
+  } else draw();
   window.dispatchEvent(new Event("hub-secrets"));   // the count in the side column of Settings
 }
 
 async function act(what, body) {
   const r = await post("/api/secrets/" + what, body);
   error = r.error || "";
+  if (pinGone(r)) error = "";
   return r;
 }
 
@@ -84,17 +132,19 @@ async function copy(name, field, done, kind) {
     return;
   }
   forget();
+  const g = gen;   // locked meanwhile: the answer is dropped, not copied and not held
   const req = post("/api/secrets/copy", { name, field });
   if (window.isSecureContext && navigator.clipboard?.write && window.ClipboardItem) {
     try {
       await navigator.clipboard.write([new ClipboardItem({ "text/plain": req.then((r) => {
-        if (r.error) throw new Error(r.error);
+        if (r.error || g !== gen) throw new Error(r.error || "locked");
         return new Blob([r.data.value], { type: "text/plain" });
       }) })]);
       return done(t("web.secrets.copied"));
     } catch { /* below: by the answer, or a second press */ }
   }
   const r = await req;
+  if (g !== gen || pinGone(r)) return;
   if (r.error) return done(r.error, true);
   try {
     await copyText(r.data.value);
@@ -467,6 +517,7 @@ function previous(m) {
     r.append(button(t("web.secrets.restore"), "", () => {
       confirmDlg(t("web.secrets.restore_title", { when }), t("web.secrets.restore_text"), t("web.secrets.restore"), async () => {
         const res = await post("/api/secrets/restore", { name: m.name, id: p.id });   // its error is the window's
+        if (pinGone(res)) return;
         if (res.error) return say(res.error, true);
         said = t("web.secrets.restored");
         win.dirty = false;
@@ -540,6 +591,7 @@ function drawWindow() {
   if (!isNew) foot.append(button(t("web.secrets.remove"), "danger", () => {
     confirmDlg(t("web.secrets.remove_title", { name: m.name }), t("web.secrets.remove_text"), t("web.secrets.remove"), async () => {
       const r = await post("/api/secrets/remove", { name: m.name });   // its error is the window's, not the list's
+      if (pinGone(r)) return;
       if (r.error) return say(r.error, true);
       win.dirty = false;
       win.dlg.close();
@@ -613,6 +665,7 @@ async function submit(form) {
   const has = (key) => win.rows.some((r) => r.key === key && r.main && (r.hasValue || r.typed));
   if (body.login && !has("password")) return say(t("web.secrets.login_needs_password"), true);
   const r = await post("/api/secrets/save", body);
+  if (pinGone(r)) return;
   if (r.error) {
     if (r.data?.key === "cli.secrets.changed_meanwhile") await takeIn();
     return say(r.error, true);
@@ -657,17 +710,20 @@ function draw() {
   if (!root) return;
   if (!info) return void root.replaceChildren();
   const typing = root.contains(document.activeElement) && document.activeElement.matches(".sec-find input");
+  const pinAt = root.contains(document.activeElement) ? document.activeElement.dataset.pin : "";   // a PIN field in focus
   const sec = el("section", "settings-sec ac secrets");
-  // the hubs of this account without a page password (spec d2344898 §2.0): anyone on this computer opens their page — on top
-  if (Array.isArray(info.unlocked) && info.unlocked.length) {
-    const go = el("button", "btn small primary", t("web.secrets.set_password"));
-    go.type = "button";
-    // "Main" opens, and the list of hubs there (instances.js) scrolls to the first hub without a password with its form open
-    go.addEventListener("click", () => {
-      if (!dispatchEvent(new CustomEvent("hub-open-settings", { detail: "general", cancelable: true })))
-        dispatchEvent(new CustomEvent("hub-set-password"));
-    });
-    sec.append(band(t("web.secrets.unlocked_band", { count: info.unlocked.length }), t("web.secrets.unlocked_who", { names: info.unlocked.join(", ") }), [go]));
+  // no PIN yet (spec d3609612, the owner's answer): the tab works and burns red, the form is in the band on top
+  if (info.pin === "unset") {
+    const text = el("div", "sec-pin-text");
+    text.append(el("p", "sp-h", t("web.secrets.pin_set_text", { min: PIN_MIN, max: PIN_MAX })), pinForm("set"));
+    sec.append(band(t("web.secrets.pin_set_title"), text));
+  }
+  if (info.pin === "locked" || info.pin === "broken") {
+    sec.append(pinLocked());
+    sec.append(agentsGroup());
+    root.replaceChildren(sec);
+    if (pinAt) root.querySelector(`[data-pin="${pinAt}"]`)?.focus();
+    return;
   }
   const warn = { no_lib: "web.secrets.no_lib", lost: "web.secrets.lost", key_inside: "web.secrets.key_inside",
                  broken: "web.secrets.broken" }[info.state];
@@ -708,6 +764,14 @@ function draw() {
       add.setAttribute("aria-haspopup", "dialog");
       top.append(add);
     }
+    if (info.pin === "open") {   // "Lock": this browser's PIN time ends now, here and in its other tabs
+      const lock = iconed(button(t("web.secrets.pin_lock"), "sec-lock", async () => {
+        await post("/api/secrets/pin", { op: "lock" });
+        shut();
+      }), "key");
+      lock.classList.replace("small", "sec-add");   // 36 high, as the search and "Add" beside it
+      top.append(lock);
+    }
     if (top.children.length) sec.append(top);
     if (said) sec.append(el("p", "ac-note ac-muted sec-said", said));
     if (error) sec.append(el("p", "hint warn", error));
@@ -717,18 +781,124 @@ function draw() {
       sec.append(group(t("web.settings.tab.secrets"), [list], { count: info.items.length }));
     } else sec.append(group(t("web.settings.tab.secrets"), [spRow({ label: t("web.secrets.empty") })], { count: 0 }));
   }
-  // for agents: the commands they use, and how the vault keeps the values (the long words are one row away)
+  sec.append(agentsGroup());
+  root.replaceChildren(sec);
+  filter();
+  if (typing) root.querySelector(".sec-find input")?.focus();
+  if (pinAt) root.querySelector(`[data-pin="${pinAt}"]`)?.focus();
+}
+
+// for agents: the commands they use, the PIN (once the tab is open with it), and how the vault keeps the values (the
+// long words are one row away)
+function agentsGroup() {
   const intro = el("p", "ac-note sec-intro");
   intro.append(...withCode(t("web.secrets.intro")));
   const cmds = el("span", "sec-cmds");
   for (const c of ["hub secret list", "add", "fill", "exec"]) cmds.append(el("code", null, c));
-  sec.append(group(t("web.secrets.agents_head"), [
-    spRow({ label: t("web.secrets.commands_row"), hint: t("web.secrets.commands_row_hint"), value: cmds }),
-    foldRow(t("web.secrets.storage_row"), [intro, el("p", "ac-note", t("web.secrets.boundary"))], "secrets:storage"),
-  ], { cls: "sec-agents" }));
-  root.replaceChildren(sec);
-  filter();
-  if (typing) root.querySelector(".sec-find input")?.focus();
+  const rows = [spRow({ label: t("web.secrets.commands_row"), hint: t("web.secrets.commands_row_hint"), value: cmds })];
+  if (info.pin === "open") {
+    const change = button(t("web.secrets.pin_change"), "", () => {
+      pinChange = !pinChange;
+      pinSaid = "";
+      pinDraft = { a: "", b: "", c: "" };
+      draw();
+      if (pinChange) root.querySelector('[data-pin="c"]')?.focus();
+    });
+    change.setAttribute("aria-expanded", String(pinChange));
+    rows.push(spRow({ label: t("web.secrets.pin_row"), hint: t("web.secrets.pin_row_hint"), value: change }));
+    if (pinChange) rows.push(pinForm("change"));
+  }
+  rows.push(foldRow(t("web.secrets.storage_row"), [intro, el("p", "ac-note", t("web.secrets.boundary")),
+    el("p", "ac-note", t("web.secrets.pin_boundary"))], "secrets:storage"));
+  return group(t("web.secrets.agents_head"), rows, { cls: "sec-agents" });
+}
+
+// --- the PIN (core/secretpin.py, spec d3609612) -----------------------------------------------------------------------
+
+const PIN_MIN = 4, PIN_MAX = 12;
+
+// a PIN field: digits only (the phone's number pad); "one-time-code", not "off" — browsers ignore "off" on a password
+// field and would offer to save the PIN as this address's password (the page's own sign-in); what is typed lives in
+// pinDraft across the tab's redraws
+function pinInput(key, label) {
+  const f = el("input", "inst-input sec-pin-in");
+  f.type = "password";
+  f.inputMode = "numeric";
+  f.autocomplete = "one-time-code";
+  f.maxLength = PIN_MAX;
+  f.spellcheck = false;
+  f.dataset.pin = key;
+  f.placeholder = label;
+  f.setAttribute("aria-label", label);
+  f.value = pinDraft[key];
+  f.addEventListener("input", () => {
+    const digits = f.value.replace(/\D+/g, "");
+    if (digits !== f.value) f.value = digits;
+    pinDraft[key] = digits;
+  });
+  return f;
+}
+
+// the PIN's form: "set" — a new one twice (the band of a tab without one), "open" — the one set, "change" — the current
+// one and a new one twice; Enter sends
+function pinForm(kind) {
+  const form = el("form", "sec-pin");
+  form.noValidate = true;
+  const fields = kind === "open" ? [["a", t("web.secrets.pin_field")]]
+    : kind === "set" ? [["a", t("web.secrets.pin_field")], ["b", t("web.secrets.pin_again")]]
+      : [["c", t("web.secrets.pin_current")], ["a", t("web.secrets.pin_new")], ["b", t("web.secrets.pin_again")]];
+  const inputs = fields.map(([k, label]) => pinInput(k, label));
+  const go = el("button", "btn small primary sec-pin-go",
+    t({ open: "web.secrets.pin_open", set: "web.secrets.pin_set", change: "web.secrets.pin_change" }[kind]));
+  go.type = "submit";
+  const paused = kind !== "set" && info.pin_wait > 0;   // a pause after wrong tries: the fields wait for its end
+  for (const x of [...inputs, go]) x.disabled = paused;
+  const line = el("div", "sec-pin-row");
+  line.append(...inputs, go);
+  form.append(line);
+  const text = paused ? t("web.secrets.pin_locked", { minutes: Math.max(1, Math.ceil(info.pin_wait / 60)) }) : pinSaid;
+  if (text) {
+    const p = el("p", "hint warn sec-pin-said", text);
+    p.setAttribute("role", "alert");
+    form.append(p);
+  }
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (go.disabled) return;
+    if (kind !== "open" && pinDraft.a !== pinDraft.b) {
+      pinSaid = t("web.secrets.pin_differ");
+      return draw();
+    }
+    go.disabled = true;
+    const body = kind === "open" ? { op: "open", pin: pinDraft.a } : kind === "set" ? { op: "set", new: pinDraft.a }
+      : { op: "change", pin: pinDraft.c, new: pinDraft.a };
+    const r = await post("/api/secrets/pin", body);
+    pinDraft = { a: "", b: "", c: "" };
+    if (r.error) {
+      pinSaid = r.error;
+      if (pinGone(r)) return;
+      return load(true);
+    }
+    pinSaid = "";
+    pinChange = false;
+    if (kind === "change") said = t("web.secrets.pin_changed");
+    chan?.postMessage("open");   // the other tabs of this browser share its cookie: they are open too
+    await load(true);
+  });
+  return form;
+}
+
+// the tab with the PIN set and this browser not opened (or the PIN file damaged): the form, and the way back
+function pinLocked() {
+  const box = el("div", "sec-pin-locked");
+  if (info.pin === "broken") {
+    box.append(el("p", "hint warn", t("web.secrets.pin_broken", { cmd: info.cmd || "hub" })));
+    return box;
+  }
+  const head = el("p", "sec-pin-head");
+  head.append(icon("key"), el("span", null, t("web.secrets.pin_enter")));
+  box.append(head, pinForm("open"), el("p", "sp-h", t("web.secrets.pin_forgot", { cmd: info.cmd || "hub" })));
+  return box;
 }
 // the search hides the secrets whose name and note do not hold it
 function filter() {
@@ -745,7 +915,8 @@ function filter() {
 
 export function secretsWarn() {
   if (!info) { load(); return 0; }   // asked at most once a minute; its answer redraws Settings (hub-secrets)
-  return (["no_lib", "lost", "key_inside", "broken"].includes(info.state) ? 1 : 0) + (Array.isArray(info.unlocked) && info.unlocked.length ? 1 : 0);
+  // the vault's trouble, and a tab without a PIN (it burns red asking for one) or with a damaged PIN file
+  return (["no_lib", "lost", "key_inside", "broken"].includes(info.state) ? 1 : 0) + (["unset", "broken"].includes(info.pin) ? 1 : 0);
 }
 
 export function secretsSection() {

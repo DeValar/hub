@@ -27348,56 +27348,85 @@ class PageInChrome(test_web.WebTest):
                       {"eval": "document.querySelector('.instances').scrollIntoView({block: 'start'}); 1"},
                       {"shot": os.path.join(shots, "pass-row.png"), "width": 1200, "height": 800, "theme": "dark"})
 
-    def test_set_password_in_secrets_leads_to_the_open_form_of_the_first_hub_without_one(self):
-        # Settings -> Secrets: "Set password" of the band over the hubs without a page password opens "Main", scrolls the
-        # list of hubs to the first of them with its password form open and the new-password field in focus; the other
-        # hub stays in the list with its own button — on a wide window and on a phone
+    def test_the_secrets_tab_asks_for_a_pin_and_locks_behind_it(self):
+        # Settings -> Secrets (core/secretpin.py, spec d3609612): without a PIN the tab works and burns red with "Set a
+        # PIN" in its band — no word of the hubs without a page password; the PIN set there opens this browser, "Lock"
+        # closes it to the PIN's form, a wrong PIN is said under it and the right one opens it — wide and on a phone
         from unittest import mock
-        from core import instancecli
-        from modules.web import instancesweb
+        from core import secretpin
         from platforms import current
-        cfg, other = tempfile.mkdtemp(prefix="hub-e2e-sp-"), tempfile.mkdtemp(prefix="hub-e2e-sp-other-")
-        for d in (cfg, other):
-            self.addCleanup(current.rmtree, d)
-        rows = [{"name": "", "command": "hub", "title": "", "state": self.state, "config_dir": cfg,
-                 "ports": {"web": self.port}, "running": True, "port_busy": False, "engine": "claude"},
-                {"name": "personal", "command": "hub-personal", "title": "personal", "state": "/home/x/.hub-personal",
-                 "config_dir": other, "ports": {"web": 8801}, "running": True, "port_busy": False, "engine": "claude",
-                 "gone": False}]
-        for target, name, value in ((os.environ, None, {"HUB_CONFIG_DIR": cfg}), (instancecli, "rows", lambda: rows),
-                                    (instancesweb, "knows_password", lambda row: True)):
-            p = mock.patch.dict(target, value) if name is None else mock.patch.object(target, name, value)
-            p.start()
-            self.addCleanup(p.stop)
-        instancesweb._seen.clear()
-        new = "document.querySelector('.inst-pass input[name=\"new-password\"]')"
-        seen = (f"(() => {{ const f = {new}; if (!f) return null; const r = f.getBoundingClientRect();"
-                " return [document.activeElement === f, r.top >= 0 && r.bottom <= innerHeight,"
-                " document.querySelectorAll('.inst-pass').length,"
-                " document.querySelector('.inst-pass').closest('.inst-row').dataset.hub,"
-                " document.querySelectorAll('.inst-row .inst-pass-btn').length, location.hash]; })()")
+        cfg = tempfile.mkdtemp(prefix="hub-e2e-pin-")
+        self.addCleanup(current.rmtree, cfg)
+        p = mock.patch.dict(os.environ, {"HUB_CONFIG_DIR": cfg})
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(secretpin._open.clear)
+        pin = "730519"   # made up
+        field = "document.querySelector('.secrets [data-pin=\"%s\"]')"
+        type_in = lambda key, text: [{"eval": f"{field % key}.focus(); 1"}, {"typed": text}]   # noqa: E731
+        from core import i18n
+        # the tab's count in the side column (a phone shows the list of sections apart: there is none beside the tab)
+        warn = "!!document.querySelector('[data-settings-tab=\"secrets\"] .setnav-warn') || innerWidth < 600"
         for size in ([1200, 800], [390, 844]):
             with self.subTest(size=size):
-                got = self.page({"size": size}, {"local": {"hub.settingsTab": "secrets"}},
+                if os.path.exists(secretpin.path()):
+                    os.unlink(secretpin.path())
+                # about:blank first: the same address with its hash again would not load the page anew
+                got = self.page({"go": "about:blank"}, {"size": size}, {"local": {"hub.settingsTab": "secrets"}},
                                 {"go": f"http://127.0.0.1:{self.port}/#/settings/secrets"},
-                                {"until": "!!document.querySelector('.secrets .sp-alert .btn.primary')", "ms": 8000},
-                                {"eval": "document.querySelector('.secrets .sp-alert .btn.primary').click(); 1"},
-                                {"until": f"!!{new} && document.activeElement === {new}", "ms": 8000},
-                                {"eval": seen}, {"errors": 1500})
-                self.assertTrue(got[3]["until"], got)
-                self.assertTrue(got[5]["until"], got)
-                focused, visible, forms, hub, buttons, tab = got[6]["eval"]
-                self.assertTrue(focused and visible, got[6])
-                self.assertEqual((forms, hub, buttons), (1, "", 1))   # the first hub's form only; the other one keeps its button
-                self.assertIn("general", tab)
-        shots = os.environ.get("HUB_TEST_SHOTS")   # a folder: the place the click leads to, Classic and Clean, dark
+                                {"until": "!!document.querySelector('.secrets .sp-alert .sec-pin')", "ms": 8000},
+                                {"eval": "document.querySelector('.secrets .sp-alert').textContent"},
+                                {"eval": warn},
+                                *type_in("a", pin), *type_in("b", pin), {"key": "Enter"},
+                                {"until": "!document.querySelector('.secrets .sp-alert') && !!document.querySelector('.secrets .sec-lock')",
+                                 "ms": 8000},
+                                {"eval": "document.querySelector('.secrets .sec-lock').click(); 1"},
+                                {"until": "!!document.querySelector('.secrets .sec-pin-locked [data-pin=\"a\"]')", "ms": 8000},
+                                *type_in("a", "111222"), {"key": "Enter"},
+                                {"until": "!!document.querySelector('.secrets .sec-pin-said')", "ms": 8000},
+                                *type_in("a", pin), {"key": "Enter"},
+                                {"until": "!!document.querySelector('.secrets .sec-lock') && !document.querySelector('.sec-pin-locked')",
+                                 "ms": 8000},
+                                {"eval": "document.querySelector('.secrets').scrollWidth <= document.querySelector('.secrets').clientWidth + 1"},
+                                {"errors": 1500})
+                self.assertTrue(got[4]["until"], got)
+                band = got[5]["eval"]
+                self.assertIn(i18n.tr("en", "web.secrets.pin_set_title"), band)
+                self.assertNotIn(i18n.tr("en", "web.instances.set_password"), band)   # no more "set the hub's password"
+                self.assertTrue(got[6]["eval"], got)   # the tab burns red
+                self.assertTrue(got[12]["until"], got)   # set: the band is gone, "Lock" is there
+                self.assertTrue(got[14]["until"], got)   # locked: the PIN's form only
+                self.assertTrue(got[18]["until"], got)   # a wrong one is said
+                self.assertTrue(got[22]["until"], got)   # the right one opens
+                self.assertTrue(got[23]["eval"], got)    # nothing sticks out of the tab
+                self.assertEqual(secretpin.state(), "set")
+        shots = os.environ.get("HUB_TEST_SHOTS")   # a folder: no PIN, open, locked; Classic and Clean, light and dark
+        if shots:   # a made-up secret, so the open tab has a row
+            from modules.secrets import vault
+            try:
+                vault.save(self.state, "gitlab-demo", password="s3cr3t-demo-value", sites=["https://gitlab.example.com"],
+                           note="CI token")
+            except vault.Error:
+                pass
         for look in (("classic", "clean") if shots else ()):
-            pic = os.path.join(shots, f"set-password-{look}-dark.png")
-            self.page({"size": [1200, 800]}, {"local": {"hub.settingsTab": "secrets"}},
-                      {"go": f"http://127.0.0.1:{self.port}/#/settings/secrets", **({"look": None} if look == "clean" else {})},
-                      {"until": "!!document.querySelector('.secrets .sp-alert .btn.primary')", "ms": 8000},
-                      {"eval": "document.querySelector('.secrets .sp-alert .btn.primary').click(); 1"}, {"sleep": 1500},
-                      {"shot": pic, "width": 1200, "height": 800, "theme": "dark"})
+            for theme in ("light", "dark"):
+                for size in ([1200, 800], [390, 844]):
+                    secretpin._open.clear()
+                    if os.path.exists(secretpin.path()):
+                        os.unlink(secretpin.path())
+                    # the theme named: a fresh browser's look would keep whatever an earlier run of this profile chose
+                    tid = "core:classic" if look == "classic" else f"core:clean-{theme}"
+                    go = {"go": f"http://127.0.0.1:{self.port}/#/settings/secrets", "look": None}
+                    shot = lambda state: {"shot": os.path.join(shots, f"pin-{state}-{look}-{theme}-{size[0]}.png"),  # noqa: E731
+                                          "width": size[0], "height": size[1], "theme": theme}
+                    self.page({"go": "about:blank"}, {"size": size},
+                              {"local": {"hub.settingsTab": "secrets", "hub.theme": json.dumps({"id": tid})}}, go,
+                              {"until": "!!document.querySelector('.secrets .sp-alert .sec-pin')", "ms": 8000}, {"sleep": 800},
+                              shot("unset"), *type_in("a", pin), *type_in("b", pin), {"key": "Enter"},
+                              {"until": "!!document.querySelector('.secrets .sec-lock')", "ms": 8000}, {"sleep": 800},
+                              shot("open"), {"eval": "document.querySelector('.secrets .sec-lock').click(); 1"},
+                              {"until": "!!document.querySelector('.secrets .sec-pin-locked')", "ms": 8000}, {"sleep": 800},
+                              shot("locked"))
 
     def test_hubs_on_this_computer_add_and_remove(self):
         # Settings -> Main -> Hubs on this computer (modules/web/instancesweb.py): the machine's hubs from the registry,

@@ -19,27 +19,6 @@ const draft = { name: "", engine: null, claude: "shared" };   // the form across
 let removing = null, typed = "", bye = "";   // the hub whose "Remove" is open and the name typed to confirm it
 let passFor = null;   // the hub whose "Password" form is open (its name; "" — the main hub)
 let listBox = null, jobBox = null, more = null, form = null, formSig = "";
-let wantPass = 0;   // "Set password" in Secrets asked for the first hub without one: frames left to wait for this block to be on the screen
-
-// The Secrets band names the hubs without a page password and leads here: the first of them gets its "Password" form
-// open and the new-password field in focus, the list scrolled to it (the others stay in the list with their own buttons).
-// The section is drawn apart and moved into the page a moment later, so this waits for it (about two seconds at most)
-addEventListener("hub-set-password", () => { wantPass = 120; landPass(); });
-
-function landPass() {
-  if (!wantPass) return;
-  if (!root?.isConnected || !listBox || !info) { wantPass--; requestAnimationFrame(landPass); return; }
-  wantPass = 0;
-  const open = info.unprotected || [];
-  const h = (info.hubs || []).find((x) => open.includes(x.name) && x.password_ok !== false);
-  const a = document.activeElement;
-  if (h && a?.tagName === "INPUT" && a.value && listBox.contains(a)) return;   // a form of a row holds typed text: it stays as it is
-  if (h) { passFor = h.name; removing = null; error = { text: "", at: "" }; draw(true); }
-  const box = root.querySelector(".inst-pass") || listBox;
-  box.scrollIntoView({ block: "center" });
-  root.querySelector(".inst-pass input[name=new-password]")?.focus({ preventScroll: true });
-}
-
 function button(label, cls, onClick) {
   const b = el("button", "btn small " + (cls || ""), label);
   b.type = "button";

@@ -159,8 +159,12 @@ Be clear-eyed about these. If your threat needs one of them to hold, the hub is 
   and are not checked. The page shows no value in the list or in the edit
   form; its "Copy" hands the value to your browser (each copy is recorded in the journal, without the value), from this
   machine, through the tailnet or in the Hub app through hub-connect only (the encryption ends in the hub itself) —
-  through Cloudflare Access or any other way the page neither sends nor receives a value. Whoever
-  reaches the page as you (see the page's sign-in above) can copy any value. This keeps values out of agents'
+  through Cloudflare Access or any other way the page neither sends nor receives a value. The tab has a PIN of its own
+  (4 to 12 digits, apart from the page's password; `hub secret pin set` in a terminal when forgotten): once set, the
+  page's server gives the tab's list, "Copy" and every change only to a browser that opened it with the PIN, for 15
+  minutes after your last action there — agents' `hub secret` commands never ask for it. Without a PIN the tab burns red
+  and whoever reaches the page as you (see the page's sign-in above) can copy any value. The PIN locks the tab, not
+  the page: whoever holds the whole page can still write to your sessions. This keeps values out of agents'
   conversations, the journal, screenshots and copies of folders; it does not stop a session set on getting one (it runs
   as your user and can read the field, the key or the page's API), nor a page plugin, which acts with your rights on the
   page anyway.
