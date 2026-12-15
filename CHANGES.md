@@ -10,6 +10,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   The page now shrinks above the keyboard, so the header stays, the feed keeps its last message in view and the input
   sits right on the keyboard. Desktop browsers, Safari and the phone app look as before. Reload the page, no restart
   needed — thanks: @x6y9kax (PR #174)
+- Phone app (Android): with the keyboard up the hub's page reaches the keyboard's top again on phones that cut the window
+  above the keyboard (Android 17 among them); it was a thin strip under the header with emptiness below. Comes with the
+  next app build.
 
 ## 2026-12-14
 - Files over the hub bus now arrive through a relay that sits behind a proxy which sends answers in pieces (Cloudflare,

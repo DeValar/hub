@@ -162,6 +162,8 @@ class HubWindow(
     private var bars = Insets.NONE
     private var ime = 0
     private val at = IntArray(2)
+    /** pad() on the main loop's next turn, once however many layout passes asked for it */
+    private val padLater = Runnable { pad() }
 
     /** the screen's bottom edge (the whole display, not the window: a phone may have cut the window above the keyboard) */
     @Suppress("DEPRECATION")
@@ -178,8 +180,11 @@ class HubWindow(
             container.getLocationOnScreen(at)
             Keyboard.padding(bars.bottom, ime, at[1] + container.height, displayBottom())
         }
-        if (container.paddingLeft != bars.left || container.paddingTop != bars.top || container.paddingRight != bars.right ||
-            container.paddingBottom != bottom) container.setPadding(bars.left, bars.top, bars.right, bottom)
+        val changed = container.paddingLeft != bars.left || container.paddingTop != bars.top ||
+            container.paddingRight != bars.right || container.paddingBottom != bottom
+        Keyboard.apply(changed, container.isInLayout, { container.removeCallbacks(padLater); container.post(padLater) }) {
+            container.setPadding(bars.left, bars.top, bars.right, bottom)
+        }
     }
 
     /**
