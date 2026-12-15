@@ -25,7 +25,8 @@ import platforms
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TREE = ("core", "modules", "platforms", "i18n", "hosts", "hooks", "observers", "embed")
 # the modules the long-lived parts run (bin/hubd, hub-telegram, hub-files, hub-watch, hub-update, hubsched, the page)
-PARTS = ("core.daemon", "modules.web.server", "modules.telegram.bot", "modules.files.server", "modules.watch.watch",
+# a part is its module and what it loads at its start besides (hubd: its session host, core/daemon.make_host)
+PARTS = ("core.daemon+hosts.streamjson+hosts.codex", "modules.web.server", "modules.telegram.bot", "modules.files.server", "modules.watch.watch",
          "modules.update.update", "modules.scheduler.clock", "modules.tailnet.run", "modules.browser.run")
 
 CHILD = r"""
@@ -33,10 +34,12 @@ import ast, importlib, json, os, sys
 tree, part = sys.argv[1], sys.argv[2]
 sys.path.insert(0, tree)
 os.chdir(tree)
-if not os.path.isfile(os.path.join(tree, *part.split(".")) + ".py"):   # a part this tree has not: nothing of it runs
+main, *also = part.split("+")
+if not os.path.isfile(os.path.join(tree, *main.split(".")) + ".py"):   # a part this tree has not: nothing of it runs
     print(json.dumps({"absent": True}), flush=True)
     sys.exit(0)
-importlib.import_module(part)   # one part, alone in its process, as it runs; failing to start is a failure
+for name in [main] + [m for m in also if os.path.isfile(os.path.join(tree, *m.split(".")) + ".py")]:
+    importlib.import_module(name)   # one part, alone in its process, as it runs; failing to start is a failure
 
 
 def lazy(name, path):
@@ -211,7 +214,7 @@ class MixedVersions(unittest.TestCase):
 
 
 for _part in PARTS:
-    setattr(MixedVersions, "test_the_earlier_" + _part.replace(".", "_") + "_imports_the_new_files_and_back",
+    setattr(MixedVersions, "test_the_earlier_" + _part.split("+")[0].replace(".", "_") + "_imports_the_new_files_and_back",
             lambda self, part=_part: self.check(part))
 
 
