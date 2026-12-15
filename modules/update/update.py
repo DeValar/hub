@@ -1405,11 +1405,10 @@ class Updater:
 
     def rollback_unread(self, why):
         """A rollback request that cannot be read whole (take_rollback): no rollback and no cancel of a waiting switch —
-        which release the owner saw is not known; the page says why, with the button as it is. -> 'unread'."""
-        self.info, self.manual = {}, True
-        self._app_info()
-        self.put("update.checked", None, {"result": "error", "error": f"the rollback did not start: {why}"[:300],
-                                          **self.info})
+        which release the owner saw is not known. The owner is told; the page is drawn again by the look check
+        rollback_pass asks for (update.checked is not touched here: it would lose the waiting restart). -> 'unread'."""
+        print(f"update: the rollback request is refused — {why}", flush=True)
+        self.put("owner.notify", None, {"title": self._t("core.update.title"), "text": self._t("core.update.rollback_unread")})
         return "unread"
 
     def local_edits_switch(self, to):
@@ -1630,7 +1629,9 @@ def rollback_pass(state_dir, updater):
     try:
         expect = take_rollback(state_dir)
     except Unread as e:
-        return updater().rollback_unread(str(e))
+        got = updater().rollback_unread(str(e))
+        open(os.path.join(state_dir, NOW_FLAG), "w").close()   # a check that only looks: "Returning …" gives way on the page
+        return got
     return None if expect is None else updater().roll_back(expect)
 
 

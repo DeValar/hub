@@ -992,9 +992,13 @@ class ReturnRequest(Stand):
         self.assertEqual(self.read("layers", "next.json"), waiting)
         self.assertFalse(self.exists("update.rollback"))
         self.assertFalse(self.exists("update.rollback.taken"))
-        data = self.events("update.checked")[-1]["data"]
-        self.assertEqual(data["result"], "error")
-        self.assertIn("rollback", data["error"])
+        events = self.events()
+        self.assertEqual([e["data"]["text"] for e in events if e["type"] == "owner.notify"],
+                         [self.updater()._t("core.update.rollback_unread")])
+        # the page is not told a bare "error" over the waiting restart: a look check draws it again, whole
+        self.assertEqual([e for e in events if e["type"] == "update.checked"], [])
+        from modules.update import update
+        self.assertEqual(update.due(self.state, self.clock[0], 3600, self.clock[0]), ("check", False))   # no owner's restart
 
     def test_a_request_that_names_no_version_returns_nothing(self):
         self.installed("1.2.3", restart=False)

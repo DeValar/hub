@@ -56,8 +56,8 @@ attaches to each session's next message only what it has not seen yet; the page 
 - The app: "Return <version>" and `hub update rollback <version>` go back for a version with a long name too (over 40
   characters, as nightly builds may have); before, such a return stopped with "the previous version is … now". A return
   whose request the hub cannot read no longer goes back blindly or takes back an installed update waiting for the
-  restart: "About the hub" says the return did not start, press "Return" again. Takes effect after the update's
-  restart.
+  restart: the hub says the return did not start and nothing changed, press "Return" again. Takes effect after the
+  update's restart.
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
