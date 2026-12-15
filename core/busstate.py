@@ -87,6 +87,22 @@ OWNER_CHANGED = T("core.busstate.owner_changed",
                   "owner_changed: the owner answered your question {qid} about {basis} in words ({id}) — they may have "
                   "changed the text: send it as they changed or approved it, in your own words: hub bus send {contact} "
                   "--text '…'")
+WHOLE_BASIS = T("core.busstate.basis_whole",
+                "basis_whole: {id} goes whole: it was written with --to {contact}, or it is the owner's answer to your "
+                "question about a request — hub bus send {contact} --text-from {id} without --text (your own words: "
+                "--text alone)")
+NO_TO_BASIS = T("core.busstate.basis_without_to",
+                "basis_without_to: {id} was written without --to {contact}: it may hold notes for you, not words for the "
+                "hub — send the words that go out verbatim: hub bus send {contact} --text-from {id} --text \"…\" (the "
+                "core keeps whose request it is), or ask the session to write hub send liaison --to {contact} \"…\" with "
+                "only them")
+NOT_IN_BASIS = T("core.busstate.text_not_in_basis",
+                 "text_not_in_basis: the text is not in {id} as it is written there: with --text-from {id}, --text is "
+                 "only its words that go out, verbatim and in whole words (a pair of quotes «…» or \"…\" around them "
+                 "the core takes off)")
+TEXT_ONE_OF = T("core.busstate.text_one_of", "one of these is needed: --text-from mN (a session's words) or --text "
+                                             "(your own)")
+QUOTES = (("«", "»"), ("\"", "\""))   # around the words the liaison sends of a message without --to
 HUB_NAME_BAD = T("core.busstate.hub_name_bad",
                  "the hub name is a line up to 100 characters without control and invisible characters")
 CONTACT_NAME_BAD = T("core.busstate.contact_name_bad",
@@ -2053,9 +2069,11 @@ def _send_request(st, ev, data, actions):
     if agent is not None and not (isinstance(agent, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", agent)):
         return T("core.busstate.agent_hint", "the addressee hint is a session name")
     basis, via, source, asker, auto, answers = data.get("text_from"), None, liaison.NAME, None, False, []
-    if (basis is None) == (data.get("text") is None):
-        return T("core.busstate.text_one_of", "one of these is needed: --text-from mN (a session's words) or --text "
-                                              "(your own)")
+    # both flags, and the refusal of a message without --to by reference: only by a core that says so in core.started
+    # (bus_verbatim) — an earlier core's journal folds by its rules: one of the two, any message by reference whole
+    verbatim = bool(st.get("bus_verbatim"))
+    if basis is None and data.get("text") is None or not verbatim and basis is not None and data.get("text") is not None:
+        return TEXT_ONE_OF
     if basis is not None:
         msg = (st.get("messages") or {}).get(basis)
         if msg is None:
@@ -2079,20 +2097,40 @@ def _send_request(st, ev, data, actions):
         if msg.get("bus_to") is not None and msg["bus_to"] != name:
             return T("core.busstate.wrong_basis", "wrong_contact: {id} was written for {other}, not for {name}"
                      ).format(id=basis, other=msg["bus_to"], name=name)
-        if any(o.get("basis") == basis and o.get("status") not in ("refused",) for o in bus["out"].values()) \
+        idx = _asked(st)   # the owner's answers to the liaison's questions about sessions' requests
+        # a message without --to may hold notes for the liaison beside the words (who asks, why, this hub's ids): only
+        # one written for that hub goes out whole, whoever wrote it; of another, the words the liaison names with --text,
+        # verbatim, as its author's (whose request it is, the thread — as by reference). The owner's answer to the
+        # liaison's question about a session's request (in its form, his words the core links to it, the hub passing
+        # them with --card: _asked "about") is his words on those words alone — the core's head is not in
+        # coretext.said — and goes whole as before; his answer to any other question of the liaison is words without
+        # --to like the rest ("maps-hub; tell them the tiles are late, and don't mention the budget")
+        loose = verbatim and msg.get("bus_to") is None and basis not in (idx.get("about") or {})
+        # sent once: whole, to its one hub; of a message without --to, one part to each hub it has words for — a
+        # second to the same hub is a repeat (a retry with another cut): the liaison sends its words there in one
+        # piece, its own --text, or asks the session for them with --to
+        if any(o.get("basis") == basis and o.get("status") not in ("refused",) and (not loose or o.get("contact") == name)
+               for o in bus["out"].values()) \
                 or (basis in bus["requests"] and _live_answer(bus, bus["requests"][basis])):   # or the liaison's own words
             return T("core.busstate.basis_sent", "{id} is already sent (or waits for a card)").format(id=basis)
         # the owner answered the liaison's question about these words in words (a correction, or a yes with words): the
         # text he saw is no longer the one to send — his, as he wrote it, goes in the liaison's words; for good (a
         # later card may show his text: a press on it is no yes to the old words)
-        idx = _asked(st)   # the owner's answers to the liaison's questions about sessions' requests
         req = _asked_rec(st, basis) if source != "owner" else None
         edit = (st.get("messages") or {}).get(_edited(idx, basis, req) or "") if req else None
         if edit is not None:   # his words after his × name no question: the latest one it asked about these words
             qid = edit.get("answers_question") or req["questions"][-1]["qid"]
             return forms.Why(OWNER_CHANGED.format(qid=qid, id=edit["id"], basis=basis, contact=name), "owner_changed")
+        if data.get("text") is not None and not loose:
+            return forms.Why(WHOLE_BASIS.format(id=basis, contact=name), "basis_whole")
+        if loose and data.get("text") is None:
+            return forms.Why(NO_TO_BASIS.format(id=basis, contact=name), "basis_without_to")
         via = msg.get("bus_to_via")
         text = coretext.said(msg)   # the author's words: not the core's head of an answer or tail of a relay
+        if loose:
+            text = _verbatim(text, own_words(data["text"]))
+            if text is None:
+                return forms.Why(NOT_IN_BASIS.format(id=basis), "text_not_in_basis")
         # the owner's answer to the liaison's question about one session's requests (or the hub passing it on): it
         # answers them as the liaison's own words on it do — their thread, their outcome, their session gets the answer
         about = [(m, who) for m, who in (idx.get("about") or {}).get(basis) or ()
@@ -2243,6 +2281,40 @@ def own_words(text):
         return text
     text = CORE_LINE_LABEL.sub(lambda m: "" if m.group(2) is not None else m.group(1), text)
     return CORE_FENCE.sub("", CORE_LABEL.sub("", text)).strip("\r\n")
+
+
+def _verbatim(said, text):
+    """The words of a message without --to the liaison sends with --text-from mN --text "…": its text, stripped and
+    with the quotes around it off, as it stands in the message (said); else the whole text as it stands there; None —
+    the message does not hold it. The quotes come off only as a pair: none of their kind left unmatched inside
+    («A» or «B» is two quotes, not one). The text stands there in whole words (_stands): a piece of a word is not the
+    author's words."""
+    if not isinstance(said, str) or not isinstance(text, str):
+        return None
+    text = text.strip()
+    if len(text) >= 2 and (text[0], text[-1]) in QUOTES and _paired(text[1:-1], text[0], text[-1]):
+        inner = text[1:-1].strip()
+        if not inner or _stands(inner, said):
+            return inner
+    return text if not text or _stands(text, said) else None
+
+
+def _paired(inside, opening, closing):
+    """No quote of this kind is left unmatched inside a pair: «…» open and close in order; a straight quote, the same
+    on both sides, has no pair of its own to tell, so none may be inside."""
+    if opening == closing:
+        return opening not in inside
+    depth = 0
+    for ch in inside:
+        depth += (ch == opening) - (ch == closing)
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+def _stands(text, said):
+    """text stands in said with no letter, digit or _ right before or after it: whole words, never a piece of one."""
+    return re.search(r"(?<!\w)" + re.escape(text) + r"(?!\w)", said) is not None
 
 
 def _unanswered(bus, mid):

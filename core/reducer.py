@@ -2123,6 +2123,12 @@ def _apply(st, ev, actions):
             st["owner_layout"] = True
         else:
             st.pop("owner_layout", None)
+        # the liaison's words of a message without --to (core/busstate._send_request): the same — by the core that wrote
+        # it; an earlier core sent such a message whole by --text-from, and its journal folds so
+        if data.get("bus_verbatim"):
+            st["bus_verbatim"] = True
+        else:
+            st.pop("bus_verbatim", None)
         # the release of the app's code layer this core runs (core/daemon.started_data); none — a hub from git
         if isinstance(data.get("release"), str) and data["release"]:
             base = data.get("release_base")

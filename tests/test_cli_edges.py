@@ -258,6 +258,25 @@ class Arguments(Base):
         (ev,) = self.spooled()
         self.assertNotIn("now", ev["data"])
 
+    def test_about_or_for_with_a_flag_for_another_hub_is_refused(self):
+        """--about and --for address a task or a session of this hub, --to, --thread and --attach another hub through the
+        liaison. The --about and --for branches took out only their own flags, so the others went into the text as words
+        (`hub send liaison --to maps-hub --thread T --about m3 "…"` reached the liaison as "--to maps-hub --thread T …"):
+        the command refuses the mix and puts nothing in the inbox."""
+        for args, me in ((("send", "liaison", "--to", "maps-hub", "--about", "m3", "words"), "a"),
+                         (("send", "liaison", "--about", "m3", "--thread", "t1", "words"), "a"),
+                         (("send", "liaison", "--about", "d1", "--attach", "note.md", "words"), "a"),
+                         (("send", "b", "--for", "m1", "--to", "maps-hub", "words"), None),
+                         (("send", "b", "--for", "m1", "--card", "q2", "--thread", "t1", "words"), None),
+                         (("send", "b", "--now", "--attach", "note.md", "--for", "m1", "words"), None)):
+            r = self.hub(*args, me=me)
+            self.refused(r)
+            self.assertIn(i18n.tr("en", "cli.send.task_or_hub"), r.stderr, args)
+        # a flag's name inside the words of one argument is text, as before
+        self.assertEqual(self.hub("send", "b", "--about", "d1", "ask the liaison with --to").returncode, 0)
+        (ev,) = self.spooled()
+        self.assertEqual((ev["data"]["about"], ev["data"]["text"]), ("d1", "ask the liaison with --to"))
+
     def test_flags_without_values(self):
         for args in (("session", "new", "x", "--cwd"), ("session", "new", "x", "--mode"),
                      ("session", "new", "x", "--agent", "--about"), ("session", "new", "x", "--icon"),

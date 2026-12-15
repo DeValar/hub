@@ -110,7 +110,8 @@ class BusAnswerToTelegram(unittest.TestCase):
         self.seed()
         word = self.from_telegram("Ask the other hub whether thin wires will do", 11186)
         self.turn("hub", word)
-        ask = self.to_liaison("hub", text="Will thin wires do for a prototype?")   # no --for: the turn's chain
+        ask = self.to_liaison("hub", text="Will thin wires do for a prototype?", bus_to=CONTACT,
+                              bus_to_via="local")   # no --for: the turn's chain
         self.end("hub", "Passed it to the liaison")
         self.liaison_asks(ask, text_from=ask)
         self.run_()
@@ -249,7 +250,7 @@ class TheChainKeepsItsScheduleMark(unittest.TestCase):
         word = ev("message.received", None, src="telegram", text="Check the other hub every morning", channel="telegram",
                   owner=True)
         ask = ev("message.received", None, to=liaison.NAME, text="Ask them about tiles", channel="session", owner=False,
-                 sender="hub")
+                 sender="hub", bus_to=CONTACT, bus_to_via="local")
         st["messages"][ask].update(root=word, via_schedule=True)   # written in a turn of a schedule firing
         self.assertTrue(chain.scheduled(st, ask))
         ev("turn.started", liaison.NAME, src="hook", marker=ask)
