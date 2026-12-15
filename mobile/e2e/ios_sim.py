@@ -415,6 +415,26 @@ class Run:
         left = [os.path.join(d, n) for d, _, fs in os.walk(downloads) for n in fs]
         self.check("download from Files: no file left after the share sheet", not left, str(left)[:500])
 
+    def window_probe(self):
+        """The hub's window as the page sees it: no bridge, a secure context, Files on the proxy's second port, the
+        launch secret, the microphone without the camera, the app's User-Agent mark."""
+        probe_mark = os.path.join(self.tmp, "probe")
+        open(probe_mark, "w").close()
+        self.ui("test2WindowProbe")
+        probe = json.loads(self.read("probe.json") or "{}")
+        self.log("probe", json.dumps(probe))
+        self.check("window: no bridge", probe.get("bridge") == ["undefined", "undefined", "undefined"], str(probe))
+        self.check("window: a secure context", probe.get("secure") is True, str(probe))
+        self.check("window: Files on the proxy's second port",
+                   re.fullmatch(r"http://127\.0\.0\.1:\d+", probe.get("files", "")), str(probe))
+        self.check("window: 403 without the launch secret", probe.get("stranger") == 403, str(probe))
+        self.check("window: the microphone allowed (sound only)", probe.get("mic") in ("ok", "NotFoundError"), str(probe))
+        self.check("window: no camera for the page", probe.get("cam") == "NotAllowedError", str(probe))
+        self.check("window: the app's User-Agent mark", "AgentsHub/" in probe.get("ua", "") and "(iOS)" in probe.get("ua", ""),
+                   str(probe))
+        if os.path.exists(probe_mark):
+            os.remove(probe_mark)
+
     def steps(self):
         self.log("tmp", self.tmp)
         for name, step in (("stand", self.stand), ("build", self.build), ("simulator", self.simulator)):
@@ -452,20 +472,7 @@ class Run:
         self.ui("test49BackFromUsage")
         self.ui("test49bBackFromUsageAfterThePageCameBack")
 
-        mark("probe")
-        self.ui("test2WindowProbe")
-        probe = json.loads(self.read("probe.json") or "{}")
-        self.log("probe", json.dumps(probe))
-        self.check("window: no bridge", probe.get("bridge") == ["undefined", "undefined", "undefined"], str(probe))
-        self.check("window: a secure context", probe.get("secure") is True, str(probe))
-        self.check("window: Files on the proxy's second port",
-                   re.fullmatch(r"http://127\.0\.0\.1:\d+", probe.get("files", "")), str(probe))
-        self.check("window: 403 without the launch secret", probe.get("stranger") == 403, str(probe))
-        self.check("window: the microphone allowed (sound only)", probe.get("mic") in ("ok", "NotFoundError"), str(probe))
-        self.check("window: no camera for the page", probe.get("cam") == "NotAllowedError", str(probe))
-        self.check("window: the app's User-Agent mark", "AgentsHub/" in probe.get("ua", "") and "(iOS)" in probe.get("ua", ""),
-                   str(probe))
-        unmark("probe")
+        self.window_probe()
 
         open(os.path.join(self.tmp, "requests.log"), "w").close()
         self.ui("test3WindowPage")
