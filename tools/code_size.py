@@ -358,6 +358,9 @@ def _split_refusal(bf, parts, splits):
         return "new functions over the threshold; split them, or name the function they came from with --split"
     if unknown:
         return f"not in the baseline: {', '.join(unknown)}"
+    kept = [s for s in splits if splits[s] >= bf[s][0]]
+    if kept:   # a split's glue is paid by what left the function: one that lost nothing earns its file no lines
+        return f"not split, its complexity is the recorded one or more: {', '.join(kept)}"
     left = sum(bf[s][0] - splits[s] for s in splits)
     held = sum(ccn for ccn, _ in parts.values())
     if held > left + len(parts):

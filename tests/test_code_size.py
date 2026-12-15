@@ -172,6 +172,17 @@ class Ratchet(unittest.TestCase):
         self.assertEqual(new["files"]["a.py"], [1506, 13])
         self.assertTrue(code_size.compare(glue, new))   # the 7th line of glue is a growth
 
+    def test_a_split_of_a_function_that_did_not_shrink_earns_no_glue(self):
+        # a cut file with a recorded function left as it was, one plain function more: naming it with --split must not
+        # let the file grow (it could be repeated for ever)
+        was = base({"a.py::route": [20, 40]}, {"a.py": [420, 12]})
+        now = tree({"a.py::route": [20, 40]}, {"a.py": [422, 13]})
+        now["all"] = {"a.py::route": 20, "a.py::helper": 1}
+        new, why = code_size.lowered(now, was, {"a.py::route": code_size.held("a.py::route", now, was)})
+        self.assertIn("not split", why)
+        self.assertEqual(new["files"]["a.py"], [420, 13])
+        self.assertTrue(code_size.compare(now, new))
+
     def test_the_cli_split_needs_a_recorded_function(self):
         new, why = code_size.lowered(tree({"a.py::north": [20, 10]}), base(), {"a.py::nowhere": 0})
         self.assertIn("not in the baseline", why)
