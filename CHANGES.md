@@ -93,6 +93,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   shrink. `tools/test.py` runs `tests/test_code_size.py`, and a red one names the file or function and how to split it;
   a new family of events, `hub` commands, page routes or bot commands goes into a module of its own, the big file gets
   only the line that registers it (CLAUDE.md, CONTRIBUTING.md "Size"). Nothing changes for a running hub.
+- In the session's model menu, the rows stay in place as you move between models with different numbers of effort
+  levels. Previews work in an inactive window too. Longer lists scroll above "Default effort" and the restart
+  note. Reload the page after updating — thanks: @Enwimo (PR #187)
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
