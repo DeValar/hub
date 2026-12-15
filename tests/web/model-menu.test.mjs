@@ -98,7 +98,7 @@ Object.assign(globalThis, {
   matchMedia: query => ({ matches: innerWidth <= 640 || (coarse && query.includes("pointer: coarse")), addEventListener() {} }),
   BroadcastChannel: undefined, setTimeout() {}, setInterval() {}, requestAnimationFrame() {}, cancelAnimationFrame() {},
   CSS: { escape: s => s }, history: { state: {}, replaceState() {} }, location: { hash: "" },
-  window: new EventTarget(), addEventListener() {},
+  window: new EventTarget(), addEventListener() {}, getComputedStyle: () => ({ getPropertyValue: () => "" }),
   MutationObserver: class { observe() {} },
   document: Object.assign(new EventTarget(), {
     head: { appendChild: node => node },
