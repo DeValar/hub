@@ -31,6 +31,12 @@ attaches to each session's next message only what it has not seen yet; the page 
 - On a phone, a tap on the star plate of the open "Enjoying Hub?" stack no longer closes the review plate next to it for
   good: each cross takes the taps around it inside its own plate only, and a tap just above the stack goes to the
   session list. The crosses look as before. Reload the page, no restart needed.
+- Windows: the hub's private keys are readable only by you again. When the hub reopened one of its older folders, it
+  also let the rights of the folders above reach the files inside, and so the bus keys could become readable by other
+  programs' groups. ssh-keygen then refused the keys ("Bad permissions"), and the link with other hubs stopped. The hub
+  now reopens only folders, and at start it closes its private files to you, SYSTEM and Administrators if they are open
+  to anyone else: the bus and relay keys, the vault key, the accounts and the bot token. The keys stay the same, so
+  your contacts keep the link. Takes effect after the update's restart.
 
 ## 2026-12-14
 - Files over the hub bus now arrive through a relay that sits behind a proxy which sends answers in pieces (Cloudflare,

@@ -356,6 +356,19 @@ class KeysAndCard(unittest.TestCase):
         with self.assertRaises(bus.Error):    # keys are never overwritten
             bus.generate(k.folder)
 
+    def test_the_key_files_are_closed_to_the_user_as_they_come_in(self):
+        # Windows: made in a work folder closed by its mode, they kept its OWNER RIGHTS entries, and enc.key took the
+        # profile folders' rights at the next reopen; the adapter closes each in place (a no-op on POSIX). A refusal
+        # leaves the keys whole: the core start closes them again
+        import platforms
+        closed = []
+        with mock.patch.object(platforms.current, "close_private", side_effect=lambda p: closed.append(p) or True):
+            k = bus.generate(os.path.join(tempfile.mkdtemp(prefix="bus-c-"), "bus"))
+        self.assertEqual(closed, [os.path.join(k.folder, name) for name in bus.KEY_FILES])
+        with mock.patch.object(platforms.current, "close_private", side_effect=OSError(5, "Access is denied")):
+            k = bus.generate(os.path.join(tempfile.mkdtemp(prefix="bus-c-"), "bus"))
+        self.assertEqual(bus.load(k.folder).fp, k.fp)
+
     def test_a_half_key_set_is_not_taken_and_a_failed_generation_leaves_nothing(self):
         folder = os.path.join(tempfile.mkdtemp(prefix="bus-half-"), "bus")
         with mock.patch.object(LIB_OK.x25519.X25519PrivateKey, "generate", side_effect=OSError("no entropy")):

@@ -9,7 +9,10 @@
   `perms.keep: true` in hub.json - do not close (set by `hub perms restore`: the state is legitimately read by another
   user); hub-up then passes HUB_PERMS_KEEP to the parts, and `private()` does not set 077 - new files are open too.
 
-POSIX only: on Windows the profile folders are closed by ACLs, the functions do nothing.
+- `close_keys()` - at core start too: the hub's private files (KEYS: the bus and relay keys, the vault key, the
+  accounts and the bot token) readable only by its user (platforms close_private: on Windows a protected ACL).
+
+Modes are POSIX only: on Windows the profile folders are closed by ACLs, the mode functions do nothing.
 """
 import json
 import os
@@ -23,6 +26,10 @@ KEEP_ENV = "HUB_PERMS_KEEP"   # perms.keep: hub processes run with the user's um
 RECORD = "perms-before.jsonl"
 # the state folder holds session work: its files keep the user's permissions (the closed state folder above them is enough)
 SKIP = ("workspaces", "worktrees")   # worktrees: executors' copies of repos in synced folders (hosts/worktree.OUTSIDE)
+# the private files of the settings folder (close_keys): the bus's signing and exchange keys, the relay's key, the vault
+# key, then the files `hub export` treats as secrets (core/hubexport.SECRET_CONFIG)
+KEYS = (os.path.join("bus", "key"), os.path.join("bus", "enc.key"), os.path.join("bus-relay", "key"), "secrets.key",
+        "accounts.json", "telegram.json")
 # getattr: a process of v1.4.0 (the page server during the update's self-check) imports this file with its own
 # platforms in memory, without file_modes: it does nothing with modes, as v1.4.0 did (tests/test_old_page_server)
 POSIX = getattr(platforms.current, "file_modes", lambda: False)()
@@ -188,8 +195,16 @@ def secure(state_dir, config_path):
     in it are closed at once; deeper - in the background (a big hub has hundreds of thousands of files, and outsiders
     cannot get below a closed folder anyway). perms.keep - touch nothing; nor a state folder without the hub's marks (a
     wrong HUB_STATE_DIR naming a project); a settings folder other than the standard one - only with hub.json in it
-    and not as root."""
-    if not POSIX or kept(config_path):
+    and not as root. The hub's private files (KEYS) go through close_keys on every OS, in the hub's settings folder only
+    (the standard one, or one with hub.json in it: HUB_CONFIG_DIR may name a folder another program keeps its files in)."""
+    if kept(config_path):
+        return []
+    from core import catalog
+    conf = catalog.config_dir()
+    if os.path.realpath(conf) == os.path.realpath(platforms.current.config_dir()) or \
+            os.path.isfile(os.path.join(conf, "hub.json")):
+        close_keys(conf)
+    if not POSIX:
         return []
     from core import uninstall
     if not uninstall.marked(state_dir):
@@ -205,6 +220,26 @@ def secure(state_dir, config_path):
     deep.start()
     _deep.append(deep)
     return unsafe(state_dir)
+
+
+def close_keys(config_dir):
+    """At core start: the hub's private files in the settings folder (KEYS) readable only by its user. On Windows a
+    file there carries the rights of the folders above unless its ACL is protected: another program's group on the
+    profile folders reached the keys, and the hub's own `icacls /T` (platforms.windows._reopen before 15.12) took the
+    protection off the bus keys ssh-keygen made, so the bus stopped ("Bad permissions"). Each start checks the few
+    files and closes only those still open: a closed key stays closed, a token rewritten since (its new file takes the
+    folder's rights) is closed again. On POSIX nothing here: the keys keep the 0600 they were made with, under the
+    closed settings folder. Never stops the core: a failure is a line in the log. -> the names it closed."""
+    closed = []
+    for name in KEYS:
+        try:
+            if platforms.current.close_private(os.path.join(config_dir, name)):
+                closed.append(name)
+        except Exception as e:  # noqa: BLE001 — an OS or ctypes refusal on one file: the core starts all the same
+            print(f"perms: {name} in the settings folder may stay readable by others: {e}", flush=True)
+    if closed:
+        print("perms: closed to other users and programs: " + ", ".join(closed), flush=True)
+    return closed
 
 
 def wait():
