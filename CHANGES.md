@@ -24,6 +24,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   still running, the delivery marks of the kept rows), about half the size or less. The finished jobs of the schedule's
   folded list come with the live hub, seconds later. Nothing to enable: the page takes it after the update; the first
   start after it waits for the network once — thanks: @visualpharm
+- iPhone app: a file downloaded from Files (the sheet over the hub's page) now opens the share sheet ("Save to Files",
+  AirDrop, another app). Before, nothing appeared and the downloaded copy stayed in the app's storage. Comes with the
+  next app build
 
 ## 2026-12-14
 - Files over the hub bus now arrive through a relay that sits behind a proxy which sends answers in pieces (Cloudflare,
