@@ -21,9 +21,9 @@ compare: the fingerprints of two folds; the first differing event and state are 
 the last state that matched and the first difference can be folded again with --state-every 1 --until SEQ (the state
 and the decision at SEQ are written next to out.json).
 
-The fold runs with a settings folder and a state folder of its own (temporary ones unless HUB_CONFIG_DIR and
-HUB_STATE_DIR are set): it never touches a live hub. A week is some 400 thousand events and about ten minutes; run it
-with `nice -n 19`, two at a time at most.
+The fold runs with a settings folder and a state folder of its own, temporary ones, and none of the caller's HUB_*
+(a hub session has the live hub's): it never touches a live hub. A week is some 400 thousand events and half an hour
+on a busy machine; run it with `nice -n 19`, two at a time at most.
 """
 import argparse
 import glob
@@ -258,10 +258,12 @@ def compare(a, b):
 
 
 def _own_folders():
-    """A settings folder and a state folder of the fold's own: no live hub is read or written."""
+    """A settings folder and a state folder of the fold's own, whatever the environment says (a hub session has the
+    live hub's): no live hub is read or written, and two folds read the same settings."""
+    for var in [k for k in os.environ if k.startswith("HUB_")]:
+        os.environ.pop(var)
     for var in ("HUB_CONFIG_DIR", "HUB_STATE_DIR"):
-        if not os.environ.get(var):
-            os.environ[var] = tempfile.mkdtemp(prefix="fold-compare-")
+        os.environ[var] = tempfile.mkdtemp(prefix="fold-compare-")
 
 
 def main(argv=None):

@@ -16,6 +16,7 @@ import json
 import os
 import random
 import secrets
+import socket
 import subprocess
 import sys
 import tempfile
@@ -181,6 +182,9 @@ def recorded(hub, st, argv, me, verdict):
     random.seed(0)
     patches = {(spool, "put"): put, (journal, "decided"): lambda *a, **k: (seq, why and forms.Why(why, "probe")),
                (journal, "mark"): lambda *a, **k: None, (time, "time"): clock, (uuid, "uuid4"): uuid4,
+               # a wait runs on the standing clock: a sleep moves it, so a loop to a deadline ends at once, alike
+               (time, "sleep"): lambda s: tick.__setitem__(0, tick[0] + max(0.0, s)),
+               (socket, "create_connection"): effect("connect"),   # a live hub's page on its port is not asked
                (secrets, "token_hex"): lambda n=16: uuid4().hex[:2 * n],
                (secrets, "token_urlsafe"): lambda n=16: uuid4().hex[:n], (os, "urandom"): lambda n: bytes(n)}
     patches.update({(o, n): effect(n) for o, n in ((subprocess, "run"), (subprocess, "Popen"),

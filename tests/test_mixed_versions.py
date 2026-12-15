@@ -7,7 +7,8 @@ same holds the other way on a rollback.
 
 The test starts each long-lived part's module on the earlier tree in a process of its own, puts the other tree in place,
 and runs every lazy import of the code that process holds; what fails only after the swap is the finding. The earlier
-code is the last release and main's tip (the code a live hub from git runs); a clone without them skips. So a move of
+code is the last release and main where the branch left it (the code a live hub from git runs); a clone without them
+skips. So a move of
 names goes in two releases: the new names first, the callers move to them after a full restart.
 Dev only (tools/test.py DEV_ONLY): it reads the history of this clone."""
 import tests  # noqa: F401 — keep the machine's settings out
@@ -94,17 +95,19 @@ def git(*args):
 
 
 def earlier():
-    """{label: (ref, ways)} of the code a live hub may run when it meets this tree: main's tip (a branch) or the tip
-    before this commit (main itself) — updated from and rolled back to; the last release — updated from (the release's
+    """{label: (ref, ways)} of the code a live hub may run when it meets this tree: main where the branch left it, or
+    the commit before (main itself) — updated from and rolled back to; the last release — updated from (the release's
     own rollback finds the code of the release after it, not this tree)."""
     out = {}
     tag = next(iter(git("tag", "--list", "v[0-9]*", "--merged", "HEAD", "--sort=-v:refname").split()), None)
     if tag:
         out[f"release {tag}"] = (tag, ("update",))
-    on_main = git("rev-parse", "main^{tree}") == git("rev-parse", "HEAD^{tree}")
-    tip = "HEAD^1" if on_main else "main"
-    if git("rev-parse", "--verify", "-q", tip + "^{commit}"):
-        out["main's tip" if tip == "main" else "the tip before"] = (tip, ("update", "rollback"))
+    tip = git("merge-base", "main", "HEAD")   # where the branch left main: what a hub ran before it came
+    label = "main where the branch left it"
+    if not tip or tip == git("rev-parse", "HEAD"):   # main itself: its commit before
+        tip, label = git("rev-parse", "--verify", "-q", "HEAD^1^{commit}"), "the commit before"
+    if tip:
+        out[label] = (tip, ("update", "rollback"))
     return out
 
 
@@ -138,19 +141,23 @@ class MixedVersions(unittest.TestCase):
             put(start, tree)
             env = {**os.environ, "HUB_STATE_DIR": os.path.join(tmp, "state"), "HUB_CONFIG_DIR": os.path.join(tmp, "cfg"),
                    "PYTHONDONTWRITEBYTECODE": "1"}
-            child = subprocess.Popen([sys.executable, "-c", CHILD, tree, ",".join(PARTS)], cwd=tree, env=env,
-                                     text=True, encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE)
-            try:
-                head = json.loads(child.stdout.readline() or "null")
-                self.assertTrue(head and head["loaded"], child.stderr.read()[-3000:] if head is None else head)
-                put(swap_to, tree)
-                out, err = child.communicate("swap\n", timeout=600)
-            finally:
-                if child.poll() is None:
-                    child.kill()
-                    child.wait()
-            self.assertEqual(child.returncode, 0, err[-3000:])
+            errors = os.path.join(tmp, "stderr.txt")   # a file, not a pipe: a chatty import never blocks the child
+            with open(errors, "w+", encoding="utf-8") as err:
+                child = subprocess.Popen([sys.executable, "-c", CHILD, tree, ",".join(PARTS)], cwd=tree, env=env,
+                                         text=True, encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=err)
+                try:
+                    head = json.loads(child.stdout.readline() or "null")   # the child's first line, or its end
+                    err.seek(0)
+                    self.assertTrue(head and head["loaded"], err.read()[-3000:] if head is None else head)
+                    put(swap_to, tree)
+                    out, _ = child.communicate("swap\n", timeout=600)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait()
+                err.seek(0)
+                self.assertEqual(child.returncode, 0, err.read()[-3000:])
             return json.loads(out.strip().splitlines()[-1])
         before = probe(start)   # its own tree in place: what fails anyway (a platform's module, an optional one)
         after = probe(then)

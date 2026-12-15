@@ -31,8 +31,10 @@ def git(*args):
 @unittest.skipUnless(os.environ.get("HUB_TEST_CLI_RECORD") == "1", "asked for by a refactor of bin/hub only")
 class CliRecord(unittest.TestCase):
     def test_every_command_does_what_mains_does(self):
-        base = "main" if git("rev-parse", "main^{tree}") != git("rev-parse", "HEAD^{tree}") else "HEAD^1"
-        if not git("rev-parse", "--verify", "-q", base + "^{commit}"):
+        base = git("merge-base", "main", "HEAD")   # where the branch left main: only its own commits are measured
+        if not base or base == git("rev-parse", "HEAD"):   # main itself: its commit before
+            base = git("rev-parse", "--verify", "-q", "HEAD^1^{commit}")
+        if not base:
             self.skipTest("no main in this clone")
         tmp = tempfile.mkdtemp(prefix="hub-cli-record-")
         self.addCleanup(platforms.current.rmtree, tmp)

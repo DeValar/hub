@@ -5,8 +5,9 @@ What is measured (the Python standard library only):
 - every Python function or method of the shipped code (SCOPE) whose cyclomatic complexity is over FUNC_CCN: its
   complexity and its code lines;
 - every source file (Python, the page's JS, the phone app's Swift, Kotlin and JS) over FILE_LINES code lines.
-Code lines are the lines that are neither blank nor only a comment; a Python docstring does not count, nor does a
-function's head (its decorators and the def line): a comment costs nothing, a split costs only its glue.
+Code lines are the lines that are neither blank nor only a comment; a Python docstring does not count, and a file's
+count leaves out the heads of its functions (their decorators and def lines; a function's own count keeps its def
+line): a comment costs nothing, a split costs only its glue.
 
 The baseline (tools/code_size.json) holds today's numbers. tests/test_code_size.py fails when a recorded function or
 file grows, or a new one crosses its threshold; the failure names it and says how to split it. A function moved to

@@ -70,8 +70,10 @@ class DaemonEffects(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("HUB_TEST_DAEMON_EFFECTS") == "1", "asked for by a refactor of hubd only")
     def test_the_effects_are_mains(self):
-        base = "main" if git("rev-parse", "main^{tree}") != git("rev-parse", "HEAD^{tree}") else "HEAD^1"
-        if not git("rev-parse", "--verify", "-q", base + "^{commit}"):
+        base = git("merge-base", "main", "HEAD")   # where the branch left main: only its own commits are measured
+        if not base or base == git("rev-parse", "HEAD"):   # main itself: its commit before
+            base = git("rev-parse", "--verify", "-q", "HEAD^1^{commit}")
+        if not base:
             self.skipTest("no main in this clone")
         tmp = tempfile.mkdtemp(prefix="hub-effects-")
         self.addCleanup(platforms.current.rmtree, tmp)
