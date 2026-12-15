@@ -484,26 +484,38 @@ test("started again with the hub out of reach: the hub as last seen, then live o
 // coming instead: its own skeleton (the page's plates, shell/skeleton.json) from its first frame, then the page's skeleton
 // until it has drawn the list; no bar or spinner, the hub's name and its step only on a long wait
 test("a slow first state: no screen over the page's skeleton until the list is drawn", { skip, timeout: 120000 }, async () => {
-  fs.writeFileSync(path.join(tmp, "slow-stream"), "8");   // the stand holds the page's stream this long
+  fs.writeFileSync(path.join(tmp, "hold-stream"), "");   // the stand holds the page's stream until the test lets it go
   try { await nothingKept(async () => {
+    // ordered by what happens, not by the device's speed (one uiautomator dump takes seconds on a slow stand): the first
+    // dump that holds the window's loading screen (its one label) holds its skeleton too; its words come only after
+    // LoadingView.LATE from the window's own start, which is after the tap — a dump that ended sooner shows none
+    const late = 3000;
+    const t0 = Date.now();
     await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
-    const first = await until("the window's own skeleton", () => { const x = screen(); return /hub-skeleton/.test(x) && x; }, 5000);
-    assert.ok(first, "the skeleton at once, not an empty window");
-    assert.ok(!words(first), "no words over the skeleton in its first seconds");
-    assert.match(first, /content-desc="Stand hub, Loading the hub…"/, "one label for a screen reader: the hub and that it loads");
+    const early = [];
+    const first = await until("the window's loading screen", () => {
+      const x = screen();
+      if (Date.now() - t0 < late) early.push(x);
+      return /content-desc="Stand hub, Loading the hub…"/.test(x) && x;
+    }, 60000);
+    assert.match(first, /hub-skeleton/, "the skeleton with the window's first screen, not an empty window");
+    for (const x of early) assert.ok(!words(x), "no words over the skeleton in its first seconds");
+    console.log(`HUBE2E dumps before the long wait's words could come: ${early.length}`);
     const port = await until("the window", async () => {
       const t = await (await fetch(`http://127.0.0.1:${devtools}/json`)).json();
       return t.map((x) => x.url).find((u) => u.startsWith("http://127.0.0.1:"))?.split(":")[2].replace(/\D.*$/, "");
     });
-    const waiting = await until("the page's files in, its state on its way", async () => {
-      const p = await cdp(`127.0.0.1:${port}`, "({ sheets: document.styleSheets.length, s: document.querySelector('#conn .dot')?.dataset.s })");
-      return p?.sheets > 5 && p.s === "wait" && p;
-    }, 20000);
-    assert.ok(waiting, "the page's files in, no state yet");
-    assert.ok(!words(screen()), "no screen of the window's own over the skeleton");
+    // the window's loading screen goes once the page has drawn its own skeleton, while the stand still holds the state
+    // (hold-stream): its words, if the wait was long enough for them, go with it
+    const gone = await until("the window's loading screen gone", () => { const x = screen(); return !/content-desc="Stand hub, Loading the hub…"/.test(x) && x; }, 60000);
+    assert.ok(!/text="Try again"/.test(gone), "gone to the page, not stopped");
+    const waiting = await cdp(`127.0.0.1:${port}`, "({ sheets: document.styleSheets.length, s: document.querySelector('#conn .dot')?.dataset.s })");
+    assert.ok(waiting?.sheets > 5 && waiting.s === "wait", `the page's skeleton shown before its state: ${JSON.stringify(waiting)}`);
+    assert.ok(!words(gone), "no screen of the window's own over the skeleton");
+    fs.rmSync(path.join(tmp, "hold-stream"), { force: true });
     await until("the state came", async () => ["ok", "warn"].includes(await cdp(`127.0.0.1:${port}`, "document.querySelector('#conn .dot')?.dataset.s")), 30000);
   }); } finally {
-    fs.rmSync(path.join(tmp, "slow-stream"), { force: true });
+    fs.rmSync(path.join(tmp, "hold-stream"), { force: true });
   }
   adb("shell", "input", "keyevent", "KEYCODE_BACK");
   await until("back in the list", () => cdp("localhost", "document.querySelector('h1')?.textContent"));

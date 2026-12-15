@@ -527,6 +527,19 @@ class LoadingScreen(unittest.TestCase):
         self.assertIn("\n        loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)", strip)
         self.assertNotIn("placed", strip)
 
+    def test_the_android_slow_first_state_device_test_goes_by_events_not_the_devices_speed(self):
+        # one uiautomator dump takes seconds on a slow stand: the test waits for the loading screen and for its going with
+        # no short limit, and the stand holds the state until the test has seen the page's skeleton (hold-stream)
+        e2e = self.read("e2e", "android.e2e.mjs")
+        t = e2e[e2e.index('test("a slow first state:'):]
+        t = t[:t.index("\n});\n")]
+        self.assertNotIn("slow-stream", t)
+        self.assertIn('fs.writeFileSync(path.join(tmp, "hold-stream"), "")', t)
+        self.assertNotRegex(t, r"\}, [0-9]{1,4}\);")
+        self.assertLess(t.index('"the window\'s loading screen gone"'), t.index('fs.rmSync(path.join(tmp, "hold-stream")'))
+        stand = self.read("test", "fakehub.py")
+        self.assertIn('while stream and os.path.exists(os.path.join(d, "hold-stream")):', stand)
+
     def test_a_sign_in_page_after_the_hubs_page_keeps_the_strip_when_the_hubs_are_given_again(self):
         # the hub page's answer (probed) is dropped when another origin's page (a sign-in) is shown: the hubs given again
         # (back to the list and into the hub) must not apply it and take the strip away over the sign-in
