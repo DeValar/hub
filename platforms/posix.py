@@ -1020,6 +1020,12 @@ def makedirs_private(path):
     os.makedirs(path, mode=0o700, exist_ok=True)
 
 
+def close_private(path):
+    """A private file of the hub readable only by its user: here the modes do that (core/perms.tighten closes them at
+    core start, makedirs_private touches no file). -> False: nothing to do."""
+    return False
+
+
 def link_dir(src, link):
     """link is a link to the folder src."""
     os.symlink(src, link)

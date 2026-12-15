@@ -577,5 +577,53 @@ class UsersProcesses(HubUmask):
         self.assertEqual(mode(existing), 0o640)   # existed before the command: its permissions are left alone
 
 
+class CloseKeys(unittest.TestCase):
+    """At core start the hub's private files of the settings folder go through the adapter's close_private, on every
+    OS (on Windows an earlier hub's `icacls /T` opened the bus keys; on POSIX the modes do it and it is a no-op)."""
+
+    def setUp(self):
+        self.conf = tempfile.mkdtemp(prefix="keys-")
+        self.addCleanup(platforms.current.rmtree, self.conf)
+        patch = mock.patch.dict(os.environ, {"HUB_CONFIG_DIR": self.conf})
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("HUB_CONFIG", None)
+
+    def test_each_key_is_asked_and_only_what_was_open_is_named(self):
+        asked = []
+
+        def close(path):
+            asked.append(os.path.relpath(path, self.conf))
+            if path.endswith("accounts.json"):
+                raise OSError(5, "Access is denied")
+            return path.endswith(os.path.join("bus", "key"))
+        import io
+        from contextlib import redirect_stdout
+        out = io.StringIO()
+        with mock.patch.object(platforms.current, "close_private", close), redirect_stdout(out):
+            self.assertEqual(perms.close_keys(self.conf), [os.path.join("bus", "key")])
+        self.assertEqual(asked, list(perms.KEYS))
+        self.assertIn("accounts.json in the settings folder may stay readable by others", out.getvalue())
+        self.assertIn("closed to other users and programs: " + os.path.join("bus", "key"), out.getvalue())
+
+    def test_the_core_start_closes_them_unless_kept(self):
+        state = tempfile.mkdtemp(prefix="keys-state-")
+        self.addCleanup(platforms.current.rmtree, state)
+        cfg = os.path.join(self.conf, "hub.json")
+        with mock.patch.object(perms, "close_keys") as closed:
+            perms.secure(state, cfg)
+            closed.assert_called_once_with(self.conf)
+            with open(cfg, "w") as f:
+                json.dump({"perms": {"keep": True}}, f)
+            closed.reset_mock()
+            perms.secure(state, cfg)
+            closed.assert_not_called()
+        perms.wait()
+
+    def test_posix_leaves_them_to_the_modes(self):
+        from platforms import posix
+        self.assertFalse(posix.close_private(__file__))
+
+
 if __name__ == "__main__":
     unittest.main()
