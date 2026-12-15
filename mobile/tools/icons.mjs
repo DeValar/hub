@@ -40,10 +40,7 @@ function render(svg, size, out, { opaque = false } = {}) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const ios = path.join(mobile, "ios", "App", "App", "Assets.xcassets");
   render(icon, 1024, path.join(ios, "AppIcon.appiconset", "AppIcon-512@2x.png"), { opaque: true });
-  // the splash: the rounded icon, 128 pt, in the middle of the system background (LaunchScreen.storyboard)
-  for (const [scale, name] of [[1, "splash-128.png"], [2, "splash-128@2x.png"], [3, "splash-128@3x.png"]]) {
-    render(shaped(icon, "rounded"), 128 * scale, path.join(ios, "Splash.imageset", name));
-  }
+  // the launch screen is the list's skeleton, not the icon (LaunchScreen.storyboard; its pictures: tools/skeleton.py --images)
   const res = path.join(mobile, "android", "app", "src", "main", "res");
   for (const [dpi, px] of [["mdpi", 48], ["hdpi", 72], ["xhdpi", 96], ["xxhdpi", 144], ["xxxhdpi", 192]]) {
     render(shaped(icon, "rounded"), px, path.join(res, `mipmap-${dpi}`, "ic_launcher.png"));

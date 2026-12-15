@@ -76,6 +76,14 @@ attaches to each session's next message only what it has not seen yet; the page 
   a picture to such a session held the core: other sessions got nothing and the schedule stood until that process was
   stopped. Now the message waits for that session alone, the rest of the hub goes on, and a stop of the session ends it.
   Takes effect after the update's restart.
+- Phone app: it opens straight onto the list's skeleton. The launch screen, the hub's window and then the page show the
+  same plates, with the band of light running on, and no bar or spinner on the way. A wait longer than three seconds
+  brings in the hub's name and its step over the plates, and a hub that takes the connection and stays silent says so
+  after 30 seconds, with "Try again" and "Back to hubs". A screen reader hears the hub's name and that it loads. Comes
+  with the next app build — thanks: @kalimullin (PR #176)
+- Phone app (Android): a hub behind a sign-in page of another site (Cloudflare Access) no longer moves the loading
+  screen's plates in view when the sign-in opens: the screen fades over the sign-in with its plates in place, and goes
+  away fully however its fade ends. Comes with the next app build — thanks: @kalimullin (PR #182)
 - A message no longer arrives twice when the hub's core stops at a bad moment (a crash, a power cut, a restart while
   Windows still held the message's file). The core now notes which waiting file each message came from and skips that
   file when it starts again; two sends of the same text still arrive as two messages. A file the disk failed to read
