@@ -14,6 +14,8 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import * as pixels from "./ink.mjs";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const core = path.join(here, "..", "..");
 const SERIAL = process.env.HUB_E2E_SERIAL;
@@ -484,23 +486,35 @@ test("started again with the hub out of reach: the hub as last seen, then live o
 // coming instead: its own skeleton (the page's plates, shell/skeleton.json) from its first frame, then the page's skeleton
 // until it has drawn the list; no bar or spinner, the hub's name and its step only on a long wait
 test("a slow first state: no screen over the page's skeleton until the list is drawn", { skip, timeout: 120000 }, async () => {
-  fs.writeFileSync(path.join(tmp, "hold-stream"), "");   // the stand holds the page's stream until the test lets it go
+  // the stand holds the page's document and its stream until the test lets each go (hold-page, hold-stream)
+  fs.writeFileSync(path.join(tmp, "hold-page"), "");
+  fs.writeFileSync(path.join(tmp, "hold-stream"), "");
   try { await nothingKept(async () => {
-    // ordered by what happens, not by the device's speed (one uiautomator dump takes seconds on a slow stand): the first
-    // dump that holds the window's loading screen (its one label) holds its skeleton too; its words come only after
-    // LoadingView.LATE from the window's own start, which is after the tap — a dump that ended sooner shows none
+    // ordered by what happens, not by the device's speed: the loading screen's words come only after LoadingView.LATE
+    // from the window's own start, which is after the tap — a capture that shows the loading screen (its skeleton, by
+    // its pixels) and ended sooner shows none. Captures, not dumps: a dump takes 3–4 s on a slow stand. With no such
+    // capture the test fails: the check never passes with nothing to look at
     const late = 3000;
     const t0 = Date.now();
     await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
-    const early = [];
-    const first = await until("the window's loading screen", () => {
-      const x = screen();
-      if (Date.now() - t0 < late) early.push(x);
-      return /content-desc="Stand hub, Loading the hub…"/.test(x) && x;
-    }, 60000);
-    assert.match(first, /hub-skeleton/, "the skeleton with the window's first screen, not an empty window");
-    for (const x of early) assert.ok(!words(x), "no words over the skeleton in its first seconds");
-    console.log(`HUBE2E dumps before the long wait's words could come: ${early.length}`);
+    const early = [], took = [];
+    while (Date.now() - t0 < late) {
+      const t = Date.now();
+      const f = capture();
+      took.push(Date.now() - t);
+      if (Date.now() - t0 < late && pixels.loading(f)) early.push(f);
+    }
+    console.log(`HUBE2E captures of the loading screen before its words could come: ${early.length} (each took ${took.join(", ")} ms)`);
+    assert.ok(early.length > 0, `no capture showing the loading screen's skeleton ended within ${late} ms of the tap ` +
+      `(captures took ${took.join(", ")} ms): the skeleton is not there from the first seconds, or the stand is too slow ` +
+      `to look; either way "no words" would have nothing to check`);
+    for (const f of early) assert.ok(!pixels.words(f), "no words over the skeleton in its first seconds");
+    // the page held, the wait goes on: its words come, and the same look finds them — it sees words when they are there
+    await until("the long wait's words", () => pixels.words(capture()), 30000);
+    const first = screen();
+    assert.match(first, /content-desc="Stand hub, Loading the hub…"/, "one label the whole wait");
+    assert.match(first, /hub-skeleton/, "the words over the skeleton, not an empty window");
+    fs.rmSync(path.join(tmp, "hold-page"), { force: true });
     const port = await until("the window", async () => {
       const t = await (await fetch(`http://127.0.0.1:${devtools}/json`)).json();
       return t.map((x) => x.url).find((u) => u.startsWith("http://127.0.0.1:"))?.split(":")[2].replace(/\D.*$/, "");
@@ -511,10 +525,17 @@ test("a slow first state: no screen over the page's skeleton until the list is d
     assert.ok(!/text="Try again"/.test(gone), "gone to the page, not stopped");
     const waiting = await cdp(`127.0.0.1:${port}`, "({ sheets: document.styleSheets.length, s: document.querySelector('#conn .dot')?.dataset.s })");
     assert.ok(waiting?.sheets > 5 && waiting.s === "wait", `the page's skeleton shown before its state: ${JSON.stringify(waiting)}`);
-    assert.ok(!words(gone), "no screen of the window's own over the skeleton");
+    // gone from the window, not left over the page unseen: its view is off the window, and a tap reaches the page (the
+    // loading screen takes every tap while it is on it)
+    assert.equal(loadingUp(), false, "the loading screen's view left the window");
+    await cdp(`127.0.0.1:${port}`, "(window.__taps = 0, addEventListener('pointerdown', () => window.__taps++, true), true)");
+    const f = capture();
+    adb("shell", "input", "tap", String(f.w >> 1), String(f.h >> 1));
+    await until("the tap on the page", async () => await cdp(`127.0.0.1:${port}`, "window.__taps") > 0, 10000);
     fs.rmSync(path.join(tmp, "hold-stream"), { force: true });
     await until("the state came", async () => ["ok", "warn"].includes(await cdp(`127.0.0.1:${port}`, "document.querySelector('#conn .dot')?.dataset.s")), 30000);
   }); } finally {
+    fs.rmSync(path.join(tmp, "hold-page"), { force: true });
     fs.rmSync(path.join(tmp, "hold-stream"), { force: true });
   }
   adb("shell", "input", "keyevent", "KEYCODE_BACK");
@@ -679,6 +700,15 @@ function screen() {
 
 // the loading screen's words shown as text (its one label for a screen reader, content-desc, names the same the whole wait)
 const words = (xml) => /text="[^"]*(Getting the hub's sessions|Loading the hub|Connecting)/.test(xml);
+
+// the screen as pixels (ink.mjs): a raw capture, no wait for an idle screen (the skeleton's sweep never gives one)
+const capture = () => pixels.frame(execFileSync(path.join(ANDROID, "platform-tools", "adb"), ["-s", SERIAL, "exec-out", "screencap"],
+  { maxBuffer: 64 << 20 }));
+
+// the window's loading screen is on the window: its view shown in the activity's tree; it stays there, invisible, if it
+// never finished going
+const loadingUp = () => /hubview\.LoadingView\{[0-9a-f]+ V/.test(execFileSync(path.join(ANDROID, "platform-tools", "adb"),
+  ["-s", SERIAL, "shell", "dumpsys", "activity", "top"], { encoding: "utf8", maxBuffer: 64 << 20 }));
 
 function tapText(xml, text) {
   const m = new RegExp(`text="${text}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`).exec(xml);

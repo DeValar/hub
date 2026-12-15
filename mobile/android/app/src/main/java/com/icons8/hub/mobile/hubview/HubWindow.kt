@@ -143,7 +143,10 @@ class HubWindow(
         // the system bars' places (the window is edge to edge and padded by them) show the container: the loading screen's
         // ground while it covers the window, so the bars and the plates are one ground; the page's colour after it
         container.setBackgroundColor(loading.ground)
-        loading.onCover = { container.setBackgroundColor(if (it) loading.ground else background) }
+        loading.onCover = {
+            container.setBackgroundColor(if (it) loading.ground else background)
+            if (!it) placePlates()   // plates kept where they were while they showed (stripFor) go under the strip now, unseen
+        }
         configure()
         web.setBackgroundColor(background)   // no white flash before the page paints
         // the page lives below the strip with the hub's name; the loading screen covers both (stripFor may take the strip away)
@@ -206,14 +209,21 @@ class HubWindow(
      * when the page heads its list with its own switcher that opens the window's menu (pageSwitches: meta hub-app-switcher
      * "page" and the message listener its button sends over). PageProbe.steps decides it from the page's answer.
      */
-    private fun stripFor(gone: Boolean) {
+    private fun stripFor(gone: Boolean, plates: Boolean = true) {
         strip.visibility = if (gone) View.GONE else View.VISIBLE
         web.layoutParams = (web.layoutParams as FrameLayout.LayoutParams).apply { topMargin = if (gone) 0 else dp(SWITCHER_DP) }
-        // the loading screen's plates where the page is, always: under the strip when it stays (until the page has said so
-        // they stand where its own switcher leaves them, at the top: the page of this hub's version takes the strip away).
-        // The hand-over to the page is flat on every loading screen of the window, also after "Try again" or the page's
-        // return. An earlier hub's page with several hubs (it keeps the strip) moves them 32 lower once, while they show
-        loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)
+        // the loading screen's plates where the page is: under the strip when it stays (until the page has said so they
+        // stand where its own switcher leaves them, at the top: the page of this hub's version takes the strip away). The
+        // hand-over to the page is flat on every loading screen of the window, also after "Try again" or the page's
+        // return. An earlier hub's page with several hubs (it keeps the strip) moves them 32 lower once, while they show.
+        // A page the plates do not meet (another origin's sign-in) leaves them where they are: they follow when the screen
+        // has gone (onCover)
+        if (plates) placePlates()
+    }
+
+    /** The loading screen's plates at the page's top as the strip leaves it. */
+    private fun placePlates() {
+        loading.skeleton.contentTop = if (strip.visibility == View.GONE) 0 else dp(SWITCHER_DP)
     }
 
     /** The hub's origin as the document-start script rules write it: the default port left out (http 80, https 443). */
@@ -555,9 +565,10 @@ class HubWindow(
             if (origin(url) != origin(hub.web)) {
                 // a hub by address: its sign-in page is another origin (Cloudflare Access): the window shows it — with the
                 // strip, the hub's name and the way to the other hubs over a page that has neither. The hub page's last
-                // answer is no longer the page's: the hubs given again (hubs) must not take the strip away over this one
+                // answer is no longer the page's: the hubs given again (hubs) must not take the strip away over this one.
+                // The loading screen fades over the sign-in, not over the hub's skeleton: its plates do not move in view
                 probed = null
-                stripFor(false)
+                stripFor(false, plates = !loading.isShown)
                 if (hub.direct && loading.stage == LoadingView.Stage.LOADING) loading.ready()
                 return
             }

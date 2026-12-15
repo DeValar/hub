@@ -1,5 +1,7 @@
 package com.icons8.hub.mobile
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ArgbEvaluator
 import android.app.Activity
 import android.content.Intent
@@ -120,7 +122,11 @@ class MainActivity : BridgeActivity() {
             .setUpdateListener { a ->
                 c.ground?.let { windowGround.color = BLEND.evaluate(a.animatedFraction, it, getColor(R.color.hub_launch_background)) as Int }
             }
-            .withEndAction { gone() }.start()
+            // however the running fade ends, a cancel too (nothing cancels it today; an end action would not run then): the
+            // cover goes and the fading one is let go
+            .setListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) = gone()
+            }).start()
     }
 
     /** The launch's cover on its way out (uncover's fade): it follows a day/night switch as the cover does. */

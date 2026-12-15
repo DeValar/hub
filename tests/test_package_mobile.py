@@ -259,7 +259,7 @@ class LoadingScreen(unittest.TestCase):
         # screen's ground (the file's, the page's own), not the page's white, while the plates are there
         kt = self.read(self.HUB, "HubWindow.kt")
         self.assertIn("container.setBackgroundColor(loading.ground)", kt)
-        self.assertIn("loading.onCover = { container.setBackgroundColor(if (it) loading.ground else background) }", kt)
+        self.assertIn("loading.onCover = {\n            container.setBackgroundColor(if (it) loading.ground else background)\n", kt)
         self.assertIn("val ground = skeleton.ground ?:", self.read(self.HUB, "LoadingView.kt"))
         # iOS: the screen spans the whole window (the bars' places too) on the skeleton's ground
         swift = self.read("ios", "App", "App", "Hub", "HubWindow.swift")
@@ -378,7 +378,7 @@ class LoadingScreen(unittest.TestCase):
         self.assertIn("fun under(bar: Int, edge: Int): Int = (bar - edge).coerceAtLeast(0)", self.read(self.HUB, "SkeletonView.kt"))
         self.assertIn(f"bars = insets.getInsets({types})", kt)
         self.assertIn("container.setPadding(bars.left, bars.top, bars.right, bottom)", kt)
-        self.assertIn("loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)", kt)
+        self.assertIn("loading.skeleton.contentTop = if (strip.visibility == View.GONE) 0 else dp(SWITCHER_DP)", kt)
         init = kt[kt.index("    init {\n        WebView.setWebContentsDebuggingEnabled"):]
         init = init[:init.index("\n    }\n")]
         self.assertIn("stripFor(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))", init)
@@ -434,7 +434,11 @@ class LoadingScreen(unittest.TestCase):
                       "getColor(R.color.hub_launch_background)) as Int }", fade)
         self.assertNotIn("ArgbEvaluator()", fade)
         self.assertIn("private val BLEND = ArgbEvaluator()", main)
-        self.assertLess(fade.index(".setUpdateListener"), fade.index(".withEndAction { gone() }"))
+        self.assertLess(fade.index(".setUpdateListener"), fade.index(".setListener("))
+        # however the fade ends, a cancel too, the cover goes and the fading one is let go: an end action does not run on
+        # a cancel, an end listener does
+        self.assertNotIn(".withEndAction", fade)
+        self.assertIn("override fun onAnimationEnd(animation: Animator) = gone()", fade)
         self.assertLess(uncover.index("fading = c"), uncover.index("c.animate()"))
         self.assertIn("fading = null", uncover[:uncover.index("if (!fade)")])
         changed = self.body(main, "override fun onConfigurationChanged(newConfig: Configuration)")
@@ -509,8 +513,8 @@ class LoadingScreen(unittest.TestCase):
         finished = self.body(kt, "override fun onPageFinished(view: WebView, url: String)")
         other = finished[finished.index("if (origin(url) != origin(hub.web)) {"):]
         other = other[:other.index("return\n")]
-        self.assertIn("stripFor(false)", other)
-        self.assertLess(other.index("stripFor(false)"), other.index("loading.ready()"))
+        self.assertIn("stripFor(false", other)
+        self.assertLess(other.index("stripFor(false"), other.index("loading.ready()"))
         self.assertIn("stripFor(steps.stripGone ?: false)", finished)
         self.assertNotIn("steps.stripGone?.let { stripFor(it) }", finished)
 
@@ -523,9 +527,11 @@ class LoadingScreen(unittest.TestCase):
         kept = self.body(kt, "private fun keptShown(view: WebView, since: Long)")
         self.assertIn("$STRIP_PROBE", kept)
         self.assertLess(kept.index(".stripGone?.let { stripFor(it) }"), kept.index("loading.ready()"))
-        strip = self.body(kt, "private fun stripFor(gone: Boolean)")
-        self.assertIn("\n        loading.skeleton.contentTop = if (gone) 0 else dp(SWITCHER_DP)", strip)
+        strip = self.body(kt, "private fun stripFor(gone: Boolean, plates: Boolean = true)")
+        self.assertIn("\n        if (plates) placePlates()", strip)
         self.assertNotIn("placed", strip)
+        place = self.body(kt, "private fun placePlates()")
+        self.assertIn("loading.skeleton.contentTop = if (strip.visibility == View.GONE) 0 else dp(SWITCHER_DP)", place)
 
     def test_the_android_slow_first_state_device_test_goes_by_events_not_the_devices_speed(self):
         # one uiautomator dump takes seconds on a slow stand: the test waits for the loading screen and for its going with
@@ -540,6 +546,39 @@ class LoadingScreen(unittest.TestCase):
         stand = self.read("test", "fakehub.py")
         self.assertIn('while stream and os.path.exists(os.path.join(d, "hold-stream")):', stand)
 
+    def test_the_android_slow_first_state_check_of_no_words_cannot_pass_empty(self):
+        # a slow stand took no uiautomator dump within the first seconds (3–4 s each), so "no words" looked at nothing.
+        # The test looks at raw captures from the tap on, counts those that show the loading screen's skeleton by their
+        # pixels, fails when none ended within LATE of the tap, and holds the page until the same look has found the words
+        # that come after LATE (it sees them when they are there)
+        e2e = self.read("e2e", "android.e2e.mjs")
+        t = e2e[e2e.index('test("a slow first state:'):]
+        t = t[:t.index("\n});\n")]
+        self.assertIn('import * as pixels from "./ink.mjs";', e2e)
+        self.assertIn('"exec-out", "screencap"', e2e)
+        self.assertIn("&& pixels.loading(f)) early.push(f)", t)
+        self.assertNotIn("screen()", t[:t.index("assert.ok(early.length > 0, ")])
+        self.assertIn("assert.ok(early.length > 0, ", t)
+        self.assertLess(t.index("assert.ok(early.length > 0, "), t.index("for (const f of early) assert.ok(!pixels.words(f)"))
+        self.assertNotIn("!words(x)", t)
+        self.assertLess(t.index('fs.writeFileSync(path.join(tmp, "hold-page"), "")'), t.index(".click()"))
+        self.assertLess(t.index('until("the long wait\'s words", () => pixels.words(capture())'),
+                        t.index('fs.rmSync(path.join(tmp, "hold-page")'))
+        self.assertTrue(os.path.exists(os.path.join(mobile.MOBILE, "test", "ink.test.mjs")))
+
+    def test_the_android_slow_first_state_checks_the_loading_screen_went_by_what_would_stay(self):
+        # "no words" after the loading screen went could not fail (the words are only on that screen): the test checks what
+        # a loading screen left on the window would keep — its view in the activity's tree, and the page's taps it takes
+        e2e = self.read("e2e", "android.e2e.mjs")
+        t = e2e[e2e.index('test("a slow first state:'):]
+        t = t[:t.index("\n});\n")]
+        self.assertNotIn("!words(gone)", t)
+        gone = t[t.index('"the window\'s loading screen gone"'):t.index('fs.rmSync(path.join(tmp, "hold-stream")')]
+        self.assertIn('assert.equal(loadingUp(), false, ', gone)
+        self.assertIn('adb("shell", "input", "tap", ', gone)
+        self.assertIn('until("the tap on the page", ', gone)
+        self.assertIn('/hubview\\.LoadingView\\{[0-9a-f]+ V/', e2e)
+
     def test_a_sign_in_page_after_the_hubs_page_keeps_the_strip_when_the_hubs_are_given_again(self):
         # the hub page's answer (probed) is dropped when another origin's page (a sign-in) is shown: the hubs given again
         # (back to the list and into the hub) must not apply it and take the strip away over the sign-in
@@ -548,9 +587,21 @@ class LoadingScreen(unittest.TestCase):
         other = finished[finished.index("if (origin(url) != origin(hub.web)) {"):]
         other = other[:other.index("return\n")]
         self.assertIn("probed = null", other)
-        self.assertLess(other.index("probed = null"), other.index("stripFor(false)"))
+        self.assertLess(other.index("probed = null"), other.index("stripFor(false"))
         setter = kt[kt.index("    var hubs: List<Entry> = hub.hubs\n"):]
         self.assertIn("probed?.let {", setter[:setter.index("\n        }\n")])
+
+    def test_the_plates_do_not_move_in_view_when_a_sign_in_page_brings_the_strip_back(self):
+        # the loading screen fades over another origin's sign-in, not over the hub's skeleton: its plates have nothing to
+        # meet there, so they stay where they are while the screen shows and go under the strip once it has gone
+        kt = self.read(self.HUB, "HubWindow.kt")
+        finished = self.body(kt, "override fun onPageFinished(view: WebView, url: String)")
+        other = finished[finished.index("if (origin(url) != origin(hub.web)) {"):]
+        other = other[:other.index("return\n")]
+        self.assertIn("stripFor(false, plates = !loading.isShown)", other)
+        cover = kt[kt.index("loading.onCover = {"):]
+        cover = cover[:cover.index("\n        }\n")]
+        self.assertIn("if (!it) placePlates()", cover)
 
 
 if __name__ == "__main__":
