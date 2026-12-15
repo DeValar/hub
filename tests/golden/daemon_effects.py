@@ -167,6 +167,9 @@ def run(root, fix_clock=lambda clock: None):
     spool.put(hub.spool_dir, "session.compacted", "a", {"trigger": "auto"}, src="hook")
     spool.put(hub.spool_dir, "session.said", "a", {"text": "forged"}, src="hook")
     spool.put(hub.spool_dir, "module.fact", "a", {"module": "env-mod", "what": "x"}, src="module")
+    # the files get names of their own order (the journal keeps a fact's file name: core/spool.FIELD; put's is the clock's)
+    for i, n in enumerate(sorted(n for n in os.listdir(hub.spool_dir) if n.endswith(".json")), 1):
+        os.replace(os.path.join(hub.spool_dir, n), os.path.join(hub.spool_dir, f"{i:020d}-1-a.json"))
     tick("the mailbox: a hook's fact, a forged one, a module's")
     for i in range(12):
         rec("session.said", "a", {"text": f"line {i} " + "x" * 2000})
