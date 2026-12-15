@@ -8,15 +8,17 @@ import { onlyDoubleTilde } from "./mdtilde.js";
 
 /* global marked, DOMPurify, hljs */
 const ok = typeof marked !== "undefined" && typeof DOMPurify !== "undefined";
+const DRIVE_HREF = /^(?:file:\/\/\/)?[a-z]:(?:[\\/]|%5c)/i;   // marked encodes backslashes
 if (ok) {
   marked.setOptions({ gfm: true, breaks: true });
   marked.use(onlyDoubleTilde);   // "~6 000 … (~$2)" is not a strikethrough: only ~~text~~ is
-  // [plan](file:///abs/plan.md): the sanitizer drops a file: href (an http page cannot follow it anyway), so its address
-  // is kept aside here and linkHrefPaths treats it like an absolute path; where nothing does (Files, boards) the link
-  // stays without an address, as before
+  // DOMPurify drops file: and drive letters (D: looks like a scheme). Keep the original address only for
+  // the Files lookup below. Never take the helper attribute from the message itself.
   DOMPurify.addHook("beforeSanitizeAttributes", (n) => {
-    const href = n.tagName === "A" && n.getAttribute("href");
-    if (href && /^file:\/\/\//i.test(href)) n.setAttribute("data-file-href", href);
+    if (n.tagName !== "A") return;
+    n.removeAttribute("data-file-href");
+    const href = n.getAttribute("href");
+    if (href && (/^file:\/\/\//i.test(href) || DRIVE_HREF.test(href))) n.setAttribute("data-file-href", href);
   });
   DOMPurify.addHook("afterSanitizeAttributes", (n) => {
     if (n.tagName === "A") { n.target = "_blank"; n.rel = "noopener noreferrer"; }
@@ -358,8 +360,15 @@ export function linkCards(root) {
 // common link handling on top of markdown — files (path and code), Jira, sessions, cards — a single source of truth for
 // the feed (feed.js: mdIn) and for question/option cards (cards.js:rich), so they do not drift apart across functions
 export function linkAll(node, cwd, known, session, jira, sessionNames) {
-  return linkCards(linkSessions(linkJira(linkTextPaths(linkFileUrls(linkPaths(linkHrefPaths(node, cwd, session), cwd, known, session), cwd, session),
-    cwd, session), jira), sessionNames));
+  // While the other passes run, keep labels like "plan.md" inside their anchors. A pending span would
+  // let the label start a second lookup, possibly pointing at a different file.
+  linkPaths(node, cwd, known, session);
+  linkFileUrls(node, cwd, session);
+  linkTextPaths(node, cwd, session);
+  linkJira(node, jira);
+  linkSessions(node, sessionNames);
+  linkCards(node);
+  return linkHrefPaths(node, cwd, session);
 }
 
 // [plan](/Users/me/docs/plan.md): the browser resolves a host-less URL against the hub page (:8787/Users/… — "no such
@@ -370,17 +379,31 @@ const HREF_PATH = /^~?\/(?:Users|private|tmp|opt|var|etc|home|data|Volumes)(?:\/
 // the escapes of & # ? + = : , ; @ $ as they are, so the link and the preview under the message asked for m%26n.png — a
 // file that is not there (and the lightbox named it so)
 const filePath = (raw) => decodeURIComponent(raw);
+function hrefPath(raw) {
+  if (DRIVE_HREF.test(raw)) {
+    // Split the line before decoding so %23 stays part of the name. Require one separator after the drive.
+    raw = raw.replace(/^file:\/\/\//i, "");
+    const suffix = raw.match(/(?:#L(\d+)|:(\d+)(?::\d+)?)$/);
+    if (suffix) raw = raw.slice(0, suffix.index);
+    if (raw.includes("#")) return null;
+    let path;
+    try { path = filePath(raw).replace(/\\/g, "/"); } catch { return null; }
+    if (!/^[a-z]:\/(?!\/)[^:*?"<>|\x00-\x1f]+$/i.test(path)) return null;
+    return { path, line: suffix?.[1] || suffix?.[2] };
+  }
+  raw = raw.replace(/^file:\/\//i, "");
+  try { raw = filePath(raw); } catch { /* not a URL — the check below filters it out */ }
+  const path = raw.replace(/:\d+(?::\d+)?$/, "");
+  return HREF_PATH.test(path) ? { path, line: raw.match(/:(\d+)(?::\d+)?$/)?.[1] } : null;
+}
 export function linkHrefPaths(root, cwd, session = null) {
   for (const a of root.querySelectorAll("a[href], a[data-file-href]")) {
-    // file:///abs/path (kept by the hook at the top, its href is gone): the same absolute path
-    let raw = a.getAttribute("href") ?? a.dataset.fileHref.replace(/^file:\/\//i, "");
-    try { raw = filePath(raw); } catch { /* not a URL — the check below filters it out */ }
-    const path = raw.replace(/:\d+(?::\d+)?$/, "");
-    if (!HREF_PATH.test(path)) continue;
-    const line = (raw.match(/:(\d+)(?::\d+)?$/) || [])[1];
-    const ref = pathRef(path, cwd, line, session, null, true);
-    if (ref) ref.append(...a.childNodes);
-    a.replaceWith(ref || document.createTextNode(a.textContent));
+    const f = hrefPath(a.getAttribute("href") ?? a.dataset.fileHref);
+    if (!f) continue;
+    const ref = pathRef(f.path, cwd, f.line, session, null, true);
+    if (!ref) { a.replaceWith(...a.childNodes); continue; }
+    ref.append(...a.childNodes);
+    a.replaceWith(ref);
   }
   return root;
 }
@@ -391,11 +414,8 @@ export function linkHrefPaths(root, cwd, session = null) {
 const FILE_URL = /file:\/\/(\/[^\s<>"'`)\]]+)/g;
 function fileUrlPath(raw) {
   raw = raw.replace(/[.,:;!?]+$/, "");
-  let path = raw;
-  try { path = filePath(raw); } catch { /* not a URL — the check below filters it out */ }
-  const line = (path.match(/:(\d+)(?::\d+)?$/) || [])[1];
-  path = path.replace(/:\d+(?::\d+)?$/, "");
-  return HREF_PATH.test(path) ? { path, line, text: `file://${raw}` } : null;
+  const text = `file://${raw}`, f = hrefPath(text);
+  return f && { ...f, text };
 }
 export function linkFileUrls(root, cwd, session = null) {
   if (!root.textContent.includes("file://")) return root;   // linkAll runs on every redraw of every message: most have none

@@ -109,6 +109,9 @@ attaches to each session's next message only what it has not seen yet; the page 
 - A direction's board in Clean no longer blinks under a still mouse while the hub works: the board was drawn anew about once a
   second and every card with it, so the card under the mouse lost its hover colour and faded it in again. A card that did not
   change now stays as it is, and a changed one is rebuilt. Reload the page after the update, no restart needed — thanks: @eniwito (PR #196)
+- In chat, Markdown links to Windows paths such as `[Open plan](D:/Reports/Plan.md)` now open in Files when the
+  file is available. Add `#L12` to the path to jump to line 12. Reload the page after updating. No restart needed
+  — thanks: @Enwimo (PR #200)
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
