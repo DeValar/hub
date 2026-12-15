@@ -28,6 +28,12 @@ attaches to each session's next message only what it has not seen yet; the page 
   after they appear (the view's styles now come with the page, not after it). An address of a picture or a file whose
   name holds "&" (written as `file:///…/a%26b.png`) leads to that file again: it stayed plain text, and the picture
   opened large under the name `a%26b.png`. Reload the page after the update, no restart needed.
+- Windows: the hub's private keys are readable only by you again. When the hub reopened one of its older folders, it
+  also let the rights of the folders above reach the files inside, and so the bus keys could become readable by other
+  programs' groups. ssh-keygen then refused the keys ("Bad permissions"), and the link with other hubs stopped. The hub
+  now reopens only folders, and at start it closes its private files to you, SYSTEM and Administrators if they are open
+  to anyone else: the bus and relay keys, the vault key, the accounts and the bot token. The keys stay the same, so
+  your contacts keep the link. Takes effect after the update's restart.
 
 ## 2026-12-14
 - Files over the hub bus now arrive through a relay that sits behind a proxy which sends answers in pieces (Cloudflare,
