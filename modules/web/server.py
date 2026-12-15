@@ -1108,7 +1108,7 @@ class Web:
             kind, data = body.get("kind"), body.get("data")
             if kind not in TRACE_KINDS or not isinstance(data, dict):
                 return 400, "kind, data"
-            line = json.dumps(data, separators=(",", ":"))   # ASCII: a U+2028 from the page does not split the log's line
+            line = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
             if len(line) > TRACE_MAX:
                 return 413, "data"
             print(f"web: trace {kind} {line}", file=sys.stderr, flush=True)

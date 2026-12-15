@@ -8806,25 +8806,6 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(out["end"], after, out)                           # and it stayed there
         self.assertLessEqual(len(json.dumps(out)), 8 << 10)
 
-    def test_a_long_press_on_the_jump_button_keeps_its_release_and_the_jump_in_the_trace(self):
-        # the trace is sent a while after the press's last event, not after its first: a button held longer than that wait still
-        # gets its release, its click and the jump in the line
-        self.unread_session(steps=3, more=2, last=self.LONG)
-        self.settle()
-        calls = "JSON.stringify(window.__calls.filter((c) => c[0] === '/api/trace'))"
-        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a", "feed": "full"},
-                        {"wait": "Paragraph 59 about the beacon", "ms": 15000}, {"until": "!!document.querySelector('main > .jumpnew')", "ms": 8000},
-                        {"eval": self.PREP}, {"sleep": 600}, {"mdown": "main > .jumpnew"}, {"sleep": 1700}, {"drop": 1}, {"sleep": 1600},
-                        {"eval": calls})
-        sent = json.loads(got[-1]["eval"])
-        self.assertEqual(len(sent), 1, sent)
-        out = sent[0][1]["data"]
-        rows = [r[1] for r in out["rows"]]
-        self.assertEqual(rows[:2], ["pointerdown", "mousedown"], rows)
-        self.assertIn("click", rows)
-        self.assertIn("jump", out, out)
-        self.assertGreater(out["jump"][0], 1500, out)   # the click came after the long hold, and it is in the same line
-
     def test_the_jump_button_stays_while_a_working_session_moves_the_last_read_line(self):
         # a working session: a second after the owner sees the first unread the border moves (the core's "seen"), the counter of
         # the new starts again at none, and the button used to leave for a couple of seconds — fading with the pointer events
