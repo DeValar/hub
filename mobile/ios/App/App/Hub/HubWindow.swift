@@ -372,6 +372,9 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === web else {   // Files' sheet: its page is there, its spinner goes
             if webView === filesWeb { filesSpin?.stopAnimating() }
+            #if DEBUG
+            if webView === filesWeb { e2eDownloadLink(webView) }
+            #endif
             return
         }
         if hub.direct, loading.stage == .loading, LinkPolicy.origin(webView.url?.absoluteString) != LinkPolicy.origin(hub.web) {
@@ -611,6 +614,20 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
         w.load(URLRequest(url: u))
         present(sheet, animated: true)
     }
+
+    #if DEBUG
+    /// e2e (HUB_E2E_FILES_DOWNLOAD: a path of Files' own that answers with an attachment): a link to it on Files' page,
+    /// big and on top, as Files' own "Download" — the test presses it whatever Files draws.
+    private func e2eDownloadLink(_ w: WKWebView) {
+        guard let path = ProcessInfo.processInfo.environment["HUB_E2E_FILES_DOWNLOAD"] else { return }
+        w.evaluateJavaScript("(() => { if (document.getElementById('e2e-download')) return 0;"
+            + " const a = document.createElement('a'); a.id = 'e2e-download'; a.download = '';"
+            + " a.href = location.origin + \(Self.quote(path));"
+            + " a.textContent = 'Download (e2e)'; a.style.cssText = 'position:fixed;left:0;right:0;"
+            + "top:40%;z-index:99999;padding:24px;background:#ff0;color:#000;font:20px sans-serif';"
+            + " document.body.append(a); return 1; })()")
+    }
+    #endif
 
     /// Files' sheet swiped down.
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
