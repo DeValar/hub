@@ -53,6 +53,10 @@ attaches to each session's next message only what it has not seen yet; the page 
 - The feed no longer rebuilds a message with a picture or a video on every update of the hub: such a row stays as it is
   while it does not change. In the Clean theme the "Reply" arrow over such a message no longer blinks under a still mouse
   while sessions are working. Reload the page, no restart needed — thanks: @eniwito (PR #177)
+- Clean theme: a click on an external hub (or another row under "Asleep or failed") is no longer lost when the session
+  list redraws at that moment. "New group" and "Sort into groups" stay in place instead of jumping to the bottom of the
+  list for a frame and pulling the rows below up under the cursor. Reload the page, no restart needed — thanks:
+  @eniwito (PR #194)
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
