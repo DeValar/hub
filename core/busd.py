@@ -1355,7 +1355,9 @@ def write_envelopes(state_dir, st, view):
 
 
 def relay_status_path(state_dir):
-    """What the relay transport says about itself (modules/bus_relay): the last success, the last error, the waiting."""
+    """What the relay transport says about itself (modules/bus_relay): the counts, the waiting and, per loop ("hand" —
+    sending, "take" — the poll), the last success and the last error. A file of a transport before the split has
+    one "ok" and one "error" for both (busflow.relay_report_old, busflow.relay_rows)."""
     return os.path.join(state_dir, "bus", "relay-status.json")
 
 

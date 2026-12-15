@@ -84,6 +84,15 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Phone app (Android): a hub behind a sign-in page of another site (Cloudflare Access) no longer moves the loading
   screen's plates in view when the sign-in opens: the screen fades over the sign-in with its plates in place, and goes
   away fully however its fade ends. Comes with the next app build — thanks: @kalimullin (PR #182)
+- `hub doctor` and `hub bus relay status` tell the relay's sending and receiving apart: a relay that takes your
+  messages but no longer delivers new ones to you (or the other way round) shows as failing, with that direction's
+  last error, instead of healthy. A direction not heard from yet since the start says so. Takes effect after
+  `hub restart`.
+- For pull requests: the code has a size limit you can check. A file holds at most 1000 code lines, a function a
+  complexity of at most 15; the few bigger ones already in the tree are recorded in `tools/code_size.json` and may only
+  shrink. `tools/test.py` runs `tests/test_code_size.py`, and a red one names the file or function and how to split it;
+  a new family of events, `hub` commands, page routes or bot commands goes into a module of its own, the big file gets
+  only the line that registers it (CLAUDE.md, CONTRIBUTING.md "Size"). Nothing changes for a running hub.
 - iPhone app: a file downloaded from Files (the sheet over the hub's page) now opens the share sheet ("Save to Files",
   AirDrop, another app). Before, nothing appeared and the downloaded copy stayed in the app's storage. Comes with the
   next app build

@@ -17,9 +17,12 @@ Every hub installs this core: each change goes to everyone who updates. Hence th
   first.
 - Features are modules with a manifest on top of the core; a feature does not write to another component's state, it only
   sends an event.
-- Simple and small: the Python 3.12 stdlib by default, a dependency only with a reason. Complexity and fragility are a
-  defect: look for a simpler solution; use the standard mechanisms (`hub` commands, the schedule, Edit), not workaround
-  scripts.
+- Small by measure: a file holds at most 1000 code lines, a function a complexity of at most 15 (`tools/code_size.py`,
+  checked by `tests/test_code_size.py`; a bigger one already recorded may only shrink). A new family of events, `hub`
+  commands, page routes or bot commands is a module of its own; the big file gets only the line that registers it. New
+  tests import the module that owns the code, not a private name through the big file.
+- The Python 3.12 stdlib by default, a dependency only with a reason. Fragility is a defect: look for a simpler solution;
+  use the standard mechanisms (`hub` commands, the schedule, Edit), not workaround scripts.
 
 ## What goes where
 
@@ -27,7 +30,8 @@ Every hub installs this core: each change goes to everyone who updates. Hence th
   local: `CLAUDE.local.md`, their own plugin, their hub's settings.
 - Anything optional is a module or plugin, off by default; anything that changes how things work for everyone or sends data
   outside is also off by default. Your own extensions are plugins; into the core goes only what the Plugin API lacks.
-- If something similar exists, improve it; do not build a second one next to it.
+- If something similar exists, improve it in its own module, not by adding to the big file next to it; do not build a
+  second one next to it.
 
 ## Talking to the owner
 
