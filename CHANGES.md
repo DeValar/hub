@@ -93,6 +93,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   shrink. `tools/test.py` runs `tests/test_code_size.py`, and a red one names the file or function and how to split it;
   a new family of events, `hub` commands, page routes or bot commands goes into a module of its own, the big file gets
   only the line that registers it (CLAUDE.md, CONTRIBUTING.md "Size"). Nothing changes for a running hub.
+- Clean: a direction's board no longer scrolls down by itself while the hub works. It slid by the height of the summary
+  line above the columns at every update, about once a second; now it stays where you left it. Classic looks as before.
+  Reload the page, no restart needed — thanks: @eniwito (PR #195)
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
