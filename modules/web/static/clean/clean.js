@@ -1050,17 +1050,21 @@ export default function register(hub, core = {}) {
     });
   });
   watch.observe(document.body, { childList: true, subtree: true, characterData: true });
-  // Two blocks the theme builds out of the core's rows are made in the same microtask as the core's redraw, not in the frame sweep above:
+  // Three blocks the theme builds out of the core's rows are made in the same microtask as the core's redraw, not in the frame sweep above:
   // the core redraws the strip and the board body on every snapshot, and for the one frame before the sweep the rows stood as
   // the core made them (the strip rows wrapped, 116 px instead of 32; the board without its summary line, 44 px) — the field and
-  // the columns jumped there and back at every snapshot. A microtask runs before the frame is drawn
+  // the columns jumped there and back at every snapshot. A microtask runs before the frame is drawn. The group tools are the
+  // same: the core puts them last in the list at every redraw, and the rows below stood 60–90 px off until the sweep moved them —
+  // a press in that time landed on the neighbour row and the click on an external hub was lost
   const early = new MutationObserver(() => {
     if (!on()) return;
     const strip = document.querySelector(".strip-host > .strip > .strip-row"), board = document.querySelector("main > .boards-body");
+    const tools = document.querySelector("#list > .g-tools");
     if (strip) queuePlate();
     if (board) boardRecap();
+    if (tools) groupTools();
     rest.early();   // a dock just put in is at rest before the first frame, not a frame later (rest.js)
-    if (strip || board) early.takeRecords();   // its own edits: the sweep still comes for the core's changes, as before
+    if (strip || board || tools) early.takeRecords();   // its own edits: the sweep still comes for the core's changes, as before
   });
   early.observe(document.body, { childList: true, subtree: true });
 
