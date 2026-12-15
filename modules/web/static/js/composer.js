@@ -90,6 +90,7 @@ async function recoverPass(later) {
   }
 }
 setTimeout(recoverSends, 0);   // after the modules that import each other in a circle have loaded
+addEventListener("hub-sending", () => recoverSends());   // the phone app's own copy of these came back (drafts.js)
 
 // files still uploading in a field (only — just these of them): resolves once each has its answer (a failed one drops out
 // of the list), at most UPLOAD_WAIT
