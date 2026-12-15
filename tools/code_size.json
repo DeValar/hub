@@ -7,7 +7,7 @@
   "bin/hub::app_cmd": [25, 44],
   "bin/hub::busy_note": [27, 23],
   "bin/hub::layout_cmd": [64, 77],
-  "bin/hub::main": [1124, 1393],
+  "bin/hub::main": [1128, 1398],
   "bin/hub::marketplace_cmd": [54, 47],
   "bin/hub::mcp_login_core": [54, 82],
   "bin/hub::module_cmd": [55, 59],
@@ -839,8 +839,9 @@
   "modules/web/push.py::Push.payload": [21, 28],
   "modules/web/push.py::Push.register": [27, 24],
   "modules/web/push.py::Push.tick": [61, 69],
-  "modules/web/secretsweb.py::act": [39, 70],
+  "modules/web/secretsweb.py::act": [44, 75],
   "modules/web/secretsweb.py::add": [29, 30],
+  "modules/web/secretsweb.py::pin_act": [17, 41],
   "modules/web/server.py::Web.accounts_probe": [36, 53],
   "modules/web/server.py::Web.act": [318, 438],
   "modules/web/server.py::Web.answer": [38, 53],
@@ -979,7 +980,7 @@
   "tools/voice_catalog.py::choose": [31, 36]
  },
  "files": {
-  "bin/hub": [2950, 84],
+  "bin/hub": [2976, 85],
   "core/busd.py": [1009, 77],
   "core/busstate.py": [2394, 139],
   "core/daemon.py": [2800, 204],
