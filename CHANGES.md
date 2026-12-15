@@ -28,6 +28,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   after they appear (the view's styles now come with the page, not after it). An address of a picture or a file whose
   name holds "&" (written as `file:///…/a%26b.png`) leads to that file again: it stayed plain text, and the picture
   opened large under the name `a%26b.png`. Reload the page after the update, no restart needed.
+- On a phone, a tap on the star plate of the open "Enjoying Hub?" stack no longer closes the review plate next to it for
+  good: each cross takes the taps around it inside its own plate only, and a tap just above the stack goes to the
+  session list. The crosses look as before. Reload the page, no restart needed.
 
 ## 2026-12-14
 - Files over the hub bus now arrive through a relay that sits behind a proxy which sends answers in pieces (Cloudflare,
