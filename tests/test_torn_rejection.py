@@ -7,12 +7,12 @@ whole rejection the same fact is refused everywhere; a torn record must end the 
 import tests  # noqa: F401 — ignore this machine's settings
 import json
 import os
-import shutil
 import tempfile
 import time
 import unittest
 from unittest import mock
 
+import platforms
 from core import journal, reducer, spool
 from core.daemon import Hub
 
@@ -55,7 +55,7 @@ def forged_core_event(h, req):
 class TornRejection(unittest.TestCase):
     def run_case(self, put, cut_inside_second, check_state):
         state = tempfile.mkdtemp(prefix="torn-")
-        self.addCleanup(shutil.rmtree, state, ignore_errors=True)
+        self.addCleanup(platforms.current.rmtree, state)
         h = hub(state)
         h.record("session.requested", "maps", {"cwd": "/home/x/maps", "session_id": "s-m", "channel": "cli",
                                                "owner": True})
@@ -104,7 +104,7 @@ class TornRejection(unittest.TestCase):
 class WholeRecords(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="record-")
-        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.addCleanup(platforms.current.rmtree, self.dir)
         self.path = os.path.join(self.dir, "journal.jsonl")
         self.j = journal.Journal(self.path)
         self.j.append("a", ts=1)
