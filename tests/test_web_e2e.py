@@ -1157,7 +1157,7 @@ class PageInChrome(test_web.WebTest):
         self.ev("session.started", "a", session_id="s-a")
         self.turn("a", "where is the lighthouse?", said="Kept answer about the lighthouse")
         url = f"http://127.0.0.1:{self.port}/#/s/a"
-        kept = "localStorage.getItem('hub.first_screen.v1')"
+        kept = "localStorage.getItem('hub.first_screen.v2')"
         got = self.page({"go": url}, {"wait": "Kept answer about the lighthouse", "ms": 15000}, {"go": "about:blank"},
                         {"go": url}, {"wait": "Kept answer about the lighthouse", "ms": 15000}, {"eval": kept})
         self.assertIsNone(got[-1]["eval"], "a browser keeps nothing")
@@ -1185,6 +1185,104 @@ class PageInChrome(test_web.WebTest):
         got = self.page({"go": "about:blank"}, {"go": url, "init": self.APP_CACHE},
                         {"wait": "Answer of the new conversation", "ms": 15000}, {"eval": self.FEED_ASKED})
         self.assertIn("0", got[-1]["eval"], "a conversation the kept rows are not of: its whole feed")
+
+    # the app's kept entry made two ways from the live page: the whole snapshot (what the store held before) and the first
+    # screen's view (appcache.pack); window.__kept — the feeds kept, once both are in the store
+    KEEP_BOTH = ("Promise.all([import('/static/js/appcache.js'), import('/static/js/timeline.js'), import('/static/js/state.js')])"
+                 ".then(([a, t, s]) => { const f = t.keptFeeds(a.FEEDS, a.ROWS), { timelines, ...whole } = s.S.snap;"
+                 " localStorage.setItem('test.whole', JSON.stringify({ v: 2, at: Date.now(), snap: whole, feeds: f }));"
+                 " localStorage.setItem('test.packed', a.pack(s.S.snap, f)); window.__kept = f.map((x) => x.name).sort(); }); 1")
+    # the list and the open chat as drawn; the digits aside (an "ago" may turn between two loads)
+    DRAWN = "[document.getElementById('list').outerHTML, document.getElementById('main').outerHTML].map((h) => h.replace(/\\d+/g, '#'))"
+
+    def kept_start(self, url, entry, theme):
+        """The app's cold start with no hub to answer, from the entry the test put at `entry`: what it draws."""
+        keep = f"localStorage.setItem('hub.first_screen.v2', localStorage.getItem('{entry}'));"
+        got = self.page({"local": {"hub.theme": json.dumps({"id": theme})}}, {"go": "about:blank"},
+                        {"go": url, "init": self.APP_CACHE + self.NO_STREAM + keep},
+                        {"until": "document.documentElement.classList.contains('from-cache')"
+                                  " && !!document.querySelector('.feed')?.textContent.includes('Answer about the north pier')", "ms": 8000},
+                        {"sleep": 600}, {"eval": self.DRAWN})
+        self.assertTrue(got[3]["until"], f"{entry} in {theme}: no kept screen")
+        return got[-1]["eval"]
+
+    def test_the_kept_first_screen_draws_what_the_whole_snapshot_draws(self):
+        # a big hub kept nothing (#179): its whole snapshot was over the store's cap. The app now keeps the first screen's
+        # view — the sessions' fields the list and the chat draw, the live jobs, the delivery states of the kept rows — and
+        # the screen drawn from it is the one drawn from the whole snapshot, in Classic and in Clean
+        import time as _t
+        for n in ("pier", "dock", "crane", "buoy", "tug"):
+            self.ev("session.requested", n, session_id=f"s-{n}", cwd=f"/w/{n}", about=f"Keeps the {n}", **self.OWNER)
+            self.ev("session.started", n, session_id=f"s-{n}")
+        self.turn("pier", "how is the north pier?", said="Answer about the north pier")
+        self.ev("permission.requested", "pier", request_id="r1", tool="AskUserQuestion", interactive=True,
+                input={"questions": [{"question": "Paint it?", "options": [{"label": "Yes"}, {"label": "No"}]}]})
+        self.ev("permission.answered", "pier", request_id="r1", behavior="allow", answers={"Paint it?": "Yes"},
+                client_id="c1", **self.OWNER)                          # its answered[]: nothing the screen draws
+        self.j.append("message.received", None, {"to": "pier", "text": "and the south one?", **self.OWNER})   # queued
+        self.ev("schedule.set", "pier-daily", session="pier", every="1d", prompt="Walk the pier", channel="cli", owner=True)
+        self.ev("schedule.set", "pier-old", session="pier", every="1d", prompt="Old walk", channel="cli", owner=True)
+        self.j.append("schedule.remove_requested", "pier-old", {"channel": "cli", "owner": True}, ts=_t.time())
+        self.turn("dock", "check the dock", said="Answer about the dock", done=False)   # busy, with a "working on"
+        self.ev("session.recap", "dock", text="Measures the dock", by="watch", channel="core")
+        self.turn("crane", "lift it", said="Answer about the crane")    # an unread reply
+        self.ev("session.parked", "buoy", channel="core", why="idle")
+        self.j.append("catalog.loaded", None, {"tools": {"stripe@s": {"kind": "plugin", "risk": ["money"], "path": "/x"}}})
+        self.ev("turn.started", "tug", marker=None, prompt_head="x")      # a tool and a question waiting for the owner
+        self.ev("tools.requested", "tug", tool="stripe@s", why="invoice", channel="session", owner=False, sender="tug")
+        self.ev("tools.granted", "tug", tool="stripe@s", channel="session", owner=False, sender="hub")   # the owner decides
+        self.ev("permission.requested", "tug", request_id="r2", tool="AskUserQuestion", interactive=True,
+                input={"questions": [{"question": "Tow it?", "options": [{"label": "Yes"}, {"label": "No"}]}]})
+        url = f"http://127.0.0.1:{self.port}/#/s/pier"
+        got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/crane", "init": self.APP_CACHE},
+                        {"wait": "Answer about the crane", "ms": 15000}, {"eval": "location.hash = '#/s/pier'; 1"},
+                        {"wait": "Answer about the north pier", "ms": 15000}, {"sleep": 1500}, {"eval": self.KEEP_BOTH},
+                        {"until": "window.__kept", "ms": 10000}, {"eval": "[localStorage.getItem('test.packed'), window.__kept]"})
+        packed, kept = got[-1]["eval"]
+        self.assertEqual(kept, ["crane", "pier"])
+        view = json.loads(packed)["snap"]
+        by = {s["name"]: s for s in view["sessions"]}
+        # what grows with the hub is not kept: the answers a session got, the ended jobs, the states of rows not kept
+        self.assertNotIn("answered", by["pier"])
+        self.assertEqual([j["id"] for j in view["schedule"]], ["pier-daily"])
+        self.assertTrue(view["messages"])
+        self.assertEqual([r["state"] for r in by["tug"]["requests"]], ["needs-owner"])
+        self.assertEqual(by["dock"]["recap"]["text"], "Measures the dock")
+        for theme in ("core:classic", "core:clean"):
+            self.assertEqual(self.kept_start(url, "test.packed", theme), self.kept_start(url, "test.whole", theme), theme)
+
+    def test_a_hub_over_the_old_cap_still_has_its_kept_screen(self):
+        # #179: a hub whose snapshot without feeds is over the store's cap (MAX) kept nothing — every cold start waited for
+        # the network. Its first screen is kept now; an entry of the earlier page (the whole snapshot) is gone at the first save
+        import time as _t
+        self.ev("session.requested", "pier", session_id="s-pier", cwd="/w", **self.OWNER)
+        self.ev("session.started", "pier", session_id="s-pier")
+        self.turn("pier", "how is the north pier?", said="Answer about the north pier")
+        self.ev("session.requested", "dock", session_id="s-dock", cwd="/w", **self.OWNER)
+        self.ev("session.started", "dock", session_id="s-dock")
+        text = "Walk the dock and write what changed since the last walk. " * 90
+        for i in range(400):   # a week of ended jobs, as a busy hub has (the issue's: 873 done and removed)
+            self.j.append("schedule.set", f"walk-{i}", {"session": "dock", "at": _t.time() + 3600, "prompt": text, "channel": "cli", "owner": True})
+            self.j.append("schedule.remove_requested", f"walk-{i}", {"channel": "cli", "owner": True}, ts=_t.time())
+        self.settle()   # the page gets the big hub once, not a snapshot per job
+        url = f"http://127.0.0.1:{self.port}/#/s/pier"
+        old = "localStorage.setItem('hub.first_screen.v1', JSON.stringify({ v: 1, snap: { sessions: [] }, feeds: [] }));"
+        size = ("import('/static/js/state.js').then((s) => { const { timelines, ...rest } = s.S.snap;"
+                " window.__size = JSON.stringify(rest).length; }); 1")
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.APP_CACHE + old},
+                        {"wait": "Answer about the north pier", "ms": 30000}, {"eval": size}, {"until": "window.__size", "ms": 10000},
+                        {"eval": "import('/static/js/appcache.js').then((a) => { window.__max = a.MAX; }); 1"},
+                        {"until": "window.__max", "ms": 10000}, {"eval": "[window.__size, window.__max]"}, {"go": "about:blank"})
+        whole, cap = got[-2]["eval"]
+        self.assertGreater(whole, cap, "the hub of this test is over the cap")
+        got = self.page({"go": url, "init": self.APP_CACHE + self.NO_STREAM},
+                        {"until": "document.documentElement.classList.contains('from-cache')"
+                                  " && !!document.querySelector('.feed')?.textContent.includes('Answer about the north pier')", "ms": 8000},
+                        {"eval": "[localStorage.getItem('hub.first_screen.v1'), localStorage.getItem('hub.first_screen.v2').length]"})
+        self.assertTrue(got[1]["until"], "the big hub is on the screen with no hub to answer")
+        gone, kept = got[-1]["eval"]
+        self.assertIsNone(gone, "the earlier page's entry is gone")
+        self.assertLess(kept, cap)
 
     def test_a_page_the_app_started_from_an_earlier_document_reloads_once(self):
         # the app answers the hub's document from its store at once (an earlier copy) and asks the hub beside: a page whose

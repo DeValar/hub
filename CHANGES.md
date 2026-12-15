@@ -18,6 +18,12 @@ attaches to each session's next message only what it has not seen yet; the page 
   cross; a plate goes away for good in this browser after its link or its cross, the other one stays. A browser that
   already closed the star card sees only the review. The README asks for a review under the Product Hunt badge too.
   Reload the page — thanks: @elenalo91 (PR #173)
+- The phone app opens a big hub on its last screen at once — the session list and the last chats — instead of waiting
+  for the network at every start. The app kept that screen only while the whole hub fit its store, and a hub with a few
+  hundred sessions or a long schedule did not: now it keeps only what that screen draws (the sessions' rows, the jobs
+  still running, the delivery marks of the kept rows), about half the size or less. The finished jobs of the schedule's
+  folded list come with the live hub, seconds later. Nothing to enable: the page takes it after the update; the first
+  start after it waits for the network once — thanks: @visualpharm
 
 ## 2026-12-14
 - Files over the hub bus now arrive through a relay that sits behind a proxy which sends answers in pieces (Cloudflare,
