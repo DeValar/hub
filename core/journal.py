@@ -3,6 +3,7 @@
 Event: {"seq", "ts", "src", "type", "entity", "data"}. An unfinished last line (power cut) is skipped on read
 and cut off on the next write.
 """
+import collections
 import hashlib
 import json
 import os
@@ -87,7 +88,7 @@ class Journal:
             return
         with open(self.path, "rb") as f:
             raw = f.read()
-        good, ends = 0, []
+        good, ends = 0, collections.deque(maxlen=RECORD_MAX)   # the last whole lines: only they can be an unfinished record
         *complete, _tail = raw.split(b"\n")  # _tail — bytes after the last \n: a torn line or empty
         for line in complete:
             try:
@@ -100,7 +101,7 @@ class Journal:
         # a record of several lines (a fact and its rejection) whose last lines were never written: the process died between
         # the calls of a short write. Cut as a whole, as if the write had not happened: the fact file is still in the
         # inbox (hubd drops it after the write), and the start takes it again
-        for after, (start, event) in enumerate(reversed(ends[-RECORD_MAX:])):
+        for after, (start, event) in enumerate(reversed(ends)):
             if unfinished(event, after):
                 good = start
                 break
