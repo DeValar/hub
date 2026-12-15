@@ -73,14 +73,12 @@ def codex_steps(session_id, tool_id, state_dir=None):
     if state_dir is None:
         from core.daemon import default_state_dir
         state_dir = default_state_dir()
+    from core import codexthreads
     known = _codex_seen.get((state_dir, session_id))
-    pattern = os.path.join(glob.escape(state_dir), "sessions", "*", "codex-threads.json")
     # the page asks every 3 s while the steps are open: the session's folder is remembered, not searched each time
-    for threads in ([known] if known and os.path.exists(known) else []) + glob.glob(pattern):
+    for threads in ([known] if known and os.path.exists(known) else []) + codexthreads.paths(state_dir):
         try:
-            with open(threads, encoding="utf-8") as f:
-                ours = session_id in json.load(f)
-            if not ours:
+            if session_id not in codexthreads.load(threads):   # one it cannot read now: the next one, the cache kept
                 if threads == known:
                     _codex_seen.pop((state_dir, session_id), None)
                 continue

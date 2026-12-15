@@ -232,6 +232,70 @@ class CodexHostTest(unittest.TestCase):
         del self.cx().env["FAKE_RESUME_ERROR"]
         self.until(lambda: self.events("session.started", "a", source="resume"), timeout=30)
 
+    def test_a_map_that_cannot_be_read_now_loses_no_link(self):
+        # the thread map read failed for a moment (a lock, a full disk, a network folder): the restart neither starts a
+        # new thread for a session that has one nor writes the map anew from an empty one — every link stays
+        self.codex_session("a")
+        mid = self.send("a", "first")
+        self.until(lambda: self.delivered(mid) and self.sess("a")["state"] == "idle")
+        path = os.path.join(self.state, "sessions", "a", "codex-threads.json")
+        with open(path, encoding="utf-8") as f:
+            threads = json.load(f)
+        threads["sid-before"] = "th-before"   # an earlier conversation of the session, from before a /clear
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(threads, f)
+        real_open, broken = open, [True]
+
+        def flaky(file, *a, **kw):
+            if broken[0] and os.path.abspath(str(file)) == os.path.abspath(path):
+                raise PermissionError(13, "Permission denied", path)
+            return real_open(file, *a, **kw)
+        started = lambda: [e for e in journal.read(self.hub.journal.path) if e["type"] == "session.started"  # noqa: E731
+                           and e.get("entity") == "a" and e["src"] == "host"]
+        before = len(started())
+        with mock.patch("builtins.open", flaky), mock.patch("core.daemon.CODEX_MAP_STEP", 0.05, create=True):
+            self.send("a", "/crash")
+            self.until(lambda: self.events("session.exited", "a"))
+            end = time.time() + 1.5   # the resume waits in hubd while the map does not read
+            while time.time() < end:
+                self.hub.tick()
+                time.sleep(0.03)
+            self.assertEqual(len(started()), before)
+            self.assertNotEqual(self.sess("a").get("state"), "failed")
+            broken[0] = False
+            self.until(lambda: len(started()) > before, timeout=60)
+        self.assertEqual([e["data"].get("source") for e in started()[before:]], ["resume"])   # not a new thread
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), threads)
+
+    def test_a_map_that_stays_unreadable_gives_a_new_thread_and_keeps_the_old_links(self):
+        self.codex_session("a")
+        mid = self.send("a", "first")
+        self.until(lambda: self.delivered(mid) and self.sess("a")["state"] == "idle")
+        path = os.path.join(self.state, "sessions", "a", "codex-threads.json")
+        with open(path, encoding="utf-8") as f:
+            threads = {**json.load(f), "sid-before": "th-before"}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(threads, f)
+        real_open, broken = open, [True]
+
+        def flaky(file, *a, **kw):
+            if broken[0] and os.path.abspath(str(file)) == os.path.abspath(path):
+                raise PermissionError(13, "Permission denied", path)
+            return real_open(file, *a, **kw)
+        with mock.patch("builtins.open", flaky), mock.patch("core.daemon.CODEX_MAP_STEP", 0.05, create=True), \
+                mock.patch("core.daemon.CODEX_MAP_WAIT", 0.5, create=True):   # create: the same test on an older core
+            self.send("a", "/crash")
+            self.until(lambda: self.events("session.started", "a", source="startup"), timeout=30)
+            self.until(lambda: self.settled("a"))
+            broken[0] = False
+        mid = self.send("a", "after")   # the turn's end writes the link the map could not take
+        self.until(lambda: self.delivered(mid) and self.settled("a"))
+        with open(path, encoding="utf-8") as f:
+            now = json.load(f)
+        self.assertEqual(now["sid-before"], "th-before")
+        self.assertNotEqual(now["sid-a"], threads["sid-a"])   # the new thread of the session, the others kept
+
     def slow_turns(self, step_s):
         """/slow of the fake in steps of step_s: with 0.2 s ones a slow machine ended the turn before the test's
         interrupt or insert came (winstand, 2026-11-05)."""
