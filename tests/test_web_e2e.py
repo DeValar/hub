@@ -95,7 +95,7 @@ class PageInChrome(test_web.WebTest):
                                         f"--user-data-dir={self.profile}", "--window-size=1300,900",
                                         # the browser language is Russian: page texts in the tests are compared in Russian
                                         # (core/i18n.py human: a new hub with no setting uses the browser language)
-                                        "--lang=ru", "--accept-lang=ru",
+                                        "--lang=ru", "--accept-lang=ru", *self.CHROME_FLAGS,
                                         "--disable-component-update", "--disable-background-networking",
                                         "--no-first-run", "--no-default-browser-check", "about:blank"],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -128,6 +128,7 @@ class PageInChrome(test_web.WebTest):
                 pass
         shutil.rmtree(self.profile, ignore_errors=True)
 
+    CHROME_FLAGS = ()   # a class that needs more of the browser's launch line than the others
     zone = None   # five_am(): the page's time zone in every page() of the test
 
     def page(self, *steps):
@@ -34686,6 +34687,107 @@ class CleanTheme(PageInChrome):
         self.assertGreater(float(opacity), 0.99, opacity)
 
 
+class BoardKeepsCards(PageInChrome):
+    """A direction's board in Clean while the hub works (a snapshot about once a second): a card whose data did not change stays
+    the same node. Clean fades the hover colour in (`transition: background-color 150ms`), so a card put in anew under a still
+    mouse started without the hover and faded to it again: the card under the mouse blinked. A card whose data changed is built
+    anew, and every handler of a kept card acts on the current data, not on the data of the snapshot it was built from."""
+
+    CLEAN = {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}}
+    # a mouse whatever the machine reports: headless Chrome on Linux has no hover and no fine pointer, and Clean's hover colour is under
+    # (hover: hover) and (pointer: fine); the page's media cannot be emulated for these two, the browser is told its devices (hover
+    # 2 = can hover, pointer 4 = fine)
+    CHROME_FLAGS = ("--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",)
+    # the board's data is the page's own /api/backlog answer once, then what the test puts into window.__cards (one change at a time)
+    STUB = ("const f = window.fetch; window.__cards = null; window.fetch = (u, o) => String(u).startsWith('/api/backlog') && window.__cards"
+            " ? Promise.resolve(new Response(JSON.stringify(window.__cards))) : f(u, o);")
+    ITEM = '.board-item[data-id="%s"]'
+    CARDS6 = "document.querySelectorAll('.board .board-card').length == 6"
+
+    def setUp(self):
+        super().setUp()
+        self.picking_board()
+        stop = threading.Event()
+
+        def pulse():   # the hub at work: a new line in the journal, so a new snapshot, every 1.3 s (the board redraws at most once a second)
+            n = 0
+            while not stop.wait(1.3):
+                n += 1
+                self.ev("session.said", "maps", text=f"Noted: step {n}.")
+        worker = threading.Thread(target=pulse, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(stop.set)
+
+    def board(self, *steps, init=""):
+        """Clean on the board, six cards drawn, the data stub in place; then the steps."""
+        return self.named({"go": "about:blank"}, self.CLEAN, {"go": self.BOARD % self.port, "look": None, "init": self.STUB + init},
+                          {"until": self.CARDS6, "ms": 10000},
+                          {"eval": "fetch('/api/backlog?slug=maps').then((r) => r.json()).then((d) => { window.__cards = d; }), 1"},
+                          {"until": "!!window.__cards", "ms": 5000}, *steps)
+
+    def test_a_card_under_the_mouse_stays_the_same_node_and_keeps_its_hover_colour_across_snapshots(self):
+        card = self.ITEM % "TASK-2" + " .board-card"
+        bg = f"getComputedStyle(document.querySelector('{card}')).backgroundColor"
+        # every animation frame for five seconds (three or four snapshots): which node is there, what colour it has; headless draws
+        # 12-24 frames a second, so it is read per frame, not by a timer
+        record = ("(() => { const sel = %s, first = document.querySelector(sel), want = getComputedStyle(first).backgroundColor;"
+                  " const r = window.__rec = {frames: 0, swapped: 0, off: 0, muts: 0, want, seen: [], done: false};"
+                  # one batch per redraw: the column heads are built anew each time, the cards are not
+                  " new MutationObserver(() => { r.muts++; }).observe(document.querySelector('.boards-body'), {childList: true, subtree: true});"
+                  " const t0 = performance.now(); const step = () => { const c = document.querySelector(sel); r.frames++;"
+                  " if (c !== first) r.swapped++; const now = c ? getComputedStyle(c).backgroundColor : null;"
+                  " if (now !== want) { r.off++; if (r.seen.length < 5) r.seen.push(now); }"
+                  " if (performance.now() - t0 < 5200) requestAnimationFrame(step); else r.done = true; };"
+                  " requestAnimationFrame(step); return 1; })()") % json.dumps(card)
+        got = self.board(("idle", {"eval": bg}), {"hover": card}, {"sleep": 600}, ("hovered", {"eval": bg}), {"eval": record},
+                         {"until": "window.__rec.done", "ms": 12000}, ("rec", {"eval": "window.__rec"}))
+        idle, hovered, rec = got["idle"]["eval"], got["hovered"]["eval"], got["rec"]["eval"]
+        self.assertNotEqual(idle, hovered, "the mouse is on the card but it has no hover colour: the test sees nothing")
+        self.assertGreaterEqual(rec["muts"], 3, f"the board was not redrawn while the mouse stood: nothing was tested {rec}")
+        self.assertGreater(rec["frames"], 20, rec)
+        self.assertEqual(rec["swapped"], 0, f"the card under the mouse was replaced by a new node {rec}")
+        self.assertEqual(rec["want"], hovered)
+        self.assertEqual(rec["off"], 0, f"the card under the mouse left its hover colour on some frames {rec}")
+
+    def test_a_card_whose_data_changed_is_updated_and_the_others_stay(self):
+        keep = ("[...document.querySelectorAll('.board-item')].forEach((i) => { i.__mark = 1; i.querySelector('.board-card').__mark = 1; }), 1")
+        marks = ("(() => Object.fromEntries([...document.querySelectorAll('.board-item')].map((i) => [i.dataset.id, "
+                 "[!!i.__mark, !!i.querySelector('.board-card').__mark, i.querySelector('.t').textContent]])))()")
+        edit = ("window.__cards.tasks.find((t) => t.id === 'TASK-2').title = 'Slice 2: renamed'; "
+                "window.__cards.tasks.find((t) => t.id === 'TASK-3').priority = 'high'; 1")
+        got = self.board({"eval": keep}, {"eval": edit},
+                         {"until": "[...document.querySelectorAll('.board-card .t')].some((t) => t.textContent === 'Slice 2: renamed')", "ms": 25000},
+                         ("now", {"eval": marks}))
+        now = got["now"]["eval"]
+        self.assertEqual(now["TASK-2"][2], "Slice 2: renamed")
+        self.assertEqual(now["TASK-2"][:2], [False, False], "a changed card kept its old node")
+        self.assertEqual(now["TASK-3"][:2], [False, False], "a card with a new priority kept its old node")
+        for id in ("TASK-1", "TASK-4", "TASK-5", "TASK-6"):
+            self.assertEqual(now[id][:2], [True, True], f"{id} did not change but was replaced")
+
+    def test_a_kept_card_acts_on_the_current_data_after_a_snapshot_changed_it(self):
+        # the status is not in the card's markup (a card moves to another column), so the card stays the same node and its
+        # handlers must not carry the status the build saw: the pick goes to the field with the new one
+        keep = "document.querySelector('%s .board-card').__mark = 1; document.querySelector('%s').__mark = 1, 1" % (self.ITEM % "TASK-1", self.ITEM % "TASK-1")
+        move = "window.__cards.tasks.find((t) => t.id === 'TASK-1').status = 'In Progress'; 1"
+        where = ("(() => { const i = document.querySelector('%s'); return [i.closest('.board-col').querySelector('h3').textContent, !!i.__mark, "
+                 "!!i.querySelector('.board-card').__mark]; })()") % (self.ITEM % "TASK-1")
+        chip = "[...document.querySelectorAll('form.composer .mention-bar .mchip')].map((c) => c.title)"
+        got = self.board({"eval": keep}, {"eval": move},
+                         {"until": "document.querySelector('%s').closest('.board-col').querySelector('h3').textContent.startsWith('In Progress')" % (self.ITEM % "TASK-1"),
+                          "ms": 25000},
+                         ("where", {"eval": where}),
+                         {"mclick": self.ITEM % "TASK-1" + " .pick-box"}, {"sleep": 400}, ("picked", {"eval": chip}),
+                         {"mclick": self.ITEM % "TASK-1" + " .board-card"}, {"sleep": 400},
+                         ("detail", {"eval": "document.querySelector('.board-detail')?.textContent || ''"}),
+                         ("open", {"eval": "document.querySelector('.board-card.open')?.closest('.board-item')?.dataset.id || null"}))
+        self.assertEqual(got["where"]["eval"], ["In Progress 2", True, True], "the card that only moved was built anew")
+        self.assertEqual(got["picked"]["eval"], ["TASK-1 Slice 1: schema (In Progress)"])
+        self.assertEqual(got["open"]["eval"], "TASK-1")
+        self.assertIn("Details about Slice 1: schema", got["detail"]["eval"])
+
+
 class InheritedWebTests(unittest.TestCase):
     """A class named whole (`tests.test_web_e2e.PageInChrome`, `...CleanTheme`) loads the tests it inherits from test_web
     too: five of WebTest read snap() of the core's state and were red (KeyError: 'features'), and the tests of PageInChrome
@@ -34724,6 +34826,7 @@ def load_tests(loader, standard, pattern):
     suite.addTests(OneEngine(n) for n in OneEngine.__dict__ if n.startswith("test"))
     suite.addTests(HubBus(n) for n in HubBus.__dict__ if n.startswith("test"))
     suite.addTests(CleanTheme(n) for n in CleanTheme.__dict__ if n.startswith("test"))
+    suite.addTests(BoardKeepsCards(n) for n in BoardKeepsCards.__dict__ if n.startswith("test"))
     suite.addTests(InheritedWebTests(n) for n in InheritedWebTests.__dict__ if n.startswith("test"))
     return suite
 

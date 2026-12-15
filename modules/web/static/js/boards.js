@@ -7,7 +7,7 @@
 // about them in the chat, hand them to executors (a message to the lead) or copy the list — js/mention.js.
 // Core facts per card (spec dir-sync, core/board.py): who is working on it, whether it was handed in and reviewed by
 // the lead; on the right — the direction's executors without a card. The core never sets Done — facts only hint.
-import { el, icon } from "./dom.js";
+import { el, icon, lookSig, placeNodes } from "./dom.js";
 import { clock } from "./clock.js";
 import { render, renderLive, S } from "./state.js";
 import { md, copyText } from "./markdown.js";
@@ -134,18 +134,21 @@ function pick(slug, task, shift, back) {
 }
 
 // the circle in the corner of a card: a separate button next to the card (a button inside a button is not reachable for a screen reader);
-// outside the mode its first press turns the mode on and picks the card
-function circle(slug, task, on) {
+// outside the mode its first press turns the mode on and picks the card. `item` is the card's .board-item: a card that stays across
+// snapshots (putBoard) gets the latest data in item.__task, so a press acts on it, not on what the build saw
+function circle(slug, item, on) {
   const b = el("button", "pick-box" + (on ? " on" : ""));
   if (on) b.append(icon("allow"));   // the page's own tick (follows a theme's kit), not a text glyph
   b.type = "button";
   b.setAttribute("aria-pressed", String(on));
-  b.setAttribute("aria-label", t("web.boards.pick_card", { id: task.id }));
-  b.addEventListener("click", (e) => { e.stopPropagation(); selecting.add(slug); pick(slug, task, e.shiftKey, e.detail === 0 ? ".pick-box" : null); });
+  b.setAttribute("aria-label", t("web.boards.pick_card", { id: item.__task.id }));
+  b.addEventListener("click", (e) => { e.stopPropagation(); selecting.add(slug); pick(slug, item.__task, e.shiftKey, e.detail === 0 ? ".pick-box" : null); });
   return b;
 }
 
 function card(slug, t, facts) {
+  const item = el("div", "board-item");
+  item.__task = t;
   const c = cache[slug], b = el("button", "board-card" + (c.open === t.id ? " open" : ""));
   b.type = "button";
   const done = t.ac.filter((x) => x.done).length;
@@ -171,16 +174,47 @@ function card(slug, t, facts) {
     held = false;
     if (e.pointerType !== "touch" || selecting.has(slug)) return;
     at = [e.clientX, e.clientY];
-    hold = setTimeout(() => { hold = 0; held = true; selecting.add(slug); pick(slug, t, false); }, LONG);
+    hold = setTimeout(() => { hold = 0; held = true; selecting.add(slug); pick(slug, item.__task, false); }, LONG);
   });
   b.addEventListener("pointermove", (e) => { if (hold && Math.hypot(e.clientX - at[0], e.clientY - at[1]) > SLOP) stop(); });
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(ev, stop);
   b.addEventListener("contextmenu", (e) => { if (hold || held) e.preventDefault(); });
   b.addEventListener("click", (e) => { if (held) { held = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
-  const item = el("div", "board-item");
   item.dataset.id = t.id;
-  item.append(b, circle(slug, t, on));
+  item.append(b, circle(slug, item, on));
   return item;
+}
+
+// A board is built whole on every snapshot, but a card whose markup did not change stays the same node, in the same place (the
+// sidebar's rule, reconcile.js): a theme fades the hover colour in, and a card put in anew under a still mouse started without it
+// and blinked; a card taken out of the page and put back loses the hover the same way, so the board and its columns stay too and
+// only what differs is placed in them (placeNodes moves nothing that is already in place). A kept card's handlers read
+// item.__task at press time (card, circle), so the new snapshot's data goes onto the node. "Same markup" is what the build put in
+// (__built), not the live node, which a theme marks. A card may move to another column: a status is not in its markup.
+const built = (item) => lookSig() + "\0" + item.outerHTML;
+const standIn = (was, item) => {   // the card on the page that stands for a freshly built one, else the new one
+  item.__built = built(item);
+  const prev = was.get(item.dataset.id);
+  if (prev?.__built !== item.__built) return item;
+  was.delete(item.dataset.id);   // one node serves one card, whatever the data holds twice
+  prev.__task = item.__task;
+  return prev;
+};
+
+function putBoard(body, board, before, after) {
+  const was = new Map([...body.querySelectorAll(".board-item")].map((i) => [i.dataset.id, i]));
+  const shown = body.querySelector(":scope > .board");
+  const cols = new Map([...(shown?.children || [])].map((c) => [c.__key, c]));
+  const next = [...board.children].map((col) => {
+    const host = cols.get(col.__key) || col;
+    host.className = col.className;
+    placeNodes(host, [...col.childNodes].map((n) => (n.classList?.contains("board-item") ? standIn(was, n) : n)));
+    return host;
+  });
+  const host = shown || board;
+  host.className = board.className;
+  placeNodes(host, next);
+  placeNodes(body, [...before, host, ...after]);
 }
 
 // the line "parallelism X, busy Y: …" for the hand-over bar: from the live snapshot (the lead's own number or the hub's
@@ -313,6 +347,7 @@ function unlinkedCol(facts) {
   const list = facts?.unlinked || [];
   if (!list.length) return null;
   const col = el("section", "board-col board-unlinked");
+  col.__key = "\0unlinked";   // not a status name (putBoard)
   const h = el("h3", null, t("web.boards.unlinked") + " ");
   h.append(el("span", "n", t("web.boards.unlinked_day", { count: list.length })));
   col.append(h, el("p", "hint", t("web.boards.unlinked_hint")));
@@ -377,6 +412,7 @@ export function boardFrame(slug, old) {
   for (const st of statuses) {
     const list = data.tasks.filter((t) => t.status === st);
     const col = el("section", "board-col");
+    col.__key = st;
     const h = el("h3", null, st + " ");
     h.append(el("span", "n", String(list.length)));
     if (selecting.has(slug) && list.length) {
@@ -407,7 +443,7 @@ export function boardFrame(slug, old) {
   if (loose) board.append(loose);
   const foot = selectBar(slug);
   board.classList.toggle("picking", selecting.has(slug));
-  body.replaceChildren(...[lagNote(data.facts)].filter(Boolean), board, ...(foot ? [foot] : []));
+  putBoard(body, board, [lagNote(data.facts)].filter(Boolean), foot ? [foot] : []);
   body.scrollTop = top;
   return body;
 }
