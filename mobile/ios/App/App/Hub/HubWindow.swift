@@ -179,8 +179,9 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
                 self.refreshEdge()
             }
         }
-        // the window's own screen until the page is there (connecting, loading, why it stopped): over all of it
-        loading = LoadingView(name: hub.name.isEmpty ? hub.id : hub.name, background: background)
+        // the window's own screen until the page is there (connecting, loading, why it stopped): over all of it, the status
+        // bar's and the home indicator's places too, on the skeleton's ground (shell/skeleton.json: the page's own)
+        loading = LoadingView(name: hub.name.isEmpty ? hub.id : hub.name, background: SkeletonView.ground)
         loading.onRetry = { [weak self] in self.map { $0.onRetry?($0.hub.id) } }
         loading.onBack = { [weak self] in self?.close("back") }
         loading.translatesAutoresizingMaskIntoConstraints = false
@@ -205,6 +206,17 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
     static let switcherHeight: CGFloat = 32   // the strip of a phone with several hubs: a line, the whole width is the touch
     private var bar: UIControl!
     private var barHeight: NSLayoutConstraint!
+
+    /// The loading screen's plates where the page will put them: from the top of the page's frame, as the strip will be once
+    /// the page has said whether it keeps it (a page that switches hubs itself takes it away as soon as its document is in —
+    /// the plates stand where they will be then, not 32 lower for a moment and then up), to the page's bottom.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard loading != nil, barHeight != nil else { return }
+        let strip = stripSeen == nil ? (Self.pageMenus ? 0 : Self.switcherHeight) : barHeight.constant
+        loading.skeleton.top = area.frame.minY - barHeight.constant + strip
+        loading.skeleton.bottomInset = max(0, view.bounds.height - area.frame.maxY)
+    }
 
     /// Whether the window keeps its strip: not when the phone has one hub (nothing to switch to) and the page offers "Hubs" in
     /// its own ☰ menu (it says so by the class app-switch, set for a window with the mark in its User-Agent). The page, an
@@ -364,7 +376,6 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         didSet { if let s = stripSeen, isViewLoaded { strip(pageHasHubs: s.hubs, pageSwitches: s.switches) } }
     }
     private var stripSeen: (hubs: Bool, switches: Bool)?
-    var onReady: ((String) -> Void)?
 
     /// The page is there when its own document finished with its styles in (not a page the proxy answered with an
     /// error, not a blank one): the loading screen goes. A debug build also logs how fast it came (the e2e measures the
@@ -425,21 +436,32 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         + " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;"
         + " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()"
 
-    /// The loading screen stays until the page shows the hub's state, not only its files; in stateFor — why not.
+    /// The page has drawn its first screen: its scripts run (html[data-snap] is on, empty until the first snapshot) and its
+    /// list shows something: the list's skeleton on the screen (#sk-list laid out, its ancestors shown too — not a chat
+    /// opened by a link or a push over a hidden list — and fully there: an earlier hub fades it in after 300 ms) or, a
+    /// page without one (Classic, a wider window, a chat), the list from the first snapshot (data-snap "1"). Before it the
+    /// window's ground covers an empty list with no sign of loading. The "Hub ▾" row of a page that switches hubs itself
+    /// comes with the first snapshot over the same skeleton, as in a browser: it is not waited for (shell/skeleton.json is
+    /// measured from that page before it). As the Android window's DRAWN_PROBE.
+    static let drawnProbe = "(() => { const r = document.documentElement; if (!r.hasAttribute('data-snap')) return false;"
+        + " if (r.dataset.snap === '1') return true; const k = document.getElementById('sk-list');"
+        + " return !!k && k.getClientRects().length > 0 && getComputedStyle(k).opacity === '1'; })()"
+
+    /// The window's ground stays until the page has drawn its first screen (then the page's skeleton shows), the watch
+    /// until the page shows the hub's state, not only its files; in stateFor — why not.
     private func waitForState(since: Date) {
         guard loading.stage == .state else { return }
-        web.evaluateJavaScript(Self.stateProbe) { [weak self] v, _ in
+        web.evaluateJavaScript("[" + Self.stateProbe + ", " + Self.drawnProbe + "]") { [weak self] v, _ in
             guard let self, self.loading.stage == .state else { return }
-            let s = v as? String ?? ""
+            let a = v as? [Any] ?? []
+            let s = a.first as? String ?? ""
+            if a.count > 1, a[1] as? Bool == true, self.loading.covering { self.loading.drawn() }   // once: the ground goes
             // "cached": the hub as last seen, drawn from the page's own store while its stream is on its way (appcache.js)
             // "signin": the hub's own sign-in form (its page's password) — shown, nothing to wait for
             if s == "ok" || s == "old" || s == "cached" || s == "signin" {
                 NSLog("HubTiming state %d ms", Int(Date().timeIntervalSince(since) * 1000))
                 self.loading.ready()
                 self.refreshEdge()
-                // the page's files counted for the next open's bar: not when it came from the phone (a few), not the
-                // sign-in form's one
-                if s != "cached" && s != "signin" { self.onReady?(self.hub.id) }
                 #if DEBUG
                 // e2e (HUB_E2E_FILES_LINK): a link into Files as the page makes them (target=_blank), big and on top —
                 // the test presses it whatever a theme does with the page's own small ones
@@ -456,7 +478,9 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
                 NSLog("HubWindow state not in %d s (%@)", Int(Self.stateFor), s)
                 self.loading.failed("state")
             } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.waitForState(since: since) }
+                // looked at often until the first screen is drawn (the ground is over it), then as before
+                let next: TimeInterval = self.loading.covering ? 0.05 : 0.25
+                DispatchQueue.main.asyncAfter(deadline: .now() + next) { [weak self] in self?.waitForState(since: since) }
             }
         }
     }
@@ -505,9 +529,9 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         return q
     }
 
-    /// The page: loaded (again after "Try again"); expected — its files last time, for the loading bar.
-    func start(expected: Int) {
-        loading.loading(expected: expected)
+    /// The page: loaded (again after "Try again").
+    func start() {
+        loading.loading()
         guard let secret = hub.launchSecret else {
             load(hub.start)
             return
@@ -953,7 +977,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         // a white window for seconds), and the page where it was — a reload alone opened the hub's start, its view lost
         if w === web, let page = lastPage {
             if loading.stage == .ready {
-                loading.again(expected: UserDefaults.standard.integer(forKey: "hub.pages.\(hub.id)"))
+                loading.again()
                 backGen += 1
                 backWatching = true
                 backWatch(gen: backGen)
@@ -962,7 +986,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         } else if w.url != nil {
             w.reload()
         } else if w === web {   // a web view that lost its process before its first page has nothing to reload
-            start(expected: UserDefaults.standard.integer(forKey: "hub.pages.\(hub.id)"))   // as at the open: its cookie, its loading state
+            start()   // as at the open: its cookie, its loading state
         }
     }
 

@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- The launch screen: the list's skeleton on the hub's ground, the pictures shot from the page's own skeleton by
+     mobile/tools/skeleton.py (Assets, mirrored in a right-to-left language as the page's plates: LaunchSkeleton, held to the leading edge; LaunchSkeletonEnd, the plates at the rows'
+     end, to the trailing one; LaunchSkeletonFade, the list's fade at the bottom), under the status bar and above the home
+     indicator as the window's page is: the fade ends at the safe area's bottom and the plates are cut there, as the
+     launch cover (HubBridge) and the window end their list. The window (HubBridge, LoadingView) goes on drawing the same plates from shell/skeleton.json. -->
 <document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="17132" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="01J-lp-oVM">
-    <device id="retina4_7" orientation="portrait" appearance="light"/>
+    <device id="retina6_1" orientation="portrait" appearance="light"/>
     <dependencies>
         <deployment identifier="iOS"/>
         <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="17105"/>
         <capability name="Named colors" minToolsVersion="9.0"/>
-        <capability name="System colors in document resources" minToolsVersion="11.0"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
         <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
     </dependencies>
     <scenes>
@@ -13,11 +18,35 @@
         <scene sceneID="EHf-IW-A2E">
             <objects>
                 <viewController id="01J-lp-oVM" sceneMemberID="viewController">
-                    <imageView key="view" userInteractionEnabled="NO" contentMode="center" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="Splash" id="snD-IY-ifK">
-                        <rect key="frame" x="0.0" y="0.0" width="375" height="667"/>
-                        <autoresizingMask key="autoresizingMask"/>
+                    <view key="view" contentMode="scaleToFill" id="Ze5-6b-2t3">
+                        <rect key="frame" x="0.0" y="0.0" width="414" height="896"/>
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                        <subviews>
+                            <imageView userInteractionEnabled="NO" contentMode="topLeft" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="LaunchSkeleton" clipsSubviews="YES" translatesAutoresizingMaskIntoConstraints="NO" id="sk1-St-art">
+                                <rect key="frame" x="0.0" y="48" width="390" height="742"/>
+                            </imageView>
+                            <imageView userInteractionEnabled="NO" contentMode="topRight" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="LaunchSkeletonEnd" clipsSubviews="YES" translatesAutoresizingMaskIntoConstraints="NO" id="sk2-En-d00">
+                                <rect key="frame" x="260" y="48" width="154" height="742"/>
+                            </imageView>
+                            <imageView userInteractionEnabled="NO" contentMode="scaleToFill" image="LaunchSkeletonFade" translatesAutoresizingMaskIntoConstraints="NO" id="sk3-Fa-de0">
+                                <rect key="frame" x="0.0" y="840" width="414" height="56"/>
+                            </imageView>
+                        </subviews>
+                        <viewLayoutGuide key="safeArea" id="Bcu-3y-fUS"/>
                         <color key="backgroundColor" name="LaunchBackground"/>
-                    </imageView>
+                        <constraints>
+                            <constraint firstItem="sk1-St-art" firstAttribute="top" secondItem="Bcu-3y-fUS" secondAttribute="top" id="c01-sk-top"/>
+                            <constraint firstItem="sk1-St-art" firstAttribute="leading" secondItem="Bcu-3y-fUS" secondAttribute="leading" id="c02-sk-lea"/>
+                            <constraint firstItem="sk2-En-d00" firstAttribute="top" secondItem="Bcu-3y-fUS" secondAttribute="top" id="c03-en-top"/>
+                            <constraint firstItem="Bcu-3y-fUS" firstAttribute="trailing" secondItem="sk2-En-d00" secondAttribute="trailing" id="c04-en-tra"/>
+                            <constraint firstItem="sk3-Fa-de0" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="c05-fa-lea"/>
+                            <constraint firstAttribute="trailing" secondItem="sk3-Fa-de0" secondAttribute="trailing" id="c06-fa-tra"/>
+                            <constraint firstItem="Bcu-3y-fUS" firstAttribute="bottom" secondItem="sk3-Fa-de0" secondAttribute="bottom" id="c07-fa-bot"/>
+                            <constraint firstItem="sk3-Fa-de0" firstAttribute="height" constant="56" id="c08-fa-hei"/>
+                            <constraint firstItem="Bcu-3y-fUS" firstAttribute="bottom" relation="greaterThanOrEqual" secondItem="sk1-St-art" secondAttribute="bottom" id="c09-sk-bot"/>
+                            <constraint firstItem="Bcu-3y-fUS" firstAttribute="bottom" relation="greaterThanOrEqual" secondItem="sk2-En-d00" secondAttribute="bottom" id="c10-en-bot"/>
+                        </constraints>
+                    </view>
                 </viewController>
                 <placeholder placeholderIdentifier="IBFirstResponder" id="iYj-Kq-Ea1" userLabel="First Responder" sceneMemberID="firstResponder"/>
             </objects>
@@ -25,12 +54,11 @@
         </scene>
     </scenes>
     <resources>
-        <image name="Splash" width="128" height="128"/>
+        <image name="LaunchSkeleton" width="390" height="742"/>
+        <image name="LaunchSkeletonEnd" width="154" height="742"/>
+        <image name="LaunchSkeletonFade" width="1" height="56"/>
         <namedColor name="LaunchBackground">
             <color red="0.945" green="0.945" blue="0.953" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
         </namedColor>
-        <systemColor name="systemBackgroundColor">
-            <color white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
-        </systemColor>
     </resources>
 </document>

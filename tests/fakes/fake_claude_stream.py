@@ -81,6 +81,11 @@ class Fake:
             self.lines.put(line)
             if not line:   # EOF
                 return
+            # FAKE_DEAF_FILE: after a "/deaf" line it is alive and stops reading stdin until the file appears (a hung claude)
+            deaf = os.environ.get("FAKE_DEAF_FILE")
+            if deaf and "/deaf" in line:
+                while not os.path.exists(deaf):
+                    time.sleep(0.05)
 
     def out(self, obj):
         sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
