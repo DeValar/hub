@@ -20,11 +20,44 @@ final class DownloadShare: NSObject, WKDownloadDelegate {
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        guard let file = downloads.removeValue(forKey: download), let window else { return }
+        guard let file = downloads.removeValue(forKey: download), window != nil else { return }
+        show(file)
+    }
+
+    /// The file's share sheet, if one is up: its file goes with the window's sheets (closed or ended under it, its own
+    /// completion may never run).
+    private var shown: URL?
+
+    /// Over whatever the window shows now: a download from Files' sheet comes while the window presents the sheet, and a
+    /// controller presents one thing at a time (presented from the window, the share sheet never came). A sheet that is
+    /// coming or going presents nothing either: looked at again a moment later; none in a few seconds — the file goes.
+    private func show(_ file: URL, tries: Int = 0) {
+        guard let window else { return remove(file) }
+        var top: UIViewController = window
+        while let p = top.presentedViewController { top = p }
+        if top.isBeingPresented || top.isBeingDismissed || window.view.window == nil {
+            guard tries < 20 else { return remove(file) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.show(file, tries: tries + 1) }
+            return
+        }
         let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
-        share.popoverPresentationController?.sourceView = window.view
-        share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-        window.present(share, animated: true)
+        share.popoverPresentationController?.sourceView = top.view
+        share.completionWithItemsHandler = { [weak self] _, _, _, _ in
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            if self?.shown == file { self?.shown = nil }
+        }
+        shown = file
+        top.present(share, animated: true)
+    }
+
+    /// The window's sheets closed (Files, or the window itself): a share sheet that was up went with them.
+    func sheetsClosed() {
+        if let f = shown { remove(f) }
+    }
+
+    private func remove(_ file: URL) {
+        if shown == file { shown = nil }
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {

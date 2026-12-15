@@ -641,7 +641,10 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
         w.stopLoading()
         w.navigationDelegate = nil
         w.uiDelegate = nil
-        if presentedViewController != nil { dismiss(animated: true) }
+        if presentedViewController != nil {
+            dismiss(animated: true)
+            downloadShare.sheetsClosed()   // a share sheet over Files goes with it
+        }
     }
 
     /// The page and Files end here, the window stays until the shell closes it: no script of theirs runs on, no
