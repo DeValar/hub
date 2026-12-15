@@ -28,6 +28,11 @@ attaches to each session's next message only what it has not seen yet; the page 
   after they appear (the view's styles now come with the page, not after it). An address of a picture or a file whose
   name holds "&" (written as `file:///…/a%26b.png`) leads to that file again: it stayed plain text, and the picture
   opened large under the name `a%26b.png`. Reload the page after the update, no restart needed.
+- Phone app: it opens straight onto the list's skeleton. The launch screen, the hub's window and then the page show the
+  same plates, with the band of light running on, and no bar or spinner on the way. A wait longer than three seconds
+  brings in the hub's name and its step over the plates, and a hub that takes the connection and stays silent says so
+  after 30 seconds, with "Try again" and "Back to hubs". A screen reader hears the hub's name and that it loads. Comes
+  with the next app build — thanks: @kalimullin (PR #176)
 
 ## 2026-12-14
 - Files over the hub bus now arrive through a relay that sits behind a proxy which sends answers in pieces (Cloudflare,
