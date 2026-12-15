@@ -44,6 +44,7 @@ rest. -->
 - [ ] One change: unrelated fixes are separate pull requests.
 - [ ] A test fails on the old code and passes on the new (for a bug: a replay of the events that broke).
 - [ ] The tests follow the portability rules in CONTRIBUTING.md: no links without the `can.symlink()` probe, no `shutil.rmtree` on a folder git wrote, no `os.kill(pid, 0)`, no fixed `sleep` waits or wall-clock limits, no `sh`/`rm` through `subprocess`.
+- [ ] `tests/test_code_size.py` is green. If it is red, its output names the file or function and how to split it; a new family of events, commands or routes goes into a module of its own (see "Size" in CONTRIBUTING.md).
 - [ ] Code that stops processes, deletes files or writes outside the hub's folders has a test for the edge (a pid of another program, a link to someone else's file), not only the happy path.
 - [ ] A change to the page works while the previous server still runs (an update serves new files before the server restarts).
 - [ ] A new API point (a path, a snapshot key, an event, a slot) is in EXTENDING.md with its version in `core/version.py`; a new setting is in EXTENDING.md; a new `hub` command or flag is in its help.
