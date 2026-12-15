@@ -68,7 +68,12 @@ public final class DataStore {
         lock.lock()
         defer { lock.unlock() }
         guard Self.valid(name) else { throw Failure.badName }
-        if (try? FileManager.default.removeItem(at: file(name))) != nil { syncDir() }
+        do {
+            try FileManager.default.removeItem(at: file(name))
+            syncDir()
+        } catch {
+            if FileManager.default.fileExists(atPath: file(name).path) { throw Failure.disk }   // still there: say so
+        }
     }
 
     /// Every value of the hub (its key is the caller's to drop first).

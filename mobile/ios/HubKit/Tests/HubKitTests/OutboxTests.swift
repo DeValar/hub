@@ -75,6 +75,22 @@ final class OutboxTests: XCTestCase {
         XCTAssertTrue(o.due().isEmpty)
     }
 
+    func testAnEntryKeptOnADiskThatStoppedTakingWritesIs507NotGone() throws {
+        let box = dir.appendingPathComponent("outbox")
+        let o = Outbox(store: DataStore(dir: box, key: key)) { [unowned self] in self.clock }
+        let e = try XCTUnwrap(o.admit(method: "POST", target: "/api/send", headers: [(Outbox.header, "0123456789abcdef")],
+                                      body: Data(#"{"client_id":"0123456789abcdef"}"#.utf8)))
+        o.settle(e.id, status: 409, answer: Data())
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: box.path)   // no write, no removal
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: box.path) }
+        XCTAssertEqual(AppRoutes.answer(nil, o, method: "POST", target: "/__app/outbox/\(e.id)/again", body: nil, marked: true).status, 507)
+        XCTAssertEqual(AppRoutes.answer(nil, o, method: "DELETE", target: "/__app/outbox/\(e.id)", body: nil, marked: true).status, 507)
+        XCTAssertEqual(o.get(e.id)?.state, "refused")   // as it was: nothing said otherwise
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: box.path)
+        XCTAssertEqual(AppRoutes.answer(nil, o, method: "DELETE", target: "/__app/outbox/\(e.id)", body: nil, marked: true).status, 204)
+        XCTAssertNil(o.get(e.id))
+    }
+
     func testNothingOfTheWordsOnTheDisk() throws {
         _ = outbox.admit(method: "POST", target: "/api/send", headers: [(Outbox.header, "0123456789abcdef")],
                          body: Data(#"{"text":"the words of the owner","client_id":"0123456789abcdef"}"#.utf8))

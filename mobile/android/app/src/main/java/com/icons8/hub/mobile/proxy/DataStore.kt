@@ -46,7 +46,8 @@ class DataStore(private val dir: File, private val key: SecretKey) {
 
     fun delete(name: String) = synchronized(lock) {
         if (!NAME.matches(name)) throw BadName()
-        if (file(name).delete()) syncDir()
+        val f = file(name)
+        if (f.delete()) syncDir() else if (f.exists()) throw java.io.IOException("not deleted")   // still there: say so
     }
 
     /** Every value of the hub (its key is the caller's to drop first). */

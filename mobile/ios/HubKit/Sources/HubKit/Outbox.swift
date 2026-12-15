@@ -62,7 +62,9 @@ public final class Outbox {
         return write(e) ? e : nil
     }
 
-    /// What the hub said to an entry's try (status 0: no answer); -> the entry as it is now, nil when it is gone.
+    /// What the hub said to an entry's try (status 0: no answer); -> the entry as it is now, nil when it is gone OR its
+    /// new state did not reach the disk — then it stays as it was there (waiting: due() gives it again, and the core takes
+    /// the repeat as the same send). A caller does not forget an entry on nil: get() says which.
     @discardableResult
     public func settle(_ id: String, status: Int, answer: Data) -> Entry? {
         lock.lock()
@@ -118,9 +120,11 @@ public final class Outbox {
         return write(next) ? next : nil
     }
 
-    public func drop(_ id: String) {
-        guard Self.validId(id) else { return }
-        try? store.delete(id)
+    /// -> false when the entry is still on the disk (the page is told, 507, and asks again).
+    @discardableResult
+    public func drop(_ id: String) -> Bool {
+        guard Self.validId(id) else { return true }
+        return (try? store.delete(id)) != nil
     }
 
     @discardableResult

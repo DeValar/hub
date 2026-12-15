@@ -84,7 +84,11 @@ public final class FrameStore {
     public func append(_ f: Frame) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard let out, let sealed = try? seal(gen, count, f), sealed.count <= Self.most else { return false }
+        guard let out, let sealed = try? seal(gen, count, f) else { return false }
+        guard sealed.count <= Self.most else {   // read() would stop at it: the frames after it would make a hole there
+            closeLocked()
+            return false
+        }
         var n = UInt32(sealed.count).bigEndian
         do {
             try out.seekToEnd()
@@ -220,7 +224,13 @@ public final class SseFrames {
             lastCr = b == 0x0D
             if b == 0x0A || b == 0x0D {
                 if let f = end() { out.append(f) }
-                if tooLong { throw Failure.lineTooLong }
+                if tooLong {   // the frame is dropped whole; the reader starts clean (as Android's, which keeps nothing)
+                    tooLong = false
+                    data = Data()
+                    hasData = false
+                    event = ""
+                    throw Failure.lineTooLong
+                }
             } else {
                 line.append(b)
                 if line.count > FrameStore.most { throw Failure.lineTooLong }

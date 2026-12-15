@@ -49,7 +49,12 @@ class SseFrames {
             "event" -> event = String(l, start, l.size - start)
             "data" -> {
                 // a frame bigger than the keeper keeps is no frame of this stream (the line's own limit is the same)
-                if (data.size() + l.size - start + 1 > MOST_LINE) throw IllegalStateException("frame too long")
+                if (data.size() + l.size - start + 1 > MOST_LINE) {   // the frame is dropped whole; the reader starts clean
+                    data.reset()
+                    hasData = false
+                    event = ""
+                    throw IllegalStateException("frame too long")
+                }
                 if (hasData) data.write(LF.toInt())
                 data.write(l, start, l.size - start)
                 hasData = true

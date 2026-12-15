@@ -61,7 +61,10 @@ class FrameStore(private val dir: File, private val key: SecretKey) {
     fun append(f: Frame): Boolean = synchronized(lock) {
         val o = out ?: return false
         val sealed = seal(gen, count, f)
-        if (sealed.size > MOST) return false
+        if (sealed.size > MOST) {   // read() would stop at it: the frames after it would make a hole there
+            close()
+            return false
+        }
         try {
             o.write(ByteBuffer.allocate(4).putInt(sealed.size).array())
             o.write(sealed)

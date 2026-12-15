@@ -87,7 +87,7 @@ object AppRoutes {
         return when {
             again && method == "POST" -> o.again(id)?.let { Answer(200, JSONObject().put("entry", json(it)).toString().toByteArray()) }
                 ?: if (o.get(id) == null) error(404, "not_found") else error(507, "disk")
-            !again && method == "DELETE" -> { o.drop(id); Answer(204) }
+            !again && method == "DELETE" -> if (o.drop(id)) Answer(204) else error(507, "disk")
             else -> error(405, "method")
         }
     }

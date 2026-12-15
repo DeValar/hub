@@ -87,7 +87,7 @@ assert.deepEqual(sent.map((s) => s.method), ['DELETE', 'DELETE']);   // tried ag
 await settle();
 tick(10000);
 assert.equal(sent.length, 2);                              // taken: no more
-status = 507;
+status = 503;
 m.put('route', '#/s/a', 0); await settle();
 status = 204;
 m.put('route', '#/s/b');                                   // a newer value came meanwhile: it wins, not the failed one
@@ -98,6 +98,54 @@ status = 413;
 m.put('feeds.big', 'x', 0); await settle();
 tick(10000);
 assert.equal(sent.filter((s) => s.url === '/__app/kv/feeds.big').length, 1);   // refused (full): not again
+""")
+
+    def test_tries_end_later_each_time_and_its_disk_is_a_refusal(self):
+        self.js(r"""
+answer = () => ({status: 0, body: ''});
+m.put('route', '#/s/a', 0);
+for (let i = 0; i < 10; i++) { await settle(); tick(m.LONGEST); }
+assert.equal(sent.length, m.MOST_TRIES);                   // a few times, then no more
+const gaps = [];
+sent.length = 0;
+m.put('route', '#/s/b', 0); await settle();
+let last = now;
+for (let i = 0; i < 6; i++) { tick(1000); await settle(); if (sent.length > gaps.length + 1) { gaps.push(now - last); last = now; } }
+assert.ok(sent.length >= 2 && gaps[0] >= m.AGAIN, JSON.stringify(gaps));
+answer = () => ({status: 507, body: '{"error":"disk"}'});   // the phone's disk: not tried again
+sent.length = 0;
+m.put('feeds.x', 'x'.repeat(1000), 0); await settle(); tick(m.LONGEST); await settle();
+assert.equal(sent.filter((s) => s.url === '/__app/kv/feeds.x').length, 1);
+""")
+
+    def test_an_older_write_that_failed_never_comes_back_over_a_newer_one_sent_on_the_way_out(self):
+        self.js(r"""
+let fail = true;
+const pending = [];
+answer = () => ({status: 204, body: ''});
+const real = globalThis.fetch;
+globalThis.fetch = (url, init) => { if (init.body === '#/s/a') return new Promise((r) => pending.push(() => r(fail ? Promise.reject(new Error('cut')) : real(url, init)))); return real(url, init); };
+m.put('route', '#/s/a', 0);                                // on its way, slow
+m.put('route', '#/s/b');                                   // waits for it
+hide();                                                    // the way out sends the newer one at once
+assert.equal(sent.at(-1).body, '#/s/b');
+pending.shift()();                                         // the older one fails now
+await settle(); tick(m.LONGEST); await settle();
+assert.equal(sent.filter((s) => s.body === '#/s/a').length, 0, 'the older value is not sent again');
+""")
+
+    def test_the_keepalive_budget_is_for_every_write_on_its_way_together(self):
+        self.js(r"""
+const held = [];
+const real = globalThis.fetch;
+globalThis.fetch = (url, init) => new Promise((r) => held.push(() => r(real(url, init))));
+const half = 'y'.repeat(35 * 1024);
+m.put('one', half); hide();                                // on its way, with keepalive
+m.put('two', half, 0);                                     // a second write on the way out: the budget is the same one
+held.forEach((f) => f()); await settle();
+const kept = sent.filter((s) => s.keepalive);
+assert.equal(kept.length, 1, 'the two together are past 64 KiB');
+assert.ok(kept.reduce((n, s) => n + s.body.length, 0) < 64 * 1024);
 """)
 
     def test_one_write_of_a_name_at_a_time_in_order(self):

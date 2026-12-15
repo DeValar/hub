@@ -38,8 +38,9 @@ class Outbox(private val store: DataStore, private val now: () -> Long = System:
         }
     }
 
-    /** What the hub said to an entry's try (status 0: no answer); -> the entry as it is now, null when it is gone (or
-     *  its new state did not reach the disk: it stays as it was there). */
+    /** What the hub said to an entry's try (status 0: no answer); -> the entry as it is now, null when it is gone OR
+     *  its new state did not reach the disk — then it stays as it was there (waiting: due() gives it again, and the
+     *  core takes the repeat as the same send). A caller does not forget an entry on null: get() says which. */
     fun settle(id: String, status: Int, answer: ByteArray): Entry? = synchronized(lock) {
         val e = get(id) ?: return null
         val state = when {
@@ -78,11 +79,13 @@ class Outbox(private val store: DataStore, private val now: () -> Long = System:
         Entry(e.id, now(), e.target, e.type, e.body, WAITING, 0, ByteArray(0)).takeIf { write(it) }
     }
 
-    fun drop(id: String) = synchronized(lock) {
+    /** -> false when the entry is still on the disk (the page is told, 507, and asks again). */
+    fun drop(id: String): Boolean = synchronized(lock) {
         try {
             if (NAME.matches(id)) store.delete(id)
+            true
         } catch (e: Exception) {
-            // its disk: the page asks again
+            false
         }
     }
 

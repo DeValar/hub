@@ -99,8 +99,7 @@ public enum AppRoutes {
             return json(200, ["entry": entry(e)])
         }
         if !again, method == "DELETE" {
-            o.drop(id)
-            return Answer(status: 204, body: Data())
+            return o.drop(id) ? Answer(status: 204, body: Data()) : refuse(507, "disk")
         }
         return refuse(405, "method")
     }

@@ -9,7 +9,7 @@
 // the page is hidden or going away. A request with keepalive outlives the page going away, but the browser lets all of
 // them together carry at most 64 KiB: on the way out only the small values go (SMALL in all); a big one (a feed) waits
 // for the page's next turn in front. One write of a name at a time, in order; one that the app did not take for a
-// reason that passes (no answer, its disk) is tried again, unless a newer value of the name came meanwhile.
+// reason that passes (no answer) is tried again a few times, later each time, unless a newer value of the name came.
 
 export const on = typeof navigator !== "undefined" && /\bAgentsHubData\/1\b/.test(navigator.userAgent);
 const KV = "/__app/kv", OUTBOX = "/__app/outbox";
@@ -18,9 +18,13 @@ export const AGAIN = 2000;
 export const SMALL = 60 * 1024;
 const HEADERS = { "X-Hub": "1" };
 
+export const MOST_TRIES = 5, LONGEST = 30000;
 const waiting = new Map();   // name -> text, or null: to remove
-const busy = new Set();      // names with a write on its way
-let timer = 0, leaving = false;
+const busy = new Map();      // name -> its writes on their way
+const latest = new Map();    // name -> the number of its latest write sent: only that one may be tried again
+const tries = new Map();     // name -> the times its waiting value was not taken
+let timer = 0, leaving = false, serial = 0;
+let carried = 0;             // keepalive bytes on their way: the browser's budget is for all of them together
 
 const size = (s) => (s == null ? 0 : new TextEncoder().encode(s).length);
 const away = () => leaving || document.visibilityState === "hidden";
@@ -43,6 +47,7 @@ export async function load(names) {
 export function put(name, text, delay = DELAY) {
   if (!on) return;
   waiting.set(name, text ?? null);
+  tries.delete(name);
   if (!delay) return void flush(away());
   later(delay);
 }
@@ -59,28 +64,35 @@ function send(name, text, keepalive) {
   return fetch(url, init).then((r) => r.status, () => 0);
 }
 
-// write what waits. out — the page is going away: only what fits the keepalive budget goes (the smallest first), and
-// a name whose earlier write is still on its way goes too (the page may not live to see it end); a big value stays
-// waiting for the page's next turn in front
+// write what waits. out — the page is going away: only what fits the keepalive budget left goes (the smallest first),
+// and a name whose earlier write is still on its way goes too (the page may not live to see it end); a big value stays
+// waiting for the page's next turn in front. A write the app did not take for a reason that passes (no answer, 5xx but
+// its disk — 507) is tried again, later each time and at most MOST_TRIES times, and only if it is the latest write of
+// its name and no newer value waits: an older value never comes back over a newer one
 export function flush(out = false) {
   clearTimeout(timer);
   timer = 0;
   const all = [...waiting].sort((a, b) => size(a[1]) - size(b[1]));
-  let budget = SMALL;
   const done = [];
   for (const [name, text] of all) {
-    if (busy.has(name) && !out) continue;   // after the one on its way (its end flushes again)
+    if (busy.get(name) && !out) continue;   // after the one on its way (its end flushes again)
     const n = size(text) + name.length + 64;
-    if (out && n > budget) continue;
-    if (out) budget -= n;
+    if (out && carried + n > SMALL) continue;
+    if (out) carried += n;
     waiting.delete(name);
-    busy.add(name);
+    const mine = ++serial;
+    latest.set(name, mine);
+    busy.set(name, (busy.get(name) || 0) + 1);
     done.push(send(name, text, out).then((status) => {
-      busy.delete(name);
-      // not taken for a reason that passes: again, unless a newer value came (a refusal — too big, full — stays refused)
-      const passing = status === 0 || status >= 500;
-      if (passing && !waiting.has(name)) waiting.set(name, text);
-      if (waiting.size) later(passing ? AGAIN : 0);
+      if (out) carried -= n;
+      if (busy.get(name) > 1) busy.set(name, busy.get(name) - 1); else busy.delete(name);
+      const passing = status === 0 || (status >= 500 && status !== 507);
+      const t = (tries.get(name) || 0) + 1;
+      if (passing && latest.get(name) === mine && !waiting.has(name) && t < MOST_TRIES) {
+        waiting.set(name, text);
+        tries.set(name, t);
+      }
+      if (waiting.size) later(passing ? Math.min(LONGEST, AGAIN * 2 ** (t - 1)) : 0);
       return status >= 200 && status < 300;
     }));
   }

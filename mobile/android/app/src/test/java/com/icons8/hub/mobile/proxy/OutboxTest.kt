@@ -76,6 +76,23 @@ class OutboxTest {
         assertTrue(o.due().isEmpty())
     }
 
+    @Test fun anEntryKeptOnADiskThatStoppedTakingWritesIs507NotGone() {
+        val box = File(dir, "outbox")
+        val o = Outbox(DataStore(box, key)) { clock }
+        val e = o.admit("POST", "/api/send", listOf(Outbox.HEADER to "0123456789abcdef"), "{\"client_id\":\"0123456789abcdef\"}".toByteArray())!!
+        o.settle(e.id, 409, ByteArray(0))
+        assertTrue(box.setWritable(false))   // the folder takes no write and no removal now
+        try {
+            assertEquals(507, AppRoutes.answer(null, o, "POST", "/__app/outbox/${e.id}/again", null, true).status)
+            assertEquals(507, AppRoutes.answer(null, o, "DELETE", "/__app/outbox/${e.id}", null, true).status)
+            assertEquals("refused", o.get(e.id)!!.state)   // as it was: nothing said otherwise
+        } finally {
+            box.setWritable(true)
+        }
+        assertEquals(204, AppRoutes.answer(null, o, "DELETE", "/__app/outbox/${e.id}", null, true).status)
+        assertNull(o.get(e.id))
+    }
+
     @Test fun nothingOfTheWordsOnTheDisk() {
         outbox.admit("POST", "/api/send", listOf(Outbox.HEADER to "0123456789abcdef"),
             "{\"text\":\"the words of the owner\",\"client_id\":\"0123456789abcdef\"}".toByteArray())

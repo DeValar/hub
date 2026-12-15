@@ -136,10 +136,11 @@ class FrameStoreTest {
     @Test fun aFrameTooBigForTheReaderIsNotKeptAndNothingThrowsOutOfAppend() {
         val s = FrameStore(dir, key)
         s.begin(f("snapshot", "s"))
+        assertTrue(s.append(f("patch", "before")))
         assertFalse(s.append(FrameStore.Frame("patch", ByteArray(FrameStore.MOST))))
-        assertTrue(s.append(f("patch", "after")))
+        assertFalse(s.append(f("patch", "after")))   // nothing more after it: no hole in the replay (a new begin() next)
         s.close()
-        assertEquals(listOf("snapshot s", "patch after"), said(FrameStore(dir, key).read()))
+        assertEquals(listOf("snapshot s", "patch before"), said(FrameStore(dir, key).read()))
         val r = SseFrames()
         val line = ("data: " + "x".repeat(1024 * 1024) + "\n").toByteArray()
         try {

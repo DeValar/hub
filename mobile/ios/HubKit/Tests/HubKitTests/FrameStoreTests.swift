@@ -133,10 +133,11 @@ final class FrameStoreTests: XCTestCase {
     func testAFrameTooBigForTheReaderIsNotKept() throws {
         let s = FrameStore(dir: dir, key: key)
         try s.begin(f("snapshot", "s"))
+        XCTAssertTrue(s.append(f("patch", "before")))
         XCTAssertFalse(s.append(FrameStore.Frame(event: "patch", data: Data(count: FrameStore.most))))
-        XCTAssertTrue(s.append(f("patch", "after")))
+        XCTAssertFalse(s.append(f("patch", "after")))   // nothing more after it: no hole in the replay (a new begin() next)
         s.close()
-        XCTAssertEqual(said(FrameStore(dir: dir, key: key).read()), ["snapshot s", "patch after"])
+        XCTAssertEqual(said(FrameStore(dir: dir, key: key).read()), ["snapshot s", "patch before"])
         let r = SseFrames()
         let line = Data(("data: " + String(repeating: "x", count: 1024 * 1024) + "\n").utf8)
         var refused = false
