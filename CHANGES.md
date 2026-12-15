@@ -28,6 +28,19 @@ attaches to each session's next message only what it has not seen yet; the page 
   after they appear (the view's styles now come with the page, not after it). An address of a picture or a file whose
   name holds "&" (written as `file:///…/a%26b.png`) leads to that file again: it stayed plain text, and the picture
   opened large under the name `a%26b.png`. Reload the page after the update, no restart needed.
+- Hub bus: notes a session, the hub or you write to the liaison no longer go to another hub. A message to the liaison
+  written without `--to <contact>` ("the owner asks to answer: …") used to go out whole when the liaison passed it on
+  by reference, the notes and this hub's message numbers included. Now the liaison sends only the words meant for that
+  hub (`hub bus send <contact> --text-from mN --text "…"`, checked against the message word for word), and the other
+  hub's answer still reaches the session that asked. A message written with `--to`, and your answer to the liaison's
+  question about a request, go as before. `hub send` with `--about` or `--for` next to `--to`, `--thread` or
+  `--attach` is refused instead of putting those flags into the text. Only for hubs with the bus on; takes effect after
+  `hub restart` — thanks: @DeValar (PR #175)
+
+### For sessions
+- The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
+  `--to` it sends only the words for that hub, with `--text-from mN --text "…"`. The `--to` line of `hub send --help`
+  says the text is only the words for that hub. Sessions get it after a hub restart — thanks: @DeValar (PR #175)
 
 ## 2026-12-14
 - Files over the hub bus now arrive through a relay that sits behind a proxy which sends answers in pieces (Cloudflare,
