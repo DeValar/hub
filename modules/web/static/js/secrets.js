@@ -892,13 +892,21 @@ function pinForm(kind) {
 function pinLocked() {
   const box = el("div", "sec-pin-locked");
   if (info.pin === "broken") {
-    box.append(el("p", "hint warn", t("web.secrets.pin_broken", { cmd: info.cmd || "hub" })));
+    box.append(withCommand(el("p", "hint warn"), "web.secrets.pin_broken"));
     return box;
   }
   const head = el("p", "sec-pin-head");
   head.append(icon("key"), el("span", null, t("web.secrets.pin_enter")));
-  box.append(head, pinForm("open"), el("p", "sp-h", t("web.secrets.pin_forgot", { cmd: info.cmd || "hub" })));
+  box.append(head, pinForm("open"), withCommand(el("p", "sp-h"), "web.secrets.pin_forgot"));
   return box;
+}
+
+// a catalog line that names the terminal command `<cmd> secret pin set`: the command as code
+function withCommand(p, key) {
+  const cmd = `${info.cmd || "hub"} secret pin set`, text = t(key, { cmd: info.cmd || "hub" }), at = text.indexOf(cmd);
+  if (at < 0) p.textContent = text;
+  else p.append(text.slice(0, at), el("code", null, cmd), text.slice(at + cmd.length));
+  return p;
 }
 // the search hides the secrets whose name and note do not hold it
 function filter() {
