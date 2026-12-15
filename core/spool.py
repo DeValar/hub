@@ -188,7 +188,7 @@ def recorded(journals, spool_dir):
         try:
             with open(path, "rb") as f:
                 tail = b""
-                while chunk := f.read(_CHUNK):
+                while waiting - found and (chunk := f.read(_CHUNK)):
                     tail += chunk
                     found |= waiting & {m.decode("utf-8", "replace") for m in _FIELD.findall(tail)}
                     tail = tail[-_OVERLAP:]
@@ -217,6 +217,8 @@ def take(spool_dir):
                 out.append((path, json.load(f)))
         except FileNotFoundError:
             continue   # gone since the listing
+        except (IsADirectoryError, NotADirectoryError) as e:   # a folder named *.json: no later read makes it a fact
+            set_aside(path, e.__class__.__name__)
         except OSError as e:
             # the read failed, not the file: Windows holds a fact just renamed in for a moment (a scanner), a disk or a
             # network folder fails once (EIO) — it is good as far as anyone knows; the rest wait with it (order)

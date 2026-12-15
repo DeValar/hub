@@ -178,6 +178,8 @@ class Hub:
         self.stopped_head = None   # the previous hubd's last journal line, when a rotation at start replaced it (previous_head)
         if os.path.exists(path) and (self.too_big(os.path.getsize(path)) or journal.needs_backfill(state_dir)):
             # the journal grew — the old one goes to the archive whole, the new one starts from a snapshot and a recent tail (journal.rotate)
+            journal.Journal(path)   # cut an unfinished record first: carried, its fact would stay without its rejection,
+            # and its inbox file would be found by name (spool.recorded) and never taken again
             head = self.last_head(path)
             try:
                 archived = self.rotate(journal.load_state(state_dir, decisions=True))   # the decisions before it, too
@@ -1382,7 +1384,8 @@ class Hub:
         down = self.down_since(head)   # before the pulse below: it is read from the old one
         self.beat()   # the start may take long (a snapshot, git): `hub status` reads the pulse (core/spool.stalled)
         spooled = sum(1 for p, e in spool.take(self.spool_dir)
-                      if isinstance(e, dict) and e.get("type") == "message.received" and p not in self.taken)
+                      if isinstance(e, dict) and e.get("type") == "message.received" and p not in self.taken
+                      and req_key(e) not in self.recorded_reqs)
         self.corewrite.new_pass()
         self.after_crash = self.unclean(head)
         if self.after_crash and self.stopped_head is None:

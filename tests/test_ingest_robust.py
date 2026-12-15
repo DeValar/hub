@@ -279,9 +279,8 @@ class Ingest(unittest.TestCase):
         self.assertEqual((self.count("session.rename_requested"), self.count("core.rejected")), (1, 1))
         self.assertEqual(os.listdir(self.box), [])
 
-    def test_a_fact_whose_refusal_never_reached_the_disk_is_taken_again(self):
-        # hubd died inside the record: the fact line is whole, its core.rejected is not. The start cuts the record
-        # (core/journal._repair), so the file is not in the journal by name and is taken again: one pair in the end
+    def died_inside_the_record(self):
+        """A refused fact whose hubd died between the two lines of its record: the fact is on disk, its refusal is not."""
         spool.put(self.box, "session.rename_requested", "nosuch", {"to": "x", "channel": "session", "owner": False,
                                                                      "sender": "w1"}, src="session")
         real, calls = os.write, []
@@ -298,9 +297,31 @@ class Ingest(unittest.TestCase):
         with mock.patch.object(journal.os, "write", short), self.assertRaises(Died):
             self.hub.ingest()
         self.assertEqual(self.count("core.rejected"), 0)   # the fact alone is on disk
+
+    def test_a_fact_whose_refusal_never_reached_the_disk_is_taken_again(self):
+        # hubd died inside the record: the fact line is whole, its core.rejected is not. The start cuts the record
+        # (core/journal._repair), so the file is not in the journal by name and is taken again: one pair in the end
+        self.died_inside_the_record()
         self.hub = self.again()
         self.hub.ingest()
         self.assertEqual((self.count("session.rename_requested"), self.count("core.rejected")), (1, 1))
+        self.assertEqual(os.listdir(self.box), [])
+
+    def test_a_fact_whose_refusal_never_reached_the_disk_is_taken_again_through_a_rotation_at_start(self):
+        # the start rotated the journal before cutting the record: the archive and the carried tail kept the fact
+        # without its refusal, its file was found by name and dropped, and the CLI never heard the verdict
+        self.hub.record("message.received", None, {"text": "before", **OWNER})
+        self.died_inside_the_record()
+        self.hub = Hub(self.state, types.SimpleNamespace(poll=lambda: []), rotate_bytes=1)
+        self.hub.execute = lambda a: None
+        self.assertEqual(len(journal.archives(self.state)), 1)   # the start did rotate
+        self.hub.ingest()
+        events = journal.read(self.hub.journal.path)
+        facts = [e for e in events if e["type"] == "session.rename_requested"]
+        self.assertEqual([journal.record_size(e) for e in facts], [2])
+        self.assertEqual(events[events.index(facts[0]) + 1]["type"], "core.rejected")
+        archived, = journal.archives(self.state)
+        self.assertEqual([e for e in journal.read(archived) if e["type"] == "session.rename_requested"], [])
         self.assertEqual(os.listdir(self.box), [])
 
     def test_a_file_not_deleted_is_not_taken_again_after_many_events_and_a_restart(self):
@@ -373,6 +394,14 @@ class Ingest(unittest.TestCase):
             self.assertEqual(spool.take(self.box), [])   # waits, and the one behind it waits too (order)
         self.assertEqual(self.left()[0], [])
         self.assertEqual([e["data"]["text"] for _, e in spool.take(self.box)], ["one", "two"])
+
+    def test_a_folder_named_like_a_fact_is_set_aside_at_once(self):
+        os.makedirs(os.path.join(self.box, "00000000000000000001-1-a.json"))
+        spool.put(self.box, "message.received", None, {"text": "two", **OWNER})
+        if os.name == "nt":   # Windows refuses to open a folder with PermissionError: it waits as a held file does
+            self.skipTest("POSIX error kinds")
+        self.assertEqual([e["data"]["text"] for _, e in spool.take(self.box)], ["two"])
+        self.assertEqual(self.left()[0], ["00000000000000000001-1-a.json.bad"])
 
     def test_a_read_failing_for_long_is_set_aside_and_broken_json_at_once(self):
         name = spool.put(self.box, "message.received", None, {"text": "one", **OWNER}) + ".json"
