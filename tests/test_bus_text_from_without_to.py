@@ -233,6 +233,23 @@ class AnEarlierCoresJournal(Stand, unittest.TestCase):
         self.assertEqual(daemon.Hub.started_data(fake).get("bus_verbatim"), 1)
 
 
+class TheFrame(unittest.TestCase):
+    """The frame of another hub's words a session gets says how to answer (hub send liaison --to) and no more: a line
+    about notes for the liaison made sessions send it a second note beside their answer. The core's refusal
+    (basis_without_to) and the --to line of `hub send --help` carry it."""
+
+    def test_the_frame_has_no_line_about_notes_for_the_liaison(self):
+        item = {"contact": CONTACT, "agent_from": "maps", "text": "Are the tiles ready?", "thread": "t1"}
+        for direct in (False, True):
+            out = liaison.passed(item, "bus-1", direct=direct)
+            self.assertIn(f"hub send liaison --to {CONTACT}", out)
+            self.assertNotIn("notes for the liaison", out)
+            self.assertNotIn("without --to", out)
+        for lang in ("en", "ru"):
+            self.assertNotIn("core.liaison.passed_to_only", i18n.catalog(lang))
+        self.assertIn("notes for the liaison — a separate message without --to", clihelp.load().render(["send"]))
+
+
 class Usage(unittest.TestCase):
     """The help names the pair: `hub bus --help` and the usage a wrong `hub bus` prints both carry its line."""
     LINE = i18n.t("cli.bus.usage_text_part")
