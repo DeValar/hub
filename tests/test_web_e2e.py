@@ -14690,10 +14690,17 @@ class PageInChrome(test_web.WebTest):
         # "Hubs on this computer" came with its own request and was put into the tab when it answered, pushing down everything
         # under it (the Advanced block and the line after it, 0.009 on a desktop); the frame (title, hint, room for the
         # usual one hub, the Advanced line) is there at once and the list only fills it
+        # The stand is most hubs: no "Phone" block under it. A team tree's embed names a hub-connect server, and that block,
+        # come with its own answer while the list was held, moved the line by its own height — not what is checked here
+        from unittest import mock
+        nobuild = mock.patch("core.embed.file", lambda rel, repo=None: None)
+        nobuild.start()
+        self.addCleanup(nobuild.stop)
         slow = ("const f = window.fetch; window.fetch = (u, o) => String(u).includes('/api/instances') "
                 "? new Promise((go) => setTimeout(() => go(f(u, o)), 1500)) : f(u, o);")
         probe = ("(() => { const w = document.querySelector('.instances-wrap'); if (!w) return null; const hint = [...document.querySelectorAll('.settings-groups > p.hint')].pop(); "
-                 "return [!!w.querySelector('.inst-wait'), !!w.querySelector('section.instances:not(.inst-wait)'), hint ? Math.round(hint.getBoundingClientRect().top) : null]; })()")
+                 "return [!!w.querySelector('.inst-wait'), !!w.querySelector('section.instances:not(.inst-wait)'), hint ? Math.round(hint.getBoundingClientRect().top) : null, "
+                 "document.querySelector('.phone-wrap')?.childElementCount ?? 0]; })()")
         got = self.page({"go": f"http://127.0.0.1:{self.port}/#/settings/general", "look": None, "init": slow},
                         {"until": "!!document.querySelector('.instances-wrap .inst-wait')", "ms": 6000}, {"eval": probe},
                         {"until": "!!document.querySelector('.instances-wrap section.instances:not(.inst-wait)')", "ms": 8000}, {"eval": probe})
@@ -14701,6 +14708,7 @@ class PageInChrome(test_web.WebTest):
         before, after = got[2]["eval"], got[4]["eval"]
         self.assertEqual(before[:2], [True, False], before)    # the frame, not the list yet
         self.assertEqual(after[:2], [False, True], after)      # the list came, the frame is gone
+        self.assertEqual([before[3], after[3]], [0, 0], (before, after))   # nothing else came into the tab meanwhile
         # the line under the block is where the frame put it, give or take the one row the frame keeps room for (this test hub lists no hub)
         self.assertLessEqual(abs(after[2] - before[2]), 70, (before, after))
 
