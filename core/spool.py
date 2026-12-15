@@ -161,8 +161,44 @@ def set_aside(path, why):
         pass
 
 
-HELD = 10   # seconds: the OS has refused to open a file for this long without a break - it is not a moment's hold, set it aside
-_held = {}  # path -> when (monotonic) the OS first refused to open it, in a row
+FIELD = "spool"   # the event field with the name of the inbox file a fact came from (hubd writes it: core/daemon.spooled)
+_FIELD = re.compile(rb'"spool":"([^"\\]+)"')
+_CHUNK = 8 << 20   # bytes of a journal read at a time by recorded
+_OVERLAP = 512     # bytes a chunk keeps of the one before: a field cut by the chunk's edge is whole in the next
+
+
+def name_of(path):
+    """What the journal keeps of an inbox file (FIELD): its name without .json, unique per file (time, pid, random)."""
+    return os.path.basename(path)[:-len(".json")]
+
+
+def recorded(journals, spool_dir):
+    """Paths of the inbox files waiting now whose facts these journals already hold (by FIELD): hubd died between the
+    write and the deletion, or the OS held the file (Windows) past a restart. The file, not its words: two sends of the
+    same text are two files, a req label is not on every fact (a chat message), and the tail of the journal is no
+    bound (a rotation ends it with a snapshot of megabytes). One pass over each journal, only when something waits."""
+    try:
+        waiting = {name_of(n) for n in os.listdir(spool_dir) if n.endswith(".json")}
+    except FileNotFoundError:
+        return set()
+    found = set()
+    for path in journals:
+        if not waiting - found:
+            break
+        try:
+            with open(path, "rb") as f:
+                tail = b""
+                while waiting - found and (chunk := f.read(_CHUNK)):
+                    tail += chunk
+                    found |= waiting & {m.decode("utf-8", "replace") for m in _FIELD.findall(tail)}
+                    tail = tail[-_OVERLAP:]
+        except OSError:   # an archive gone or held: what it would have said is not known — the fact is taken as new
+            continue
+    return {os.path.join(spool_dir, n + ".json") for n in found}
+
+
+HELD = 10   # seconds: the OS has refused to read a file for this long without a break - it is not a moment's hold, set it aside
+_held = {}  # path -> when (monotonic) the OS first refused to read it, in a row
 
 
 def take(spool_dir):
@@ -179,18 +215,24 @@ def take(spool_dir):
         try:
             with open(path, encoding="utf-8") as f:
                 out.append((path, json.load(f)))
-        except PermissionError:
-            # Windows: a fact just renamed in is held for a moment (a scanner): it is good; the rest wait with it (order)
-            if time.monotonic() - _held.setdefault(path, time.monotonic()) < HELD:
-                break
-            set_aside(path, f"the OS has not let it be opened for {HELD} s")
-            if not os.path.exists(path):
-                del _held[path]   # still there (the rename was refused too): the next pass tries again, no new wait
-        except (OSError, ValueError):
+        except FileNotFoundError:
+            continue   # gone since the listing
+        except (IsADirectoryError, NotADirectoryError, ValueError):
+            # a broken file (not JSON, not UTF-8) or a folder named *.json - no later read makes it a fact: it must not
+            # block the queue
             try:
-                os.replace(path, path + ".bad")  # a broken file must not block the queue
+                os.replace(path, path + ".bad")
             except OSError:
                 pass   # Windows: the file is held — the next pass will try again
+            _held.pop(path, None)
+        except OSError as e:
+            # the read failed, not the file: Windows holds a fact just renamed in for a moment (a scanner), a disk or a
+            # network folder fails once (EIO) — it is good as far as anyone knows; the rest wait with it (order)
+            if time.monotonic() - _held.setdefault(path, time.monotonic()) < HELD:
+                break
+            set_aside(path, f"the OS has not let it be read for {HELD} s ({e.__class__.__name__})")
+            if not os.path.exists(path):
+                del _held[path]   # still there (the rename was refused too): the next pass tries again, no new wait
         else:
             _held.pop(path, None)
     return out

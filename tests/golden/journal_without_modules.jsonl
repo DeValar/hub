@@ -16,7 +16,7 @@
 {"seq":16,"ts":1004.0,"src":"core","type":"session.started","entity":"b","data":{}}
 {"seq":17,"ts":1004.25,"src":"core","type":"host.done","entity":"b","data":{"do":"type","message":"m15","attempt":1,"result":"sent"}}
 {"seq":18,"ts":1004.5,"src":"core","type":"timer.fired","entity":"m11","data":{"attempt":1,"n":1}}
-{"seq":19,"ts":1004.75,"src":"hook","type":"session.compacted","entity":"b","data":{"trigger":"auto"}}
+{"seq":19,"ts":1004.75,"src":"hook","type":"session.compacted","entity":"b","data":{"trigger":"auto"},"spool":"00000000000001004750-1-a"}
 {"seq":20,"ts":1005.0,"src":"core","type":"owner.away","entity":null,"data":{"until":null,"channel":"cli","owner":true}}
 {"seq":21,"ts":1005.25,"src":"core","type":"session.renamed","entity":"b","data":{"to":"c","channel":"cli","owner":true},"record":2}
 {"seq":22,"ts":1005.5,"src":"core","type":"core.rejected","entity":"b","data":{"of":21,"type":"session.renamed","reason":"the session has a question, background or a queue — it is renamed once it is free","l10n":[[0,81,"core.reducer.rename_busy",{}]]}}

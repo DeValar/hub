@@ -9,7 +9,7 @@ import types
 import unittest
 from unittest import mock
 
-from core import journal, spool
+from core import daemon, journal, spool
 from core.daemon import Hub
 
 OWNER = {"channel": "cli", "owner": True}
@@ -234,6 +234,207 @@ class Ingest(unittest.TestCase):
         self.hub.collect()
         self.assertEqual(self.count("message.received"), 1)
         self.assertEqual(os.listdir(self.box), [])
+
+    def died_before_the_drop(self):
+        """Ingest with hubd dying right after the fact is in the journal, before its file is deleted (a kill, a power cut)."""
+        class Died(BaseException):
+            pass
+        with mock.patch.object(Hub, "drop", side_effect=Died):
+            with self.assertRaises(Died):
+                self.hub.ingest()
+
+    def texts(self, text):
+        return [e for e in journal.read(self.hub.journal.path) if e["data"].get("text") == text]
+
+    def test_a_telegram_message_recorded_right_before_a_crash_is_not_taken_again(self):
+        # a chat message carries no req: the start found nothing to match it by and wrote it a second time, with no
+        # second poll of Telegram needed
+        spool.put(self.box, "message.received", None, {"text": "hi", "tg": {"chat": 7, "id": 41}, **OWNER},
+                  src="telegram")
+        self.died_before_the_drop()
+        self.hub = self.again()
+        self.hub.ingest()
+        self.assertEqual(len(self.texts("hi")), 1)
+        self.assertEqual(len(self.hub.state["messages"]), 1)
+        self.assertEqual(os.listdir(self.box), [])
+
+    def test_two_files_with_the_same_text_are_two_messages_across_a_crash(self):
+        # the file is what is taken once, not its words: two sends of the same text are two messages
+        for _ in range(2):
+            spool.put(self.box, "message.received", None, {"text": "same", **OWNER})
+        self.died_before_the_drop()   # the first is in the journal, its file stays; the second is not taken yet
+        self.hub = self.again()
+        self.hub.ingest()
+        self.assertEqual(len(self.texts("same")), 2)
+        self.assertEqual(len(self.hub.state["messages"]), 2)
+        self.assertEqual(os.listdir(self.box), [])
+
+    def test_a_refused_fact_recorded_right_before_a_crash_is_not_refused_again(self):
+        # the fact and the core's refusal are one record: the next start must not write the pair again
+        spool.put(self.box, "session.rename_requested", "nosuch", {"to": "x", "channel": "session", "owner": False,
+                                                                     "sender": "w1"}, src="session")
+        self.died_before_the_drop()
+        self.hub = self.again()
+        self.hub.ingest()
+        self.assertEqual((self.count("session.rename_requested"), self.count("core.rejected")), (1, 1))
+        self.assertEqual(os.listdir(self.box), [])
+
+    def died_inside_the_record(self):
+        """A refused fact whose hubd died between the two lines of its record: the fact is on disk, its refusal is not."""
+        spool.put(self.box, "session.rename_requested", "nosuch", {"to": "x", "channel": "session", "owner": False,
+                                                                     "sender": "w1"}, src="session")
+        real, calls = os.write, []
+
+        class Died(BaseException):
+            pass
+
+        def short(fd, data):
+            calls.append(1)
+            if len(calls) > 1:
+                raise Died
+            line = bytes(data)
+            return real(fd, line[:line.index(b"\n") + 1])
+        with mock.patch.object(journal.os, "write", short), self.assertRaises(Died):
+            self.hub.ingest()
+        self.assertEqual(self.count("core.rejected"), 0)   # the fact alone is on disk
+
+    def test_a_fact_whose_refusal_never_reached_the_disk_is_taken_again(self):
+        # hubd died inside the record: the fact line is whole, its core.rejected is not. The start cuts the record
+        # (core/journal._repair), so the file is not in the journal by name and is taken again: one pair in the end
+        self.died_inside_the_record()
+        self.hub = self.again()
+        self.hub.ingest()
+        self.assertEqual((self.count("session.rename_requested"), self.count("core.rejected")), (1, 1))
+        self.assertEqual(os.listdir(self.box), [])
+
+    def test_a_fact_whose_refusal_never_reached_the_disk_is_taken_again_through_a_rotation_at_start(self):
+        # the start rotated the journal before cutting the record: the archive and the carried tail kept the fact
+        # without its refusal, its file was found by name and dropped, and the CLI never heard the verdict
+        self.hub.record("message.received", None, {"text": "before", **OWNER})
+        self.died_inside_the_record()
+        self.hub = Hub(self.state, types.SimpleNamespace(poll=lambda: []), rotate_bytes=1)
+        self.hub.execute = lambda a: None
+        self.assertEqual(len(journal.archives(self.state)), 1)   # the start did rotate
+        self.hub.ingest()
+        events = journal.read(self.hub.journal.path)
+        facts = [e for e in events if e["type"] == "session.rename_requested"]
+        self.assertEqual([journal.record_size(e) for e in facts], [2])
+        self.assertEqual(events[events.index(facts[0]) + 1]["type"], "core.rejected")
+        archived, = journal.archives(self.state)
+        self.assertEqual([e for e in journal.read(archived) if e["type"] == "session.rename_requested"], [])
+        self.assertEqual(os.listdir(self.box), [])
+
+    def test_a_file_not_deleted_is_not_taken_again_after_many_events_and_a_restart(self):
+        # Windows held the file past the restart: the start looked for its req in the last 200 events only
+        spool.put(self.box, "message.received", None, {"text": "hi", "req": "r1", **OWNER})
+        with mock.patch.object(daemon.os, "unlink", side_effect=PermissionError(13, "in use")):
+            self.hub.ingest()
+            for i in range(250):
+                self.hub.record("message.received", None, {"text": f"other {i}", **OWNER})
+        self.hub = self.again()
+        self.hub.ingest()
+        self.assertEqual(len(self.texts("hi")), 1)
+        self.assertEqual(os.listdir(self.box), [])
+
+    def test_a_fact_before_a_large_snapshot_is_not_taken_again(self):
+        # the journal's last line is a snapshot of megabytes: the start read only its tail (1 MiB) and saw no fact
+        spool.put(self.box, "message.received", None, {"text": "hi", "req": "r1", **OWNER})
+        self.died_before_the_drop()
+        self.hub.state["pad"] = "x" * (2 << 20)
+        self.hub.snapshot("periodic")
+        self.hub = self.again()
+        self.hub.ingest()
+        self.assertEqual(len(self.texts("hi")), 1)
+        self.assertEqual(os.listdir(self.box), [])
+
+    def test_a_fact_carried_by_a_rotation_at_start_is_not_taken_again(self):
+        # the start rotates a big journal: the new one ends with the "rotate" snapshot of the whole state (52 MB on
+        # a live hub), and the tail the start read held nothing but its end
+        spool.put(self.box, "message.received", None, {"text": "hi", "tg": {"chat": 7, "id": 41}, **OWNER},
+                  src="telegram")
+        self.died_before_the_drop()
+        self.hub.state["pad"] = "x" * (2 << 20)
+        self.hub.snapshot("periodic")
+        self.hub = Hub(self.state, types.SimpleNamespace(poll=lambda: []), rotate_bytes=1 << 20)
+        self.hub.execute = lambda a: None
+        self.assertEqual(len(journal.archives(self.state)), 1)   # the start did rotate
+        self.hub.ingest()
+        self.assertEqual(len(self.texts("hi")), 1)
+        self.assertEqual(os.listdir(self.box), [])
+
+    def test_a_file_held_through_a_rotation_and_a_restart_is_not_taken_again(self):
+        # the file outlived a rotation on the fly whose tail no longer carries its fact: the archive has it
+        spool.put(self.box, "message.received", None, {"text": "hi", **OWNER})
+        with mock.patch.object(daemon.os, "unlink", side_effect=PermissionError(13, "in use")):
+            self.hub.ingest()
+            for i in range(5):
+                self.hub.record("message.received", None, {"text": f"other {i}", **OWNER})
+            with mock.patch.object(journal, "KEEP", 2), mock.patch.object(journal, "PER_SESSION", 0):
+                self.hub.rotate(journal.load_state(self.state))
+        self.assertEqual(self.texts("hi"), [])   # not carried
+        self.hub = self.again()
+        self.hub.ingest()
+        self.hub.record("message.received", None, {"text": "after", **OWNER})
+        archived, = journal.archives(self.state)
+        self.assertEqual(len([e for e in journal.read(archived) + journal.read(self.hub.journal.path)
+                              if e["data"].get("text") == "hi"]), 1)
+        self.assertEqual(os.listdir(self.box), [])
+
+    def test_an_io_error_on_reading_a_good_file_does_not_set_it_aside(self):
+        # one failed read (EIO, a network folder) moved a good command to .bad: nobody decided it
+        name = spool.put(self.box, "message.received", None, {"text": "one", **OWNER}) + ".json"
+        spool.put(self.box, "message.received", None, {"text": "two", **OWNER})
+        real = open
+
+        def failing(path, *args, **kw):
+            if os.path.basename(str(path)) == name:
+                raise OSError(5, "Input/output error", path)
+            return real(path, *args, **kw)
+        with mock.patch("builtins.open", failing):
+            self.assertEqual(spool.take(self.box), [])   # waits, and the one behind it waits too (order)
+        self.assertEqual(self.left()[0], [])
+        self.assertEqual([e["data"]["text"] for _, e in spool.take(self.box)], ["one", "two"])
+
+    def test_a_folder_named_like_a_fact_is_set_aside_at_once(self):
+        os.makedirs(os.path.join(self.box, "00000000000000000001-1-a.json"))
+        spool.put(self.box, "message.received", None, {"text": "two", **OWNER})
+        if os.name == "nt":   # Windows refuses to open a folder with PermissionError: it waits as a held file does
+            self.skipTest("POSIX error kinds")
+        self.assertEqual([e["data"]["text"] for _, e in spool.take(self.box)], ["two"])
+        self.assertEqual(self.left()[0], ["00000000000000000001-1-a.json.bad"])
+
+    def test_a_read_failing_for_long_is_set_aside_and_broken_json_at_once(self):
+        name = spool.put(self.box, "message.received", None, {"text": "one", **OWNER}) + ".json"
+        self.raw("99999999999999999999-1-z.json", '{"type": "message.received", "data": {"te')
+        path = os.path.join(self.box, name)
+        real = open
+
+        def failing(p, *args, **kw):
+            if os.path.basename(str(p)) == name:
+                raise OSError(5, "Input/output error", p)
+            return real(p, *args, **kw)
+        with mock.patch("builtins.open", failing):
+            spool.take(self.box)
+            spool._held[path] = time.monotonic() - spool.HELD - 1
+            self.assertEqual(spool.take(self.box), [])
+        self.assertEqual(self.left(), ([name + ".bad", "99999999999999999999-1-z.json.bad"], []))
+
+    def test_start_does_not_count_messages_already_in_the_journal_as_waiting(self):
+        # the bot tells the owner how many messages waited for the core: one recorded before the crash did not wait
+        spool.put(self.box, "message.received", None, {"text": "by name", **OWNER})
+        self.died_before_the_drop()
+        spool.put(self.box, "message.received", None, {"text": "by req", "req": "r9", **OWNER})
+        (path, item), = [(p, e) for p, e in spool.take(self.box) if e["data"]["text"] == "by req"]
+        self.hub.record(item["type"], None, item["data"], src="cli")   # as an earlier core wrote it: no file name
+        spool.put(self.box, "message.received", None, {"text": "new", **OWNER})
+        h = self.hub = self.again()
+        h.load_catalog = h.load_news = h.ingest = h.ensure_hub = h.ensure_dev = h.reap = h.reconcile = lambda: None
+        try:
+            h.start()
+        except Exception:  # noqa: BLE001 — only core.started matters here
+            pass
+        (ev,) = [e for e in journal.read(h.journal.path) if e["type"] == "core.started"]
+        self.assertEqual(ev["data"]["spooled"], 1)
 
     def test_a_lone_surrogate_is_written_and_folded_the_same(self):
         spool.put(self.box, "session.requested", "a", {"cwd": "/w", "session_id": "s-a", **OWNER})

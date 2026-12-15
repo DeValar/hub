@@ -174,6 +174,9 @@ class Hub:
         self.spool_dir = os.path.join(state_dir, "spool")
         os.makedirs(self.spool_dir, exist_ok=True)
         path = os.path.join(state_dir, "journal.jsonl")
+        # first: it cuts an unfinished record (core/journal._repair) — a rotation below would carry its fact without the
+        # rejection, and the fact's inbox file, found by name (spool.recorded), would never be taken again
+        self.journal = journal.Journal(path)
         self.carried = journal.carried_bytes(path)
         self.stopped_head = None   # the previous hubd's last journal line, when a rotation at start replaced it (previous_head)
         if os.path.exists(path) and (self.too_big(os.path.getsize(path)) or journal.needs_backfill(state_dir)):
@@ -182,20 +185,23 @@ class Hub:
             try:
                 archived = self.rotate(journal.load_state(state_dir, decisions=True))   # the decisions before it, too
                 if archived:   # None: no whole event, nothing moved and no "rotate" snapshot — the journal is the old one
-                    self.stopped_head = head
+                    # the new file: its numbers go on from its "rotate" snapshot
+                    self.journal, self.stopped_head = journal.Journal(path), head
                     print(f"hubd: journal moved to {archived}", flush=True)
             except OSError as e:   # Windows: a reader holds the journal — start on it as it is, the tick tries again (rotate_if_big)
                 self.rotate_retry = self.clock() + RETRY_EVERY
                 print(f"hubd: journal not moved — {e.__class__.__name__}: {e}; retrying in {RETRY_EVERY} s", flush=True)
-        self.journal = journal.Journal(path)
         self.snapshot_end = self.journal_size()   # where the events since the last snapshot start (snapshot_due)
         # (type, request label data.req) of the latest facts: an inbox file whose fact was recorded right before hubd died is still
-        # in the inbox (spooled). With the type: cli.gave_up carries the label of the command it waited for
+        # in the inbox (spooled) — for facts an earlier core wrote without the file's name (spool.FIELD; the taken below
+        # finds the rest). With the type: cli.gave_up carries the label of the command it waited for
         self.recorded_reqs = {req_key(e) for e in journal.read_tail(path, 1 << 20)[-200:]} - {None}
         # (session, mark) of the turns whose start the host put for a cut core hook (collect): that hook, if it outlived
         # its timeout, writes the same start late — it is not written again (spooled)
         self.taken_by_host = {}
-        self.taken = set()   # inbox files whose facts are recorded but the files themselves were not deleted (Windows: the file is held)
+        # inbox files whose facts are recorded but the files themselves were not deleted (Windows: the file is held) —
+        # from the start: those of a previous hubd, found by name in this journal and the one before it (a rotation)
+        self.taken = spool.recorded([path, *journal.archives(state_dir)[-1:]], self.spool_dir)
         self.checked = [0, None]   # inbox facts checked by core/admit.py since the last spool.checked, and since when
         self.state = journal.load_state(state_dir, decisions=True)
         self.spare, self.spare_of = None, None   # spare state for rolling back a fold (fold)
@@ -409,18 +415,17 @@ class Hub:
         if (self.state_retry is not None and self.clock() >= self.state_retry) or self.state_due():
             self.save_state()
 
-    def record(self, type, entity=None, data=None, src="core", by=None, deny=None, dedup=None):
+    def record(self, type, entity=None, data=None, src="core", by=None, deny=None, dedup=None, file=None):
         """A fact into the journal. by — a fact of a module with core.write (a label in the line), deny — an inbox rejection without folding the fact
         (core/corewrite.py); dedup — the repeat key of a module fact (hubmod.fact, core/modstate._scope); without modules —
-        the previous path."""
+        the previous path. file — the inbox file it came from (spool.FIELD): a restart does not take that file again."""
         self.since_snapshot = getattr(self, "since_snapshot", 0) + 1
         if self.snapshot_due() == "periodic":
             self.snapshot("periodic")
         if type == "turn.started" and isinstance(data, dict):
             data = self.turn_cause(entity, data)
         ev = self.journal.event(type, entity, data, src=src, ts=self.clock(), dedup=dedup)
-        if by is not None:
-            ev["by"] = by
+        ev.update({k: v for k, v in (("by", by), (spool.FIELD, file)) if v is not None})
         mod = self.corewrite.interceptor(ev) if self.corewrite.on() else None
         if mod is None and by is None and deny is None:
             actions = self.fold_write(ev)[0]
@@ -1376,8 +1381,8 @@ class Hub:
         head = self.previous_head()   # one read of the journal's end: a stop snapshot is a line of megabytes
         down = self.down_since(head)   # before the pulse below: it is read from the old one
         self.beat()   # the start may take long (a snapshot, git): `hub status` reads the pulse (core/spool.stalled)
-        spooled = sum(1 for _, e in spool.take(self.spool_dir)
-                      if isinstance(e, dict) and e.get("type") == "message.received")
+        spooled = sum(1 for p, e in spool.take(self.spool_dir) if isinstance(e, dict) and e.get("type") == "message.received"
+                      and p not in self.taken and req_key(e) not in self.recorded_reqs)
         self.corewrite.new_pass()
         self.after_crash = self.unclean(head)
         if self.after_crash and self.stopped_head is None:
@@ -3200,7 +3205,7 @@ class Hub:
         flag = self.admit(asked, item.get("entity"), data, src) if checking else None
         if flag and admit.mode(self.state) == "refuse" and not forged:
             deny = flag   # refuse mode: the fact and its core.rejected — the fold does not apply it, the CLI prints why
-        ev = self.record(kind, item.get("entity"), data, src=src, by=by, deny=deny, dedup=dedup)
+        ev = self.record(kind, item.get("entity"), data, src=src, by=by, deny=deny, dedup=dedup, file=spool.name_of(path))
         if checking:   # checked: counted (the time is the fact's write time: no extra call to the core clock)
             self.checked = [self.checked[0] + 1, ev["ts"] if self.checked[1] is None else self.checked[1]]
         if flag:   # both modes (core/admit.py): next to the fact — why it fails the check (statistics count it)
