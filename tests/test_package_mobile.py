@@ -389,12 +389,13 @@ class LoadingScreen(unittest.TestCase):
         placed = self.body(kt, "private fun onScreenWhenPlaced()")
         self.assertIn("if (!insetsIn || container.isLayoutRequested) return true", placed)
         self.assertLess(placed.index("                unplaced()"), placed.index("host.onScreen()"))
-        # the wait is taken off the observer it was put on (after a detach the view's own observer is another one), and
-        # also when the window is hidden or ended before that frame: not left on the activity's, holding the window
+        # the wait is taken off the observer it was put on (after a detach the view's own observer is another one) and off
+        # the container's own now (one put on a floating observer, before the attach, has moved to the window's), also
+        # when the window is hidden or ended before that frame: not left on the activity's, holding the window
         self.assertIn("placing = tree to listener", placed)
         unplaced = self.body(kt, "private fun unplaced()")
-        self.assertIn("if (tree.isAlive) tree.removeOnPreDrawListener(listener)", unplaced)
-        self.assertNotIn("container.viewTreeObserver.removeOnPreDrawListener", kt)
+        self.assertIn("for (t in listOf(tree, container.viewTreeObserver)) if (t.isAlive) t.removeOnPreDrawListener(listener)",
+                      unplaced)
         self.assertIn("unplaced()", self.body(kt, "fun hide()"))
         self.assertIn("hide()", self.body(kt, "fun destroy()"))
         # iOS has the same rule: the plates at the strip the page will leave (pageMenus), not 32 lower first

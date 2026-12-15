@@ -416,14 +416,16 @@ class HubWindow(
         placing = tree to listener
     }
 
-    /** The wait for the first placed frame, if any: taken off the observer it was put on (a window hidden or ended before
+    /** The wait for the first placed frame, if any: taken off the observers that may hold it (a window hidden or ended before
      *  that frame must not leave it on the activity's, running every frame and holding the window). */
     private var placing: Pair<ViewTreeObserver, ViewTreeObserver.OnPreDrawListener>? = null
 
+    /** From the observer it was put on and from the container's own now: one taken before the container was attached is
+     *  a floating one, merged into the window's at the attach (its listeners move there, it is no longer alive). */
     private fun unplaced() {
         val (tree, listener) = placing ?: return
         placing = null
-        if (tree.isAlive) tree.removeOnPreDrawListener(listener)
+        for (t in listOf(tree, container.viewTreeObserver)) if (t.isAlive) t.removeOnPreDrawListener(listener)
     }
 
     /** Off the screen, alive: the page goes on hidden (its stream lets go after a while, api.js), shown again by show(). */
