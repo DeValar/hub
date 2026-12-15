@@ -110,26 +110,32 @@ class MainActivity : BridgeActivity() {
     fun uncover(fade: Boolean) {
         val c = cover ?: return
         cover = null
-        val gone = { (c.parent as? ViewGroup)?.removeView(c); paintBackground() }
+        val gone = { fading = null; (c.parent as? ViewGroup)?.removeView(c); paintBackground() }
         if (!fade) { gone(); return }
         // over the shell's own screen the window's ground goes from the cover's to the shell's with the fade, the bars too:
-        // not at its end at once
-        val from = c.ground
-        val to = getColor(R.color.hub_launch_background)
+        // not at its end at once. Both colours are taken in each frame: a day/night switch during the fade
+        // (onConfigurationChanged) gives the rest of it the new ones
+        fading = c
         c.animate().alpha(0f).setDuration(LoadingView.FADE).setInterpolator(DecelerateInterpolator())
-            .setUpdateListener { a -> if (from != null) windowGround.color = ArgbEvaluator().evaluate(a.animatedFraction, from, to) as Int }
+            .setUpdateListener { a ->
+                c.ground?.let { windowGround.color = BLEND.evaluate(a.animatedFraction, it, getColor(R.color.hub_launch_background)) as Int }
+            }
             .withEndAction { gone() }.start()
     }
 
+    /** The launch's cover on its way out (uncover's fade): it follows a day/night switch as the cover does. */
+    private var fading: SkeletonView? = null
+
     companion object {
         const val COVER_LIMIT = 8000L
+        private val BLEND = ArgbEvaluator()
     }
 
     // the manifest keeps the activity through a day/night switch (uiMode), so the colour is taken again then (after the
     // bridge's SystemBars, which paints the theme's ground in super's call)
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        cover?.dark = night()   // the launch's cover shown through the switch takes the new ground and plates
+        (cover ?: fading)?.dark = night()   // the launch's cover shown through the switch (or fading) takes the new ground and plates
         paintBackground()
     }
 

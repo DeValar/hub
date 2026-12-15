@@ -425,14 +425,20 @@ class LoadingScreen(unittest.TestCase):
     def test_the_launch_covers_ground_follows_its_fade_and_the_night(self):
         # Android: over the shell's own screen the window's ground (the bars' places) goes from the cover's to the shell's
         # with the cover's fade, frame by frame, not at its end; a day/night switch while the cover shows (the activity is
-        # kept through it) gives the cover and the window the night's ground or the day's
+        # kept through it) gives the cover and the window the night's ground or the day's — also during the fade: both
+        # colours are taken in each of its frames, the fading cover follows the switch, one evaluator for all
         main = self.read("android", "app", "src", "main", "java", "com", "icons8", "hub", "mobile", "MainActivity.kt")
         uncover = self.body(main, "fun uncover(fade: Boolean)")
         fade = uncover[uncover.index("c.animate()"):]
-        self.assertIn("windowGround.color = ArgbEvaluator().evaluate(a.animatedFraction, from, to) as Int", fade)
+        self.assertIn("c.ground?.let { windowGround.color = BLEND.evaluate(a.animatedFraction, it, "
+                      "getColor(R.color.hub_launch_background)) as Int }", fade)
+        self.assertNotIn("ArgbEvaluator()", fade)
+        self.assertIn("private val BLEND = ArgbEvaluator()", main)
         self.assertLess(fade.index(".setUpdateListener"), fade.index(".withEndAction { gone() }"))
+        self.assertLess(uncover.index("fading = c"), uncover.index("c.animate()"))
+        self.assertIn("fading = null", uncover[:uncover.index("if (!fade)")])
         changed = self.body(main, "override fun onConfigurationChanged(newConfig: Configuration)")
-        self.assertLess(changed.index("cover?.dark = night()"), changed.index("paintBackground()"))
+        self.assertLess(changed.index("(cover ?: fading)?.dark = night()"), changed.index("paintBackground()"))
         sk = self.read(self.HUB, "SkeletonView.kt")
         self.assertIn("val ground: Int? get() = spec?.let { if (dark) it.groundDark else it.groundLight }", sk)
         setter = sk[sk.index("    var dark = dark\n"):]
