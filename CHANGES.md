@@ -62,6 +62,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   for a moment: the session comes back a little later in the same conversation instead of starting a new one, and
   the links of its other conversations stay. A damaged list is kept next to the new one as
   `codex-threads.json.damaged-…`. Takes effect after `hub restart`
+- Clean theme: a click on an external hub (or another row under "Asleep or failed") is no longer lost when the session
+  list redraws at that moment. "New group" and "Sort into groups" stay in place instead of jumping to the bottom of the
+  list for a frame and pulling the rows below up under the cursor. Reload the page, no restart needed — thanks:
+  @eniwito (PR #194)
 - Settings → Secrets has a PIN of its own, apart from the hub's password. Set it once in the red band on top of the tab
   (4 to 12 digits): from then on the tab opens only after the PIN, and the hub's server itself refuses the list, "Copy"
   and changes to a browser that has not entered it. It stays open 15 minutes after your last action in the tab; "Lock"

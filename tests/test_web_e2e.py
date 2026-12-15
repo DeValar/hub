@@ -31693,6 +31693,40 @@ class CleanTheme(PageInChrome):
         self.assertEqual(len(set(seen["frames"])), 1, f"the card changed its height between frames: {seen['frames']}")
         self.assertEqual(seen["shifts"], [], "the browser reports the card moving")
 
+    def test_the_group_tools_are_in_place_before_the_first_frame_of_a_sidebar_redraw(self):
+        # the owner's click on an external hub row was lost: every redraw of the list the core makes puts "New group / Sort / Reset"
+        # (.g-tools) last, Clean moves them above "Asleep or failed" — in the frame sweep, a frame later. For that frame the rows
+        # below stood about 90 px off: a press landed on the neighbour row, the release on its own row, and the click went to the
+        # list. Input is handled between a redraw and the next frame, so the moment that counts is a task after the redraw's
+        # microtasks, with the frames made slow (150 ms, as a busy machine draws them): nothing may have moved by then.
+        # The path is a person's: the page open, the core's snapshots arriving (the owner's session works, a turn at a time)
+        self.stop_executor_stand()
+        self.ev("session.requested", "nap", session_id="s-n", cwd="/w", executor=True, raised_by="hub")
+        self.ev("session.started", "nap", session_id="s-n")
+        self.ev("session.close_requested", "nap", retire=True)
+        self.ev("session.exited", "nap", why="sleep")
+        slow = ("{ window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 150); }")
+        record = ("{ const look = () => { const l = document.getElementById('list'), t = l && l.querySelector(':scope > .g-tools'),"
+                  " r = l && l.querySelector(':scope > details.resting'); return t && r ? [t.nextElementSibling === r,"
+                  " Math.round(r.getBoundingClientRect().top)] : [!!t, !!r, l && [...l.children].map((c) => c.className || c.tagName)]; }; window.__seen = [];"
+                  " new MutationObserver((ms) => { if (!window.__watch || !ms.some((m) => m.target.closest && m.target.closest('#list'))) return;"
+                  " setTimeout(() => window.__seen.push(look()), 0); }).observe(document, { childList: true, subtree: true }); }")
+        local = {"local": {"hub.theme": json.dumps({"id": "core:clean-light"}), "hub.sidebar": "all"}}
+        self.page({"size": [1440, 900]}, {"go": "about:blank"}, local,
+                  {"go": f"http://127.0.0.1:{self.port}/#/", "look": None, "init": slow + ";" + record},
+                  {"until": "!!document.querySelector('#list > .g-tools') && !!document.querySelector('#list > details.resting')", "ms": 8000},
+                  {"sleep": 1500}, {"eval": "(window.__watch = true, window.__seen = [], 1)"})
+        for n in range(3):   # a snapshot a turn; the page redraws at most once a second, so wait between them
+            self.ev("turn.started", "maps", marker=None, prompt_head=f"work {n}")
+            self.page({"sleep": 1400})
+            self.ev("turn.result", "maps", text="ok", context=1000 + n)
+            self.page({"sleep": 1400})
+        got = self.page({"eval": "JSON.stringify(window.__seen)"})
+        seen = json.loads(got[-1]["eval"])
+        self.assertTrue(seen, "no redraw of the list was seen: the test measures nothing")
+        self.assertTrue(all(s and s[0] for s in seen), f"the group tools stood after 'Asleep or failed' in a task after a redraw: {seen}")
+        self.assertEqual(len({s[1] for s in seen}), 1, f"the rows below moved between redraws: {seen}")
+
     def test_clean_asks_for_its_fonts_from_the_head_so_a_chat_is_not_laid_out_twice(self):
         # the owner (10.12): everything jumps when a chat opens in the app. One of the jumps: the fonts of Clean were asked for by
         # the CSS only when the first text was laid out; the rows stood in the fallback face and were drawn again in Geist when
