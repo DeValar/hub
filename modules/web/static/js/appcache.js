@@ -9,6 +9,7 @@
 // ROWS rows each, as many as fit; written SAVE_MS after a change and at once when the page is hidden (the app went to the
 // background, another hub's window came over it).
 import { S } from "./state.js";
+import { markState } from "./appstate.js";
 import { keptFeeds, seedFeeds } from "./timeline.js";
 
 export const KEY = "hub.first_screen.v2";
@@ -102,6 +103,7 @@ export function restore() {
   S.fromCache = true;
   seedFeeds(Array.isArray(kept.feeds) ? kept.feeds : [], S.snap);
   root.classList.add("from-cache");
+  markState();
   return true;
 }
 
@@ -110,4 +112,5 @@ export function live() {
   if (!S.fromCache) return;
   S.fromCache = false;
   root.classList.remove("from-cache");
+  markState();
 }

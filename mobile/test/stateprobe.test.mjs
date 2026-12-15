@@ -22,18 +22,25 @@ function probe(file, head) {
   throw new Error(`the end of the probe in ${file}`);
 }
 
+const IOS = "ios/App/App/Hub/HubWindow.swift", ANDROID = "android/app/src/main/java/com/icons8/hub/mobile/hubview/HubWindow.kt";
 const SOURCES = {
-  ios: probe("ios/App/App/Hub/HubWindow.swift", "static let stateProbe ="),
-  android: probe("android/app/src/main/java/com/icons8/hub/mobile/hubview/HubWindow.kt", "const val STATE_PROBE ="),
+  ios: probe(IOS, "static let stateProbe ="),
+  android: probe(ANDROID, "const val STATE_PROBE ="),
+};
+const KEPT = {
+  ios: probe(IOS, "static let keptProbe ="),
+  android: probe(ANDROID, "const val KEPT_PROBE ="),
 };
 
-// a page: `dot` — the connection mark's state (null: no #conn at all), `snap` — html[data-snap] (undefined: no attribute)
-const ask = (src, { signin = false, dot = "wait", cache = false, snap } = {}) => vm.runInNewContext(src, {
+// a page: `dot` — the connection mark's state (null: no #conn at all), `snap` — html[data-snap] (undefined: no attribute),
+// `state` — html[data-hub-state], the page's word to the app (undefined: no attribute, a page of an earlier hub)
+const ask = (src, { signin = false, dot = "wait", cache = false, snap, state } = {}) => vm.runInNewContext(src, {
   document: {
     querySelector: (sel) => (sel.includes("/signin") ? (signin ? {} : null) : dot === null ? null : { dataset: { s: dot } }),
     documentElement: {
       classList: { contains: (c) => c === "from-cache" && cache },
       hasAttribute: (a) => a === "data-snap" && snap !== undefined,
+      getAttribute: (a) => (a === "data-hub-state" && state !== undefined ? state : null),
       dataset: { snap },
     },
   },
@@ -41,11 +48,27 @@ const ask = (src, { signin = false, dot = "wait", cache = false, snap } = {}) =>
 
 test("both windows ask the page the same", () => {
   assert.equal(SOURCES.ios, SOURCES.android);
+  assert.equal(KEPT.ios, KEPT.android);
 });
 
 for (const [os, src] of Object.entries(SOURCES)) {
-  test(`${os}: the list from the first snapshot is what the screen waits for, not the stream's opening`, () => {
-    // this hub's page: the attribute is there from the start, empty
+  test(`${os}: a page of this hub says its state itself, whatever its marks say`, () => {
+    assert.equal(ask(src, { state: "" }), "wait", "on, empty: not there yet");
+    assert.equal(ask(src, { state: "off" }), "off");
+    assert.equal(ask(src, { state: "cached" }), "cached");
+    assert.equal(ask(src, { state: "ok" }), "ok");
+    assert.equal(ask(src, { state: "signin" }), "signin");
+    assert.equal(ask(src, { state: "a-later-word" }), "ok", "a word of a later page: the page is there");
+    assert.equal(ask(src, { state: "old" }), "ok");
+    // a redesign moved or dropped the marks: the moment stays the page's word
+    assert.equal(ask(src, { state: "", dot: null }), "wait", "no #conn on a page that says it is not there yet");
+    assert.equal(ask(src, { state: "", dot: "ok", snap: "1" }), "wait", "the marks are not read");
+    assert.equal(ask(src, { state: "ok", dot: "wait", snap: "" }), "ok");
+    assert.equal(ask(src, { state: "", signin: true }), "wait", "a form on a page that says it is not there yet");
+  });
+
+  test(`${os}: an earlier hub's page (no state) — the list from the first snapshot is what the screen waits for, not the stream's opening`, () => {
+    // the hub before the state: data-snap is there from the start, empty
     assert.equal(ask(src, { dot: "ok", snap: "" }), "wait", "the stream opened, the snapshot has not come");
     assert.equal(ask(src, { dot: "wait", snap: "" }), "wait");
     assert.equal(ask(src, { dot: "off", snap: "" }), "off");
@@ -61,9 +84,18 @@ for (const [os, src] of Object.entries(SOURCES)) {
     assert.equal(ask(src, { dot: "off" }), "off");
   });
 
-  test(`${os}: the sign-in form, the kept screen and a page without #conn are as they were`, () => {
+  test(`${os}: an earlier hub's sign-in form, kept screen and a page without #conn are as they were`, () => {
     assert.equal(ask(src, { signin: true, dot: "wait", snap: "" }), "signin");
     assert.equal(ask(src, { dot: "wait", cache: true, snap: "" }), "cached");
     assert.equal(ask(src, { dot: null }), "old");
+  });
+}
+
+for (const [os, src] of Object.entries(KEPT)) {
+  test(`${os}: the kept screen — the page's state, or html.from-cache on an earlier hub's page`, () => {
+    assert.equal(ask(src, { state: "cached" }), true);
+    for (const state of ["", "off", "ok", "signin"]) assert.equal(ask(src, { state, cache: true }), false, state);
+    assert.equal(ask(src, { cache: true }), true);
+    assert.equal(ask(src, {}), false);
   });
 }
