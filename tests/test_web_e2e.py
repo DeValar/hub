@@ -21637,17 +21637,25 @@ class PageInChrome(test_web.WebTest):
         self.assertEqual(sprite, 0)   # no sprite icon and no mask in the stack
 
     def test_the_cross_of_the_star_card_is_a_44_px_target_on_a_touch_screen_and_looks_the_same(self):
-        # the cross is a 20 px circle on every screen; on a touch screen a hidden zone of 12 px around it makes the tap target
-        # 44 (Classic and Clean; on the right the screen's edge cuts the zone short). It shows on an open stack only
+        # the cross is a 20 px circle on every screen; on a touch screen a hidden zone around it makes the tap target 44 high and
+        # 44 wide (Classic and Clean; on the right the screen's edge cuts the zone short). The zone stays inside the stack: open,
+        # the lower plate's cross sits in the 8 px gap, and a zone reaching above it took a tap on the corner of the plate over
+        # it (closing the other plate for good); the upper one's reached over the card into the list. It shows on an open stack only
         self.star_stand()
         self.star_answer()
-        probe = ("(() => { document.getElementById('star-card').dataset.open = '1';"
-                 " const x = document.querySelector('.star-x'); const r = x.getBoundingClientRect();"
-                 " const hit = (dx, dy) => !!document.elementFromPoint(dx, dy)?.closest('.star-x');"
-                 " const a = getComputedStyle(x, '::after');"
-                 " return {size: [r.width, r.height], zone: [parseFloat(a.width), parseFloat(a.height)],"
-                 " inside: [hit(r.left - 11, r.top - 11), hit(r.right + 3, r.top - 11), hit(r.left - 11, r.bottom + 11), hit(r.right + 3, r.bottom + 11)],"
-                 " outside: [hit(r.left - 14, r.top + 10), hit(r.left + 10, r.bottom + 14)]}; })()")
+        # every pixel around each cross, by elementFromPoint: the box of the points that reach it, and those of them that lie in
+        # the other plate or above the card (Chrome snaps a point to the pixel grid: the row on an edge is not counted)
+        probe = ("(() => { const c = document.getElementById('star-card'); c.dataset.open = '1'; const top = c.getBoundingClientRect().top;"
+                 " return [...c.querySelectorAll('.star-plate')].map((p) => { const x = p.querySelector('.star-x'), r = x.getBoundingClientRect();"
+                 " const o = [...c.querySelectorAll('.star-plate')].find((q) => q !== p).getBoundingClientRect();"
+                 " let box = null, other = 0, above = 0;"
+                 " for (let y = Math.floor(r.top) - 32; y < r.bottom + 40; y++) for (let X = Math.floor(r.left) - 40; X < r.right + 32; X++) {"
+                 "  if (X < 0 || X >= innerWidth) continue; const h = document.elementFromPoint(X + 0.5, y + 0.5);"
+                 "  if (!h || h.closest('.star-x') !== x) continue;"
+                 "  box = box ? [Math.min(box[0], X), Math.min(box[1], y), Math.max(box[2], X + 1), Math.max(box[3], y + 1)] : [X, y, X + 1, y + 1];"
+                 "  if (X + 1 > o.left && X < o.right && y + 1 > o.top && y < o.bottom - 1) other++; if (y + 1 < top) above++; }"
+                 " return {plate: p.dataset.plate, size: [r.width, r.height], high: box && box[3] - box[1], wide: box && box[2] - box[0],"
+                 " other, above}; }); })()")
         for look in ("classic", "clean-light"):
             with self.subTest(look=look):
                 got = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank", **({"look": None} if look != "classic" else {})},
@@ -21655,10 +21663,13 @@ class PageInChrome(test_web.WebTest):
                                 {"go": f"http://127.0.0.1:{self.port}/#/sessions", **({"look": None} if look != "classic" else {})},   # a phone: the list is a screen of its own
                                 {"until": "!!document.getElementById('star-card')?.offsetWidth", "ms": 8000}, {"sleep": 300}, {"eval": probe}, {"touch": False})
                 seen = got[-2]["eval"]
-                self.assertEqual(seen["size"], [20, 20])   # the look does not change
-                self.assertEqual(seen["zone"], [44, 44])
-                self.assertEqual(seen["inside"], [True] * 4)   # the corners of the 44 px square belong to the cross
-                self.assertEqual(seen["outside"], [False] * 2)   # and not a pixel more
+                self.assertEqual([s["plate"] for s in seen], ["review", "star"])
+                for s in seen:
+                    self.assertEqual(s["size"], [20, 20], s)   # the look does not change
+                    self.assertIn(s["high"], (44, 45), s)      # a 44 px target (a fractional top counts a row more)
+                    self.assertIn(s["wide"], range(36, 46), s) # 44 wide, or up to the edge of the column
+                    self.assertEqual(s["other"], 0, s)         # not a pixel of the other plate
+                    self.assertEqual(s["above"], 0, s)         # nor of the list above the card
 
     def test_a_middle_click_answers_the_star_card_like_a_click(self):
         # a middle click gives no `click` (only `auxclick`): on a cross it closes that plate, on a link it opens the tab and
