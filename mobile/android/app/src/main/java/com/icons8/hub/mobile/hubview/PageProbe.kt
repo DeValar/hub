@@ -7,8 +7,8 @@ package com.icons8.hub.mobile.hubview
  */
 object PageProbe {
     /**
-     * stripGone: whether the strip with the hub's name goes (null: not the hub's page yet — no styles, an error page — the
-     * strip stays as it is). It is decided for every such document, the loading screen gone or not: a hub behind a sign-in
+     * stripGone: whether the strip with the hub's name goes (null: not the hub's page — no styles, the proxy's error page;
+     * the window shows the strip over it, HubWindow.onPageFinished). It is decided for every such document, the loading screen gone or not: a hub behind a sign-in
      * on another origin is shown (ready) before its own page arrives, and its page decides the strip then.
      * waits: whether the loading screen moves on to waiting for the hub's first state (only while it still loads).
      */

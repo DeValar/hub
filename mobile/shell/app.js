@@ -22,6 +22,10 @@ const HubPair = Cap?.Plugins?.HubPair;
 const Scanner = Cap?.Plugins?.CapacitorBarcodeScanner;
 const App = Cap?.Plugins?.App;
 const Dialog = Cap?.Plugins?.Dialog;   // @capacitor/dialog, when a build adds it: the system's own alert
+// the app starts on the list's skeleton (the launch screen, then the native layer over this page): it stays while the last hub
+// opens by itself (its window has the same plates), this page's own screen takes it away — no hub, a link, a failure. An
+// earlier build has no such call: it had no such layer
+const shown = () => HubView?.launched?.().catch(() => {});
 const PLATFORM = platformOf(Cap, navigator.userAgent);
 let mac = false;   // an iPhone app on an Apple Silicon Mac: the shell's pairing takes a picture of the code, not the camera's
 document.documentElement.classList.add(PLATFORM);
@@ -480,6 +484,7 @@ async function open(hub, to = "") {
       setLast(localStorage, hub.id);
     } catch { /* storage refused: the page is open all the same */ }
   } catch (e) {
+    shown();   // the list under the skeleton, with what went wrong (the window's own failures are on its screen)
     const code = e?.code || "";
     if (code === "hub_old") return say(t("mobile.shell.err_hub_old"));
     // Android's WebView without profiles, two hubs or more: one store for all of them — not opened (the audit, 08.12)
@@ -511,10 +516,12 @@ async function scan() {
 // a link from the scanner ("scan"), the camera app or another app ("os"): pairing asks first, open only navigates
 function link(url, from) {
   const open1 = parseOpen(url);
-  if (open1) {
-    const hub = load(localStorage).find((h) => h.id === open1.hub);
-    return hub ? open(hub, open1.to) : say(t("mobile.pair.unknown_hub"));
-  }
+  const hub = open1 && load(localStorage).find((h) => h.id === open1.hub);
+  // a hub it opens comes in its window over the launch's skeleton (open() takes it away if that fails); anything else is
+  // this page's own screen: the skeleton goes
+  if (hub) return open(hub, open1.to);
+  shown();
+  if (open1) return say(t("mobile.pair.unknown_hub"));
   const p = parsePair(url);
   if (p.error === "version") return say(t("mobile.pair.err_version"), { action: { ...storeOf(PLATFORM), icon: "update", id: "open-store" } });
   if (p.error) return say(t("mobile.pair.err_link"));
@@ -621,4 +628,5 @@ if (launched?.url && await firstTime(localStorage, launched.url).catch(() => tru
 else if (!fresh) {
   const first = startHub(load(localStorage), lastHub(localStorage));
   if (first) open(first);
+  else shown();
 }

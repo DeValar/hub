@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="hub_launch_background">#FF1C1C1F</color>
+    <color name="hub_ground">#FF121214</color>
 </resources>
