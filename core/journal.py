@@ -101,13 +101,15 @@ class Journal:
         # a record of several lines (a fact and its rejection) whose last lines were never written: the process died between
         # the calls of a short write. Cut as a whole, as if the write had not happened: the fact file is still in the
         # inbox (hubd drops it after the write), and the start takes it again
+        record = False
         for after, (start, event) in enumerate(reversed(ends)):
             if unfinished(event, after):
-                good = start
+                good, record = start, True
                 break
         if good == len(raw):
             return
-        if raw[good:].strip(b"\n").count(b"\n"):   # more than a torn last line: whole events are being dropped
+        # more than a torn last line (or the whole fact of an unfinished record): whole events are being dropped
+        if record or raw[good:].strip(b"\n").count(b"\n"):
             folder = os.path.join(os.path.dirname(self.path) or ".", ARCHIVE)
             os.makedirs(folder, exist_ok=True)
             kept = os.path.join(folder, f"cut-{time.time_ns()}.jsonl")   # not a journal archive (archives): nobody reads it
@@ -116,7 +118,8 @@ class Journal:
                 f.flush()
                 platforms.current.sync(f.fileno())
             platforms.current.sync_dir(folder)   # the cut-off part is on disk before the journal loses it
-            print(f"journal: a broken line at byte {good}; {len(raw) - good} bytes after it — in {kept}", flush=True)
+            what = "an unfinished record" if record else "a broken line"
+            print(f"journal: {what} at byte {good}; {len(raw) - good} bytes from it — in {kept}", flush=True)
         with open(self.path, "r+b") as f:
             f.truncate(good)
 
@@ -1145,9 +1148,12 @@ def decided(path, req, wait, max_bytes=4 << 20, start=None):
         else:
             evs, at = got
         for e in evs:
-            if seq is None and (e.get("data") or {}).get("req") == req:
+            d = e.get("data") or {}
+            # a fact of an unfinished record is cut at hubd's start and its number given out again: the fact taken
+            # again from the inbox has a new one, and a rejection of that number counts only with this req
+            if d.get("req") == req and (seq is None or not whole and e["type"] != "core.rejected"):
                 seq, whole = e["seq"], record_size(e) == 1
-            elif seq is not None and e["type"] == "core.rejected" and e["data"].get("of") == seq:
+            elif seq is not None and e["type"] == "core.rejected" and d.get("of") == seq and (whole or d.get("req") == req):
                 # a string, as before, with the code beside it (forms.Why: .code is duplicate for a dedup_key repeat, else None)
                 return seq, coretext.why_of(e["data"], REJECTED)
         if seq is not None and seen and whole:
@@ -1172,14 +1178,14 @@ def decided_all(path, reqs, wait, max_bytes=4 << 20, start=None):
             evs, at = got
         for e in evs:
             req = (e.get("data") or {}).get("req")
-            if req in want and req not in seqs:
-                seqs[req] = (e["seq"], passes)
+            if req in want and e["type"] != "core.rejected" and (req not in seqs or req in parts and req not in why):
+                seqs[req] = (e["seq"], passes)   # again: the fact of a cut record taken again (decided)
                 if record_size(e) > 1:
                     parts.add(req)
             elif e["type"] == "core.rejected":
-                of = (e.get("data") or {}).get("of")
+                of, by = (e.get("data") or {}).get("of"), (e.get("data") or {}).get("req")
                 for r, (seq, _) in seqs.items():
-                    if seq == of and r not in why:
+                    if seq == of and r not in why and (r not in parts or by == r):
                         why[r] = coretext.why_of(e["data"], REJECTED)
         fresh = [r for r, (_, p) in seqs.items() if p == passes and r not in why]
         if len(seqs) == len(want) and not fresh and parts <= set(why) or time.time() >= end and not fresh:

@@ -132,6 +132,28 @@ class WholeRecords(unittest.TestCase):
         events, taken = h.take(line + rej, 1, 0)
         self.assertEqual(([e["type"] for e in events], taken), (["b", "core.rejected"], len(line + rej)))
 
+    def test_the_command_follows_its_fact_taken_again_under_a_new_number(self):
+        """The cut fact's number goes to the next event (hubd's start), the fact taken again from the inbox gets another
+        one: the command waiting since before the cut reports that fact's rejection, not another's under the old number."""
+        import threading
+        fact = self.j.event("b", data={"req": "r1"}, ts=2)
+        with open(self.path, "ab") as f:
+            f.write(json.dumps({**fact, journal.RECORD: 2}).encode() + b"\n")
+        got = []
+        waiting = threading.Thread(target=lambda: got.append(journal.decided(self.path, "r1", 5)))
+        waiting.start()
+        time.sleep(0.3)   # portable: the command reads the unfinished record before the start cuts it
+        j = journal.Journal(self.path)   # the start: the record is cut, the number is free again
+        other = j.event("c", data={"req": "r2"}, ts=3)   # takes the old number, rejected for another reason
+        j.write(other, j.event("core.rejected", data={"of": other["seq"], "reason": "not this", "req": "r2"}, ts=3))
+        again = j.event("b", data={"req": "r1"}, ts=4)
+        j.write(again, j.event("core.rejected", data={"of": again["seq"], "reason": "no right", "req": "r1"}, ts=4))
+        waiting.join(10)
+        self.assertEqual(other["seq"], fact["seq"])
+        self.assertEqual(got, [(again["seq"], "no right")])
+        self.assertEqual(journal.decided_all(self.path, ["r1"], 0.3)["r1"], (again["seq"], "no right"))
+        self.assertTrue(os.listdir(os.path.join(self.dir, journal.ARCHIVE)))   # the cut fact is kept, as any cut event
+
     def test_a_journal_read_before_the_cut_folds_the_fact_as_rejected(self):
         fact = self.j.event("b", ts=2)
         self.assertEqual([k for e, k in reducer.verdicts([{**fact, journal.RECORD: 2}])], ["rejected"])
