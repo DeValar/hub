@@ -1,10 +1,9 @@
 """The effects of hubd on a fixed scenario, for a refactor of core/daemon.py: what it writes to the journal, what it asks
 the host to do, its queue of deferred spawns after every tick, the files it leaves in its state folder. A move of code
-must leave all of it byte for byte as it was (tests/test_daemon_effects.py compares with daemon_effects.json, recorded by
-the code before the move).
+must leave all of it byte for byte as main's code has it (tests/test_daemon_effects.py with HUB_TEST_DAEMON_EFFECTS=1
+runs this file with main's tree and with this one).
 
-    python3 tests/golden/daemon_effects.py > tests/golden/daemon_effects.json   # record anew (only for a change meant to
-                                                                                 # change the effects: say why in the commit)
+    python3 tests/golden/daemon_effects.py > /tmp/effects.json   # the record of this tree's code
 
 The scenario runs the whole tick of a real Hub with a constant clock and a host that only records:
 - a spawn while Claude Code is not installed waits (core.claude_missing), and goes once the program is there;
@@ -77,6 +76,8 @@ def files(state_dir, root):
             rel = os.path.relpath(path, state_dir).replace(os.sep, "/")
             with open(path, "rb") as f:
                 body = f.read()
+            if rel == "state.json":   # its byte offset in the journal follows the length of the tree's path
+                body = json.dumps({k: v for k, v in json.loads(body).items() if k != "offset"}, sort_keys=True).encode()
             for place, name in ((root, b"<root>"), (ROOT, b"<repo>")):
                 body = body.replace(json.dumps(place)[1:-1].encode(), name).replace(place.encode(), name)
             out.append([rel, hashlib.md5(body).hexdigest()[:12]])
@@ -94,15 +95,17 @@ def journals(state, root):
 
 
 def record(root):
-    """run() with hubd's prints kept off stdout and the journal's own clock (a rotation's snapshot) the scenario's."""
-    from core import journal
-    real = journal.time
+    """run() with hubd's prints kept off stdout, the journal's own clock (a rotation's snapshot) the scenario's, and the
+    core's version (its plugins carry it: a commit in a git tree, none in a copy of one) left out."""
+    from core import catalog, journal
+    real, real_version = journal.time, catalog._git_version
+    catalog._git_version = lambda *a, **k: None
     with contextlib.redirect_stdout(sys.stderr):
         try:
             return run(root, lambda clock: setattr(journal, "time", types.SimpleNamespace(
                 **{n: getattr(time, n) for n in dir(time) if not n.startswith("_") and n != "time"}, time=clock)))
         finally:
-            journal.time = real
+            journal.time, catalog._git_version = real, real_version
 
 
 def run(root, fix_clock=lambda clock: None):

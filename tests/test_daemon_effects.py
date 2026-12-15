@@ -1,21 +1,26 @@
-"""What hubd does on a fixed scenario (tests/golden/daemon_effects.py) is what it did before: the journal byte for byte,
-the host's calls, the deferred spawns after every tick, the files of its state folder. A refactor of core/daemon.py
-(moving code into modules of its own) must keep all of it; a change meant to change the effects records the sample
-anew and says why in its commit. Dev only (tools/test.py DEV_ONLY): the sample is of this tree, recorded on Linux."""
+"""What hubd does on a fixed scenario (tests/golden/daemon_effects.py): the journal byte for byte, the host's calls, the
+deferred spawns after every tick, the files of its state folder. A refactor of core/daemon.py (moving code into modules
+of its own) must leave all of it as main's code has it: HUB_TEST_DAEMON_EFFECTS=1 records the scenario with main's tree
+and with this one and compares (a branch that changes hubd on purpose has nothing to prove there). Always: two records
+of this tree are the same, and taking a spawn gate out shows. Dev only (tools/test.py DEV_ONLY)."""
 import tests  # noqa: F401 — hide the machine's settings
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 
+import platforms
 from tests.golden import daemon_effects
 
-SAMPLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "golden", "daemon_effects.json")
+ROOT = daemon_effects.ROOT
+SCENARIO = os.path.join("tests", "golden", "daemon_effects.py")
 
 
 def first_difference(got, want):
-    """Where the effects part first: the tick's label or the journal's line, and both sides."""
+    """Where the effects part first: the tick's label or the journal's line, and both sides; None — the same."""
     for (label, delayed, calls), (_, w_delayed, w_calls) in zip(got["ticks"], want["ticks"]):
         if delayed != w_delayed:
             return f"after «{label}» the deferred spawns: {delayed} — before: {w_delayed}"
@@ -30,31 +35,53 @@ def first_difference(got, want):
     return None
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "the sample is recorded on Linux: other systems' probes differ")
-class DaemonEffects(unittest.TestCase):
-    def test_the_effects_are_the_ones_recorded(self):
-        with open(SAMPLE, encoding="utf-8") as f:
-            want = json.load(f)
-        with tempfile.TemporaryDirectory() as d:
-            got = daemon_effects.record(os.path.realpath(d))
-        self.assertIsNone(first_difference(got, want), "\nrecord the sample anew only for a change meant to change "
-                                                       "the effects: python3 tests/golden/daemon_effects.py > "
-                                                       "tests/golden/daemon_effects.json")
+def recorded(tree):
+    """The scenario run by the tree's own code, in a process of its own."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HUB_")}
+    r = subprocess.run([sys.executable, os.path.join(tree, SCENARIO)], cwd=tree, env=env, capture_output=True,
+                       text=True, encoding="utf-8", timeout=600)
+    if r.returncode:
+        raise RuntimeError(r.stderr[-3000:])
+    return json.loads(r.stdout)
 
-    def test_a_changed_order_of_the_gates_shows(self):
-        """The sample catches what it is for: a spawn gate checked in another order (the dark wake after the wait for
-        Claude Code) changes the effects."""
+
+def git(*args):
+    r = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+@unittest.skipIf(os.name == "nt", "the scenario's fake Claude Code and the dark wake are the POSIX hubs'")
+class DaemonEffects(unittest.TestCase):
+    def record(self):
+        with tempfile.TemporaryDirectory() as d:
+            return daemon_effects.record(os.path.realpath(d))
+
+    def test_the_scenario_records_the_same_twice_and_a_gate_taken_out_shows(self):
         from core import daemon
-        with open(SAMPLE, encoding="utf-8") as f:
-            want = json.load(f)
+        first = self.record()
+        self.assertIsNone(first_difference(self.record(), first))
         real = daemon.Hub.wait_dark
         daemon.Hub.wait_dark = lambda self, action: False   # the dark wake no longer defers a spawn
         try:
-            with tempfile.TemporaryDirectory() as d:
-                got = daemon_effects.record(os.path.realpath(d))
+            changed = self.record()
         finally:
             daemon.Hub.wait_dark = real
-        self.assertIn("a dark wake", first_difference(got, want) or "")
+        self.assertIn("a dark wake", first_difference(changed, first) or "")
+
+    @unittest.skipUnless(os.environ.get("HUB_TEST_DAEMON_EFFECTS") == "1", "asked for by a refactor of hubd only")
+    def test_the_effects_are_mains(self):
+        base = "main" if git("rev-parse", "main^{tree}") != git("rev-parse", "HEAD^{tree}") else "HEAD^1"
+        if not git("rev-parse", "--verify", "-q", base + "^{commit}"):
+            self.skipTest("no main in this clone")
+        tmp = tempfile.mkdtemp(prefix="hub-effects-")
+        self.addCleanup(platforms.current.rmtree, tmp)
+        archive = subprocess.run(["git", "archive", base], cwd=ROOT, check=True, capture_output=True).stdout
+        subprocess.run(["tar", "-x", "-C", tmp], input=archive, check=True)
+        if os.path.isdir(os.path.join(ROOT, "embed")) and not os.path.isdir(os.path.join(tmp, "embed")):
+            shutil.copytree(os.path.join(ROOT, "embed"), os.path.join(tmp, "embed"),
+                            ignore=shutil.ignore_patterns("__pycache__", ".git"))   # an embed of its own repository
+        shutil.copy(os.path.join(ROOT, SCENARIO), os.path.join(tmp, SCENARIO))   # the same scenario on both
+        self.assertIsNone(first_difference(recorded(ROOT), recorded(tmp)), f"hubd does something else than on {base}")
 
 
 if __name__ == "__main__":
