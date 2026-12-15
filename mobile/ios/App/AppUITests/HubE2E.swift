@@ -587,8 +587,11 @@ final class HubE2E: XCTestCase {
         let sheet = app.descendants(matching: .any)["ActivityListView"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 30), "the share sheet over Files")
         shot("files-download-share")
+        // the sheet has no Close of its own on every system (a floating card): a tap above it, on Files' empty list
         let close = sheet.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close", "Cancel")).firstMatch
-        if close.waitForExistence(timeout: 5) { close.tap() } else { sheet.swipeDown() }
+        if close.waitForExistence(timeout: 3) { close.tap() } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36)).tap()
+        }
         let t0 = Date()
         while sheet.exists, Date().timeIntervalSince(t0) < 10 { Thread.sleep(forTimeInterval: 0.25) }
         XCTAssertFalse(sheet.exists, "the share sheet closed")
