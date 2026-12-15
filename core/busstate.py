@@ -2108,10 +2108,11 @@ def _send_request(st, ev, data, actions):
         # a message without --to may hold notes for the liaison beside the words (who asks, why, this hub's ids): only
         # one written for that hub goes out whole, whoever wrote it; of another, the words the liaison names with --text,
         # verbatim, as its author's (whose request it is, the thread — as by reference). The owner's answer to the
-        # liaison's question (in its form, his words the core links to it, the hub passing them with --card) is his
-        # words alone — the core's head is not in coretext.said — and goes whole as before
-        loose = verbatim and msg.get("bus_to") is None and not msg.get("answers_question") \
-            and basis not in (idx.get("about") or {})
+        # liaison's question about a session's request (in its form, his words the core links to it, the hub passing
+        # them with --card: _asked "about") is his words on those words alone — the core's head is not in
+        # coretext.said — and goes whole as before; his answer to any other question of the liaison is words without
+        # --to like the rest ("maps-hub; tell them the tiles are late, and don't mention the budget")
+        loose = verbatim and msg.get("bus_to") is None and basis not in (idx.get("about") or {})
         if data.get("text") is not None and not loose:
             return TEXT_ONE_OF
         if loose and data.get("text") is None:

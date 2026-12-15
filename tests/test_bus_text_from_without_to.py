@@ -4,9 +4,10 @@ session's `hub send liaison --to <contact> "…"`. A message to the liaison with
 sender — a session's, the owner's own words, the hub's — with the code basis_without_to; the liaison sends the words that
 go out with `--text-from mN --text "…"`: verbatim from mN (text_not_in_basis otherwise), as its author's — whose request
 it is and the thread stay those of mN, also in a turn on two sessions' words —, or asks the session for them with --to.
-With a message written with --to, or with the owner's answer, both flags are refused. The owner's answer to the liaison's question (his words in
-its form, his words the core links to that question, the hub passing them with --card) is his words alone: it still goes
-by reference. These are the rules of a core that says so in core.started (bus_verbatim): an earlier core's journal folds
+With a message written with --to, or with the owner's answer, both flags are refused. The owner's answer to the liaison's
+question about a session's request (his words in its form, his words the core links to that question, the hub passing
+them with --card) is his words alone: it still goes by reference; his answer to another question of the liaison is words
+without --to like the rest. These are the rules of a core that says so in core.started (bus_verbatim): an earlier core's journal folds
 by its own."""
 import tests  # noqa: F401 — do not see the machine's settings
 import io
@@ -118,6 +119,62 @@ class TextFromWithoutTo(Stand, unittest.TestCase):
         o, why = self.send(text_from=mo)
         self.assertIsNone(why)
         self.assertEqual((o["source"], o["text"], o.get("answers")), ("owner", "Are the tiles of the north ready?", [m]))
+
+    def form(self, rid, marker, form=FORM):
+        """The liaison's form in its turn on marker; the form is a card, the turn ends: (the card's id)."""
+        self.ev("turn.started", liaison.NAME, src="hook", marker=marker)
+        self.assertIsNone(self.ev("permission.requested", liaison.NAME, src="hook", request_id=rid,
+                                  tool="AskUserQuestion", interactive=True, input=form))
+        self.ev("turn.ended", liaison.NAME, src="hook")
+        return next(a["id"] for a in self.st["sessions"][liaison.NAME]["asks"] if a["request_id"] == rid)
+
+    def hub_passes(self, text, card=None):
+        """The hub passes the owner's words to the liaison: hub send liaison --for mN [--card qN] "…"."""
+        self.assertIsNone(self.ev("message.received", None, src="web", to="hub", text=f"Tell the liaison: {text}",
+                                  channel="web", owner=True))
+        word = self.mid()
+        self.ev("turn.started", "hub", src="hook", marker=word)
+        return self.to_liaison(text, sender="hub", **{"for": word, **({"card": card} if card else {})})
+
+    def test_the_hub_passing_his_answer_to_its_question_goes_by_reference(self):
+        m = self.to_liaison("Are the tiles ready?", bus_to=CONTACT, bus_to_via="local")
+        qid = self.form("r1", m)
+        mh = self.hub_passes("Are the tiles of the north ready?", card=qid)
+        self.assertEqual(self.st["messages"][mh].get("answers_question"), qid)
+        self.ev("turn.started", liaison.NAME, src="hook", marker=mh)
+        o, why = self.send(text_from=mh)
+        self.assertIsNone(why)
+        self.assertEqual((o["source"], o["text"], o.get("answers")), ("hub", "Are the tiles of the north ready?", [m]))
+
+    def test_his_answer_to_another_question_of_its_is_words_without_to(self):
+        """The liaison asked him something of its own, not about a session's request: his answer, typed or passed by
+        the hub with --card, may hold notes for it too — the words that go out, with --text."""
+        which = {"questions": [{"question": "Which hub is it for?", "header": "Bus", "multiSelect": False,
+                                "options": [{"label": CONTACT, "description": ""}, {"label": "Another", "description": ""}]}]}
+        words = "maps-hub; tell them the tiles are late, and don't mention the budget"
+        for how in ("typed", "the hub with --card"):
+            with self.subTest(how=how):
+                qid = self.form(f"r-{how}", self.owner_says("Write to the hub of the tiles"), which)
+                mo = self.owner_says(words) if how == "typed" else self.hub_passes(words, card=qid)
+                self.assertEqual(self.st["messages"][mo].get("answers_question"), qid)
+                self.ev("turn.started", liaison.NAME, src="hook", marker=mo)
+                o, why = self.send(text_from=mo)
+                self.assert_refused(mo, why, o)
+                o, why = self.send(text_from=mo, text="the tiles are late")
+                self.assertIsNone(why)
+                self.assertEqual((o["basis"], o["source"], o["text"]),
+                                 (mo, "owner" if how == "typed" else "hub", "the tiles are late"))
+                self.st["bus"]["out"].clear()
+
+    def test_the_hub_passing_his_words_without_card_is_words_without_to(self):
+        mh = self.hub_passes("tell maps-hub the tiles are late")
+        self.assertIsNone(self.st["messages"][mh].get("answers_question"))
+        self.ev("turn.started", liaison.NAME, src="hook", marker=mh)
+        o, why = self.send(text_from=mh)
+        self.assert_refused(mh, why, o)
+        o, why = self.send(text_from=mh, text="the tiles are late")
+        self.assertIsNone(why)
+        self.assertEqual((o["source"], o["text"]), ("hub", "the tiles are late"))
 
     # --- the words of it that go out, verbatim: --text-from mN --text "…" ------------------------------------------
 
