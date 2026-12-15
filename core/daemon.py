@@ -97,6 +97,8 @@ DISK_LOW_FOLDER = coretext.T("core.daemon.disk_low_folder", "• {size} GB  {pat
 COPY_STEP = 1   # s; a spawn whose dropped copy is coming back (wait_copy) looks again in this long
 CODEX_FOLDER_STEP = 0.5   # and whether a Codex pool account's folder is prepared (wait_codex_folder),
 CODEX_FOLDER_WAIT = 120   # at most that long from the first deferral: then the hub folder as its row (CodexHost.folder)
+CODEX_MAP_STEP = 1   # s; a Codex resume whose thread map cannot be read now looks again in this long (wait_codex_map),
+CODEX_MAP_WAIT = 120   # at most that long from the first deferral: then a new thread, the map kept (CodexHost._resume_thread)
 CLAUDE_STEP = 2       # seconds between checks whether Claude Code is installed, while spawns wait for it (wait_claude)
 CLAUDE_TELL = 60      # seconds without Claude Code before a hub that worked tells the owner (claude_tick)
 CLAUDE_NOTICE = "claude-missing"   # the owner's notice of a hub that worked and lost its Claude Code (wait_claude)
@@ -106,7 +108,7 @@ CODEX_HALF_WAIT = 120   # at most that long from the first deferral: then the sp
 #                         that cannot be made is the spawn's host.error (the session is told, not held in "starting")
 # what the waits of a spawn put on its delayed action: not the host's arguments; a spawn held anew decides them anew
 WAIT_MARKS = ("mods_since", "private_since", "gateway_since", "gateway_late", "release_since", "release_late",
-              "login_wait", "folder_since", "account_fresh", "half_since")
+              "login_wait", "folder_since", "account_fresh", "half_since", "map_since")
 PRIVATE_EVERY = 2     # whether a spawn waits for the login module (wait_private) — recomputed no more often, for all waiting spawns
 
 
@@ -625,6 +627,7 @@ class Hub:
             action = self.fresh_account(action)   # at every pass of every wait: the pool may have changed since the decision
         if do == "spawn" and (self.wait_copy(action) or self.wait_release(action) or self.wait_modules(action) or self.wait_private(action)
                               or self.wait_gateway(action) or self.wait_engine(action) or self.wait_codex_folder(action)
+                              or self.wait_codex_map(action)
                               or self.wait_codex_login(action)
                               or self.wait_login(action) or self.wait_forward(action)):
             return   # the spawn waits as a delayed action (one delayed queue): Claude Code itself, the previous process,
@@ -972,6 +975,30 @@ class Hub:
         if now - since >= CODEX_FOLDER_WAIT:
             return False
         self.delayed.append((now + CODEX_FOLDER_STEP, {**action, "folder_since": since}))
+        return True
+
+    def wait_codex_map(self, action):
+        """A Codex resume whose thread map cannot be read now (a lock, a network folder: CodexHost.thread_map_unreadable)
+        waits as a delayed action, the tick goes on: a new thread in its place would be another conversation. At most
+        CODEX_MAP_WAIT from the first deferral, then it goes late (thread_map_late): a new thread, the map itself kept.
+        True — the spawn is deferred."""
+        ask = getattr(type(self.host), "thread_map_unreadable", None)   # from the class, as wait_codex_folder
+        if not action.get("resume") or action.get("thread_map_late") or not callable(ask):
+            return False
+        name = action["session"]
+        why = self.host.thread_map_unreadable(name, action.get("session_id"), engine=action.get("engine"),
+                                              model=action.get("model"), liaison=action.get("liaison"))
+        if not why:
+            return False
+        now = self.clock()
+        since = action.get("map_since", now)
+        if now - since >= CODEX_MAP_WAIT:
+            print(f"hubd: {name}: its Codex thread map still cannot be read ({why}) — a new thread", flush=True)
+            action["thread_map_late"] = True
+            return False
+        if "map_since" not in action:
+            print(f"hubd: {name}: its Codex thread map cannot be read now ({why}) — the resume waits", flush=True)
+        self.delayed.append((now + CODEX_MAP_STEP, {**action, "map_since": since}))
         return True
 
     def wait_copy(self, action):
@@ -3834,12 +3861,8 @@ def codex_only(state_dir, name, session_id):
     """Codex (experimental): the session's conversation `session_id` lived in Codex (its id is in the
     session's thread map, hosts/codex.CodexHost._threads_path) and Claude Code has no transcript of it in any project
     folder (it finds one in another folder too, hosts/common.carry_transcript)."""
-    try:
-        with open(os.path.join(state_dir, "sessions", name, "codex-threads.json"), encoding="utf-8") as f:
-            threads = json.load(f)
-    except (OSError, ValueError):
-        return False
-    if not session_id or not isinstance(threads, dict) or session_id not in threads:
+    from core import codexthreads
+    if not session_id or session_id not in codexthreads.read(state_dir, name):
         return False
     root = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
     return not glob.glob(os.path.join(glob.escape(os.path.join(root, "projects")), "*", glob.escape(f"{session_id}.jsonl")))

@@ -58,6 +58,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   whose request the hub cannot read no longer goes back blindly or takes back an installed update waiting for the
   restart: the hub says the return did not start and nothing changed, press "Return" again. Takes effect after the
   update's restart.
+- A Codex session no longer loses its conversation when the hub cannot read the session's list of Codex conversations
+  for a moment: the session comes back a little later in the same conversation instead of starting a new one, and
+  the links of its other conversations stay. A damaged list is kept next to the new one as
+  `codex-threads.json.damaged-…`. Takes effect after `hub restart`
 - Clean theme: a click on an external hub (or another row under "Asleep or failed") is no longer lost when the session
   list redraws at that moment. "New group" and "Sort into groups" stay in place instead of jumping to the bottom of the
   list for a frame and pulling the rows below up under the cursor. Reload the page, no restart needed — thanks:
