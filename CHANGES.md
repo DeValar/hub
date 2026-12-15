@@ -72,6 +72,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   closes it at once, here and in the other tabs of the browser. Forgot it: `hub secret pin set` in a terminal of the
   computer. Agents use secrets as before, without the PIN. The tab no longer asks you to set a password for the hub:
   until a PIN is set, it is the PIN it asks for. Takes effect after `hub restart web`.
+- `hub doctor` and `hub bus relay status` tell the relay's sending and receiving apart: a relay that takes your
+  messages but no longer delivers new ones to you (or the other way round) shows as failing, with that direction's
+  last error, instead of healthy. A direction not heard from yet since the start says so. Takes effect after
+  `hub restart`.
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without

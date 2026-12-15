@@ -1041,11 +1041,20 @@ class Cli:
         print(i18n.t("cli.bus.relay_status", url=relay["url"], by=relay.get("by") or "-"))
         part = busd.read_relay_status(self.state_dir)
         if part:
-            print(i18n.t("cli.bus.relay_part", ok=_when(part.get("ok")), sent=part.get("sent", 0), got=part.get("got", 0)))
-            err = part.get("error") or {}
+            old = busflow.relay_report_old(part)
+            if old:   # a transport before the split: one success and one error for both loops
+                ok = part.get("ok")
+            else:   # each loop by itself: the line's success is the older of the two, the rows say what does not work
+                oks = [(part.get(k) if isinstance(part.get(k), dict) else {}).get("ok") for k in busflow.RELAY_LOOPS]
+                ok = min(oks) if all(oks) else None
+            print(i18n.t("cli.bus.relay_part", ok=_when(ok), sent=part.get("sent", 0), got=part.get("got", 0)))
+            err = (part.get("error") or {}) if old else {}
             if err:
                 print(i18n.t("cli.bus.relay_part_error", code=err.get("code"), text=err.get("text") or "",
                              when=_when(err.get("ts"))))
+            for level, text in () if old else busflow.relay_rows(part, relay["url"]):
+                if level != "ok":
+                    print("  " + text)
             for w in part.get("waiting") or []:
                 print(i18n.t("cli.bus.relay_waiting", out=w.get("out"), code=w.get("code"), n=w.get("tries", 0)))
         else:

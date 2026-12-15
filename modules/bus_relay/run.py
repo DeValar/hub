@@ -100,6 +100,9 @@ class Transport:
             self.allowed = (None, 0)
             self.peers = {}
             self.put_parts = None   # another relay's way may take a whole file
+            with self.lock:   # what the loops heard was of the relay before: not heard from this one yet
+                for loop in ("hand", "take"):
+                    self.status.pop(loop, None)
             self.hello_due = True   # the relay's protocol is asked once per client (chores)
         return self.client_of[1]
 
@@ -119,7 +122,7 @@ class Transport:
             except busrelay.Error as e:
                 self.job_tries[job["job"]] = (n + 1, now + JOB_RETRY[min(n, len(JOB_RETRY) - 1)])
                 if e.code in RELAY_WIDE or e.code in ("joins_day", "quota", "busy"):
-                    self.failed(e)
+                    self.failed(e, "hand")
                     continue
                 code = e.code
             if code == "wait":
@@ -260,7 +263,7 @@ class Transport:
                 self.tries[o["out"]] = (0, now + AGAIN[0])
             else:
                 self.tries[o["out"]] = (n + 1, now + AGAIN[min(n + 1, len(AGAIN) - 1)])
-        self.ok()
+        self.ok("hand")
         return sent
 
     # the incoming side
@@ -314,7 +317,7 @@ class Transport:
             self.status["got"] += len(done)
         elif items:
             self.stop.wait(IDLE)   # the first waiting one does not fit yet: the relay keeps it, no asking again at once
-        self.ok()
+        self.ok("take")
         return len(done)
 
     # files (spec bus-files §5.1, §6): the sealed bytes only — the keys are the core's
@@ -497,19 +500,22 @@ class Transport:
             self.status["waiting"] = sorted(w.values(), key=lambda x: x["out"])[:50]
             self.write()
 
-    def ok(self):
-        """A success: written when the last error goes or a minute has passed (not every second of looking)."""
+    def ok(self, loop):
+        """A success of one loop ("hand" — sending, "take" — the poll): written when that loop's last error goes or a
+        minute has passed (not every second of looking). Each loop has its own: a sending that works does not hide a
+        poll that fails, nor the other way round."""
         with self.lock:
+            part = self.status.setdefault(loop, {})
             now = int(self.clock())
-            if self.status.pop("error", None) is not None or now - self.status.get("ok", 0) >= 60:
-                self.status["ok"] = now
+            if part.pop("error", None) is not None or now - part.get("ok", 0) >= 60:
+                part["ok"] = now
                 self.write()
             else:
-                self.status["ok"] = self.status.get("ok") or now
+                part["ok"] = part.get("ok") or now
 
-    def failed(self, e):
+    def failed(self, e, loop):
         with self.lock:
-            self.status["error"] = {"code": e.code, "text": str(e)[:300], "ts": int(self.clock())}
+            self.status.setdefault(loop, {})["error"] = {"code": e.code, "text": str(e)[:300], "ts": int(self.clock())}
             self.write()
 
     def write(self):
@@ -532,10 +538,11 @@ class Transport:
                 step(v)
                 pause = 0
             except busrelay.Error as e:
-                self.failed(e)
+                self.failed(e, name)
                 self.log(f"{name}: {e.code}: {e}")
                 pause = min(max(pause * 2, IDLE), 300)
             except Exception as e:  # noqa: BLE001 — a step does not bring the part down
+                self.failed(busrelay.Error("error", f"{type(e).__name__}: {e}"), name)   # a disk full fails it too
                 self.log(f"{name}: {type(e).__name__}: {e}")
                 pause = min(max(pause * 2, IDLE), 300)
             self.stop.wait(pause or every)
