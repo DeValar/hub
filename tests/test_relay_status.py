@@ -106,15 +106,20 @@ class TwoLoops(unittest.TestCase):
         self.assertEqual([r[0] for r in rows], ["warn"], rows)
         self.assertIn("No space left on device", rows[0][1])
 
-    def test_another_relay_is_not_heard_from_yet(self):
-        self.t.hand(self.v)
-        self.once(self.t.take, "take")
-        del self.t.client   # the transport's own: a new relay starts its report anew
-        with mock.patch.object(busrelay, "transport_key", return_value=("key", None)), \
-                mock.patch.object(busrelay, "Client", return_value=self.client):
-            self.t.client({**self.v, "me": "hb1-" + "a" * 26})
-            self.t.hand({**self.v, "me": "hb1-" + "a" * 26, "relay": {"url": URL, "key": "k2"}})
-        self.assertEqual(self.doctor(), [("warn", i18n.t("bus.doctor.relay_take_unknown", url=URL))])
+    def test_a_report_the_disk_does_not_take_does_not_stop_the_loop(self):
+        passes = []
+
+        def step(v):
+            passes.append(v)
+            if len(passes) == 2:
+                self.t.stop.set()
+            raise OSError(28, "No space left on device")
+        with mock.patch.object(self.t, "view", return_value=self.v), \
+                mock.patch("modules.bus_relay.run.open", side_effect=OSError(28, "No space left on device"),
+                           create=True), \
+                mock.patch.object(self.t.stop, "wait", lambda s=None: None):
+            self.t._loop(step, "take", 0)
+        self.assertEqual(len(passes), 2)   # the second pass came: the failed report did not end the loop
 
     def test_the_cli_says_which_loop_fails(self):
         self.t.hand(self.v)

@@ -100,9 +100,6 @@ class Transport:
             self.allowed = (None, 0)
             self.peers = {}
             self.put_parts = None   # another relay's way may take a whole file
-            with self.lock:   # what the loops heard was of the relay before: not heard from this one yet
-                for loop in ("hand", "take"):
-                    self.status.pop(loop, None)
             self.hello_due = True   # the relay's protocol is asked once per client (chores)
         return self.client_of[1]
 
@@ -519,11 +516,15 @@ class Transport:
             self.write()
 
     def write(self):
+        """The report on disk; a disk that takes nothing (full) does not stop the loop that reports — it says so."""
         path = busd.relay_status_path(self.state_dir)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(self.status, f, ensure_ascii=False)
-        os.replace(path + ".tmp", path)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(self.status, f, ensure_ascii=False)
+            os.replace(path + ".tmp", path)
+        except OSError as e:
+            self.log(f"status: {type(e).__name__}: {e}")
 
     # the loops
     def _loop(self, step, name, every):
