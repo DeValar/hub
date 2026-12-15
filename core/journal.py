@@ -1151,13 +1151,15 @@ def decided(path, req, wait, max_bytes=4 << 20, start=None):
             d = e.get("data") or {}
             # a fact of an unfinished record is cut at hubd's start and its number given out again: the fact taken
             # again from the inbox has a new one, and a rejection of that number counts only with this req
-            if d.get("req") == req and (seq is None or not whole and e["type"] != "core.rejected"):
+            if d.get("req") == req and e["type"] != "core.rejected" and (seq is None or not whole):
                 seq, whole = e["seq"], record_size(e) == 1
             elif seq is not None and e["type"] == "core.rejected" and d.get("of") == seq and (whole or d.get("req") == req):
                 # a string, as before, with the code beside it (forms.Why: .code is duplicate for a dedup_key repeat, else None)
                 return seq, coretext.why_of(e["data"], REJECTED)
         if seq is not None and seen and whole:
             return seq, None
+        if seq is not None and not whole:
+            at = None   # its start may cut the record and write past the mark: the next passes read the tail
         seen = seq is not None
         time.sleep(0.1)
     return None, None
@@ -1178,10 +1180,13 @@ def decided_all(path, reqs, wait, max_bytes=4 << 20, start=None):
             evs, at = got
         for e in evs:
             req = (e.get("data") or {}).get("req")
-            if req in want and e["type"] != "core.rejected" and (req not in seqs or req in parts and req not in why):
+            if req in want and e["type"] != "core.rejected" and (req not in seqs or req in parts and req not in why and (
+                    e["seq"] != seqs[req][0] or record_size(e) == 1)):
                 seqs[req] = (e["seq"], passes)   # again: the fact of a cut record taken again (decided)
                 if record_size(e) > 1:
                     parts.add(req)
+                else:
+                    parts.discard(req)
             elif e["type"] == "core.rejected":
                 of, by = (e.get("data") or {}).get("of"), (e.get("data") or {}).get("req")
                 for r, (seq, _) in seqs.items():
@@ -1190,6 +1195,8 @@ def decided_all(path, reqs, wait, max_bytes=4 << 20, start=None):
         fresh = [r for r, (_, p) in seqs.items() if p == passes and r not in why]
         if len(seqs) == len(want) and not fresh and parts <= set(why) or time.time() >= end and not fresh:
             break
+        if parts - set(why):
+            at = None   # an unfinished record may be cut and written past the mark: the tail, as in decided
         passes += 1
         time.sleep(0.1)
     return {r: (seqs[r][0], why.get(r)) if r in seqs and (r in why or r not in parts) else (None, None) for r in reqs}
