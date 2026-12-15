@@ -172,8 +172,9 @@ class Core:
             sys.path.insert(0, os.path.abspath(folder))
             for name in [n for n in sys.modules if n == "core" or n.startswith("core.")]:
                 del sys.modules[name]
-        from core import coretext, forms, reducer
+        from core import coretext, forms, journal, reducer
         self.reducer, self.forms = reducer, forms
+        self.record_size = getattr(journal, "record_size", lambda e: 1)   # a code before records of several lines
         self.marks, self.code_of, self.CORE_FAILURE = coretext.marks, forms.code_of, forms.CORE_FAILURE
         self.self_check()
 
@@ -193,16 +194,17 @@ def events_of(path):
                 yield json.loads(line)
 
 
-def with_verdicts(events):
-    """(event, known) as reducer.verdicts gives them, streaming: the next line holds the verdict."""
+def with_verdicts(events, size=lambda e: 1):
+    """(event, known) as reducer.verdicts gives them, streaming: the next line holds the verdict; the first line of a
+    record of several (size: the code's journal.record_size) is a rejected fact even when the rest was cut."""
     prev = None
     for e in events:
         if prev is not None:
-            rejected = e["type"] == "core.rejected" and (e.get("data") or {}).get("of") == prev.get("seq")
+            rejected = size(prev) > 1 or e["type"] == "core.rejected" and (e.get("data") or {}).get("of") == prev.get("seq")
             yield prev, "rejected" if rejected else "accepted"
         prev = e
     if prev is not None:
-        yield prev, None
+        yield prev, "rejected" if size(prev) > 1 else None
 
 
 def fold(core, events, state_every=1000, until=None, dump=None):
@@ -211,7 +213,7 @@ def fold(core, events, state_every=1000, until=None, dump=None):
     events = iter(events)
     state = reducer.restore(next(events))
     out = {"n": 0, "events": [], "states": [], "errors": []}
-    for e, known in with_verdicts(events):
+    for e, known in with_verdicts(events, core.record_size):
         probe = None
         if known == "rejected":   # the code that rejected it runs only without the verdict
             _, acts, why = reducer.reduce(reducer.copy_state(state), json.loads(json.dumps(e)))
