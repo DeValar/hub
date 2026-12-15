@@ -106,14 +106,15 @@ final class DataStoreTests: XCTestCase {
         let s = DataStore(dir: dir, key: key)
         for st in steps {
             let method = st["method"] as! String, target = st["target"] as! String
-            let a = AppRoutes.answer(s, method: method, target: target, body: (st["body"] as? String).map { Data($0.utf8) })
+            let a = AppRoutes.answer(s, nil, method: method, target: target, body: (st["body"] as? String).map { Data($0.utf8) })
             XCTAssertEqual(a.status, st["status"] as? Int, "\(method) \(target)")
             if let want = st["values"] as? [String: String] {
                 let got = try JSONSerialization.jsonObject(with: a.body) as! [String: Any]
                 XCTAssertEqual(got["values"] as? [String: String], want, "\(method) \(target)")
             }
         }
-        XCTAssertEqual(AppRoutes.answer(nil, method: "GET", target: "/__app/kv?keys=route", body: nil).status, 404)
+        XCTAssertEqual(AppRoutes.answer(nil, nil, method: "GET", target: "/__app/kv?keys=route", body: nil).status, 404)
+        XCTAssertEqual(AppRoutes.answer(s, nil, method: "GET", target: "/__app/outbox", body: nil).status, 404)
         XCTAssertTrue(AppRoutes.mine("/__app/kv") && !AppRoutes.mine("/api/stream") && !AppRoutes.mine("/__appx"))
     }
 }
