@@ -135,7 +135,7 @@ def signin_gate(conn, lines, rest, d, web):
 def signin_form(conn, status, said):
     """The hub's sign-in form, as modules/web/signin.page writes it (no-store, no ETag: the phone keeps no copy)."""
     warn = f'<p class="warn" role="alert">{said}</p>' if said else ""
-    doc = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
+    doc = ('<!doctype html><html lang="en" data-hub-state="signin"><head><meta charset="utf-8"><meta name="viewport" '
            'content="width=device-width,initial-scale=1"><title>Stand hub</title><style>:root{color-scheme:light dark}'
            'body{font:16px/1.5 system-ui,sans-serif;max-width:26em;margin:15vh auto;padding:0 1em}form{display:flex;'
            'flex-direction:column;gap:.5em;margin:1em 0}input,button{font:inherit;padding:.5em}.warn{color:#c33}'

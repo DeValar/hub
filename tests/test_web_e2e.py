@@ -1104,6 +1104,90 @@ class PageInChrome(test_web.WebTest):
         self.assertTrue(got[1]["until"], "a new stream opened, its snapshot held")
         self.assertEqual(got[2]["eval"], "1", "the mark stays through a reconnect")
 
+    # what a phone app before html[data-hub-state] asks the page (its window's state probe and its kept-screen look): the
+    # page's own word must say the same at every moment these did
+    EARLIER_STATE = ("(() => { if (document.querySelector('form[action=\"/signin\"]')) return 'signin';"
+                     " const d = document.querySelector('#conn .dot'); if (!d) return 'old';"
+                     " if (document.documentElement.classList.contains('from-cache')) return 'cached';"
+                     " const s = d.dataset.s || 'wait', r = document.documentElement;"
+                     " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;"
+                     " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()")
+    EARLIER_KEPT = "document.documentElement.classList.contains('from-cache')"
+
+    @staticmethod
+    def app_probe(name):
+        """The app's probe as its Android window writes it (the iOS one is the same: mobile/test/stateprobe.test.mjs)."""
+        src = pathlib.Path(__file__).resolve().parent.parent.joinpath(
+            "mobile/android/app/src/main/java/com/icons8/hub/mobile/hubview/HubWindow.kt").read_text(encoding="utf-8")
+        text = ""
+        for line in src[src.index(f"const val {name} ="):].splitlines():
+            text += "".join(re.sub(r"\\(.)", r"\1", m) for m in re.findall(r'"((?:[^"\\]|\\.)*)"', line))
+            if line.rstrip().endswith('})()"'):
+                return text
+        raise AssertionError(name)
+
+    def watch_probes(self):
+        """A script for the document's start: after every change of the page (a MutationObserver runs before the next task,
+        and the app's look is a task of its own), the earlier app's two looks and this one's, kept when they change."""
+        looks = ", ".join(f"() => {p}" for p in (self.EARLIER_STATE, self.app_probe("STATE_PROBE"),
+                                                  self.EARLIER_KEPT, self.app_probe("KEPT_PROBE")))
+        return (f"{{ const looks = [{looks}]; window.__looks = [];"
+                " const look = () => { if (document.readyState === 'loading') return;"   # the apps look once it is parsed
+                " const a = looks.map((f) => f()), k = JSON.stringify(a);"
+                " if (window.__looks.at(-1)?.k !== k) window.__looks.push({ k, a }); };"
+                " new MutationObserver(look).observe(document, { attributes: true, childList: true, subtree: true });"
+                " document.addEventListener('readystatechange', look); }")
+
+    def assert_same_moments(self, looks, want):
+        """Every look of the page: the earlier app's answer is this app's; `want` — the states seen, in their order."""
+        for x in looks:
+            earlier, now, kept_earlier, kept_now = x["a"]
+            self.assertEqual(now, earlier, looks)
+            self.assertEqual(kept_now, kept_earlier, looks)
+        seen = [x["a"][1] for x in looks]
+        seen = [s for i, s in enumerate(seen) if not i or seen[i - 1] != s]
+        self.assertEqual(seen, want, looks)
+
+    def test_the_page_says_its_state_to_the_phone_app_at_the_moments_its_marks_did(self):
+        # html[data-hub-state] (appstate.js) is what the app reads now instead of the page's own marks (#conn .dot,
+        # html[data-snap], html.from-cache): a redesign of those can no longer move when the app's loading screen goes.
+        # The page keeps the marks for the earlier builds; the two answers are the same at every moment
+        self.ev("session.requested", "a", session_id="s-a", cwd="/w", channel="cli", owner=True)
+        self.ev("session.started", "a", session_id="s-a")
+        self.turn("a", "where is the lighthouse?", said="Kept answer about the lighthouse")
+        hold = ("window.__held = []; window.__es = []; const E = window.EventSource; window.EventSource = class extends E {"
+                " constructor(...a) { super(...a); window.__es.push(this); }"
+                " addEventListener(type, f, ...a) { if (type !== 'snapshot') return super.addEventListener(type, f, ...a);"
+                " return super.addEventListener(type, (e) => window.__let ? f(e) : window.__held.push(() => f(e)), ...a); } };")
+        url = f"http://127.0.0.1:{self.port}/#/"
+        # the stream opens, its first snapshot held; it fails, the page tries again; the snapshot comes; a reconnect after it
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.watch_probes() + hold},
+                        {"until": "window.__held.length > 0 && document.querySelector('#conn .dot')?.dataset.s === 'ok'", "ms": 15000},
+                        {"eval": "document.documentElement.getAttribute('data-hub-state')"},
+                        {"eval": "window.__es.at(-1).onerror(), 1"},
+                        {"until": "document.documentElement.dataset.hubState === 'off'", "ms": 5000},
+                        {"until": "window.__es.length > 1 && window.__held.length > 1", "ms": 30000},
+                        {"eval": "window.__let = true, window.__held.forEach((f) => f()), 1"},
+                        {"until": "document.documentElement.dataset.hubState === 'ok'", "ms": 15000},
+                        {"eval": "window.__let = false, window.__es.at(-1).onerror(), 1"},
+                        {"until": "document.querySelector('#conn .dot')?.dataset.s === 'off'", "ms": 5000},
+                        {"eval": "window.__looks"})
+        self.assertTrue(all(x.get("until", True) for x in got[2:-1]), got)
+        self.assertEqual(got[3]["eval"], "", "on, empty, while the first snapshot has not come")
+        self.assert_same_moments(got[-1]["eval"], ["wait", "off", "wait", "ok"])
+        # the app's kept hub: drawn at once with no hub to answer, then live
+        url = f"http://127.0.0.1:{self.port}/#/s/a"
+        self.page({"go": "about:blank"}, {"go": url, "init": self.APP_CACHE}, {"wait": "Kept answer about the lighthouse", "ms": 15000})
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.watch_probes() + self.APP_CACHE + self.NO_STREAM},
+                        {"until": "document.documentElement.dataset.hubState === 'cached'", "ms": 8000}, {"sleep": 500},
+                        {"eval": "window.__looks"})
+        self.assertTrue(got[2]["until"])
+        self.assert_same_moments(got[-1]["eval"], ["wait", "cached"])
+        got = self.page({"go": "about:blank"}, {"go": url, "init": self.watch_probes() + self.APP_CACHE},
+                        {"until": "document.documentElement.dataset.hubState === 'ok'", "ms": 15000}, {"eval": "window.__looks"})
+        self.assertTrue(got[2]["until"])
+        self.assert_same_moments(got[-1]["eval"], ["wait", "cached", "ok"])
+
     def test_a_background_tab_lets_its_stream_go_and_keeps_the_waiting_count(self):
         # another tab leads the background (its lock is taken before the page scripts): this one, hidden for a while,
         # closes its stream, asks the streaming tabs for the count and shows the one they tell; in front again — a new

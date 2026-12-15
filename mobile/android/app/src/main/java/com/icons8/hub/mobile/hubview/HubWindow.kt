@@ -546,7 +546,7 @@ class HubWindow(
 
         private fun keptShown(view: WebView, since: Long) {
             if (loading.stage != LoadingView.Stage.LOADING || SystemClock.elapsedRealtime() - since > KEPT_FOR) return
-            view.evaluateJavascript("document.documentElement.classList.contains('from-cache') + ',' + $STRIP_PROBE") { v ->
+            view.evaluateJavascript("$KEPT_PROBE + ',' + $STRIP_PROBE") { v ->
                 if (loading.stage != LoadingView.Stage.LOADING) return@evaluateJavascript
                 val answer = v?.trim('"') ?: ""
                 if (answer.startsWith("true,")) {
@@ -762,6 +762,10 @@ class HubWindow(
          *  switcher of hubs (meta hub-app-switcher "page"). */
         const val STRIP_PROBE = "document.styleSheets.length + ',' + document.documentElement.classList.contains('app-switch') + ',' + " +
             "((document.querySelector('meta[name=hub-app-switcher]') || {}).content || '')"
+        /** The page drew the hub as last seen (appcache.js): its state "cached"; an earlier hub's page — html.from-cache.
+         *  keptShown reads it with the strip after a comma (STRIP_PROBE). */
+        const val KEPT_PROBE = "(() => { const r = document.documentElement, h = r.getAttribute('data-hub-state');" +
+            " return h !== null ? h === 'cached' : r.classList.contains('from-cache'); })()"
         // the page's own mark of its first state (as the iOS window's): "ok" — the list is drawn from the hub's first
         // snapshot (html[data-snap] is "1"; the connection mark goes on earlier, when the stream opens, seconds before
         // the snapshot on a big hub); a page that has the attribute but not its value yet is still waiting ("wait", or
@@ -769,8 +773,12 @@ class HubWindow(
         // one's has it empty from its start): the connection mark is all there is, "ok" by it; "cached" — the hub as
         // last seen, drawn from the page's own store while the stream is on its way (appcache.js: the page says it is
         // connecting); "old" — no #conn; "signin" — the hub's own sign-in form (its page's password): shown, nothing to
-        // wait for
-        const val STATE_PROBE = "(() => { if (document.querySelector('form[action=\"/signin\"]')) return 'signin';" +
+        // wait for. A page of this hub says it all itself, html[data-hub-state] (mobile/PAGE-CONTRACT.md: on, empty, from
+        // its first paint — "wait"; a word this build does not know is a page that is there, "ok"); the marks above are
+        // read only for a page without it, an earlier hub's
+        const val STATE_PROBE = "(() => { const h = document.documentElement.getAttribute('data-hub-state');" +
+            " if (h !== null) return h === '' ? 'wait' : ['off', 'cached', 'signin'].includes(h) ? h : 'ok';" +
+            " if (document.querySelector('form[action=\"/signin\"]')) return 'signin';" +
             " const d = document.querySelector('#conn .dot'); if (!d) return 'old';" +
             " if (document.documentElement.classList.contains('from-cache')) return 'cached';" +
             " const s = d.dataset.s || 'wait', r = document.documentElement;" +

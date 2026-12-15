@@ -4,6 +4,9 @@
 // as before. The tables mirror themes.js (BUILTIN, MOVED) and textscale.js (STEPS); "Files" does the same in its theme.js
 (() => {
   const root = document.documentElement;
+  // the page's state for the phone app (appstate.js, mobile/PAGE-CONTRACT.md): on, empty, from the first paint — the app
+  // tells this page from an earlier hub's (no attribute) before the modules run
+  root.dataset.hubState = "";
   const BUILTIN = { "core:clean": "auto", "core:clean-light": "light", "core:clean-dark": "dark", "core:classic": "" };
   const MOVED = { "kalimullin:clean:clean.json": "core:clean-light", "kalimullin:clean:clean-dark.json": "core:clean-dark" };
   const STEPS = ["1.0667", "1.2", "1.3333"], OLD = { "1": "1.0667", "1.125": "1.2", "1.25": "1.3333" };

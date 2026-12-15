@@ -7,7 +7,7 @@ import WebKit
 /// The page can do here what it can in a browser tab, less: of the phone it gets only the microphone (sound only, only
 /// its own origin) and the system's file menu. Its addresses stay on the hub's two loopback origins; the rest goes to
 /// the system browser through LinkPolicy, or nowhere.
-final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate,
+final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
                        UIAdaptivePresentationControllerDelegate, UIGestureRecognizerDelegate {
     /// A hub as the shell opens it: an id (the route), a name, the loopback origins of its page and Files.
     struct Hub {
@@ -59,9 +59,9 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
     private(set) var web: WKWebView!
     private var area: FoldView!
     private var trampolines: [(WKWebView, Trampoline)] = []   // a navigation delegate is held weakly: kept here
-    private var downloads: [WKDownload: URL] = [:]
+    private lazy var downloadShare = DownloadShare(self)   // a download holds its delegate weakly: kept here
     private var fold: Fold.State?
-    private var closedWhy: String?
+    private(set) var closedWhy: String?
     /// The edge swipe now: the page's answer to "do you take it, from where the finger first touched" (nil until it comes) and
     /// whether the finger is already up.
     private var edgePage: EdgeBack.Page?
@@ -175,7 +175,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
             DispatchQueue.main.async {
                 guard let self else { return }
                 // the hub's page as last seen, its #route too: a page brought back after its process ended opens there
-                if let u, LinkPolicy.origin(u.absoluteString) == LinkPolicy.origin(self.hub.web) { self.lastPage = u }
+                if let u, LinkPolicy.origin(u.absoluteString) == LinkPolicy.origin(self.hub.web) { self.restore.lastPage = u }
                 self.refreshEdge()
             }
         }
@@ -383,6 +383,9 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === web else {   // Files' sheet: its page is there, its spinner goes
             if webView === filesWeb { filesSpin?.stopAnimating() }
+            #if DEBUG
+            if webView === filesWeb { e2eDownloadLink(webView) }
+            #endif
             return
         }
         if hub.direct, loading.stage == .loading, LinkPolicy.origin(webView.url?.absoluteString) != LinkPolicy.origin(hub.web) {
@@ -429,12 +432,20 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
     /// a page that has the attribute but not its value yet is still waiting ("wait", or "off" — the stream failed and
     /// the page tries again). A page of an earlier hub has no attribute at all (a page of this one has it empty from
     /// its start): for it the connection mark is all there is — "ok" by it. "old" — no #conn: nothing to wait for.
-    static let stateProbe = "(() => { if (document.querySelector('form[action=\"/signin\"]')) return 'signin';"
+    /// A page of this hub says it all itself, html[data-hub-state] (mobile/PAGE-CONTRACT.md: on, empty, from its first
+    /// paint — "wait"; a word this build does not know is a page that is there, "ok"); the marks above are read only for
+    /// a page without it, an earlier hub's.
+    static let stateProbe = "(() => { const h = document.documentElement.getAttribute('data-hub-state');"
+        + " if (h !== null) return h === '' ? 'wait' : ['off', 'cached', 'signin'].includes(h) ? h : 'ok';"
+        + " if (document.querySelector('form[action=\"/signin\"]')) return 'signin';"
         + " const d = document.querySelector('#conn .dot'); if (!d) return 'old';"
         + " if (document.documentElement.classList.contains('from-cache')) return 'cached';"
         + " const s = d.dataset.s || 'wait', r = document.documentElement;"
         + " if (!r.hasAttribute('data-snap')) return s === 'ok' || s === 'warn' ? 'ok' : s;"
         + " return r.dataset.snap === '1' ? 'ok' : s === 'off' ? 'off' : 'wait'; })()"
+    /// The page drew the hub as last seen (appcache.js): its state "cached"; an earlier hub's page — html.from-cache.
+    static let keptProbe = "(() => { const r = document.documentElement, h = r.getAttribute('data-hub-state');"
+        + " return h !== null ? h === 'cached' : r.classList.contains('from-cache'); })()"
 
     /// The page has drawn its first screen: its scripts run (html[data-snap] is on, empty until the first snapshot) and its
     /// list shows something: the list's skeleton on the screen (#sk-list laid out, its ancestors shown too — not a chat
@@ -636,6 +647,20 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         present(sheet, animated: true)
     }
 
+    #if DEBUG
+    /// e2e (HUB_E2E_FILES_DOWNLOAD: a path of Files' own that answers with an attachment): a link to it on Files' page,
+    /// big and on top, as Files' own "Download" — the test presses it whatever Files draws.
+    private func e2eDownloadLink(_ w: WKWebView) {
+        guard let path = ProcessInfo.processInfo.environment["HUB_E2E_FILES_DOWNLOAD"] else { return }
+        w.evaluateJavaScript("(() => { if (document.getElementById('e2e-download')) return 0;"
+            + " const a = document.createElement('a'); a.id = 'e2e-download'; a.download = '';"
+            + " a.href = location.origin + \(Self.quote(path));"
+            + " a.textContent = 'Download (e2e)'; a.style.cssText = 'position:fixed;left:0;right:0;"
+            + "top:40%;z-index:99999;padding:24px;background:#ff0;color:#000;font:20px sans-serif';"
+            + " document.body.append(a); return 1; })()")
+    }
+    #endif
+
     /// Files' sheet swiped down.
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
         closeFiles()
@@ -644,7 +669,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
     func closeFiles() {
         guard let w = filesWeb else { return }
         filesWeb = nil
-        lost.remove(ObjectIdentifier(w))
+        restore.forget(w)
         w.stopLoading()
         w.navigationDelegate = nil
         w.uiDelegate = nil
@@ -655,7 +680,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
     /// request of theirs goes to the loopback ports (the proxy lost one of them, HubViewPlugin.lost).
     func halt() {
         closeFiles()
-        lost.removeAll()   // nothing is brought back into a window whose proxy is gone
+        restore.forgetAll()   // nothing is brought back into a window whose proxy is gone
         web?.navigationDelegate = nil   // the blank below goes without the page's navigation policy
         web?.uiDelegate = nil
         web?.stopLoading()
@@ -830,106 +855,28 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         }
     }
 
-    // ---- a page that is gone. iOS takes a web view's process from an app in the background, and the page's reload then
-    // goes to the proxy's listeners — closed on the way into the background (LoopbackProxy.suspend) and opened again only
-    // when the app is back in front: the reload is refused, and nothing tried it again — the window stayed on a page that
-    // was not there (an empty list that nothing answers) until the app was quit. Now a page that could not be brought
-    // back waits in `lost` and `revive()` brings it, when the plugin says the proxy listens again.
+    // ---- the page coming back (a page that is gone, a new document in a window already shown): PageRestore
 
-    /// The proxy's listeners are up: false from the background until the plugin has them again. A hub by address has none to lose.
-    private(set) var reachable = true
-    private var lost = Set<ObjectIdentifier>()
+    /// The page's way back after the background, given this window's navigation events.
+    private lazy var restore = PageRestore(self)
 
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        NSLog("HubWindow page process ended (reachable %d)", reachable ? 1 : 0)
-        if webView === web, view.window == nil, closedWhy != nil {   // a hidden window: it ends, not brought back unseen
-            onGone?(hub.id)
-            return
-        }
-        lost.insert(ObjectIdentifier(webView))
-        if reachable || hub.direct { bringBack(webView) }
-    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { restore.processEnded(webView) }
 
-    /// A page whose load was refused outright (the loopback port was not listening): it will not come by itself.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        let e = error as NSError
-        // the watched new document will not come by itself, and that is no failure: replaced by another (which has a
-        // watch of its own), or turned into a download — the page on the screen stays as it is
-        if navigation === againNav, (e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled)
-            || (e.domain == "WebKitErrorDomain" && e.code == 102) {
-            againGen += 1
-        }
-        if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled { return }   // a navigation replaced by another
-        guard e.domain == NSURLErrorDomain, [NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
-                                             NSURLErrorTimedOut].contains(e.code) else { return }
-        NSLog("HubWindow page not loaded: %d (reachable %d)", e.code, reachable ? 1 : 0)
-        guard webView === web || webView === filesWeb else { return }
-        // a page already on screen stays when a later load fails (a tapped link that timed out): only a window with no page
-        // of its own, or a refusal while the listeners are closed (the reload of a page whose process ended), is lost
-        if webView.url == nil || !reachable { lost.insert(ObjectIdentifier(webView)) }
+        restore.loadFailed(webView, navigation, error)
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        lost.remove(ObjectIdentifier(webView))   // a page is there
         // the hub as last seen (appcache.js) is drawn by the page's own script, long before its load — which waits for
         // every picture and icon through the channel: the loading screen goes as soon as the page has drawn it
         if webView === web, loading.stage == .loading, LinkPolicy.origin(webView.url?.absoluteString) == LinkPolicy.origin(hub.web) {
             keptShown(since: Date())
         }
-        // the page brought back: its document came, its files are given their own time now
-        if webView === web, backWatching, loading.stage == .loading {
-            backGen += 1
-            backWatch(gen: backGen)
-        }
-        // the new document came: its state is looked for now (anew: the wait for the document is over)
-        if webView === web, loading.stage == .ready, navigation === againNav {
-            againGen += 1
-            stateAgain(since: Date(), gen: againGen, committed: true)
-        }
+        restore.committed(webView, navigation)
     }
-
-    // ---- a new document of the hub in a window already shown — the page brought back after iOS took its process, or
-    // reloaded by itself (a new version of the hub): no loading screen over it, but it is watched as at the open. Its
-    // document not there in stateFor, or its state not there in stateFor after it (its files or its stream stuck): the
-    // window says so with "Try again" — never a skeleton for good (a tester, 11.12)
-
-    private var againGen = 0
-    private var againNav: WKNavigation?   // held: the document's commit is told by the very same object
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        guard webView === web, loading.stage == .ready, !hub.direct,
-              LinkPolicy.origin(webView.url?.absoluteString) == LinkPolicy.origin(hub.web) else { return }
-        againNav = navigation
-        againGen += 1
-        stateAgain(since: Date(), gen: againGen, committed: false)
-    }
-
-    /// Looked at every half second (the next look does not wait for this one's answer: a page whose process hangs
-    /// answers nothing), counted in looks, not by the clock: a suspended app looks at nothing, and its time in the
-    /// background is not the page's. Before the document (`committed` false) only the time runs; after it, the page's
-    /// mark — once the document is parsed ("old" before it only means its #conn is not there yet).
-    private func stateAgain(since: Date, gen: Int, committed: Bool, looks: Int = 0) {
-        guard gen == againGen, loading.stage == .ready, let web else { return }
-        if Double(looks) * 0.5 > Self.stateFor {
-            NSLog("HubWindow %@ not in %d s in a window already shown", committed ? "state" : "document", Int(Self.stateFor))
-            againGen += 1
-            return loading.failed("state")
-        }
-        if committed {
-            web.evaluateJavaScript("document.readyState === 'loading' ? 'parsing' : " + Self.stateProbe) { [weak self] v, _ in
-                guard let self, gen == self.againGen else { return }
-                let s = v as? String ?? ""
-                // "cached": the hub as last seen, saying it is connecting while its own stream tries (as at the open);
-                // "signin": the hub's own sign-in form came (a wrong try posts and reloads it) — shown, nothing to wait for
-                if s == "ok" || s == "old" || s == "cached" || s == "signin" {
-                    NSLog("HubTiming state again %d ms", Int(Date().timeIntervalSince(since) * 1000))
-                    self.againGen += 1
-                }
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.stateAgain(since: since, gen: gen, committed: committed, looks: looks + 1)
-        }
+        restore.started(webView, navigation)
     }
 
     /// How long the page's kept screen is looked for before its load (then the load decides).
@@ -937,7 +884,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
 
     private func keptShown(since: Date) {
         guard loading.stage == .loading, Date().timeIntervalSince(since) < Self.keptFor else { return }
-        web.evaluateJavaScript("document.documentElement.classList.contains('from-cache')") { [weak self] v, _ in
+        web.evaluateJavaScript(Self.keptProbe) { [weak self] v, _ in
             guard let self, self.loading.stage == .loading else { return }
             if v as? Bool == true {
                 NSLog("HubTiming kept screen %d ms", Int(Date().timeIntervalSince(since) * 1000))
@@ -949,56 +896,11 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         }
     }
 
-    /// The hub's page as last seen in this window, with its #route (a plugin's view, a chat).
-    private var lastPage: URL?
-
-    private var backGen = 0
-    private var backWatching = false
-
-    /// The page brought back loads under the loading screen, where the shown window's watch (stateAgain) does not look:
-    /// its document not there in stateFor, or its files not in stateFor after it (as stateAgain gave them) — "Try again",
-    /// never a loading screen for good. Counted in looks, as there (a suspended app's time in the background is not the
-    /// page's); its document's commit starts the count anew; once its files are in, waitForState's own time runs.
-    private func backWatch(gen: Int, looks: Int = 0) {
-        guard gen == backGen else { return }
-        guard loading.stage == .loading else { backWatching = false; return }
-        if Double(looks) * 0.5 > Self.stateFor {
-            NSLog("HubWindow page brought back not in %d s", Int(Self.stateFor))
-            backGen += 1
-            backWatching = false
-            return loading.failed("state")
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.backWatch(gen: gen, looks: looks + 1) }
-    }
-
-    private func bringBack(_ w: WKWebView) {
-        NSLog("HubWindow bringing the page back")
-        // the hub's own page, shown when iOS took its process: the window's loading screen over it, as at the open (not
-        // a white window for seconds), and the page where it was — a reload alone opened the hub's start, its view lost
-        if w === web, let page = lastPage {
-            if loading.stage == .ready {
-                loading.again()
-                backGen += 1
-                backWatching = true
-                backWatch(gen: backGen)
-            }
-            w.load(URLRequest(url: page))
-        } else if w.url != nil {
-            w.reload()
-        } else if w === web {   // a web view that lost its process before its first page has nothing to reload
-            start()   // as at the open: its cookie, its loading state
-        }
-    }
-
     /// The app left the front, its proxy closed its listeners (the plugin tells): a page that dies now waits.
-    func unreachable() { if !hub.direct { reachable = false } }
+    func unreachable() { restore.unreachable() }
 
-    /// The app is back in front and the proxy listens again: a page that was lost meanwhile (its process ended, its
-    /// load refused) is brought back now.
-    func revive() {
-        reachable = true
-        for w in [web, filesWeb].compactMap({ $0 }) where lost.contains(ObjectIdentifier(w)) { bringBack(w) }
-    }
+    /// The app is back in front and the proxy listens again: a page lost meanwhile is brought back now.
+    func revive() { restore.revive() }
 
     /// A page address a window of a hub by address follows: any http or https one (a browser tab's way).
     static func isWebUrl(_ url: String?) -> Bool { url?.hasPrefix("http://") == true || url?.hasPrefix("https://") == true }
@@ -1060,39 +962,14 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate, WKD
         decisionHandler(ok ? .grant : .deny)
     }
 
-    // ---- downloads: to a file of the app, then the system's share sheet ("Save to Files" among its actions)
+    // ---- downloads: to a file of the app, then the system's share sheet (DownloadShare)
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        download.delegate = self
+        download.delegate = downloadShare
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        download.delegate = self
-    }
-
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
-                  completionHandler: @escaping (URL?) -> Void) {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("downloads/\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let name = suggestedFilename.replacingOccurrences(of: "/", with: "_")
-        let to = dir.appendingPathComponent(name.isEmpty ? "download" : name)
-        downloads[download] = to
-        completionHandler(to)
-    }
-
-    func downloadDidFinish(_ download: WKDownload) {
-        guard let file = downloads.removeValue(forKey: download) else { return }
-        let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
-        share.popoverPresentationController?.sourceView = view
-        share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-        present(share, animated: true)
-    }
-
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        if let f = downloads.removeValue(forKey: download) { try? FileManager.default.removeItem(at: f) }
-        // the error's domain and code only: its text names the file and the address (the system log, the audit 08.12)
-        let e = error as NSError
-        NSLog("HubWindow download failed: %@ %d", e.domain, e.code)
+        download.delegate = downloadShare
     }
 }
 

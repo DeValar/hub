@@ -93,6 +93,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   shrink. `tools/test.py` runs `tests/test_code_size.py`, and a red one names the file or function and how to split it;
   a new family of events, `hub` commands, page routes or bot commands goes into a module of its own, the big file gets
   only the line that registers it (CLAUDE.md, CONTRIBUTING.md "Size"). Nothing changes for a running hub.
+- iPhone app: a file downloaded from Files (the sheet over the hub's page) now opens the share sheet ("Save to Files",
+  AirDrop, another app). Before, nothing appeared and the downloaded copy stayed in the app's storage. Comes with the
+  next app build
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without

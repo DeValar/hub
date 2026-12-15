@@ -11,7 +11,7 @@ const SOURCE = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "modul
 function run(src, theme = "core:clean-light") {
   const links = [];
   const classes = new Set();
-  const root = { classList: { add: (c) => classes.add(c), toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) }, style: { setProperty() {} } };
+  const root = { classList: { add: (c) => classes.add(c), toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) }, style: { setProperty() {} }, dataset: {} };
   const document = {
     documentElement: root, currentScript: src === undefined ? null : { src },
     createElement: () => ({}), head: { append: (l) => links.push(l) }, querySelector: () => null, querySelectorAll: () => [],

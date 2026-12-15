@@ -10,6 +10,7 @@ import { applyPatch } from "./stream-delta.js";
 import { shareTextScale } from "./textscale.js";
 import { lead, leads, setLive } from "./tabs.js";
 import { on as appCache, live as cacheGone, saveSoon } from "./appcache.js";
+import { markState } from "./appstate.js";
 
 // the version of this page's own files (/static/v/<ver>/js/api.js): the phone app may start a page from its stored
 // document, an earlier copy — the snapshot's page_v says when it is behind (reloadIfUpdated)
@@ -17,7 +18,8 @@ const PAGE_V = new URL(import.meta.url).pathname.match(/\/static\/v\/([^/]+)\//)
 
 // html[data-snap] is on from the page's start, empty, and "1" from its first snapshot (take(), below). A page of an
 // earlier hub has no such attribute at all: that is how the phone app's loading screen tells a hub that has not sent
-// its state yet from one that never marks it
+// its state yet from one that never marks it. The app reads html[data-hub-state] (appstate.js) first; this mark stays
+// for its earlier builds
 document.documentElement.dataset.snap = "";
 
 let bannerTimer, bannerStays = false;
@@ -68,6 +70,7 @@ function setConn(ok) {
   const was = S.connOk;
   S.connOk = ok;
   document.documentElement.classList.toggle("hub-down", !ok);   // the loading plates stand still while there is no hub to wait for (clean.css)
+  markState();
   account();
   const side = $("connection-side");
   if (side) {
@@ -265,6 +268,7 @@ function stream() {
     // the list is drawn from a snapshot: the mark the phone app's loading screen waits for (the connection mark goes on
     // when the stream opens, before its first snapshot — megabytes on a big hub); it stays through a reconnect
     if (!document.documentElement.dataset.snap) document.documentElement.dataset.snap = "1";
+    markState({ list: true });
     sync(S.cur?.name || S.selected);   // without #/s/... the hub is shown — load its feed (otherwise "Loading the feed..." hung forever)
   };
   me.addEventListener("snapshot", (e) => {

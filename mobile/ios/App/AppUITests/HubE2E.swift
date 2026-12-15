@@ -568,6 +568,43 @@ final class HubE2E: XCTestCase {
         back()
     }
 
+    /// A download from Files' sheet: the system's share sheet comes over Files (the window is already showing the sheet,
+    /// so it is presented from the sheet), and closing it leaves no file of the app behind (ios_sim.py looks).
+    func test48cFilesDownload() throws {
+        app.launchEnvironment["HUB_E2E_FILES_LINK"] = "1"
+        app.launchEnvironment["HUB_E2E_FILES_DOWNLOAD"] = try XCTUnwrap(env["HUB_E2E_FILES_DOWNLOAD"])
+        defer {
+            app.launchEnvironment["HUB_E2E_FILES_LINK"] = nil
+            app.launchEnvironment["HUB_E2E_FILES_DOWNLOAD"] = nil
+        }
+        launch()
+        openHub()
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 90), "the hub's page")
+        let link = app.links["Open Files (e2e)"]
+        XCTAssertTrue(link.waitForExistence(timeout: 30), "a link into Files")
+        link.tap()
+        let bar = app.navigationBars["Files"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 20), "Files in a sheet over the page")
+        let download = app.links["Download (e2e)"]
+        XCTAssertTrue(download.waitForExistence(timeout: 30), "a download link on Files' page")
+        download.tap()
+        // the system's share sheet: its list's own identifier, nothing of Files' page
+        let sheet = app.descendants(matching: .any)["ActivityListView"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 30), "the share sheet over Files")
+        shot("files-download-share")
+        // the sheet has no Close of its own on every system (a floating card): a tap above it, on Files' empty list
+        let close = sheet.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close", "Cancel")).firstMatch
+        if close.waitForExistence(timeout: 3) { close.tap() } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36)).tap()
+        }
+        let t0 = Date()
+        while sheet.exists, Date().timeIntervalSince(t0) < 10 { Thread.sleep(forTimeInterval: 0.25) }
+        XCTAssertFalse(sheet.exists, "the share sheet closed")
+        Thread.sleep(forTimeInterval: 1)   // its completion removes the file
+        if bar.exists, app.buttons["files-close"].exists { app.buttons["files-close"].tap() }
+        back()
+    }
+
     /// The hub's page to the screen's edges (it asks for viewport-fit=cover in the app and keeps the safe area itself):
     /// the window's web view from the top of the screen to its bottom; its session and its list shot in the theme of
     /// the run (HUB_E2E_THEME) for the before/after of the design pass. HUB_E2E_EDGES=0 — an earlier page: inside

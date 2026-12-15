@@ -303,6 +303,7 @@ class PageServer(Folder):
         page = body.decode()
         self.assertIn('action="/signin"', page)
         self.assertIn('type="password"', page)
+        self.assertIn('data-hub-state="signin"', page)   # the phone app's window shows it: nothing to wait for
         self.assertIn("hub password off", page)   # forgotten: the way back
         self.assertNotIn("/static/", page)   # not the hub page, no data
         self.assertNotIn("set-cookie", head)
@@ -469,6 +470,7 @@ class PageServer(Folder):
         page = self.req("GET", "/")[2].decode()
         self.assertIn("hub password set", page)
         self.assertNotIn('action="/signin"', page)   # no password to type yet
+        self.assertIn('data-hub-state="ok"', page)   # what to do, in words: the phone app's window has nothing to wait for
         code, head, _ = self.req("GET", "/?key=" + KEY)   # the old link still signs this browser in
         self.assertEqual((code, head["location"]), (303, "/"))
         self.assertIn("hub_main=" + KEY, head["set-cookie"])

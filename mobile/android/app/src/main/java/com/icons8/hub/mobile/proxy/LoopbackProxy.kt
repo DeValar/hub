@@ -138,36 +138,84 @@ class LoopbackProxy(
         firstAsk.addAll(PageStore.NAMES)
     }
 
-    /** Carries one request to the hub and its answer back; false when the connection must close after it. */
+    /** The page's kept files as Answer.route asks them: the window's first asks here, the copies in the store. */
+    private val kept = store?.let { s ->
+        object : Answer.Kept {
+            override fun first(name: String) = firstAsk.add(name)
+            override fun copy(name: String, lang: String) = s.get(name, lang)
+            override fun has(name: String) = s.has(name)
+        }
+    }
+
+    /**
+     * Carries one request where Answer.route sends it and its answer back; false when the connection must close after
+     * it. The page's document and strings (PageStore): the window's first ask of each is answered from the phone at once
+     * and asked of the hub beside; a later one (the page reloading itself) goes to the hub as any request.
+     */
     private fun forward(req: Request, port: Int, out: java.io.OutputStream): Boolean {
-        if (port == webPort && req.target.substringBefore('?') == Rules.REPORT) {   // the window's CSP reports stay here
-            Log.i(TAG, "csp report: " + Rules.cspCategory(req.body ?: ByteArray(0)))
-            Http.writeSimple(out, 204, "No Content", keepAlive = req.keepAlive)
+        val dest = req.header("Sec-Fetch-Dest")
+        val lang = req.header("Accept-Language") ?: ""
+        return when (val to = Answer.route(port == webPort, req.method, req.target, lang, kept)) {
+            Answer.Route.Report -> {   // the window's CSP reports stay here
+                Log.i(TAG, "csp report: " + Rules.cspCategory(req.body ?: ByteArray(0)))
+                Http.writeSimple(out, 204, "No Content", keepAlive = req.keepAlive)
+                req.keepAlive
+            }
+            is Answer.Route.Copy -> fromPhone(to, req, port, dest, out)
+            is Answer.Route.Hub -> toHub(to, req, port, dest, lang, out)
+        }
+    }
+
+    /** A kept copy to the WebView at once; the hub asked beside (revalidate). */
+    private fun fromPhone(to: Answer.Route.Copy, req: Request, port: Int, dest: String?, out: java.io.OutputStream): Boolean {
+        val e = to.entry
+        val h = rules.withPolicy(e.headers, port, dest) + ("Content-Length" to e.body.size.toString()) +
+            ("Connection" to if (req.keepAlive) "keep-alive" else "close")
+        Http.writeHead(out, 200, "OK", h)
+        out.write(e.body)
+        out.flush()
+        if (open) events.answered()
+        pool.execute { revalidate(to.name, hubWeb + req.target, req, e) }
+        return req.keepAlive
+    }
+
+    /** One request to the hub and its answer back, as Answer.reply reads it. */
+    private fun toHub(to: Answer.Route.Hub, req: Request, port: Int, dest: String?, lang: String,
+                      out: java.io.OutputStream): Boolean {
+        val resp = try {
+            send(to, req, port)
+        } catch (e: InterruptedException) {
+            throw e   // the window closed: serve() ends the connection quietly
+        } catch (e: IOException) {
+            val reason = reason(e)
+            Log.w(TAG, "hub: $reason ($e)")
+            // the page's own document only: a stopped proxy's cut requests are no news, and Files' failing document
+            // is Files' (their sheet over the page), not the window's
+            if (Answer.failTells(port == webPort, dest) && open) events.failed(reason)
+            Http.writeSimple(out, 502, "Bad Gateway", reason.toByteArray(), "text/plain; charset=utf-8", req.keepAlive)
             return req.keepAlive
         }
-        val base = if (port == webPort) hubWeb else hubFiles
-        val dest = req.header("Sec-Fetch-Dest")
-        // the page's document and strings (PageStore): the window's first ask of each is answered from the phone at once
-        // and asked of the hub beside; a later one (the page reloading itself) goes to the hub as any request
-        val kept = if (store != null && port == webPort && req.method == "GET") PageStore.name(req.target) else null
-        val lang = req.header("Accept-Language") ?: ""
-        if (kept != null && firstAsk.add(kept)) {
-            store!!.get(kept, lang)?.let { e ->
-                val h = rules.withPolicy(e.headers, port, dest) + ("Content-Length" to e.body.size.toString()) +
-                    ("Connection" to if (req.keepAlive) "keep-alive" else "close")
-                Http.writeHead(out, 200, "OK", h)
-                out.write(e.body)
-                out.flush()
-                if (open) events.answered()
-                pool.execute { revalidate(kept, base + req.target, req, e) }
-                return req.keepAlive
+        resp.use { r ->
+            val a = Answer.reply(port == webPort, req.method, req.target, to.kept, r.code, r.header("Content-Type")) {
+                r.peekBody(4096).string()
             }
+            if (a.signedIn && open) events.signedIn()
+            if (a.revoked && open) events.revoked()
+            val down = rules.downstreamHeaders(r.headers.map { it.first to it.second })
+            val h = rules.withPolicy(down, port, dest) + ("Connection" to if (req.keepAlive) "keep-alive" else "close")
+            // the document or the strings: whole (a copy for the next start), or the copy goes (a refusal, a sign-in)
+            if (a.copy == Answer.CopyAct.KEEP && keepCopy(to.kept!!, r, down, h, lang, out)) return req.keepAlive
+            if (a.copy != Answer.CopyAct.NONE) store!!.remove(to.kept!!)
+            pass(r, h, a.noBody, out)
+            return req.keepAlive
         }
-        // nothing kept yet: the whole answer, not the WebView's 304, so that there is something to keep
-        val whole = kept != null && !store!!.has(kept)
+    }
+
+    /** The request on its way to the hub (the service's way or the home one): its headers, its body, the stream's watch. */
+    private fun send(to: Answer.Route.Hub, req: Request, port: Int): okhttp3.Response {
         val headers = Headers.Builder()
         for ((k, v) in rules.upstreamHeaders(req.headers)) {
-            if (whole && (k.equals("If-None-Match", true) || k.equals("If-Modified-Since", true))) continue
+            if (to.whole && (k.equals("If-None-Match", true) || k.equals("If-Modified-Since", true))) continue
             headers.addUnsafeNonAscii(k, v)
         }
         val body = when {
@@ -179,60 +227,39 @@ class LoopbackProxy(
         // the hub's page stream: no byte for streamSilence — a connection the network dropped without a word (a phone
         // asleep, a NAT gone, home left), ended on either way (Silence); the page says it is reconnecting and gets a whole
         // snapshot with its new stream
-        val stream = port == webPort && req.target.startsWith("/api/stream")
+        val base = if (port == webPort) hubWeb else hubFiles
         val request = OkRequest.Builder().url(base + req.target).headers(headers.build()).method(req.method, body)
-            .apply { if (stream) tag(Silence::class.java, Silence(streamSilence)) }
+            .apply { if (to.stream) tag(Silence::class.java, Silence(streamSilence)) }
             .build()
-        val resp = try {
-            paths?.execute(port == filesPort, request) ?: client.newCall(request).execute()
-        } catch (e: InterruptedException) {
-            throw e   // the window closed: serve() ends the connection quietly
-        } catch (e: IOException) {
-            val reason = reason(e)
-            Log.w(TAG, "hub: $reason ($e)")
-            // the page's own document only: a stopped proxy's cut requests are no news, and Files' failing document
-            // is Files' (their sheet over the page), not the window's
-            if (dest == "document" && port == webPort && open) events.failed(reason)
-            Http.writeSimple(out, 502, "Bad Gateway", reason.toByteArray(), "text/plain; charset=utf-8", req.keepAlive)
-            return req.keepAlive
+        return paths?.execute(port == filesPort, request) ?: client.newCall(request).execute()
+    }
+
+    /** A 200 of a kept file kept and passed whole, when it fits; false — too big: not kept, the caller passes it on. */
+    private fun keepCopy(name: String, r: okhttp3.Response, down: List<Pair<String, String>>, h: List<Pair<String, String>>,
+                         lang: String, out: java.io.OutputStream): Boolean {
+        val bytes = fitting(r) ?: return false
+        store!!.put(name, down, bytes, lang)
+        Http.writeHead(out, r.code, r.message, h + ("Content-Length" to bytes.size.toString()))
+        out.write(bytes)
+        out.flush()
+        if (open) events.answered()
+        return true
+    }
+
+    /** The whole body of a 200 when it fits a kept copy (PageStore.MAX); null — too big, left unread to pass it on. */
+    private fun fitting(r: okhttp3.Response): ByteArray? =
+        r.body.source().let { it.request(PageStore.MAX + 1L); if (it.buffer.size > PageStore.MAX) null else r.body.bytes() }
+
+    /** The hub's answer to the WebView as it comes: its head, then its body in chunks (none when it has none). */
+    private fun pass(r: okhttp3.Response, h: List<Pair<String, String>>, noBody: Boolean, out: java.io.OutputStream) {
+        if (noBody) {
+            Http.writeHead(out, r.code, r.message, h + ("Content-Length" to "0"))
+            out.flush()
+        } else {
+            Http.writeHead(out, r.code, r.message, h + ("Transfer-Encoding" to "chunked"))
+            Http.copyChunked(r.body.byteStream(), out)
         }
-        resp.use { r ->
-            // the form passed: 303 to the page (its cookie is in the jar already); a wrong try is the form again (401, 429)
-            if (port == webPort && req.method == "POST" && req.target.substringBefore('?') == SIGNIN && r.code == 303 &&
-                open) events.signedIn()
-            if (r.code == 403 && r.header("Content-Type")?.startsWith("application/json") == true) {
-                val peek = r.peekBody(4096).string()
-                if (peek.contains("\"device_revoked\"") && open) events.revoked()
-            }
-            val down = rules.downstreamHeaders(r.headers.map { it.first to it.second })
-            var h = rules.withPolicy(down, port, dest)
-            val noBody = req.method == "HEAD" || r.code == 204 || r.code == 304 || r.code in 100..199
-            val keep = req.keepAlive
-            h = h + ("Connection" to if (keep) "keep-alive" else "close")
-            if (kept != null && r.code != 304) {
-                // the document or the strings: whole (a copy for the next start), or the copy goes (a refusal, a sign-in)
-                val body = if (r.code == 200) r.body.source().let { it.request(PageStore.MAX + 1L); it.buffer.size } else 0L
-                if (r.code == 200 && body <= PageStore.MAX) {
-                    val bytes = r.body.bytes()
-                    store!!.put(kept, down, bytes, lang)
-                    Http.writeHead(out, r.code, r.message, h + ("Content-Length" to bytes.size.toString()))
-                    out.write(bytes)
-                    out.flush()
-                    if (open) events.answered()
-                    return keep
-                }
-                store!!.remove(kept)
-            }
-            if (noBody) {
-                Http.writeHead(out, r.code, r.message, h + ("Content-Length" to "0"))
-                out.flush()
-            } else {
-                Http.writeHead(out, r.code, r.message, h + ("Transfer-Encoding" to "chunked"))
-                Http.copyChunked(r.body.byteStream(), out)
-            }
-            if (open) events.answered()
-            return keep
-        }
+        if (open) events.answered()
     }
 
     /**
@@ -248,26 +275,21 @@ class LoopbackProxy(
         headers.addUnsafeNonAscii("If-None-Match", e.etag)
         val request = OkRequest.Builder().url(url).headers(headers.build()).get().build()
         try {
-            (paths?.execute(false, request) ?: client.newCall(request).execute()).use { r ->
-                when {
-                    r.code == 304 -> {}
-                    r.code == 200 -> {
-                        val bytes = r.body.source().let { it.request(PageStore.MAX + 1L); if (it.buffer.size > PageStore.MAX) null else r.body.bytes() }
-                        if (bytes == null) store?.remove(name)
-                        else store?.put(name, rules.downstreamHeaders(r.headers.map { it.first to it.second }), bytes, e.lang)
-                    }
-                    else -> {
-                        if (r.code == 403 && r.header("Content-Type")?.startsWith("application/json") == true &&
-                            r.peekBody(4096).string().contains("\"device_revoked\"") && open) events.revoked()
-                        store?.remove(name)
-                    }
-                }
-            }
+            (paths?.execute(false, request) ?: client.newCall(request).execute()).use { r -> rechecked(name, r, e.lang) }
         } catch (ex: IOException) {
             if (reason(ex) == "key_changed" && open) events.failed("key_changed")
         } catch (ex: Exception) {
             if (open) Log.w(TAG, "revalidate: $ex")
         }
+    }
+
+    /** The hub's answer to a kept copy asked beside, as Answer.recheck reads it: the copy kept, replaced or dropped. */
+    private fun rechecked(name: String, r: okhttp3.Response, lang: String) {
+        val a = Answer.recheck(r.code, r.header("Content-Type")) { r.peekBody(4096).string() }
+        if (a.revoked && open) events.revoked()
+        val bytes = if (a.copy == Answer.CopyAct.KEEP) fitting(r) else null
+        if (bytes != null) store?.put(name, rules.downstreamHeaders(r.headers.map { it.first to it.second }), bytes, lang)
+        else if (a.copy != Answer.CopyAct.NONE) store?.remove(name)
     }
 
     /**
