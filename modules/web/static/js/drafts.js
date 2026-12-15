@@ -5,8 +5,13 @@
 // owner typed it.
 // Two tabs of the hub do not wipe each other: a write puts only the entries this tab changed on top of a fresh read
 // of the storage, and a change made in another tab is taken from the "storage" event.
+// In the phone app with a store of its own (appdata.js, spec d3626933 §2.3) each map is kept there too, under the same
+// name: what WebView's storage lost (a store wiped, a write that did not reach its disk before the app was killed) comes
+// back from it at the start — only when the storage has no record of the map at all, so a sent draft removed here never
+// comes back from a copy that missed the removal.
 import { S, render } from "./state.js";
 import { boxes } from "./boxes.js";
+import { on as appData, load as appLoad, put as appPut } from "./appdata.js";
 
 export const DRAFT_TTL = 14 * 864e5, UNSENT_TTL = 864e5;   // the core remembers a send's client_id for a day
 const MAX = 200, TEXT_MAX = 100000, QUOTE_MAX = 4000, DELAY = 400;
@@ -35,15 +40,31 @@ function read(key, ttl) {
 // stored now, with this tab's unwritten changes on top (what is being typed here is not replaced by the other tab).
 // A page that is going away writes nothing more: the reload aborts a send in flight, the composer takes that for a
 // failure and puts the text back into the field — kept, it would come back after the reload though it most likely went out
-// delay — how long a change waits (0: written at once)
-function box(key, ttl, other = () => {}, delay = DELAY) {
+// delay — how long a change waits (0: written at once); restored(all) — the app's copy came back into the storage
+function box(key, ttl, other = () => {}, delay = DELAY, restored = other) {
   const changed = {};
   let timer = 0, leaving = false;
   const all = () => merge(read(key, ttl), changed);
   const write = (next) => {
-    if (Object.keys(next).length) localStorage.setItem(key, JSON.stringify(next));
+    const text = Object.keys(next).length ? JSON.stringify(next) : null;
+    if (appData) appPut(key, text, 0);   // the app's own copy first: the storage below may throw (full)
+    if (text) localStorage.setItem(key, text);
+    // in the app an emptied map stays as a record ("{}"): "no record" must mean only "the storage lost it" — else the
+    // app's copy of a sent draft, if its removal did not reach the app, would come back at the next start
+    else if (appData) localStorage.setItem(key, "{}");
     else localStorage.removeItem(key);
   };
+  // the app's copy back when the storage has nothing of this map (see the top)
+  if (appData) {
+    appLoad([key]).then((v) => {
+      if (typeof v[key] !== "string" || localStorage.getItem(key) !== null) return;
+      let kept;
+      try { kept = prune(JSON.parse(v[key]), Date.now(), ttl); } catch { return; }
+      if (!Object.keys(kept).length) return;
+      try { localStorage.setItem(key, JSON.stringify(kept)); } catch { return; }
+      restored(all());
+    });
+  }
   const flush = () => {
     clearTimeout(timer); timer = 0;
     if (!Object.keys(changed).length) return;
@@ -170,19 +191,23 @@ Object.defineProperty(S, "replyTarget", {
 
 // a send with an unknown outcome (composer.js): draft key -> {sig, client_id}. Kept with the draft that came back into
 // the field: sent again unchanged after a reload, it goes with the same id, and the core does not deliver it twice
-const ids = box("hub.unsent", UNSENT_TTL);
+const ids = box("hub.unsent", UNSENT_TTL, () => {}, DELAY, (all) => adoptIds(all));
 const id = (v) => (typeof v.sig === "string" && typeof v.client_id === "string" ? { sig: v.sig, client_id: v.client_id } : undefined);
 class Unsent extends Map {
   set(k, v) { if (kept.has(k)) ids.put(k, v); return super.set(k, v); }
   delete(k) { if (kept.has(k) && this.has(k)) ids.put(k, null); return super.delete(k); }
 }
 export const unsent = new Unsent();
-for (const [k, v] of Object.entries(ids.all())) if (id(v)) { kept.add(k); Map.prototype.set.call(unsent, k, id(v)); }
+function adoptIds(all) {
+  for (const [k, v] of Object.entries(all)) if (id(v) && !unsent.has(k)) { kept.add(k); Map.prototype.set.call(unsent, k, id(v)); }
+}
+adoptIds(ids.all());
 
 // A message on its way to the core (composer.js): client_id -> {key, session, text, sig}. Written at once when the send
 // starts and removed when it has an outcome; a page that goes away mid-send (a reload, the browser unloading a background
 // tab) cannot remove it any more, and the next load asks the core what became of it
-const out = box("hub.sending", UNSENT_TTL, () => {}, 0);
+// (the app's copy back at the start: the composer asks the core about these too — "hub-sending" on the window)
+const out = box("hub.sending", UNSENT_TTL, () => {}, 0, () => dispatchEvent(new Event("hub-sending")));
 export const sending = {
   start(cid, v) { out.put(cid, v); },
   done(cid) { out.put(cid, null); },

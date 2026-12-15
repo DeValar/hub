@@ -33,14 +33,23 @@ const as = (t, fn) => { const was = writer; writer = t; try { return fn(); } fin
 const tick = (ms) => { now += ms; for (const [id, t] of [...timers]) if (t.at <= now) { timers.delete(id); as(t.tab, t.fn); } };
 const source = fs.readFileSync('modules/web/static/js/drafts.js', 'utf8').replace(/import[^;]+;/g, '');
 // a tab: its own S, fields and redraw count; the page module is loaded anew over the same storage
+// the phone app's own store (appdata.js) — one for every tab of a run: app.on turns it on for the tabs made after
+const app = {on: false, kept: new Map(), puts: []};
 const tab = async (cur = 'a') => {
-  const t = {S: {cur: {name: cur}}, on: {}, boxes: new Map(), renders: 0};
+  const t = {S: {cur: {name: cur}}, on: {}, boxes: new Map(), renders: 0, events: []};
   t.render = () => { t.renders++; };
   t.addEventListener = (e, fn) => { (t.on[e] ||= []).push(fn); };
+  t.dispatchEvent = (e) => { t.events.push(e.type); };
+  t.appData = app.on;
+  t.appLoad = async (names) => Object.fromEntries(names.filter((n) => app.kept.has(n)).map((n) => [n, app.kept.get(n)]));
+  t.appPut = (name, text, delay) => { app.puts.push([name, text, delay]); if (text == null) app.kept.delete(name); else app.kept.set(name, text); };
   tabs.push(t);
   globalThis.__tab = t;
   t.m = await import('data:text/javascript;base64,' + Buffer.from(
-    'const { S, boxes, render, addEventListener } = globalThis.__tab;\n' + source + `\n// tab ${tabs.length}`).toString('base64'));
+    'const { S, boxes, render, addEventListener, dispatchEvent, appData, appLoad, appPut } = globalThis.__tab;\n' + source +
+    `\n// tab ${tabs.length}`).toString('base64'));
+  await new Promise((r) => queueMicrotask(r));   // the app's copy, when there is one, is read at the start
+  await new Promise((r) => queueMicrotask(r));
   // the session field of thread k (dock.js names it on every draw) gets the text
   t.set = (k, v) => as(t, () => { t.m.keep(k); t.S.drafts[k] = v; });
   t.reply = (v) => as(t, () => { t.S.replyTarget = v; });
@@ -290,6 +299,72 @@ tick(500);
 t = await tab('z');
 t.S.snap = {sessions: [{name: 'a'}]};
 assert.equal(t.S.replyTarget.quote, 'in a feed not on the list');    // a feed that is not a session's: left as it is
+""")
+
+    # the phone app's own store (spec d3626933 §2.3, appdata.js): a copy of each map, back when WebView's storage lost it
+    def test_in_the_app_each_map_is_kept_in_the_apps_store_too_and_a_removal_at_once(self):
+        self.js(r"""
+app.on = true;
+let t = await tab();
+t.set('a', 'half a phrase');
+assert.equal(app.kept.has('hub.drafts'), false);           // the pause first, as for the storage
+tick(500);
+assert.equal(JSON.parse(app.kept.get('hub.drafts')).a.text, 'half a phrase');
+assert.equal(app.kept.get('hub.drafts'), store.get('hub.drafts'));
+assert.ok(app.puts.every(([, , delay]) => delay === 0));   // the map's own pause was the wait: the app writes it at once
+t.set('a', '');
+assert.equal(app.kept.has('hub.drafts'), false);           // sent: gone from the app's copy at once too
+""")
+
+    def test_in_the_app_a_storage_that_lost_its_maps_gets_them_back_from_the_apps_copy(self):
+        self.js(r"""
+app.on = true;
+let t = await tab();
+t.set('a', 'typed before the app was killed');
+t.m.unsent.set('a', {sig: 's', client_id: 'c1'});
+t.m.sending.start('c2', {key: 'a', session: 'a', text: 'on its way', sig: 's2'});
+tick(500);
+store.clear();                                             // WebView's storage of the page lost (its disk never had it)
+t = await tab();
+assert.equal(t.S.drafts.a, 'typed before the app was killed');
+assert.deepEqual(t.m.unsent.get('a'), {sig: 's', client_id: 'c1'});
+assert.equal(t.m.sending.left().c2.text, 'on its way');
+assert.ok(t.events.includes('hub-sending'), 'the composer is told to ask the core about it');
+assert.equal(stored('hub.drafts').a.text, 'typed before the app was killed');   // back in the storage as well
+""")
+
+    def test_in_the_app_a_draft_removed_in_the_storage_never_comes_back_from_the_apps_copy(self):
+        self.js(r"""
+app.on = true;
+let t = await tab();
+t.set('a', 'goes out'); t.set('b', 'stays'); tick(500);
+app.kept.set('hub.drafts', JSON.stringify({a: {at: now, text: 'goes out'}, b: {at: now, text: 'stays'}}));   // a removal that missed the app's copy
+t.set('a', '');
+app.kept.set('hub.drafts', JSON.stringify({a: {at: now, text: 'goes out'}, b: {at: now, text: 'stays'}}));
+t = await tab();
+assert.equal(t.S.drafts.a, undefined);                     // the storage has its record: it is the one that counts
+assert.equal(t.S.drafts.b, 'stays');
+assert.equal(t.events.includes('hub-sending'), false);
+""")
+
+    def test_in_the_app_the_only_draft_sent_does_not_come_back_when_its_removal_missed_the_apps_copy(self):
+        self.js(r"""
+app.on = true;
+let t = await tab();
+t.set('a', 'the only draft'); tick(500);
+const copy = app.kept.get('hub.drafts');
+t.set('a', '');                                            // sent: the map is empty now
+assert.equal(store.get('hub.drafts'), '{}');               // an emptied map stays a record in the app
+app.kept.set('hub.drafts', copy);                          // the app was killed before its copy heard of the removal
+t = await tab();
+assert.equal(t.S.drafts.a, undefined);
+""")
+
+    def test_outside_the_app_nothing_goes_to_an_app_store(self):
+        self.js(r"""
+let t = await tab();
+t.set('a', 'in a browser'); tick(500);
+assert.deepEqual(app.puts, []);
 """)
 
 

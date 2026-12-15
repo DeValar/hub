@@ -1,0 +1,25 @@
+{
+  "about": "The frames of a server-sent event stream as the stream keeper reads them (spec d3626933 §2.2): each case feeds its chunks in order to one fresh reader; frames are what it gives, in order. write: a frame put back in the stream's form. Checked by HubKit (FrameStoreTests.swift) and Android (FrameStoreTest.kt).",
+  "read": [
+    {"why": "a snapshot then a patch, whole", "chunks": ["event: snapshot\ndata: {\"a\":1}\n\nevent: patch\ndata: {\"_n\":1}\n\n"],
+     "frames": [{"event": "snapshot", "data": "{\"a\":1}"}, {"event": "patch", "data": "{\"_n\":1}"}]},
+    {"why": "cut anywhere by the network", "chunks": ["eve", "nt: snap", "shot\nda", "ta: {\"a\"", ":1}\n", "\n"],
+     "frames": [{"event": "snapshot", "data": "{\"a\":1}"}]},
+    {"why": "the hub's ping is no frame", "chunks": [": ping\n\n", "event: patch\ndata: {}\n\n", ": ping\n\n"],
+     "frames": [{"event": "patch", "data": "{}"}]},
+    {"why": "CRLF and a CR alone end a line too", "chunks": ["event: patch\r\ndata: {}\r\n\r\nevent: snapshot\rdata: []\r\r"],
+     "frames": [{"event": "patch", "data": "{}"}, {"event": "snapshot", "data": "[]"}]},
+    {"why": "a CRLF cut between its CR and LF", "chunks": ["event: patch\r", "\ndata: {}\r", "\n\r", "\n"],
+     "frames": [{"event": "patch", "data": "{}"}]},
+    {"why": "data lines join with a newline; no space after the colon is kept as is", "chunks": ["event:x\ndata:a\ndata: b\n\n"],
+     "frames": [{"event": "x", "data": "a\nb"}]},
+    {"why": "no event name: message; no data: no frame; id and retry are not used", "chunks": ["data: 1\n\nevent: empty\n\nid: 7\nretry: 5\ndata: 2\n\n"],
+     "frames": [{"event": "message", "data": "1"}, {"event": "message", "data": "2"}]},
+    {"why": "a frame not ended yet waits", "chunks": ["event: patch\ndata: {}\n"], "frames": []}
+  ],
+  "write": [
+    {"name": "kept-snapshot", "data": "{\"a\":1}", "out": "event: kept-snapshot\ndata: {\"a\":1}\n\n"},
+    {"name": "kept-patch", "data": "a\nb", "out": "event: kept-patch\ndata: a\ndata: b\n\n"},
+    {"name": "kept-end", "data": "", "out": "event: kept-end\ndata: \n\n"}
+  ]
+}

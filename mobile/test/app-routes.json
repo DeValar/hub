@@ -1,0 +1,31 @@
+{
+  "about": "What the window's proxy answers itself under /__app/ (spec d3626933 §2.3): one run of steps against a fresh store, in order. Checked by HubKit (DataStoreTests.swift) and Android (DataStoreTest.kt). `body` is text; `values` is the GET's whole answer; `unmarked` — the request has no X-Hub header (every other one has it).",
+  "steps": [
+    {"method": "GET", "target": "/__app/kv?keys=drafts,route", "status": 200, "values": {}},
+    {"method": "PUT", "target": "/__app/kv/drafts", "body": "{\"maps\":{\"text\":\"half a phrase\"}}", "status": 204},
+    {"method": "PUT", "target": "/__app/kv/route", "body": "#/s/maps", "status": 204},
+    {"method": "GET", "target": "/__app/kv?keys=drafts,route,anchor", "status": 200,
+     "values": {"drafts": "{\"maps\":{\"text\":\"half a phrase\"}}", "route": "#/s/maps"}},
+    {"method": "PUT", "target": "/__app/kv/route", "body": "#/s/tiles", "status": 204},
+    {"method": "GET", "target": "/__app/kv?keys=route", "status": 200, "values": {"route": "#/s/tiles"}},
+    {"method": "PUT", "target": "/__app/kv/feeds.maps", "body": "[1]", "status": 204},
+    {"method": "PUT", "target": "/__app/kv/feeds.tiles", "body": "[2]", "status": 204},
+    {"method": "GET", "target": "/__app/kv?keys=feeds.*", "status": 200, "values": {"feeds.maps": "[1]", "feeds.tiles": "[2]"}},
+    {"method": "GET", "target": "/__app/kv?keys=route%2Cfeeds.maps", "status": 200, "values": {"route": "#/s/tiles", "feeds.maps": "[1]"}},
+    {"method": "DELETE", "target": "/__app/kv/feeds.maps", "status": 204},
+    {"method": "GET", "target": "/__app/kv?keys=feeds.*", "status": 200, "values": {"feeds.tiles": "[2]"}},
+    {"method": "DELETE", "target": "/__app/kv/never-kept", "status": 204},
+    {"method": "PUT", "target": "/__app/kv/..", "body": "x", "status": 400},
+    {"method": "PUT", "target": "/__app/kv/%2E%2E%2Fescape", "body": "x", "status": 400},
+    {"method": "PUT", "target": "/__app/kv/Upper", "body": "x", "status": 400},
+    {"method": "PUT", "target": "/__app/kv/a%2Fb", "body": "x", "status": 400},
+    {"method": "GET", "target": "/__app/kv?keys=../x", "status": 400},
+    {"method": "POST", "target": "/__app/kv/route", "body": "x", "status": 405},
+    {"method": "PUT", "target": "/__app/kv", "body": "x", "status": 405},
+    {"method": "GET", "target": "/__app/other", "status": 404},
+    {"method": "PUT", "target": "/__app/kv/route", "body": "#/s/elsewhere", "unmarked": true, "status": 403},
+    {"method": "DELETE", "target": "/__app/kv/route", "unmarked": true, "status": 403},
+    {"method": "GET", "target": "/__app/kv?keys=route", "unmarked": true, "status": 200, "values": {"route": "#/s/tiles"}},
+    {"method": "GET", "target": "/__app/kv?keys=route", "status": 200, "values": {"route": "#/s/tiles"}}
+  ]
+}
