@@ -42,7 +42,12 @@ final class HubE2E: XCTestCase {
             if probe.exists || app.staticTexts["Hubs"].exists || app.staticTexts["Connect your hub"].exists { return }
             Thread.sleep(forTimeInterval: 0.25)
         }
-        XCTFail("neither the shell's list nor a hub's window")
+        // what was there instead, in the failure's own line (a run that keeps no screenshot still says it): the app's
+        // state (1 not running, 2 suspended, 3 background, 4 foreground), a system alert over it, its first words
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let alerts = springboard.alerts.allElementsBoundByIndex.map { $0.label }
+        let words = app.staticTexts.allElementsBoundByIndex.prefix(6).map { $0.label }
+        XCTFail("neither the shell's list nor a hub's window — app state \(app.state.rawValue), system alerts \(alerts), texts \(words)")
     }
 
     func text(_ part: String, _ timeout: TimeInterval = 30) -> Bool {

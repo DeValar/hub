@@ -161,8 +161,30 @@ class Run:
         self.log("extension:", os.path.isdir(ext), self.sh(["plutil", "-p", os.path.join(ext, "Info.plist")]).stdout[-800:],
                  self.sh(["codesign", "-d", "--entitlements", "-", "--xml", ext]).stdout[-400:])
 
+    def leftovers(self):
+        """Simulators of earlier runs that never reached their close(): the Mac bridge's time limit kills only the
+        runner, so this script, its xcodebuild and its booted simulator go on beside the next run, and two simulators
+        with their tests on one Mac leave the app no time to draw its first screen (every UI test red at its start).
+        The bridge runs one at a time: a run's simulator still here at a new run's start is nobody's — shut down and
+        deleted, said in the log."""
+        r = self.sh(["xcrun", "simctl", "list", "-j", "devices"])
+        try:
+            devices = [d for ds in json.loads(r.stdout).get("devices", {}).values() for d in ds]
+        except ValueError:
+            return []
+        gone = []
+        for d in devices:
+            if re.fullmatch(r"hub-e2e-\d+", d.get("name", "")) and d.get("udid"):
+                self.sh(["xcrun", "simctl", "shutdown", d["udid"]], timeout=180)
+                self.sh(["xcrun", "simctl", "delete", d["udid"]], timeout=180)
+                gone.append(f"{d['name']} ({d.get('state')})")
+        if gone:
+            self.log("leftover simulators of earlier runs taken away:", ", ".join(gone))
+        return gone
+
     def simulator(self):
-        device = (f"com.apple.CoreSimulator.SimDeviceType.{self.device}", DEVICE[1]) if self.device else DEVICE
+        self.leftovers()
+        device =(f"com.apple.CoreSimulator.SimDeviceType.{self.device}", DEVICE[1]) if self.device else DEVICE
         r = self.sh(["xcrun", "simctl", "create", f"hub-e2e-{int(time.time())}", *device], check=True)
         self.udid = r.stdout.strip().splitlines()[-1]
         self.sh(["xcrun", "simctl", "boot", self.udid], check=True)
