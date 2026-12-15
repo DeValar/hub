@@ -2268,6 +2268,11 @@ def main(argv):
         put("message.received", None, {"to": ME, "text": " ".join(rest), "slash": True})
     elif cmd == "send" and "--fyi" in rest and any(f in rest for f in ("--now", "--for", "--about", "--card")):
         sys.exit(i18n.t("cli.send.fyi_plain"))
+    elif cmd == "send" and any(f in rest for f in ("--about", "--for")) and any(
+            f in rest for f in ("--to", "--thread", "--attach")):
+        # a task or a session of this hub, or another hub through the liaison: the --about and --for branches take out
+        # only their own flags, and the other hub's would go into the text as words
+        sys.exit(i18n.t("cli.send.task_or_hub"))
     elif cmd == "send" and "--about" in rest:   # an addition to a task goes to whoever is doing it
         now = "--now" in rest   # urgent, as in the ordinary branch: the flag must not end up in the text
         about, words = value_of([w for w in rest if w != "--now"], "--about")

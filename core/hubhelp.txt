@@ -9,7 +9,7 @@
 #                             terminal, job, liaison); tests/test_clihelp.py checks it against the real core
 #   $ hub …                   an example (invented names: session maps, executor maps-1)
 #   ! text                    a common mistake
-#   > module:NAME | i18n:key  detailed help — from the command's own parser (it has its own help)
+#   > module:NAME | i18n:key  detailed help — from the command's own parser (several: space-separated)
 #   {model_rule}                the --work rule with the pairs from this hub's settings goes here
 # Output section captions; argparse — commands whose parser takes a flag's start and --flag=value:
 % head hub — commands for sessions and the owner. Details: hub <command> --help (or -h, hub help <command>).
@@ -202,7 +202,7 @@ hub send liaison --to <contact> [--thread T] [--attach PATH]… "<what to pass o
 --about dN|mN  an addition to a task — reaches whoever is doing it
 --for mN  (hub) the owner's words mN — to the session; its result goes to the owner where he wrote from
 --card qN  (with --for) his words are the answer to its card qN
---to <contact>  to the liaison: pass on to a contact of another hub; to the owner's own hub (checked, bound to a person, no rule) the core sends it itself
+--to <contact>  to the liaison: pass on to a contact of another hub; to the owner's own hub (checked, bound to a person, no rule) the core sends it itself. The text is only the words for that hub; notes for the liaison — a separate message without --to
 --thread T  (with --to) the thread your words answer in, when you have several matters with that hub
 --attach PATH  (with --to) a file that goes with the words, up to 10 and 1 GB together; a text file with a key in it is refused (name and line); the other hub gets it when both hubs are online
 --file PATH  the text from a file; the text `-` alone (or `--file -`) — from stdin (<<'EOF'). The shell runs backticks and eats $… in quotes, these do not
@@ -1194,7 +1194,7 @@ hub stats [log [N] | on | off]
 
 hub bus …
 : the hub bus: links to other hubs, contacts, liaison
-> i18n:cli.bus.usage
+> i18n:cli.bus.usage i18n:cli.bus.usage_text_part
 
 hub chats
 hub chats pass <cN> <session> [--note "…"]

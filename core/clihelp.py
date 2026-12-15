@@ -349,15 +349,20 @@ def _subwords(form, top):
 
 def present(ref):
     """The code a `> module:NAME` reference names is in this tree: only the built-in code the open flavor cuts out may be
-    missing (core/cutout.py); no reference, i18n, the rest — yes."""
-    kind = (ref or "").partition(":")[0]
+    missing (core/cutout.py); no reference, i18n, the rest — yes. A line of several references: every one of them."""
     from core import cutout
-    rel = kind.replace(".", "/") + ".py"
-    return next((cutout.present(name) for name, path in cutout.FILES.items() if path == rel), True)
+    for one in (ref or "").split():
+        rel = one.partition(":")[0].replace(".", "/") + ".py"
+        if not next((cutout.present(name) for name, path in cutout.FILES.items() if path == rel), True):
+            return False
+    return True
 
 
 def own_text(ref):
-    """The help a command keeps with its own parsing (`module:NAME` or `i18n:key`), so it is written once."""
+    """The help a command keeps with its own parsing (`module:NAME` or `i18n:key`), so it is written once; several,
+    space-separated, print one after another."""
+    if len(ref.split()) > 1:
+        return "\n".join(own_text(r) for r in ref.split())
     kind, _, name = ref.partition(":")
     if kind == "i18n":
         from core import i18n

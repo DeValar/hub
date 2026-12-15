@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import platforms
 from core import journal, clihelp, cutout, reducer, spool
@@ -350,6 +351,19 @@ class AgainstTheCode(unittest.TestCase):
         text = clihelp.own_text("core.codexcli:USAGE")
         self.assertNotIn("cli.codex.usage", text)
         self.assertIn("logout", text)
+
+    def test_a_line_of_several_references_is_there_only_with_all_of_them(self):
+        """A `>` line may name several references (space-separated): its help is in this tree only when the code of
+        every one is — the open flavor may cut out any of them, not only the first."""
+        cut = "modules.stats.stats:USAGE"
+        absent = {name for name, path in cutout.FILES.items() if path == "modules/stats/stats.py"}
+        with mock.patch.object(cutout, "present", lambda name, repo=None: name not in absent):
+            self.assertFalse(clihelp.present(cut))
+            self.assertFalse(clihelp.present(f"i18n:cli.bus.usage {cut}"))
+            self.assertFalse(clihelp.present(f"{cut} i18n:cli.bus.usage"))
+            self.assertTrue(clihelp.present("i18n:cli.bus.usage i18n:cli.bus.usage_text_part"))
+            self.assertTrue(clihelp.present("core.codexcli:USAGE i18n:cli.bus.usage"))
+            self.assertTrue(clihelp.present(None))
 
     def test_commands_with_their_own_help_have_its_flags_in_it(self):
         h = clihelp.load()
