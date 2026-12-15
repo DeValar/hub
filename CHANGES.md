@@ -24,6 +24,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   still running, the delivery marks of the kept rows), about half the size or less. The finished jobs of the schedule's
   folded list come with the live hub, seconds later. Nothing to enable: the page takes it after the update; the first
   start after it waits for the network once — thanks: @visualpharm
+- "Flow" opens in place on a slow page: its title, period list and drawing no longer jump up by a hundred pixels a moment
+  after they appear (the view's styles now come with the page, not after it). An address of a picture or a file whose
+  name holds "&" (written as `file:///…/a%26b.png`) leads to that file again: it stayed plain text, and the picture
+  opened large under the name `a%26b.png`. Reload the page after the update, no restart needed.
 
 ## 2026-12-14
 - Files over the hub bus now arrive through a relay that sits behind a proxy which sends answers in pieces (Cloudflare,

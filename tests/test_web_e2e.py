@@ -9925,10 +9925,19 @@ class PageInChrome(test_web.WebTest):
         said = f"Here: {pathlib.Path(root, 'proj/shots/m&n.png').as_uri()}"
         self.ev("session.said", "a", text=said)
         self.ev("turn.result", "a", text=said)
+        # The address in the text (file:///…/m%26n.png) was read with decodeURI, which keeps an escaped "&": the page asked
+        # where m%26n.png leads — nowhere, so the address stayed text — and until that answer the preview under it asked
+        # for m%26n.png, so a click then (a slow page: the nightly run) named that. Now the address becomes a link to the
+        # file, and the preview asks for the file itself
+        linked = "[...document.querySelectorAll('.feed a[data-path]')].map((a) => a.dataset.path.split('/').pop())"
         got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a"}, {"wait": "Here"},
+                        {"until": f"{linked}.length > 0", "ms": 8000}, {"eval": linked},
                         {"until": "!!document.querySelector('.feed .thumbs img')"},
+                        {"eval": "decodeURIComponent(document.querySelector('.feed .thumbs img').getAttribute('src').split('path=')[1].split('&')[0])"},
                         {"eval": "document.querySelector('.feed .thumbs img').click(), 1"}, {"sleep": 200},
                         {"eval": "document.querySelector('.lightbox .lb-name')?.textContent"})
+        self.assertEqual(got[3]["eval"], ["m&n.png"], got[2])
+        self.assertEqual(got[5]["eval"].split("/").pop(), "m&n.png")
         self.assertEqual(got[-1]["eval"], "m&n.png")
 
     def test_a_picture_path_that_is_not_a_file_stays_text_once_the_server_answers(self):
