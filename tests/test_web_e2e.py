@@ -34204,6 +34204,57 @@ class CleanTheme(PageInChrome):
             return original(h)
         return mock.patch.object(cls, "stream", delayed)
 
+    def test_the_phone_apps_own_skeleton_is_the_pages_skeleton(self):
+        # an empty window while the hub loads reads as a hang: the app opens on the list's skeleton, drawn by itself (the
+        # launch screen, its window before the page) from mobile/shell/skeleton.json, then the page's own fades in over the same
+        # plates. The file is the page's skeleton measured (mobile/tools/skeleton.py): it must still be, plate by plate, in both
+        # looks — a change of the page's skeleton without the tool run again would make the hand-over jump
+        import importlib.util
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        spec = importlib.util.spec_from_file_location("app_skeleton", os.path.join(root, "mobile", "tools", "skeleton.py"))
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        with open(tool.MEASURE, encoding="utf-8") as f:
+            probe = f.read()
+        with open(tool.SPEC, encoding="utf-8") as f:
+            want = json.load(f)
+        got = {}
+        for look in ("light", "dark"):
+            with self.sk_stream_held(seconds=8):
+                r = self.page({"size": [tool.WIDTH, tool.HEIGHT]}, {"touch": True}, {"go": "about:blank"},
+                              {"local": {"hub.theme": json.dumps({"id": f"core:clean-{look}"})}},
+                              {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": tool.APP},
+                              {"until": "!!document.getElementById('sk-list') && document.documentElement.classList.contains('app-switch')", "ms": 8000},
+                              {"sleep": 500}, {"eval": probe}, {"touch": False})
+            self.assertTrue(r[5]["until"], f"{look}: no skeleton in the app's window")
+            got[look] = json.loads(r[7]["eval"])
+            self.assertEqual(got[look]["dark"], look == "dark")
+        self.assertEqual(got["light"]["plates"], got["dark"]["plates"], "the plates stand where they do in both looks")
+        self.assertEqual(tool.differences(want, tool.spec(got["light"], got["dark"])), [],
+                         "mobile/shell/skeleton.json is not the page's skeleton: run python3 mobile/tools/skeleton.py --write --images")
+
+    def test_the_lists_band_of_light_runs_on_the_wall_clocks_phase_as_the_apps_own_skeleton(self):
+        # the phone app sweeps the page's band over its own skeleton before the page is there, where Unix ms % one sweep puts it
+        # (SkeletonView, iOS and Android); the page's band must stand at the same place at that moment, not where its own start
+        # put it — else at the hand-over the band jumps
+        app = ("{ const u = navigator.userAgent + ' AgentsHub/1.0 (iOS) AgentsHubSwitch/1';"
+               " Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => u }); }"
+               " window.webkit = { messageHandlers: { hubSwitch: { postMessage() {} } } };")
+        probe = ("(() => { const b = document.querySelector('#sk-list > .sk-shine');"
+                 " const a = b && b.getAnimations().find((x) => /^sk-shine/.test(x.animationName));"
+                 " if (!a) return -1; const sweep = a.effect.getTiming().duration;"
+                 " const want = (performance.timeOrigin + document.timeline.currentTime) % sweep, got = a.currentTime % sweep;"
+                 " const d = Math.abs(got - want); return Math.min(d, sweep - d); })()")
+        with self.sk_stream_held(seconds=8):
+            r = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank"},
+                          {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
+                          {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": app},
+                          {"until": "!!document.getElementById('sk-list') && document.documentElement.hasAttribute('data-snap')", "ms": 8000},
+                          {"sleep": 300}, {"eval": probe}, {"touch": False})
+        self.assertTrue(r[5]["until"], "no skeleton in the app's window")
+        self.assertGreaterEqual(r[7]["eval"], 0, "the list has no band")
+        self.assertLess(r[7]["eval"], 5, "the band is not where the wall clock's phase puts it (ms apart)")
+
     def test_in_the_phone_app_the_limits_plate_stands_in_the_chips_row_and_the_limits_come_to_its_place(self):
         # the app that switches hubs (html.app-switch) heads its list with the chips' row and the limits at its right end: until the
         # first snapshot the plate of the limits stands there (not in the footer, which that head leaves empty) and the live limits then
@@ -34253,9 +34304,79 @@ class CleanTheme(PageInChrome):
             self.assertEqual((early["bg"], early["img"], early["blur"], early["shadow"]), ("rgba(0, 0, 0, 0)", "none", "none", "none"), (theme, early))
             self.assertEqual(early["chips"], late["chips"], (theme, early, late))   # the same x and width, not 3 px narrower
 
-    def test_the_phone_list_shows_plates_after_300_ms_and_swaps_to_the_rows_without_a_shift(self):
+    @staticmethod
+    def app_drawn_probes():
+        # the phone app's windows ask the page "drawn?" (DRAWN_PROBE, Android; drawnProbe, iOS): the JS strings from their code
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        probes = []
+        for path, head, end in ((("android", "app", "src", "main", "java", "com", "icons8", "hub", "mobile", "hubview", "HubWindow.kt"),
+                                 "const val DRAWN_PROBE = ", "\n        val "),
+                                (("ios", "App", "App", "Hub", "HubWindow.swift"), "static let drawnProbe = ", "\n\n")):
+            with open(os.path.join(root, "mobile", *path), encoding="utf-8") as f:
+                code = f.read()
+            start = code.index(head)
+            part = code[start:code.index(end, start)]
+            probes.append("".join(json.loads('"' + s + '"') for s in re.findall(r'"((?:[^"\\]|\\.)*)"', part)))
+        return probes
+
+    def test_the_app_window_goes_when_the_list_shows_something_in_either_theme_and_width(self):
+        # the app's window covers the page until it has drawn its first screen. A page with the list's skeleton (Clean, up to 760
+        # wide) shows plates before the first snapshot: the window may go then. A page without one (Classic, or a wider window)
+        # has an empty list until the first snapshot: the window stays until the list is drawn (data-snap "1") — not an empty
+        # list with no sign of loading. The window of a phone app that takes the hub's switcher from the page (AgentsHubSwitch
+        # and its channel) goes on the same skeleton: the "Hub ▾" row comes with the first snapshot, over plates already
+        # there — waiting for it kept the window's own screen over the page's skeleton until the snapshot, its words in after
+        # 3 s. A skeleton that is not on the screen is no sign of loading: the list hidden by its ancestor (a chat over it), or
+        # not yet faded in (an earlier hub's page waits 300 ms with it at opacity 0)
+        app = ("{ const u = navigator.userAgent + ' AgentsHub/1.0 (iOS)';"
+               " Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => u }); }")
+        switch = ("{ const u = navigator.userAgent + ' AgentsHub/1.0 (iOS) AgentsHubSwitch/1';"
+                  " Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => u });"
+                  " window.hubSwitch = { postMessage() {} }; }")
+        probes = self.app_drawn_probes()
+        self.assertEqual(len(probes), 2)
+        ask = "[" + ", ".join(probes) + "]"
+        unseen = ("(() => { const a = document.querySelector('aside'), k = document.getElementById('sk-list');"
+                  " a.style.display = 'none'; const hidden = " + ask + "; a.style.display = '';"
+                  " k.style.opacity = '0'; const faded = " + ask + "; k.style.opacity = ''; return [hidden, faded]; })()")
+        ready = "document.documentElement.hasAttribute('data-snap')"
+        for theme, width, ua, early in (("core:clean-light", 390, app, True), ("core:classic", 390, app, False),
+                                        ("core:clean-light", 900, app, False), ("core:clean-light", 390, switch, True),
+                                        ("core:clean-dark", 390, switch, True)):
+            with self.subTest(theme=theme, width=width, switch=ua is switch), self.sk_stream_held(seconds=4):
+                r = self.page({"size": [width, 741]}, {"touch": True}, {"go": "about:blank"},
+                              {"local": {"hub.theme": json.dumps({"id": theme})}},
+                              {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": ua},
+                              {"until": ready, "ms": 8000}, {"sleep": 300},
+                              {"eval": "[document.documentElement.dataset.snap, " + ask + ","
+                                       " document.documentElement.classList.contains('app-switch'), " + unseen + "]"},
+                              {"until": "document.documentElement.dataset.snap === '1'", "ms": 15000},
+                              {"eval": ask}, {"touch": False})
+                self.assertTrue(r[5]["until"], "the page's scripts did not run")
+                snap, before, switching, (hidden, faded) = r[7]["eval"]
+                self.assertEqual(snap, "", "the first snapshot came before the look: the stand did not hold it")
+                self.assertEqual(switching, ua is switch, "the page took the window for one that switches hubs, or not")
+                self.assertEqual(before, [early, early], "before the first snapshot: Android, iOS")
+                self.assertEqual((hidden, faded), ([False, False], [False, False]), "a skeleton not on the screen: Android, iOS")
+                self.assertTrue(r[8]["until"], "no first snapshot")
+                self.assertEqual(r[9]["eval"], [True, True], "the list drawn: Android, iOS")
+
+    def test_a_narrow_browser_shows_the_list_plates_after_300_ms(self):
+        # a phone's browser (not the app): an answer that comes quickly never flashes the plates — nothing before 300 ms, then a fade
+        with self.sk_stream_held():
+            got = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank"},
+                            {"local": {"hub.theme": json.dumps({"id": "core:clean-light"})}},
+                            {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None},
+                            {"until": "!!document.getElementById('sk-list')", "ms": 8000}, {"eval": self.sk_gate("#sk-list")}, {"touch": False})
+        self.assertTrue(got[5]["until"])
+        self.assertIsNotNone(got[6]["eval"], "no wait in a browser")
+        delay, fade, before, during, after = got[6]["eval"]
+        self.assertEqual((delay, fade, before, after), (300, 200, 0, 1))   # not before 300 ms, in by 500
+        self.assertTrue(0 < during < 1, during)                       # faded in, not one frame from nothing to all
+
+    def test_the_phone_app_list_shows_plates_at_once_and_swaps_to_the_rows_without_a_shift(self):
         # until the first snapshot the list is plates (a heading, rows 64 high, the limits), not an
-        # empty list; nothing before 300 ms; one band moves over them; the rows then take the place the plates stood in, nothing moves
+        # empty list; in the app from the first frame; one band moves over them; the rows then take the place the plates stood in, nothing moves
         shown = ("[...document.querySelectorAll('#list .sk-row')].length, [...document.querySelectorAll('#list .sk-gh')].length,"
                  " document.querySelectorAll('#list .srow').length, getComputedStyle(document.getElementById('sk-list')).opacity,"
                  " Math.round(document.querySelector('#list .sk-row').getBoundingClientRect().height),"
@@ -34282,10 +34403,10 @@ class CleanTheme(PageInChrome):
         self.assertEqual(opacity, "1")                                # shown by now
         self.assertEqual((name, dur, ease, loop, bands), ("sk-shine", "1.4s", "linear", "infinite", 1))   # one band for the whole list
         self.assertTrue(lim and tabs)
-        delay, fade, before, during, after = got[6]["eval"]
+        # the phone app: its launch screen goes straight to the plates, in the first frame, no wait and no fade (no empty ground
+        # between the launch's plates and the page's); a narrow browser keeps the wait (the test above)
+        self.assertIsNone(got[6]["eval"], "the app's list plates wait or fade in")
         track_before = got[9]["eval"]
-        self.assertEqual((delay, fade, before, after), (300, 200, 0, 1))   # not before 300 ms, in by 500
-        self.assertTrue(0 < during < 1, during)                       # faded in, not one frame from nothing to all
         self.assertTrue(got[12]["until"])
         # the live list starts with a row that has no heading (the hub's own), as the plates do: the first plate stands where it is,
         # and the first heading after it where the first plate heading is
@@ -34473,7 +34594,7 @@ class CleanTheme(PageInChrome):
                             {"until": "getComputedStyle(document.getElementById('sk-list')).opacity === '1'", "ms": 3000},
                             {"sleep": 100}, {"eval": flip}, {"touch": False})
         self.assertTrue(got[6]["until"])
-        self.assertEqual(got[-2]["eval"], [False, "1"])
+        self.assertEqual(got[-2]["eval"][1], "1")   # shown at once (in the app the plates never wait: no animation to end, the class stays)
 
     def test_a_phone_chat_counts_its_300_ms_from_the_first_wait_and_again_for_the_next(self):
         # the page rebuilds the feed on every snapshot: a rebuilt plate that has waited its 300 ms shows at once, one that has not

@@ -72,6 +72,18 @@ attaches to each session's next message only what it has not seen yet; the page 
   closes it at once, here and in the other tabs of the browser. Forgot it: `hub secret pin set` in a terminal of the
   computer. Agents use secrets as before, without the PIN. The tab no longer asks you to set a password for the hub:
   until a PIN is set, it is the PIN it asks for. Takes effect after `hub restart web`.
+- A session whose Claude Code or Codex hangs and stops reading its input no longer freezes the whole hub. A message with
+  a picture to such a session held the core: other sessions got nothing and the schedule stood until that process was
+  stopped. Now the message waits for that session alone, the rest of the hub goes on, and a stop of the session ends it.
+  Takes effect after the update's restart.
+- Phone app: it opens straight onto the list's skeleton. The launch screen, the hub's window and then the page show the
+  same plates, with the band of light running on, and no bar or spinner on the way. A wait longer than three seconds
+  brings in the hub's name and its step over the plates, and a hub that takes the connection and stays silent says so
+  after 30 seconds, with "Try again" and "Back to hubs". A screen reader hears the hub's name and that it loads. Comes
+  with the next app build — thanks: @kalimullin (PR #176)
+- Phone app (Android): a hub behind a sign-in page of another site (Cloudflare Access) no longer moves the loading
+  screen's plates in view when the sign-in opens: the screen fades over the sign-in with its plates in place, and goes
+  away fully however its fade ends. Comes with the next app build — thanks: @kalimullin (PR #182)
 - For pull requests: the code has a size limit you can check. A file holds at most 1000 code lines, a function a
   complexity of at most 15; the few bigger ones already in the tree are recorded in `tools/code_size.json` and may only
   shrink. `tools/test.py` runs `tests/test_code_size.py`, and a red one names the file or function and how to split it;

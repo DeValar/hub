@@ -3,6 +3,7 @@
 Event: {"seq", "ts", "src", "type", "entity", "data"}. An unfinished last line (power cut) is skipped on read
 and cut off on the next write.
 """
+import collections
 import hashlib
 import json
 import os
@@ -32,6 +33,23 @@ MASKED = ("turn.tool", "turn.tool_result", "session.background", "session.backgr
 # a runaway output is cut, and the event says so with "cut" (the original length). Hosts before this limit cut at OLD_CUT without a mark.
 TEXT_MAX = 100_000
 OLD_CUT = 4000
+
+
+RECORD = "record"   # the first line of a record of several lines (a fact and its core.rejected): how many lines it has
+RECORD_MAX = 8      # lines the start repair looks back for an unfinished record (a record is two lines)
+
+
+def record_size(event):
+    """How many journal lines the record this event starts has (1 for an ordinary event)."""
+    n = event.get(RECORD) if isinstance(event, dict) else None
+    return n if isinstance(n, int) and not isinstance(n, bool) and n > 1 else 1
+
+
+def unfinished(event, after):
+    """event starts a record of several lines and only after of them follow it in what was read: the rest is not written
+    yet, or never will be (the process died inside the write; the start cuts the record). Such a fact is rejected (a record
+    of several lines is a fact and its rejection), and neither accepted nor taken by a reader yet."""
+    return record_size(event) > after + 1
 
 
 def is_cut(data):
@@ -70,18 +88,28 @@ class Journal:
             return
         with open(self.path, "rb") as f:
             raw = f.read()
-        good = 0
+        good, ends = 0, collections.deque(maxlen=RECORD_MAX)   # the last whole lines: only they can be an unfinished record
         *complete, _tail = raw.split(b"\n")  # _tail — bytes after the last \n: a torn line or empty
         for line in complete:
             try:
-                if line.strip():
-                    json.loads(line)
+                event = json.loads(line) if line.strip() else None
             except ValueError:
                 break
+            if event is not None:
+                ends.append((good, event))
             good += len(line) + 1
+        # a record of several lines (a fact and its rejection) whose last lines were never written: the process died between
+        # the calls of a short write. Cut as a whole, as if the write had not happened: the fact file is still in the
+        # inbox (hubd drops it after the write), and the start takes it again
+        record = False
+        for after, (start, event) in enumerate(reversed(ends)):
+            if unfinished(event, after):
+                good, record = start, True
+                break
         if good == len(raw):
             return
-        if raw[good:].strip(b"\n").count(b"\n"):   # more than a torn last line: whole events are being dropped
+        # more than a torn last line (or the whole fact of an unfinished record): whole events are being dropped
+        if record or raw[good:].strip(b"\n").count(b"\n"):
             folder = os.path.join(os.path.dirname(self.path) or ".", ARCHIVE)
             os.makedirs(folder, exist_ok=True)
             kept = os.path.join(folder, f"cut-{time.time_ns()}.jsonl")   # not a journal archive (archives): nobody reads it
@@ -90,7 +118,8 @@ class Journal:
                 f.flush()
                 platforms.current.sync(f.fileno())
             platforms.current.sync_dir(folder)   # the cut-off part is on disk before the journal loses it
-            print(f"journal: a broken line at byte {good}; {len(raw) - good} bytes after it — in {kept}", flush=True)
+            what = "an unfinished record" if record else "a broken line"
+            print(f"journal: {what} at byte {good}; {len(raw) - good} bytes from it — in {kept}", flush=True)
         with open(self.path, "r+b") as f:
             f.truncate(good)
 
@@ -122,8 +151,11 @@ class Journal:
 
     def write(self, *events):
         """Events in one record, all or nothing: a fact without its rejection would be taken by the CLI as accepted. If it
-        fails (full disk) the error goes up: hubd crashes and re-reads the journal on start, the fact file waits in the inbox."""
-        _write(self.path, "".join(_line(e) for e in events).encode("utf-8"))
+        fails (full disk) the error goes up: hubd crashes and re-reads the journal on start, the fact file waits in the inbox.
+        The first line of a record of several carries their number (RECORD): a process killed between the calls of a
+        short write leaves the fact whole without its rejection, and the start cuts that record as a whole (_repair)."""
+        lines = [_line({**e, RECORD: len(events)} if i == 0 and len(events) > 1 else e) for i, e in enumerate(events)]
+        _write(self.path, "".join(lines).encode("utf-8"))
 
 
 # journal file (identity) -> where this process's last write to it ended: a reader in the same process knows that
@@ -1103,24 +1135,31 @@ def decided(path, req, wait, max_bytes=4 << 20, start=None):
     start — a mark() taken before the inbox: read only what is appended after it (on a long wait, do not re-read the
     tail and do not lose the fact behind a batch of events); without it, the last 200 events of the tail.
     wait is the time to find the fact: a fact found at the deadline costs one more short pass (0.1 s and a read) for its
-    refusal."""
-    end, seq, seen, at = time.time() + wait, None, False, start
+    refusal. A fact that starts a record of several lines is a rejected one: it waits for its rejection until the
+    deadline, and without it is not recorded (hubd died inside the write; its start cuts the record and takes the inbox
+    file again)."""
+    end, seq, seen, at, whole = time.time() + wait, None, False, start, True
     # a fact found on the last pass before the deadline still gets its pass for a refusal behind it (not "not recorded":
     # it is in the journal); a fact not found by the deadline ends the wait
-    while seq is not None or time.time() < end:
+    while seq is not None and whole or time.time() < end:
         got = _appended(path, at) if at is not None else None
         if got is None:
             at, evs = None, read_tail(path, max_bytes)[-200:]
         else:
             evs, at = got
         for e in evs:
-            if seq is None and (e.get("data") or {}).get("req") == req:
-                seq = e["seq"]
-            elif seq is not None and e["type"] == "core.rejected" and e["data"].get("of") == seq:
+            d = e.get("data") or {}
+            # a fact of an unfinished record is cut at hubd's start and its number given out again: the fact taken
+            # again from the inbox has a new one, and a rejection of that number counts only with this req
+            if d.get("req") == req and e["type"] != "core.rejected" and (seq is None or not whole):
+                seq, whole = e["seq"], record_size(e) == 1
+            elif seq is not None and e["type"] == "core.rejected" and d.get("of") == seq and (whole or d.get("req") == req):
                 # a string, as before, with the code beside it (forms.Why: .code is duplicate for a dedup_key repeat, else None)
                 return seq, coretext.why_of(e["data"], REJECTED)
-        if seq is not None and seen:
+        if seq is not None and seen and whole:
             return seq, None
+        if seq is not None and not whole:
+            at = None   # its start may cut the record and write past the mark: the next passes read the tail
         seen = seq is not None
         time.sleep(0.1)
     return None, None
@@ -1129,9 +1168,10 @@ def decided(path, req, wait, max_bytes=4 << 20, start=None):
 def decided_all(path, reqs, wait, max_bytes=4 << 20, start=None):
     """decided() for several facts at once (the readings of one hub accounts probe): {req: (seq, None) | (seq, reason) |
     (None, None)} within one wait for all of them, one read of the journal per pass. A fact seen on the last pass gets
-    one more pass for a refusal behind it (decided would call it not recorded)."""
+    one more pass for a refusal behind it (decided would call it not recorded); one that starts a record of several lines
+    waits for its rejection until the deadline, as in decided."""
     end, at, want = time.time() + wait, start, set(reqs)
-    seqs, why, passes = {}, {}, 0
+    seqs, why, passes, parts = {}, {}, 0, set()
     while True:
         got = _appended(path, at) if at is not None else None
         if got is None:
@@ -1140,16 +1180,23 @@ def decided_all(path, reqs, wait, max_bytes=4 << 20, start=None):
             evs, at = got
         for e in evs:
             req = (e.get("data") or {}).get("req")
-            if req in want and req not in seqs:
-                seqs[req] = (e["seq"], passes)
+            if req in want and e["type"] != "core.rejected" and (req not in seqs or req in parts and req not in why and (
+                    e["seq"] != seqs[req][0] or record_size(e) == 1)):
+                seqs[req] = (e["seq"], passes)   # again: the fact of a cut record taken again (decided)
+                if record_size(e) > 1:
+                    parts.add(req)
+                else:
+                    parts.discard(req)
             elif e["type"] == "core.rejected":
-                of = (e.get("data") or {}).get("of")
+                of, by = (e.get("data") or {}).get("of"), (e.get("data") or {}).get("req")
                 for r, (seq, _) in seqs.items():
-                    if seq == of and r not in why:
+                    if seq == of and r not in why and (r not in parts or by == r):
                         why[r] = coretext.why_of(e["data"], REJECTED)
         fresh = [r for r, (_, p) in seqs.items() if p == passes and r not in why]
-        if len(seqs) == len(want) and not fresh or time.time() >= end and not fresh:
+        if len(seqs) == len(want) and not fresh and parts <= set(why) or time.time() >= end and not fresh:
             break
+        if parts - set(why):
+            at = None   # an unfinished record may be cut and written past the mark: the tail, as in decided
         passes += 1
         time.sleep(0.1)
-    return {r: (seqs[r][0], why.get(r)) if r in seqs else (None, None) for r in reqs}
+    return {r: (seqs[r][0], why.get(r)) if r in seqs and (r in why or r not in parts) else (None, None) for r in reqs}

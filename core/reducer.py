@@ -259,9 +259,13 @@ def _unchanged(state, new):
 def verdicts(events, last=None):
     """(event, known): hubd writes core.rejected on the line after a rejected event, so the outcome is known for all
     but the last event; the last one gets last — None (fold with a copy) unless the reader knows it: a journal reader
-    holds the last line back for one read (core/hold.py), and what it hands on is settled ("accepted")."""
+    holds the last line back for one read (core/hold.py), and what it hands on is settled ("accepted"). The first line of
+    a record of several (core/journal.RECORD) is a rejected fact even when the rest never reached the disk (a journal read
+    before hubd's start cut that record)."""
     for i, e in enumerate(events):
-        if i + 1 == len(events):
+        if journal.record_size(e) > 1:
+            yield e, "rejected"
+        elif i + 1 == len(events):
             yield e, last
         else:
             nxt = events[i + 1]

@@ -595,38 +595,48 @@ final class HubE2E: XCTestCase {
         back()
     }
 
-    /// The window's own loading screen, every state (the orchestrator's relay steered by the marks this test leaves):
-    /// connecting, the page loading with its bar, then the hub out of reach with "Try again" that opens it once it
-    /// answers again. Each state is shot for the design pass (HUB_E2E_THEME names the shots).
+    /// No bar or spinner while the hub is on its way, and no empty window: the window is the list's skeleton from its first
+    /// frame (the page's plates, shell/skeleton.json) until the page has drawn its own, whose skeleton stands until the
+    /// hub's first state; a long wait gets the hub's name and its step over the plates (the shots), read by VoiceOver as the
+    /// plates' one label. Only a failure has a screen, with no plates: the
+    /// hub out of reach with "Try again" that opens it once it answers again. The steps are shot for the design pass
+    /// (HUB_E2E_THEME names the shots).
     func test46LoadingScreen() throws {
         let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
         let theme = env["HUB_E2E_THEME"] ?? "light"
         func mark(_ m: String) throws { try "".write(toFile: "\(dir)/\(m)", atomically: true, encoding: .utf8) }
         func unmark(_ m: String) { try? FileManager.default.removeItem(atPath: "\(dir)/\(m)") }
-        // the window as before anything was kept: its hello first, its loading screen; left, it ends (opened again: anew)
+        let steps = NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@",
+                                "Connecting", "Loading the hub", "Getting the hub's sessions")
+        // the words that come over the plates after a few seconds are not read as their own: the plates carry one label
+        func noSteps(_ what: String) {
+            XCTAssertFalse(app.staticTexts.matching(steps).firstMatch.exists, what)
+            XCTAssertFalse(app.progressIndicators.firstMatch.exists, "\(what): no bar, no spinner")
+        }
+        // the window as before anything was kept: its hello first; left, it ends (opened again: anew)
         app.launchEnvironment["HUB_E2E_NOTHING_KEPT"] = "1"
         launch()
         openHub()
-        XCTAssertTrue(text("Connecting", 10), "connecting, with the hub's name")
-        XCTAssertTrue(text(hubName, 2))
+        let plates = app.otherElements["hub-skeleton"]   // the window's own skeleton (a debug build names it)
+        XCTAssertTrue(plates.waitForExistence(timeout: 5), "the skeleton at once, not an empty window")
+        XCTAssertTrue(plates.label.contains("Loading the hub"), "one label for VoiceOver, the hub and that it loads: \(plates.label)")
+        Thread.sleep(forTimeInterval: 2)
+        noSteps("the hello on its way")
+        XCTAssertTrue(plates.exists, "the skeleton while the hello is on its way")
         shot("loading-\(theme)-1-connecting")
-        // the page's stream held a while (a big hub's first state, megabytes through the channel): its files come,
-        // the screen stays and says the sessions are on their way, then goes with them (the owner, 08.12)
+        // the page's stream held a while (a big hub's first state, megabytes through the channel): its files come and
+        // its skeleton stands, no screen over it, then the list comes
         try "10".write(toFile: "\(dir)/slow-stream", atomically: true, encoding: .utf8)
         try mark("release")
-        XCTAssertTrue(text("Loading the hub", 30), "the page on its way")
-        Thread.sleep(forTimeInterval: 1)
+        Thread.sleep(forTimeInterval: 3)
+        noSteps("the page on its way")
         shot("loading-\(theme)-2-loading")
-        XCTAssertTrue(text("Getting the hub's sessions", 120), "the page's files in, its state on its way")
-        Thread.sleep(forTimeInterval: 1)
+        Thread.sleep(forTimeInterval: 3)
+        noSteps("the hub's state on its way")
         shot("loading-\(theme)-3-state")
         unmark("slow-stream")
-        let gone = NSPredicate(format: "label CONTAINS %@", "Getting the hub's sessions")
-        let t0 = Date()
-        while Date().timeIntervalSince(t0) < 60,
-              app.descendants(matching: .any).matching(gone).firstMatch.exists { Thread.sleep(forTimeInterval: 0.25) }
-        XCTAssertFalse(app.descendants(matching: .any).matching(gone).firstMatch.exists, "the state came, the screen gone")
-        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 30), "the page")
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 90), "the page")
+        XCTAssertFalse(plates.exists, "the window's skeleton gone under the page's")
         back()
         unmark("release")
         try mark("down")
@@ -634,6 +644,7 @@ final class HubE2E: XCTestCase {
         let retry = app.buttons["Try again"]
         XCTAssertTrue(retry.waitForExistence(timeout: 30), "out of reach: Try again")
         XCTAssertTrue(app.buttons["Back to hubs"].exists)
+        XCTAssertFalse(plates.exists, "the failure's words on the bare ground, no plates under them")
         shot("loading-\(theme)-4-failed")
         unmark("down")
         try mark("up")
@@ -647,7 +658,8 @@ final class HubE2E: XCTestCase {
     /// The owner's recording (11.12): the hub's stream had opened, so the page's connection mark was on and the loading
     /// screen went — the first snapshot (the sessions) came many seconds later. The stand opens the stream at once and
     /// holds the first snapshot 10 s (`late-snapshot`): the screen stays while the stream is open and the list is not
-    /// drawn (html[data-snap]), and goes with the list.
+    /// drawn (html[data-snap]), and goes with the list. Now no screen at all: the page's own skeleton stands while
+    /// the snapshot is held, and the list replaces it.
     func test46bAStreamOpenSnapshotLate() throws {
         let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
         func mark(_ m: String) throws { try "".write(toFile: "\(dir)/\(m)", atomically: true, encoding: .utf8) }
@@ -660,16 +672,11 @@ final class HubE2E: XCTestCase {
         try "10".write(toFile: "\(dir)/late-snapshot", atomically: true, encoding: .utf8)
         try mark("up")
         openHub()
-        XCTAssertTrue(text("Getting the hub's sessions", 120), "the page's files in, its state on its way")
-        // the stream opened before the page's load event (the connection mark is on), the snapshot is held: the screen stays
+        // the stream opened before the page's load event (the connection mark is on), the snapshot is held: no screen
         Thread.sleep(forTimeInterval: 4)
-        XCTAssertTrue(text("Getting the hub's sessions", 1), "the screen holds while the list is not drawn")
-        let gone = NSPredicate(format: "label CONTAINS %@", "Getting the hub's sessions")
-        let t0 = Date()
-        while Date().timeIntervalSince(t0) < 60,
-              app.descendants(matching: .any).matching(gone).firstMatch.exists { Thread.sleep(forTimeInterval: 0.25) }
-        XCTAssertFalse(app.descendants(matching: .any).matching(gone).firstMatch.exists, "the snapshot came, the screen gone")
-        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 30), "the list is there when the screen went")
+        XCTAssertFalse(text("Getting the hub's sessions", 1), "no screen over the page's skeleton")
+        XCTAssertFalse(app.progressIndicators.firstMatch.exists, "no spinner")
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 60), "the list came after the snapshot")
         back()
     }
 

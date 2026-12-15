@@ -1,0 +1,44 @@
+{
+  "images": [
+    {
+      "filename": "LaunchSkeletonEnd@2x.png",
+      "idiom": "universal",
+      "scale": "2x",
+      "language-direction": "left-to-right"
+    },
+    {
+      "filename": "LaunchSkeletonEnd@3x.png",
+      "idiom": "universal",
+      "scale": "3x",
+      "language-direction": "left-to-right"
+    },
+    {
+      "filename": "LaunchSkeletonEnd-dark@2x.png",
+      "idiom": "universal",
+      "scale": "2x",
+      "language-direction": "left-to-right",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    },
+    {
+      "filename": "LaunchSkeletonEnd-dark@3x.png",
+      "idiom": "universal",
+      "scale": "3x",
+      "language-direction": "left-to-right",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

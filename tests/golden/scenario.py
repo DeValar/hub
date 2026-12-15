@@ -10,7 +10,8 @@ from the inbox in the scenario is a legitimate hook fact (session.compacted), no
 writes (core/admit.py) — the sample was recorded by main code before the inbox check and matches it byte for byte;
 again (turn boundary): a session in the snapshot got turn_head — the message the turn began with; again (one report):
 turn_his — whether the turn is on the owner's own words; again (two engines): engine — the engine the session is on;
-again (an engine switch): host.done of a spawn names the engine of the process; nothing else changed."""
+again (an engine switch): host.done of a spawn names the engine of the process; again (a whole record): the first line
+of a fact and its rejection carries record — how many lines the record has (core/journal.RECORD); nothing else changed."""
 import os
 import sys
 
