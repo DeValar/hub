@@ -76,6 +76,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   a picture to such a session held the core: other sessions got nothing and the schedule stood until that process was
   stopped. Now the message waits for that session alone, the rest of the hub goes on, and a stop of the session ends it.
   Takes effect after the update's restart.
+- A message no longer arrives twice when the hub's core stops at a bad moment (a crash, a power cut, a restart while
+  Windows still held the message's file). The core now notes which waiting file each message came from and skips that
+  file when it starts again; two sends of the same text still arrive as two messages. A file the disk failed to read
+  once no longer moves aside: the core reads it again. Takes effect after the update's restart.
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without

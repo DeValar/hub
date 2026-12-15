@@ -11,7 +11,8 @@ writes (core/admit.py) — the sample was recorded by main code before the inbox
 again (turn boundary): a session in the snapshot got turn_head — the message the turn began with; again (one report):
 turn_his — whether the turn is on the owner's own words; again (two engines): engine — the engine the session is on;
 again (an engine switch): host.done of a spawn names the engine of the process; again (a whole record): the first line
-of a fact and its rejection carries record — how many lines the record has (core/journal.RECORD); nothing else changed."""
+of a fact and its rejection carries record — how many lines the record has (core/journal.RECORD); again (the inbox file):
+a fact from the inbox carries spool — the name of its file (core/spool.FIELD), constant here; nothing else changed."""
 import os
 import sys
 
@@ -56,7 +57,8 @@ def run(state_dir):
     rec("message.received", None, {"to": "b", "text": "wake up", **owner})
     rec("session.started", "b", {})
     rec("timer.fired", "m11", {"attempt": 1, "n": 1})
-    spool.put(hub.spool_dir, "session.compacted", "b", {"trigger": "auto"}, src="hook")
+    name = spool.put(hub.spool_dir, "session.compacted", "b", {"trigger": "auto"}, src="hook")
+    os.replace(os.path.join(hub.spool_dir, name + ".json"), os.path.join(hub.spool_dir, "00000000000001004750-1-a.json"))
     hub.ingest()
     rec("owner.away", None, {"until": None, **owner})
     rec("session.renamed", "b", {"to": "c", **owner})
