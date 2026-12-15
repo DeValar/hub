@@ -117,7 +117,7 @@ class DataStoreTest {
         for (i in 0 until steps.length()) {
             val st = steps.getJSONObject(i)
             val body = if (st.has("body")) st.getString("body").toByteArray() else null
-            val a = AppRoutes.answer(s, null, st.getString("method"), st.getString("target"), body)
+            val a = AppRoutes.answer(s, null, st.getString("method"), st.getString("target"), body, !st.optBoolean("unmarked"))
             val what = "${st.getString("method")} ${st.getString("target")}"
             assertEquals(what, st.getInt("status"), a.status)
             if (st.has("values")) {
@@ -128,8 +128,8 @@ class DataStoreTest {
                 for (n in names) assertEquals(what, want.getString(n), got.getString(n))
             }
         }
-        assertEquals(404, AppRoutes.answer(null, null, "GET", "/__app/kv?keys=route", null).status)
-        assertEquals(404, AppRoutes.answer(s, null, "GET", "/__app/outbox", null).status)
+        assertEquals(404, AppRoutes.answer(null, null, "GET", "/__app/kv?keys=route", null, true).status)
+        assertEquals(404, AppRoutes.answer(s, null, "GET", "/__app/outbox", null, true).status)
         assertTrue(AppRoutes.mine("/__app/kv") && !AppRoutes.mine("/api/stream") && !AppRoutes.mine("/__appx"))
     }
 

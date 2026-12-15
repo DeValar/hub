@@ -16,6 +16,7 @@ import org.json.JSONObject
  *   POST   /__app/outbox/<id>/again     200 {"entry": …} — sent again (a refused, stale or paused one)
  *   DELETE /__app/outbox/<id>           204 — the page has its outcome, or the person took the words back
  *
+ * A change (anything but GET) without the X-Hub header: 403, as the hub answers.
  * No store (a window whose hub keeps nothing, the Files port): 404, as a hub without these paths would say. The same
  * as iOS's AppRoutes; the cases both check are mobile/test/app-routes.json and outbox.json.
  */
@@ -35,8 +36,11 @@ object AppRoutes {
     fun kept(e: Outbox.Entry) = Answer(503, JSONObject().put("error", "kept").put("id", e.id).toString().toByteArray(),
         listOf(Outbox.KEPT_HEADER to "kept"))
 
-    fun answer(store: DataStore?, outbox: Outbox?, method: String, target: String, body: ByteArray?): Answer {
+    /** `marked`: the request carries X-Hub, as the hub wants of every change (a form or a link of another origin cannot
+     *  set it): a change without it is refused, 403. */
+    fun answer(store: DataStore?, outbox: Outbox?, method: String, target: String, body: ByteArray?, marked: Boolean): Answer {
         val path = target.substringBefore('?')
+        if (method != "GET" && !marked) return error(403, "x_hub")
         if (path == "/__app/kv" || path.startsWith("/__app/kv/")) return store?.let { kv(it, method, path, target, body) } ?: error(404, "not_found")
         if (path == "/__app/outbox" || path.startsWith("/__app/outbox/")) return outbox?.let { outbox(it, method, path) } ?: error(404, "not_found")
         return error(404, "not_found")

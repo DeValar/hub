@@ -1,5 +1,5 @@
 {
-  "about": "What the window's proxy answers itself under /__app/ (spec d3626933 §2.3): one run of steps against a fresh store, in order. Checked by HubKit (AppRoutesTests.swift) and Android (AppRoutesTest.kt). `body` is text; `values` is the GET's whole answer.",
+  "about": "What the window's proxy answers itself under /__app/ (spec d3626933 §2.3): one run of steps against a fresh store, in order. Checked by HubKit (DataStoreTests.swift) and Android (DataStoreTest.kt). `body` is text; `values` is the GET's whole answer; `unmarked` — the request has no X-Hub header (every other one has it).",
   "steps": [
     {"method": "GET", "target": "/__app/kv?keys=drafts,route", "status": 200, "values": {}},
     {"method": "PUT", "target": "/__app/kv/drafts", "body": "{\"maps\":{\"text\":\"half a phrase\"}}", "status": 204},
@@ -23,6 +23,9 @@
     {"method": "POST", "target": "/__app/kv/route", "body": "x", "status": 405},
     {"method": "PUT", "target": "/__app/kv", "body": "x", "status": 405},
     {"method": "GET", "target": "/__app/other", "status": 404},
+    {"method": "PUT", "target": "/__app/kv/route", "body": "#/s/elsewhere", "unmarked": true, "status": 403},
+    {"method": "DELETE", "target": "/__app/kv/route", "unmarked": true, "status": 403},
+    {"method": "GET", "target": "/__app/kv?keys=route", "unmarked": true, "status": 200, "values": {"route": "#/s/tiles"}},
     {"method": "GET", "target": "/__app/kv?keys=route", "status": 200, "values": {"route": "#/s/tiles"}}
   ]
 }

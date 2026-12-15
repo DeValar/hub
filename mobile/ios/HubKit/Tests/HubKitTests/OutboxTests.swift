@@ -77,7 +77,7 @@ final class OutboxTests: XCTestCase {
         XCTAssertEqual(kept.headers.map { "\($0.0)=\($0.1)" }, ["\(Outbox.keptHeader)=kept"])
         outbox.settle(e.id, status: 409, answer: Data(#"{"error":"answered_other"}"#.utf8))
         func entries() throws -> [[String: Any]] {
-            let a = AppRoutes.answer(nil, outbox, method: "GET", target: "/__app/outbox", body: nil)
+            let a = AppRoutes.answer(nil, outbox, method: "GET", target: "/__app/outbox", body: nil, marked: true)
             return try XCTUnwrap((try JSONSerialization.jsonObject(with: a.body) as? [String: Any])?["entries"] as? [[String: Any]])
         }
         let one = try XCTUnwrap(try entries().first)
@@ -85,14 +85,14 @@ final class OutboxTests: XCTestCase {
         XCTAssertEqual(one["state"] as? String, "refused")
         XCTAssertEqual(one["body"] as? String, #"{"text":"hi","client_id":"0123456789abcdef"}"#)
         XCTAssertEqual(one["answer"] as? String, #"{"error":"answered_other"}"#)
-        let again = AppRoutes.answer(nil, outbox, method: "POST", target: "/__app/outbox/\(e.id)/again", body: nil)
+        let again = AppRoutes.answer(nil, outbox, method: "POST", target: "/__app/outbox/\(e.id)/again", body: nil, marked: true)
         XCTAssertEqual(again.status, 200)
         XCTAssertEqual(((try JSONSerialization.jsonObject(with: again.body) as? [String: Any])?["entry"] as? [String: Any])?["state"] as? String, "waiting")
-        XCTAssertEqual(AppRoutes.answer(nil, outbox, method: "DELETE", target: "/__app/outbox/..%2Fkv", body: nil).status, 400)
-        XCTAssertEqual(AppRoutes.answer(nil, outbox, method: "POST", target: "/__app/outbox/outbox.0000000000000000/again", body: nil).status, 404)
-        XCTAssertEqual(AppRoutes.answer(nil, outbox, method: "PUT", target: "/__app/outbox", body: nil).status, 405)
-        XCTAssertEqual(AppRoutes.answer(nil, outbox, method: "DELETE", target: "/__app/outbox/\(e.id)", body: nil).status, 204)
+        XCTAssertEqual(AppRoutes.answer(nil, outbox, method: "DELETE", target: "/__app/outbox/..%2Fkv", body: nil, marked: true).status, 400)
+        XCTAssertEqual(AppRoutes.answer(nil, outbox, method: "POST", target: "/__app/outbox/outbox.0000000000000000/again", body: nil, marked: true).status, 404)
+        XCTAssertEqual(AppRoutes.answer(nil, outbox, method: "PUT", target: "/__app/outbox", body: nil, marked: true).status, 405)
+        XCTAssertEqual(AppRoutes.answer(nil, outbox, method: "DELETE", target: "/__app/outbox/\(e.id)", body: nil, marked: true).status, 204)
         XCTAssertEqual(try entries().count, 0)
-        XCTAssertEqual(AppRoutes.answer(nil, nil, method: "GET", target: "/__app/outbox", body: nil).status, 404)
+        XCTAssertEqual(AppRoutes.answer(nil, nil, method: "GET", target: "/__app/outbox", body: nil, marked: true).status, 404)
     }
 }

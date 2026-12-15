@@ -11,6 +11,7 @@ import Foundation
 ///     POST   /__app/outbox/<id>/again     200 {"entry": …} — sent again (a refused, stale or paused one)
 ///     DELETE /__app/outbox/<id>           204 — the page has its outcome, or the person took the words back
 ///
+/// A change (anything but GET) without the X-Hub header: 403, as the hub answers.
 /// No store (a window whose hub keeps nothing, the Files port): 404, as a hub without these paths would say. The same as
 /// Android's AppRoutes; the cases both check are mobile/test/app-routes.json and outbox.json.
 public enum AppRoutes {
@@ -35,7 +36,11 @@ public enum AppRoutes {
         return a
     }
 
-    public static func answer(_ store: DataStore?, _ outbox: Outbox?, method: String, target: String, body: Data?) -> Answer {
+    /// `marked`: the request carries X-Hub, as the hub wants of every change (a form or a link of another origin cannot
+    /// set it): a change without it is refused, 403.
+    public static func answer(_ store: DataStore?, _ outbox: Outbox?, method: String, target: String, body: Data?,
+                              marked: Bool) -> Answer {
+        if method != "GET" && !marked { return refuse(403, "x_hub") }
         let path = target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? target
         if path == "/__app/kv" || path.hasPrefix("/__app/kv/") {
             guard let store else { return refuse(404, "not_found") }
