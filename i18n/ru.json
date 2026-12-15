@@ -2231,7 +2231,7 @@
  "core.busstate.basis_old": "{id} старше суток",
  "core.busstate.basis_sent": "{id} уже отправлено (или ждёт карточки)",
  "core.busstate.basis_whole": "basis_whole: {id} уходит целиком: оно написано с --to {contact} или это ответ владельца на твой вопрос о просьбе — hub bus send {contact} --text-from {id} без --text (свои слова — только --text)",
- "core.busstate.basis_without_to":"basis_without_to: {id} написано без --to {contact}: в нём могут быть пометки для тебя, а не слова для хаба — уходящие слова отправь дословно: hub bus send {contact} --text-from {id} --text \"…\" (ядро запомнит, чья это просьба), или попроси сессию написать hub send liaison --to {contact} \"…\" только с ними",
+ "core.busstate.basis_without_to": "basis_without_to: {id} написано без --to {contact}: в нём могут быть пометки для тебя, а не слова для хаба — уходящие слова отправь дословно: hub bus send {contact} --text-from {id} --text \"…\" (ядро запомнит, чья это просьба), или попроси сессию написать hub send liaison --to {contact} \"…\" только с ними",
  "core.busstate.bus_off": "bus_off: шина выключена",
  "core.busstate.bus_off_first": "шина выключена: сначала hub bus on",
  "core.busstate.bus_past_core": "сообщение шины не идёт связному мимо ядра",
