@@ -551,7 +551,9 @@ class HubWindow(
             }
             if (origin(url) != origin(hub.web)) {
                 // a hub by address: its sign-in page is another origin (Cloudflare Access): the window shows it — with the
-                // strip, the hub's name and the way to the other hubs over a page that has neither
+                // strip, the hub's name and the way to the other hubs over a page that has neither. The hub page's last
+                // answer is no longer the page's: the hubs given again (hubs) must not take the strip away over this one
+                probed = null
                 stripFor(false)
                 if (hub.direct && loading.stage == LoadingView.Stage.LOADING) loading.ready()
                 return

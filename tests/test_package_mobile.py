@@ -520,6 +520,18 @@ class LoadingScreen(unittest.TestCase):
         placed = self.body(kt, "private fun onScreenWhenPlaced()")
         self.assertLess(placed.index("placed = true"), placed.index("host.onScreen()"))
 
+    def test_a_sign_in_page_after_the_hubs_page_keeps_the_strip_when_the_hubs_are_given_again(self):
+        # the hub page's answer (probed) is dropped when another origin's page (a sign-in) is shown: the hubs given again
+        # (back to the list and into the hub) must not apply it and take the strip away over the sign-in
+        kt = self.read(self.HUB, "HubWindow.kt")
+        finished = self.body(kt, "override fun onPageFinished(view: WebView, url: String)")
+        other = finished[finished.index("if (origin(url) != origin(hub.web)) {"):]
+        other = other[:other.index("return\n")]
+        self.assertIn("probed = null", other)
+        self.assertLess(other.index("probed = null"), other.index("stripFor(false)"))
+        setter = kt[kt.index("    var hubs: List<Entry> = hub.hubs\n"):]
+        self.assertIn("probed?.let {", setter[:setter.index("\n        }\n")])
+
 
 if __name__ == "__main__":
     unittest.main()
