@@ -7,13 +7,14 @@ const INK = { light: [0x1c, 0x1c, 0x1e], dark: [0xee, 0xee, 0xf0] };
 const NEAR = 48;   // per channel: the core of the name's letters, not their soft edges
 const ENOUGH = 40; // pixels: a 22 sp bold name has hundreds, a stray one is not words
 
-/** A raw capture: width, height and format (1: RGBA_8888) as little-endian words, a colour space word on newer systems,
- *  then the pixels. */
+/** A raw capture: width, height and format (1: RGBA_8888, 2: RGBX_8888 — the same bytes, the fourth unused) as
+ *  little-endian words, a colour space word on newer systems, then the pixels. */
 export function frame(buf) {
-  const w = buf.readUInt32LE(0), h = buf.readUInt32LE(4);
+  if (buf.length < 12) throw new Error(`not a raw screen capture: ${buf.length} bytes, less than its header (did screencap fail?)`);
+  const w = buf.readUInt32LE(0), h = buf.readUInt32LE(4), format = buf.readUInt32LE(8);
   const head = buf.length - w * h * 4;
   if (w === 0 || h === 0 || (head !== 12 && head !== 16)) throw new Error(`not a raw screen capture: ${buf.length} bytes for ${w}x${h}`);
-  if (buf.readUInt32LE(8) !== 1) throw new Error(`a screen capture of format ${buf.readUInt32LE(8)}, not RGBA_8888`);
+  if (format !== 1 && format !== 2) throw new Error(`a screen capture of format ${format}, not RGBA_8888 or RGBX_8888`);
   return { w, h, px: buf.subarray(head) };
 }
 

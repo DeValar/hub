@@ -62,3 +62,10 @@ test("a capture with the old header (no colour space) reads the same; another fo
   assert.throws(() => frame(capture(W, H, plates(LIGHT), { format: 4 })), /format 4/);
   assert.throws(() => frame(capture(W, H, plates(LIGHT)).subarray(0, 500)), /not a raw screen capture/);
 });
+
+test("RGBX_8888 (format 2) reads as RGBA_8888; an empty or cut capture says it is not one", () => {
+  const f = frame(capture(W, H, name(LIGHT, [0x1c, 0x1c, 0x1e]), { format: 2 }));
+  assert.equal(words(f), true);
+  assert.equal(loading(frame(capture(W, H, plates(DARK), { format: 2 }))), true);
+  for (const b of [Buffer.alloc(0), Buffer.alloc(7)]) assert.throws(() => frame(b), /not a raw screen capture: \d+ bytes, less than its header/);
+});

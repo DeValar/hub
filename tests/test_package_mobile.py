@@ -547,24 +547,54 @@ class LoadingScreen(unittest.TestCase):
         self.assertIn('while stream and os.path.exists(os.path.join(d, "hold-stream")):', stand)
 
     def test_the_android_slow_first_state_check_of_no_words_cannot_pass_empty(self):
-        # a slow stand took no uiautomator dump within the first seconds (3–4 s each), so "no words" looked at nothing.
-        # The test looks at raw captures from the tap on, counts those that show the loading screen's skeleton by their
-        # pixels, fails when none ended within LATE of the tap, and holds the page until the same look has found the words
-        # that come after LATE (it sees them when they are there)
+        # a slow stand took no uiautomator dump within the first seconds (3–4 s each), so "no words" looked at nothing; then
+        # captures over adb (2–3 s each, the ~10 MB after the grab) timed from the tap left none inside LATE. The device
+        # grabs into its own files with a log line before and after each; the window logs its count's start (when LATE's
+        # timer starts: at the attach for the first wait) and its first frame on the screen; all from one logcat dump, one
+        # clock. A grab counts after the first frame and before LATE. No such grab of the loading screen is a skip that
+        # says so, never a pass; grabs well after the first frame without the skeleton are a red. The page is held until
+        # the same look has found the words that come after LATE (it sees them when they are there)
         e2e = self.read("e2e", "android.e2e.mjs")
         t = e2e[e2e.index('test("a slow first state:'):]
         t = t[:t.index("\n});\n")]
         self.assertIn('import * as pixels from "./ink.mjs";', e2e)
-        self.assertIn('"exec-out", "screencap"', e2e)
-        self.assertIn("&& pixels.loading(f)) early.push(f)", t)
-        self.assertNotIn("screen()", t[:t.index("assert.ok(early.length > 0, ")])
-        self.assertIn("assert.ok(early.length > 0, ", t)
-        self.assertLess(t.index("assert.ok(early.length > 0, "), t.index("for (const f of early) assert.ok(!pixels.words(f)"))
+        self.assertIn('import * as grab from "./grabs.mjs";', e2e)
+        check = t[:t.index("for (const g of early) assert.ok(!pixels.words(g.f)")]
+        self.assertNotIn("screen()", check)
+        self.assertNotIn("capture()", check)
+        self.assertLess(t.index('adb("logcat", "-c")'), t.index(".click()"))
+        self.assertLess(t.index(".click()"), t.index('adb("shell", grab.script(dir, '))
+        self.assertIn('adb("logcat", "-d", "-v", "monotonic", "-s", "HubWindow:I", "HubE2E:I")', check)
+        self.assertIn("grab.grabs(log), w = grab.wait(log)", check)
+        self.assertIn("assert.ok(w.start !== null && w.shown !== null, ", check)
+        self.assertIn("grab.inWait(list, w, late)", check)
+        self.assertIn("const early = seen.filter((g) => pixels.loading(g.f));", check)
+        self.assertIn("t.skip(", check[check.index("if (early.length === 0) {"):])
+        self.assertIn("assert.ok(early.length > 0 || grab.settled(inside, w).length === 0, ", check)
+        self.assertNotIn("/proc/uptime", self.read("e2e", "grabs.mjs"))
+        self.assertNotIn("early.push(f)", t)
         self.assertNotIn("!words(x)", t)
         self.assertLess(t.index('fs.writeFileSync(path.join(tmp, "hold-page"), "")'), t.index(".click()"))
         self.assertLess(t.index('until("the long wait\'s words", () => pixels.words(capture())'),
                         t.index('fs.rmSync(path.join(tmp, "hold-page")'))
-        self.assertTrue(os.path.exists(os.path.join(mobile.MOBILE, "test", "ink.test.mjs")))
+        self.assertIn('adb("shell", "rm", "-rf", dir)', t[t.index("} finally {"):])
+        # the count's start in the log when its timer really starts: at once on a window, else at the attach (a view not
+        # on a window posts what it got with the whole delay then); the first frame where the launch cover goes
+        kt = self.read(self.HUB, "LoadingView.kt")
+        ground = self.body(kt, "private fun ground()")
+        self.assertLess(ground.index("postDelayed(late, LATE)"),
+                        ground.index("if (isAttachedToWindow) counts() else countOnAttach = true"))
+        self.assertIn("if (countOnAttach) counts()", self.body(kt, "override fun onAttachedToWindow()"))
+        self.assertIn('Log.i(HubWindow.TAG, "a wait starts, its words in $LATE ms")', self.body(kt, "private fun counts()"))
+        self.assertIn("countOnAttach = false", self.body(kt, "private fun waited()"))
+        hw = self.read(self.HUB, "HubWindow.kt")
+        placed = self.body(hw, "private fun onScreenWhenPlaced()")
+        self.assertLess(placed.index('Log.i(TAG, "the window is on the screen")'), placed.index("host.onScreen()"))
+        self.assertIn('const val TAG = "HubWindow"', hw)
+        self.assertIn("const late = 3000, ", t)
+        self.assertIn("const val LATE = 3000L", kt)
+        for name in ("ink", "grabs"):
+            self.assertTrue(os.path.exists(os.path.join(mobile.MOBILE, "test", f"{name}.test.mjs")))
 
     def test_the_android_slow_first_state_checks_the_loading_screen_went_by_what_would_stay(self):
         # "no words" after the loading screen went could not fail (the words are only on that screen): the test checks what
@@ -577,7 +607,22 @@ class LoadingScreen(unittest.TestCase):
         self.assertIn('assert.equal(loadingUp(), false, ', gone)
         self.assertIn('adb("shell", "input", "tap", ', gone)
         self.assertIn('until("the tap on the page", ', gone)
-        self.assertIn('/hubview\\.LoadingView\\{[0-9a-f]+ V/', e2e)
+        # its view counts only shown with all its parents, in the app's own activity (views.mjs, node-tested): a view's own
+        # flag says nothing of a hidden parent
+        self.assertNotIn('/hubview\\.LoadingView\\{[0-9a-f]+ V/', e2e)
+        self.assertIn('import * as views from "./views.mjs";', e2e)
+        up = e2e[e2e.index("const loadingUp = () =>"):]
+        self.assertIn("views.shown(", up[:up.index(";\n")])
+        self.assertIn('"dumpsys", "activity", "top"', up[:up.index(";\n")])
+        self.assertTrue(os.path.exists(os.path.join(mobile.MOBILE, "test", "views.test.mjs")))
+        # the e2e build is shrunk by R8 as the release: the class keeps its name, else the dump never names it and the
+        # "gone" check passes on nothing; and the same check finds the screen while it shows, before it may say "gone"
+        rules = self.read("android", "app", "proguard-rules.pro")
+        self.assertIn("\n-keepnames class com.icons8.hub.mobile.hubview.LoadingView\n", rules)
+        self.assertIn("initWith release", self.read("android", "app", "build.gradle"))
+        self.assertLess(t.index('assert.equal(loadingUp(), true, '), t.index('assert.equal(loadingUp(), false, '))
+        self.assertLess(t.index('until("the long wait\'s words"'), t.index('assert.equal(loadingUp(), true, '))
+        self.assertLess(t.index('assert.equal(loadingUp(), true, '), t.index('fs.rmSync(path.join(tmp, "hold-page")'))
 
     def test_a_sign_in_page_after_the_hubs_page_keeps_the_strip_when_the_hubs_are_given_again(self):
         # the hub page's answer (probed) is dropped when another origin's page (a sign-in) is shown: the hubs given again
@@ -593,15 +638,21 @@ class LoadingScreen(unittest.TestCase):
 
     def test_the_plates_do_not_move_in_view_when_a_sign_in_page_brings_the_strip_back(self):
         # the loading screen fades over another origin's sign-in, not over the hub's skeleton: its plates have nothing to
-        # meet there, so they stay where they are while the screen shows and go under the strip once it has gone
+        # meet there, so they stay where they are while they show and go under the strip once they do not: the screen has
+        # gone, or a failure shows its words on the bare ground — its cancelled fade never ends in onCover(false), and
+        # "Try again" would bring them back 32 dp off (failure, a sign-in, Try again)
         kt = self.read(self.HUB, "HubWindow.kt")
         finished = self.body(kt, "override fun onPageFinished(view: WebView, url: String)")
         other = finished[finished.index("if (origin(url) != origin(hub.web)) {"):]
         other = other[:other.index("return\n")]
-        self.assertIn("stripFor(false, plates = !loading.isShown)", other)
+        self.assertIn("stripFor(false, plates = !loading.skeleton.isShown)", other)
         cover = kt[kt.index("loading.onCover = {"):]
         cover = cover[:cover.index("\n        }\n")]
-        self.assertIn("if (!it) placePlates()", cover)
+        self.assertIn("if (!loading.skeleton.isShown) placePlates()", cover)
+        self.assertNotIn("if (!it) placePlates()", cover)
+        # the failure hides the plates before it says it covers: onCover(true) from failed() finds them not shown
+        failed = self.body(self.read(self.HUB, "LoadingView.kt"), "fun failed(reason: String)")
+        self.assertLess(failed.index("skeleton.visibility = View.GONE"), failed.index("onCover?.invoke(true)"))
 
 
 if __name__ == "__main__":

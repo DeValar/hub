@@ -145,7 +145,9 @@ class HubWindow(
         container.setBackgroundColor(loading.ground)
         loading.onCover = {
             container.setBackgroundColor(if (it) loading.ground else background)
-            if (!it) placePlates()   // plates kept where they were while they showed (stripFor) go under the strip now, unseen
+            // plates kept where they were while they showed (stripFor) go under the strip now, unseen: the screen has gone,
+            // or it stopped and shows its words on the bare ground (a failure's cancelled fade never ends in onCover(false))
+            if (!loading.skeleton.isShown) placePlates()
         }
         configure()
         web.setBackgroundColor(background)   // no white flash before the page paints
@@ -216,8 +218,8 @@ class HubWindow(
         // stand where its own switcher leaves them, at the top: the page of this hub's version takes the strip away). The
         // hand-over to the page is flat on every loading screen of the window, also after "Try again" or the page's
         // return. An earlier hub's page with several hubs (it keeps the strip) moves them 32 lower once, while they show.
-        // A page the plates do not meet (another origin's sign-in) leaves them where they are: they follow when the screen
-        // has gone (onCover)
+        // A page the plates do not meet (another origin's sign-in) leaves them where they are while they show: they follow
+        // when they no longer do (onCover: the screen has gone, or a failure shows its words without them)
         if (plates) placePlates()
     }
 
@@ -423,6 +425,7 @@ class HubWindow(
             override fun onPreDraw(): Boolean {
                 if (!insetsIn || container.isLayoutRequested) return true
                 unplaced()
+                Log.i(TAG, "the window is on the screen")   // the device test places its screen grabs by it
                 host.onScreen()
                 return true
             }
@@ -568,7 +571,7 @@ class HubWindow(
                 // answer is no longer the page's: the hubs given again (hubs) must not take the strip away over this one.
                 // The loading screen fades over the sign-in, not over the hub's skeleton: its plates do not move in view
                 probed = null
-                stripFor(false, plates = !loading.isShown)
+                stripFor(false, plates = !loading.skeleton.isShown)
                 if (hub.direct && loading.stage == LoadingView.Stage.LOADING) loading.ready()
                 return
             }

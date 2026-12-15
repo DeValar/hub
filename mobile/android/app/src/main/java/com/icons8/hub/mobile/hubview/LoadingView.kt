@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -39,6 +40,8 @@ class LoadingView(context: Context, private val name: String, private val dark: 
     private val late = Runnable { words() }
     /** A wait is counted (since the open, "Try again" or the screen's return): its words are on their way or there. */
     private var waiting = false
+    /** The count was set before the screen was on a window: its timer starts when it is attached (a view's run queue). */
+    private var countOnAttach = false
     /** On its way out (the fade runs): away() starts it once — a second start would cancel the first, and a cancelled
      *  animator never runs its end action, leaving the screen over the page, invisible and catching its taps. */
     private var going = false
@@ -110,11 +113,25 @@ class LoadingView(context: Context, private val name: String, private val dark: 
         body.animate().cancel()
         body.alpha = 0f
         postDelayed(late, LATE)
+        if (isAttachedToWindow) counts() else countOnAttach = true
+    }
+
+    /** A view not on a window keeps what it posts and posts it with its whole delay at the attach: the count starts then. */
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (countOnAttach) counts()
+    }
+
+    /** The count's start in the system's log: its words come LATE after it (the device test places its screen grabs by it). */
+    private fun counts() {
+        countOnAttach = false
+        Log.i(HubWindow.TAG, "a wait starts, its words in $LATE ms")
     }
 
     /** The wait's count ends (the screen goes, or it failed): the next one counts anew. */
     private fun waited() {
         waiting = false
+        countOnAttach = false
         removeCallbacks(late)
     }
 

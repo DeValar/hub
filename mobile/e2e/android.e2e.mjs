@@ -15,6 +15,8 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import * as pixels from "./ink.mjs";
+import * as views from "./views.mjs";
+import * as grab from "./grabs.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const core = path.join(here, "..", "..");
@@ -485,32 +487,45 @@ test("started again with the hub out of reach: the hub as last seen, then live o
 // with no sign of loading. An empty window for a second or two reads as a hang, so the window shows the screen that is
 // coming instead: its own skeleton (the page's plates, shell/skeleton.json) from its first frame, then the page's skeleton
 // until it has drawn the list; no bar or spinner, the hub's name and its step only on a long wait
-test("a slow first state: no screen over the page's skeleton until the list is drawn", { skip, timeout: 120000 }, async () => {
+test("a slow first state: no screen over the page's skeleton until the list is drawn", { skip, timeout: 180000 }, async (t) => {
   // the stand holds the page's document and its stream until the test lets each go (hold-page, hold-stream)
   fs.writeFileSync(path.join(tmp, "hold-page"), "");
   fs.writeFileSync(path.join(tmp, "hold-stream"), "");
+  const dir = "/data/local/tmp/hube2e-grabs";
   try { await nothingKept(async () => {
-    // ordered by what happens, not by the device's speed: the loading screen's words come only after LoadingView.LATE
-    // from the window's own start, which is after the tap — a capture that shows the loading screen (its skeleton, by
-    // its pixels) and ended sooner shows none. Captures, not dumps: a dump takes 3–4 s on a slow stand. With no such
-    // capture the test fails: the check never passes with nothing to look at
-    const late = 3000;
-    const t0 = Date.now();
+    // ordered by what happens, not by the device's speed: the loading screen's words come LoadingView.LATE after its
+    // count starts. The device grabs its screen into files with a log line before and after each grab; the window logs
+    // its count's start and its first frame on the screen (grabs.mjs): one log, one clock. A grab counts by when the
+    // screen was taken, not by when 10 MB of it reached the computer; one that shows the loading screen (its skeleton,
+    // by its pixels) after the window's first frame and before LATE shows none of its words
+    const late = 3000, count = 16;
+    adb("shell", "rm", "-rf", dir);
+    adb("shell", "mkdir", "-p", dir);
+    adb("logcat", "-c");
     await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
-    const early = [], took = [];
-    while (Date.now() - t0 < late) {
-      const t = Date.now();
-      const f = capture();
-      took.push(Date.now() - t);
-      if (Date.now() - t0 < late && pixels.loading(f)) early.push(f);
+    adb("shell", grab.script(dir, count, 8));
+    const log = adb("logcat", "-d", "-v", "monotonic", "-s", "HubWindow:I", "HubE2E:I");
+    const list = grab.grabs(log), w = grab.wait(log);
+    assert.ok(w.start !== null && w.shown !== null, `the window logged its count's start and its first frame: ${JSON.stringify(w)}`);
+    const inside = grab.inWait(list, w, late);
+    const seen = inside.map((g) => ({ ...g, f: pixels.frame(execFileSync(path.join(ANDROID, "platform-tools", "adb"),
+      ["-s", SERIAL, "exec-out", "cat", `${dir}/${g.n}.raw`], { maxBuffer: 64 << 20 })) }));
+    const early = seen.filter((g) => pixels.loading(g.f));
+    const ms = (s) => Math.round((s - w.start) * 1000);
+    const when = `window on the screen at ${ms(w.shown)}; grabs ${list.map((g) => `${ms(g.from)}–${ms(g.to)}`).join(", ")}`;
+    console.log(`HUBE2E grabs (ms from the count's start): ${when}; inside: ${inside.length}, showing the loading screen: ${early.length}`);
+    // grabbed well after the window's first frame and before LATE, and none shows the skeleton: it is not there
+    assert.ok(early.length > 0 || grab.settled(inside, w).length === 0, `grabs inside the wait show no loading screen (${when})`);
+    if (early.length === 0) {
+      // the device grabbed nothing of the loading screen inside those seconds (none at all, or only in the window's first
+      // moment): nothing to look at, said as a skip — not a pass, not a red for the stand's speed; the rest goes on
+      t.skip(`no grab of the loading screen inside the wait on this device (${when}): "no words" not looked at`);
     }
-    console.log(`HUBE2E captures of the loading screen before its words could come: ${early.length} (each took ${took.join(", ")} ms)`);
-    assert.ok(early.length > 0, `no capture showing the loading screen's skeleton ended within ${late} ms of the tap ` +
-      `(captures took ${took.join(", ")} ms): the skeleton is not there from the first seconds, or the stand is too slow ` +
-      `to look; either way "no words" would have nothing to check`);
-    for (const f of early) assert.ok(!pixels.words(f), "no words over the skeleton in its first seconds");
+    for (const g of early) assert.ok(!pixels.words(g.f), `no words over the skeleton in its first seconds (grab ${g.n})`);
     // the page held, the wait goes on: its words come, and the same look finds them — it sees words when they are there
     await until("the long wait's words", () => pixels.words(capture()), 30000);
+    // and the dump finds the screen while it shows: the "gone" check below can fail (the class keeps its name under R8)
+    assert.equal(loadingUp(), true, "the loading screen's view found in the dump while it shows");
     const first = screen();
     assert.match(first, /content-desc="Stand hub, Loading the hub…"/, "one label the whole wait");
     assert.match(first, /hub-skeleton/, "the words over the skeleton, not an empty window");
@@ -537,6 +552,7 @@ test("a slow first state: no screen over the page's skeleton until the list is d
   }); } finally {
     fs.rmSync(path.join(tmp, "hold-page"), { force: true });
     fs.rmSync(path.join(tmp, "hold-stream"), { force: true });
+    try { adb("shell", "rm", "-rf", dir); } catch { /* the device gone: nothing of ours left on it to take */ }
   }
   adb("shell", "input", "keyevent", "KEYCODE_BACK");
   await until("back in the list", () => cdp("localhost", "document.querySelector('h1')?.textContent"));
@@ -705,10 +721,10 @@ const words = (xml) => /text="[^"]*(Getting the hub's sessions|Loading the hub|C
 const capture = () => pixels.frame(execFileSync(path.join(ANDROID, "platform-tools", "adb"), ["-s", SERIAL, "exec-out", "screencap"],
   { maxBuffer: 64 << 20 }));
 
-// the window's loading screen is on the window: its view shown in the activity's tree; it stays there, invisible, if it
-// never finished going
-const loadingUp = () => /hubview\.LoadingView\{[0-9a-f]+ V/.test(execFileSync(path.join(ANDROID, "platform-tools", "adb"),
-  ["-s", SERIAL, "shell", "dumpsys", "activity", "top"], { encoding: "utf8", maxBuffer: 64 << 20 }));
+// the window's loading screen is on the window: its view shown in the app's activity, its parents too (a view's own flag
+// says nothing of a hidden parent); it stays there, invisible, if it never finished going
+const loadingUp = () => views.shown(execFileSync(path.join(ANDROID, "platform-tools", "adb"),
+  ["-s", SERIAL, "shell", "dumpsys", "activity", "top"], { encoding: "utf8", maxBuffer: 64 << 20 }), PKG, `${PKG}.hubview.LoadingView`);
 
 function tapText(xml, text) {
   const m = new RegExp(`text="${text}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`).exec(xml);
