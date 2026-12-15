@@ -6,7 +6,8 @@
 </p>
 
 <p align="center">
-  <a href="https://www.producthunt.com/products/hub-20"><img src="https://api.producthunt.com/widgets/embed-image/v1/top-post-badge.svg?post_id=1329592&amp;theme=light&amp;period=weekly" alt="Hub - #1 Product of the Week on Product Hunt" width="250" height="54"></a>
+  <a href="https://www.producthunt.com/products/hub-20"><img src="https://api.producthunt.com/widgets/embed-image/v1/top-post-badge.svg?post_id=1329592&amp;theme=light&amp;period=weekly" alt="Hub - #1 Product of the Week on Product Hunt" width="250" height="54"></a><br>
+  <sub>If Hub saves you time, an <a href="https://www.producthunt.com/products/hub-20/reviews">honest review on Product Hunt</a> helps other teams find it.</sub>
 </p>
 
 <p align="center">

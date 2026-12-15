@@ -13,6 +13,11 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Phone app (Android): with the keyboard up the hub's page reaches the keyboard's top again on phones that cut the window
   above the keyboard (Android 17 among them); it was a thin strip under the header with emptiness below. Comes with the
   next app build.
+- "Enjoying Hub?" at the bottom of the session list is now a small stack of two plates: in front, a review of the hub
+  on Product Hunt; behind it, a star on GitHub. A mouse over the stack or a tap on it opens both, each with its own
+  cross; a plate goes away for good in this browser after its link or its cross, the other one stays. A browser that
+  already closed the star card sees only the review. The README asks for a review under the Product Hunt badge too.
+  Reload the page — thanks: @elenalo91 (PR #173)
 
 ## 2026-12-14
 - Files over the hub bus now arrive through a relay that sits behind a proxy which sends answers in pieces (Cloudflare,
