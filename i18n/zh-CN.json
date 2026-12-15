@@ -3820,6 +3820,7 @@
  "core.update.revert_dev": "更新 {commit} 测试未通过，且之后分支上已有新提交，撤销合并失败。请自行撤销（git revert -m 1），运行测试，然后执行 hub send hub \"restart the whole hub: undid the red update\"。",
  "core.update.rollback_dirty": "无法回退：Hub 代码文件夹中有修改。请移除它们（或交给 Hub Developer），然后重试。",
  "core.update.rollback_moved": "未回退 {version}：上一版本现在是 {previous}（已回退过，或有其他版本进入）。如果仍要回退，请再次点击“回退”。",
+ "core.update.rollback_unread": "未回退：Hub 无法读取“回退”指定的版本。没有任何改动——请再次点击“回退”。",
  "core.update.rolled_back_owner": "已按要求从 {version} 回退到 {previous}。在更新的版本发布之前，不会再提供 {version}。",
  "core.update.rolled_back_timeout": "版本 {version} 未能按时启动，已回退到 {previous}。在更新的版本发布之前不会再提供它；“检查更新”中仍会显示。",
  "core.update.shadow_red_dev": "已更新到 {version}，但 Hub 修改过的测试在版本中的写法对 Hub 代码未通过：Hub 的修改改变了版本所检查的行为。测试文件：{files}。失败：{names}。输出末尾：\n{tail}\n更新不会被阻止（目前只是 设置 → “核心的自身修改” 中的一行）。不要修改版本的测试来让它通过。请修正自身修改，保留版本所检查的行为；如果修改是有意改变该行为，请告诉 Hub 的所有者改了什么及原因。下次更新会再次检查。",
