@@ -217,8 +217,14 @@ def take(spool_dir):
                 out.append((path, json.load(f)))
         except FileNotFoundError:
             continue   # gone since the listing
-        except (IsADirectoryError, NotADirectoryError) as e:   # a folder named *.json: no later read makes it a fact
-            set_aside(path, e.__class__.__name__)
+        except (IsADirectoryError, NotADirectoryError, ValueError):
+            # a broken file (not JSON, not UTF-8) or a folder named *.json - no later read makes it a fact: it must not
+            # block the queue
+            try:
+                os.replace(path, path + ".bad")
+            except OSError:
+                pass   # Windows: the file is held — the next pass will try again
+            _held.pop(path, None)
         except OSError as e:
             # the read failed, not the file: Windows holds a fact just renamed in for a moment (a scanner), a disk or a
             # network folder fails once (EIO) — it is good as far as anyone knows; the rest wait with it (order)
@@ -227,12 +233,6 @@ def take(spool_dir):
             set_aside(path, f"the OS has not let it be read for {HELD} s ({e.__class__.__name__})")
             if not os.path.exists(path):
                 del _held[path]   # still there (the rename was refused too): the next pass tries again, no new wait
-        except ValueError:
-            try:
-                os.replace(path, path + ".bad")  # a broken file (not JSON, not UTF-8) must not block the queue
-            except OSError:
-                pass   # Windows: the file is held — the next pass will try again
-            _held.pop(path, None)
         else:
             _held.pop(path, None)
     return out

@@ -174,22 +174,23 @@ class Hub:
         self.spool_dir = os.path.join(state_dir, "spool")
         os.makedirs(self.spool_dir, exist_ok=True)
         path = os.path.join(state_dir, "journal.jsonl")
+        # first: it cuts an unfinished record (core/journal._repair) — a rotation below would carry its fact without the
+        # rejection, and the fact's inbox file, found by name (spool.recorded), would never be taken again
+        self.journal = journal.Journal(path)
         self.carried = journal.carried_bytes(path)
         self.stopped_head = None   # the previous hubd's last journal line, when a rotation at start replaced it (previous_head)
         if os.path.exists(path) and (self.too_big(os.path.getsize(path)) or journal.needs_backfill(state_dir)):
             # the journal grew — the old one goes to the archive whole, the new one starts from a snapshot and a recent tail (journal.rotate)
-            journal.Journal(path)   # cut an unfinished record first: carried, its fact would stay without its rejection,
-            # and its inbox file would be found by name (spool.recorded) and never taken again
             head = self.last_head(path)
             try:
                 archived = self.rotate(journal.load_state(state_dir, decisions=True))   # the decisions before it, too
                 if archived:   # None: no whole event, nothing moved and no "rotate" snapshot — the journal is the old one
+                    self.journal = journal.Journal(path)   # the new file: its numbers go on from its "rotate" snapshot
                     self.stopped_head = head
                     print(f"hubd: journal moved to {archived}", flush=True)
             except OSError as e:   # Windows: a reader holds the journal — start on it as it is, the tick tries again (rotate_if_big)
                 self.rotate_retry = self.clock() + RETRY_EVERY
                 print(f"hubd: journal not moved — {e.__class__.__name__}: {e}; retrying in {RETRY_EVERY} s", flush=True)
-        self.journal = journal.Journal(path)
         self.snapshot_end = self.journal_size()   # where the events since the last snapshot start (snapshot_due)
         # (type, request label data.req) of the latest facts: an inbox file whose fact was recorded right before hubd died is still
         # in the inbox (spooled) — for facts an earlier core wrote without the file's name (spool.FIELD; the taken below

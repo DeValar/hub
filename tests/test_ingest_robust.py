@@ -419,6 +419,23 @@ class Ingest(unittest.TestCase):
             self.assertEqual(spool.take(self.box), [])
         self.assertEqual(self.left(), ([name + ".bad", "99999999999999999999-1-z.json.bad"], []))
 
+    def test_start_does_not_count_messages_already_in_the_journal_as_waiting(self):
+        # the bot tells the owner how many messages waited for the core: one recorded before the crash did not wait
+        spool.put(self.box, "message.received", None, {"text": "by name", **OWNER})
+        self.died_before_the_drop()
+        spool.put(self.box, "message.received", None, {"text": "by req", "req": "r9", **OWNER})
+        (path, item), = [(p, e) for p, e in spool.take(self.box) if e["data"]["text"] == "by req"]
+        self.hub.record(item["type"], None, item["data"], src="cli")   # as an earlier core wrote it: no file name
+        spool.put(self.box, "message.received", None, {"text": "new", **OWNER})
+        h = self.hub = self.again()
+        h.load_catalog = h.load_news = h.ingest = h.ensure_hub = h.ensure_dev = h.reap = h.reconcile = lambda: None
+        try:
+            h.start()
+        except Exception:  # noqa: BLE001 — only core.started matters here
+            pass
+        (ev,) = [e for e in journal.read(h.journal.path) if e["type"] == "core.started"]
+        self.assertEqual(ev["data"]["spooled"], 1)
+
     def test_a_lone_surrogate_is_written_and_folded_the_same(self):
         spool.put(self.box, "session.requested", "a", {"cwd": "/w", "session_id": "s-a", **OWNER})
         self.raw("99999999999999999999-1-z.json",
