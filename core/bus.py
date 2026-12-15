@@ -313,10 +313,23 @@ def generate(folder, state_dir=None):
             if os.path.exists(os.path.join(folder, name)):   # appeared meanwhile: never overwritten
                 raise Error("keys_exist", folder)
             os.replace(os.path.join(work, name), os.path.join(folder, name))
+        for name in KEY_FILES:
+            _close(os.path.join(folder, name))
         platforms.current.sync_dir(folder)
     finally:
         platforms.current.rmtree(work)
     return load(folder, state_dir)
+
+
+def _close(path):
+    """A key file just moved in, for the user only (platforms close_private). On Windows the files made in the work
+    folder (closed by its mode) keep the OWNER RIGHTS entries they inherited there, and the exchange key would otherwise
+    take the rights of the profile folders above it at the next reopen: a protected ACL of the user, SYSTEM and
+    Administrators. A refusal is said and the keys stay as made: the core start closes them again (perms.close_keys)."""
+    try:
+        platforms.current.close_private(path)
+    except Exception as e:  # noqa: BLE001 — an OS or ctypes refusal: the keys are whole and in place, never undone
+        print(f"bus: {os.path.basename(path)} may stay readable by others: {e}", flush=True)
 
 
 def _sign_pub(folder):

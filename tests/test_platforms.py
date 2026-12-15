@@ -269,22 +269,31 @@ class Platforms(unittest.TestCase):
         # 15.12: `icacls <folder> /inheritance:e ... /T` turned inheritance on for every file below too: the bus keys,
         # closed by ssh-keygen with a protected ACL, got the rights of the folders above (another program's group read
         # them; ssh-keygen refused them, the bus stopped). Now each folder made closed by a mode gets icacls alone, with
-        # no /T (the inherited rights reach what inherits by themselves); a protected file is never touched
+        # no /T (the inherited rights reach what inherits by themselves); no file is touched or even read
         me = "S-1-5-21-1-2-3-1001"
         calls, asked = self.reopen_on_a_fake_system({
             "cfg/": MODE_700,
             "cfg/hub.json": INHERITED_OW,                 # inherits from cfg: opened with it, no icacls of its own
             "cfg/bus/": INHERITED_OW,
             "cfg/bus/key": KEYGEN.format(me=me),          # ssh-keygen's protected key: left as it is
-            "cfg/bus/enc.key": STALE_OW,                  # moved out of a closed temp folder (bus.make_keys)
+            "cfg/bus/enc.key": STALE_OW,                  # moved out of a closed temp folder: closed by bus.generate
             "cfg/plain/": INHERITED,
             "cfg/plain/deep/": MODE_700,                  # a closed folder under an open one (the case of the recursion)
             "cfg/plain/deep/f": INHERITED_OW,
         }, root="cfg")
         self.assertEqual(calls[0], "cfg")
-        self.assertEqual(sorted(calls), ["cfg", os.path.join("cfg", "bus", "enc.key"), os.path.join("cfg", "plain", "deep")])
+        self.assertEqual(sorted(calls), ["cfg", os.path.join("cfg", "plain", "deep")])
         # the folder above (what it passes down), then the folder itself: the walk could not list a closed one
         self.assertEqual(asked[:2], [".", "cfg"])
+        files = {os.path.join("cfg", "hub.json"), os.path.join("cfg", "bus", "key"), os.path.join("cfg", "bus", "enc.key"),
+                 os.path.join("cfg", "plain", "deep", "f")}
+        self.assertEqual(set(asked) & files, set())
+
+    def test_a_folder_moved_out_of_a_closed_one_is_reopened(self):
+        # it keeps the OWNER RIGHTS entries it inherited there while the folder above passes none: icacls on it alone
+        calls, _ = self.reopen_on_a_fake_system({"top/": INHERITED, "top/moved/": INHERITED_OW,
+                                                 "top/moved/f": INHERITED_OW}, root="top")
+        self.assertEqual(calls, [os.path.join("top", "moved")])
 
     def test_reopening_follows_no_link(self):
         import tempfile
@@ -339,12 +348,10 @@ class Platforms(unittest.TestCase):
         self.assertTrue(windows._owner_rights_own(MODE_700))
         self.assertFalse(windows._owner_rights_own(INHERITED))
         self.assertFalse(windows._owner_rights_own(INHERITED_OW))   # inherited from a folder above
-        self.assertTrue(windows._needs_reopen(MODE_700, above=True, folder=True))
-        self.assertFalse(windows._needs_reopen(MODE_700, above=False, folder=False))   # a file: never by its own OW
-        self.assertTrue(windows._needs_reopen(STALE_OW, above=False, folder=False))
-        self.assertFalse(windows._needs_reopen(STALE_OW, above=True, folder=False))
-        self.assertFalse(windows._needs_reopen(KEYGEN.format(me=me), above=False, folder=False))
-        self.assertFalse(windows._needs_reopen(INHERITED, above=False, folder=True))
+        self.assertTrue(windows._needs_reopen(MODE_700, above=True))
+        self.assertTrue(windows._needs_reopen(INHERITED_OW, above=False))   # moved out of a closed folder
+        self.assertFalse(windows._needs_reopen(INHERITED_OW, above=True))   # its own inheritance
+        self.assertFalse(windows._needs_reopen(INHERITED, above=False))
 
     def test_close_private_sets_a_protected_acl_by_sid_only_when_open(self):
         import tempfile
@@ -1358,20 +1365,28 @@ class WindowsPrivateFiles(unittest.TestCase):
             self.assertFalse(windows._owner_rights_own(windows._dacl(path)), path)
             self.assertNotEqual(self.inherited(path), [], path)
 
-    def test_a_file_moved_out_of_a_closed_temp_folder_is_reopened(self):
-        # bus.make_keys writes key.pub and enc.key in a mkdtemp folder (closed by a mode) and moves them: they keep the
-        # OWNER RIGHTS entries they inherited there, which the old /T walk reset
-        import tempfile
-        work = tempfile.mkdtemp(dir=self.top)
-        with open(os.path.join(work, "key.pub"), "w") as f:
-            f.write("x")
-        moved = os.path.join(self.cfg, "bus", "key.pub")
-        os.replace(os.path.join(work, "key.pub"), moved)
-        if not any(sid == "OW" for _, _, sid in windows._aces(windows._dacl(moved))[1]):
-            self.skipTest("this Python makes a 0o700 folder with the inherited ACL")
+    def test_the_bus_keys_are_made_closed_and_stay_closed(self):
+        # bus.generate writes key.pub and enc.key in a mkdtemp folder (closed by a mode) and moves them: they kept the
+        # OWNER RIGHTS entries they inherited there, and enc.key the rights of the folders above after a reopen. Now all
+        # three are closed to the user as they come in, and a reopen of the settings folder leaves them so
+        import shutil
+        from core import bus
+        if not shutil.which("ssh-keygen"):
+            self.skipTest("no ssh-keygen (OpenSSH Client)")
+        try:
+            bus.crypto()
+        except bus.Unavailable as e:
+            self.skipTest(f"no cryptography: {e}")
+        folder = os.path.join(self.cfg, "bus")
+        keys = bus.generate(folder)
         windows._reopen(self.cfg)
-        self.assertFalse(any(sid == "OW" for _, _, sid in windows._aces(windows._dacl(moved))[1]))
-        self.assertNotEqual(self.inherited(moved), [])
+        me = windows._user_sid()
+        for name in bus.KEY_FILES:
+            path = os.path.join(folder, name)
+            self.assertTrue(windows._closed(windows._dacl(path), me), name)
+            self.assertEqual(self.inherited(path), [], name)
+        self.assertEqual(bus.load(folder).fp, keys.fp)
+        self.assertIsNone(bus.ssh_check(keys))   # ssh-keygen signs with it
 
     def test_an_opened_key_is_closed_by_sid_and_signs_again(self):
         # a hub whose key an earlier _reopen opened: at core start perms.close_keys closes it, ssh-keygen signs again
