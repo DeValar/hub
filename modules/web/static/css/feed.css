@@ -262,7 +262,9 @@
   border-inline-start: 1px solid var(--border); }
 /* "Boards": tabs for directions, the board fills the whole space under the header */
 /* direction board (js/boards.js): columns by status; columns need no scroll of their own — the whole board scrolls */
-.boards-body { overflow: auto; }
+/* no scroll anchoring: the body is rebuilt on every snapshot and boardFrame puts its scroll back itself; an anchor would add to it
+   the height of whatever a theme puts in front of the columns (Clean's summary line) */
+.boards-body { overflow: auto; overflow-anchor: none; }
 .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(240px, 1fr); gap: var(--space-4); align-items: start;
   padding-bottom: var(--space-4); }
 /* a column's single track is minmax(0, 1fr), not the implicit auto one: auto took the min-content of the widest card (a long

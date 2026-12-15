@@ -33948,6 +33948,48 @@ class CleanTheme(PageInChrome):
                         {"until": segs + " === 'seg board-switch fold-seg clean-board | seg fold-seg clean-view'"}, {"eval": segs})
         self.assertTrue(got[2]["until"], got)   # Clean marks them on its pass after the core's render
 
+    def test_a_long_board_keeps_its_scroll_while_the_summary_line_is_put_back_at_every_snapshot(self):
+        # the core redraws the board body on every snapshot and puts its scroll back (boards.js boardFrame); Clean then prepends its copy
+        # of the direction summary (boardRecap, 84 px with its margin), and Chrome's scroll anchoring added that height to the scroll:
+        # the board of a direction drifted down by itself, 84 px a snapshot. The board body takes no anchoring (feed.css)
+        from unittest import mock
+        root = os.path.join(self.state, "directions")
+        d = os.path.join(root, "maps", "backlog", "tasks")
+        os.makedirs(d)
+        for i in range(30):   # a column taller than the window
+            with open(os.path.join(d, f"task-{i + 1}.md"), "w") as f:
+                f.write(f"---\nid: TASK-{i + 1}\ntitle: 'Slice {i + 1}'\nstatus: To Do\n---\n\n## Description\n\nText\n")
+        env = mock.patch.dict(os.environ, {"HUB_DIRECTIONS": root})
+        env.start()
+        self.addCleanup(env.stop)
+        self.ev("session.requested", "maps", session_id="s-m", cwd="/m", channel="cli", owner=True)
+        self.ev("session.started", "maps", session_id="s-m")
+        self.ev("session.recap", "maps", text="Slices the map import", by="model", channel="cli", owner=True)
+        self.settle()
+        stop = threading.Event()
+
+        def live():   # a snapshot every 1.3 s: the page redraws the board body at each
+            i = 0
+            while not stop.wait(1.3):
+                i += 1
+                self.ev("session.said", "maps", text=f"Live {i} about the beacon")
+        worker = threading.Thread(target=live, daemon=True)
+        self.addCleanup(worker.join, 3)
+        self.addCleanup(stop.set)
+        worker.start()
+        top = "document.querySelector('.boards-body').scrollTop"
+        redraws = "window.__n"   # how many times the body's children were replaced since the scroll was set
+        got = self.page({"size": [1200, 700]}, {"local": {"hub.boardOpen": '["maps"]'}}, self.go("#/s/maps"),
+                        {"until": "document.querySelectorAll('.board .board-card').length === 30 && !!document.querySelector('.boards-body > .clean-recap')", "ms": 8000},
+                        {"eval": "(() => { const b = document.querySelector('.boards-body'); b.scrollTop = 700; window.__n = 0;"
+                                 " new MutationObserver((m) => window.__n += m.length).observe(b, { childList: true });"
+                                 " return [b.scrollTop, b.scrollHeight - b.clientHeight]; })()"},
+                        *[x for _ in range(5) for x in ({"sleep": 1500}, {"eval": top})], {"eval": redraws})
+        self.assertEqual(got[4]["eval"][0], 700, got[4])   # the board is taller than the window: 700 is reachable
+        self.assertGreater(got[4]["eval"][1], 700)
+        self.assertGreaterEqual(got[-1]["eval"], 5, "the page did not redraw the board body: the test proved nothing")
+        self.assertEqual([g["eval"] for g in got[5:-1] if "eval" in g], [700] * 5)   # and the scroll stayed where it was put
+
     def test_clean_mirrors_in_a_right_to_left_language(self):
         cfg = os.path.join(self.state, "hub-lang.json")
         with open(cfg, "w") as f:
