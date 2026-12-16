@@ -780,14 +780,15 @@ def direct_refusal(st, name, owned=None):
 
 NOT_DIRECT = T("core.busstate.not_direct", "not_direct: {why} — words to {name} go through the liaison now: send them "
                                           "again, hub send liaison --to {name} \"…\"")
-DIRECT_THREAD = T("core.busstate.direct_thread",
-                  "thread_closed: thread {thread} does not take your words to {name} (another contact's, gone, full, "
-                  "the owner's own or another session's) — send without --thread")
-THREAD_LED = T("core.busstate.thread_led",
+DIRECT_THREAD = T("core.busstate.thread_not_taken",
+                  "thread_closed: thread {thread} does not take your words to {name} (another contact's, gone, full or "
+                  "the owner's own) — name a live thread of {name}, or send without --thread: the core takes the thread "
+                  "of their words your turn is on, else the latest one they came to you in, else a new one, and refuses "
+                  "when it is unclear which")
+# the refusal of a thread another session leads by an earlier core's rules (no bus_led_reply in core.started)
+THREAD_LED = T("core.busstate.thread_led_pass",
                "thread_closed: thread {thread} with {name} is led by {session}, its answers go there — pass your words "
-               "to {session} (hub send {session} \"…\"), or send without --thread: the core chooses the thread itself — "
-               "the one of {name}'s words your turn is on, else the latest one they came to you in that nobody else "
-               "leads, else a new one")
+               "to {session} (hub send {session} \"…\")")
 THREAD_KEPT = T("core.busstate.thread_kept",
                 "The core has kept these words for the thread {thread} — the one of {name}'s words {session}'s turn is "
                 "on, else the latest one they came to {session} in; it is not a new thread, they go there when sent if it "

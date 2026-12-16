@@ -159,14 +159,15 @@ class TheChosenThreadIsNamed(unittest.TestCase):
         self.assertIsNone(why)
         self.assertFalse(a.st["messages"][mid].get("routing_note"))
 
-    def test_the_refusal_of_a_led_thread_does_not_promise_a_new_one(self):
+    def test_the_refusal_of_a_led_thread_passes_the_words_to_its_leader(self):
+        # an earlier core's rules (no bus_led_reply in core.started): a core of the new ones takes the words there
         a = self.a
         thread = ask(a, self.wire, "api", "Which port does the gateway take?")["thread"]
         _, why = a.say("docs", "x", bus_to="bee", bus_to_via="local", bus_thread=thread)
         self.assertIn("api", why)
         self.assertNotIn("for a new thread", why)
-        self.assertIn("the core chooses", why)
-        self.assertIn("your turn is on", why)
+        self.assertIn('hub send api "…"', why)
+        self.assertNotIn("without --thread", why)   # not blindly into whatever thread the core would choose
 
     def test_the_head_is_one_plain_line(self):
         a = self.a

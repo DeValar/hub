@@ -180,6 +180,9 @@ class AThreadAnotherSessionLeads(Stand, unittest.TestCase):
         self.bus["threads"]["t-geo"] = {"contact": OTHER, "source": "qa", "ts": self.now(), "n": 1}
         _, why = self.to_liaison("words", bus_thread="t-geo")
         self.assertIn("thread_closed", why)
+        # what sending without --thread does now: the core says so when the thread is unclear, not "another session's"
+        self.assertIn("refuses when it is unclear which", why)
+        self.assertNotIn("another session's", why)
 
 
 class WithoutAThread(Stand, unittest.TestCase):
@@ -254,6 +257,8 @@ class AnEarlierCoresJournal(Stand, unittest.TestCase):
         o, why = self.direct("words", thread=NEW)
         self.assertIsNone(o)
         self.assertIn("thread_closed", why)
+        self.assertIn('hub send qa "…"', why)            # its words go to the leader
+        self.assertNotIn("without --thread", why)        # not blindly into the thread the core would choose
 
     def test_an_earlier_core_took_the_older_thread(self):
         mid, why = self.to_liaison("Thanks for the review")
