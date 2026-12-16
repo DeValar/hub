@@ -2296,17 +2296,15 @@ def _core_facts(st, ev, kind, data, actions, ctx):
             st["lead_tools"] = data["lead_tools"] if isinstance(data["lead_tools"], int) else 1
         else:
             st.pop("lead_tools", None)
-        # the session list's groups are the owner's (core/layout.set_layout): the same — by the core that wrote it
-        if data.get("owner_layout"):
-            st["owner_layout"] = True
-        else:
-            st.pop("owner_layout", None)
-        # the liaison's words of a message without --to (core/busstate._send_request): the same — by the core that wrote
-        # it; an earlier core sent such a message whole by --text-from, and its journal folds so
-        if data.get("bus_verbatim"):
-            st["bus_verbatim"] = True
-        else:
-            st.pop("bus_verbatim", None)
+        # the same — by the core that wrote it: owner_layout, the session list's groups are the owner's
+        # (core/layout.set_layout); bus_verbatim, the liaison's words of a message without --to
+        # (core/busstate._send_request) — an earlier core sent such a message whole by --text-from, and its journal folds
+        # so; bus_led_reply, a session's words in a bus thread another session leads (core/busthreads.led_reply)
+        for mark in ("owner_layout", "bus_verbatim", "bus_led_reply"):
+            if data.get(mark):
+                st[mark] = True
+            else:
+                st.pop(mark, None)
         # the release of the app's code layer this core runs (core/daemon.started_data); none — a hub from git
         if isinstance(data.get("release"), str) and data["release"]:
             base = data.get("release_base")

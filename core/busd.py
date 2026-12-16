@@ -16,7 +16,7 @@ import secrets
 import stat
 import threading
 
-from core import busfiles, busfilesfold, busstate, liaison
+from core import busfiles, busfilesfold, busstate, busthreads, liaison
 
 ACTIONS = ("bus_send", "bus_seal", "bus_offered", "bus_pass", "bus_receipt", "bus_system", "bus_liaison_sleep",
            "bus_link", "bus_link_files", "bus_join", "bus_join_next", "bus_join_drop", "bus_reset",
@@ -238,9 +238,9 @@ def _seal(hub, oid, approved, of=None):
         return None
     keys = _keys(hub)
     # the thread the core chose by itself must still take the answer for this session: another session may have
-    # become its source while the message waited — then a new thread, decided before the envelope is built
-    new = bool(o.get("thread_auto") and not busstate.auto_thread_ok(b, o.get("thread"), o["contact"], busstate.whose(o),
-                                                                     hub.clock()))
+    # become its source while the message waited — then a new thread, decided before the envelope is built (a thread
+    # the session named: while it takes its words, busthreads.seal_thread_ok)
+    new = bool(o.get("thread_auto") and not busthreads.seal_thread_ok(hub.state, o, hub.clock()))
     inner = bus.message_inner(b, {**o, "thread": None} if new else o)
     v2 = busstate.effective_v(b, contact) >= 2
     if owner:

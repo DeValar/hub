@@ -25,7 +25,7 @@ decision about trust — only in showing and in finding a contact by a person's 
 import re
 import unicodedata
 
-from core import busfilesfold, coretext, forms, langdata
+from core import busfilesfold, busthreads, coretext, forms, langdata
 from core.coretext import T
 
 # version 2: the classes of a box (named in its signed head, known before decryption). A known contact's messages are
@@ -283,15 +283,16 @@ def thread_dropped(bus, thread, contact, session, now):
     return _thread_why(bus, thread, contact, session, now) == "closed" and not _full_id(bus, thread, contact, now)
 
 
-def thread_refusal(bus, thread, contact, session, now):
+def thread_refusal(bus, thread, contact, session, now, led=False):
     """The refusal of a session's `--thread` (None — the thread takes its words, or the core puts them elsewhere:
-    thread_dropped): the gate is auto_thread_ok's."""
+    thread_dropped): the gate is auto_thread_ok's; led — by the rules of busthreads.led_reply, a thread another session
+    leads takes them too."""
     why = _thread_why(bus, thread, contact, session, now) if isinstance(thread, str) else "closed"
     if why is None or thread_dropped(bus, thread, contact, session, now):
         return None
     if why == "closed" or not session:   # the owner's terminal: no session to pass the words to
         return coretext.join(DIRECT_THREAD.format(thread=thread, name=contact), _full_id(bus, thread, contact, now))
-    return THREAD_LED.format(thread=thread, name=contact, session=why)
+    return None if led else THREAD_LED.format(thread=thread, name=contact, session=why)
 
 
 def _turn_threads(st, session):
@@ -859,7 +860,7 @@ def _direct(st, ev, data, actions):
     if thread is not None and thread_dropped(bus, thread, name, sender, ts):
         dropped, thread = thread, None
     elif thread is not None:
-        why = thread_refusal(bus, thread, name, sender, ts)
+        why = thread_refusal(bus, thread, name, sender, ts, led=busthreads.led_reply(st))
         if why:
             return why
     if thread is None:
@@ -2069,6 +2070,7 @@ def _send_request(st, ev, data, actions):
     if agent is not None and not (isinstance(agent, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", agent)):
         return T("core.busstate.agent_hint", "the addressee hint is a session name")
     basis, via, source, asker, auto, answers = data.get("text_from"), None, liaison.NAME, None, False, []
+    named = False   # the thread kept is one the session named and another session leads (busthreads.kept)
     # both flags, and the refusal of a message without --to by reference: only by a core that says so in core.started
     # (bus_verbatim) — an earlier core's journal folds by its rules: one of the two, any message by reference whole
     verbatim = bool(st.get("bus_verbatim"))
@@ -2138,10 +2140,8 @@ def _send_request(st, ev, data, actions):
         if len({who for _, who in about}) == 1:
             asker, answers = about[0][1], [m["id"] for m, _ in about]
         # the liaison named no thread: the one the core kept on the session's request, if it still takes the answer
-        kept = {(bus["requests"].get(k) or {}).get("thread") for k in answers or [basis]}
-        if thread is None and len(kept) == 1 and None not in kept \
-                and auto_thread_ok(bus, next(iter(kept)), name, asker or source, ts):
-            thread, auto = next(iter(kept)), True
+        if thread is None:
+            thread, auto, named = busthreads.kept(st, answers or [basis], name, asker or source, ts)
     else:
         text = own_words(data.get("text"))
         turn = _turn_requests(st)
@@ -2150,10 +2150,8 @@ def _send_request(st, ev, data, actions):
         # do: in the thread the core kept for them (one), and they are closed by this message's fate (_request_outcome)
         answers = [m["id"] for m, who in (turn or ()) if asker and who == asker and m.get("bus_to") == name
                    and _unanswered(bus, m["id"])]
-        kept = {bus["requests"][mid].get("thread") for mid in answers}
-        if thread is None and len(kept) == 1 and None not in kept and auto_thread_ok(bus, next(iter(kept)), name, asker,
-                                                                                     ts):
-            thread, auto = next(iter(kept)), True
+        if thread is None:
+            thread, auto, named = busthreads.kept(st, answers, name, asker, ts)
     # the session's words to that hub with no thread kept for them (written without --to, or before the thread was
     # alive): the one its request would continue now — the thread of that hub's words its turn is on, else the latest
     # it got them in (reply_thread)
@@ -2203,6 +2201,8 @@ def _send_request(st, ev, data, actions):
                        "source": source, "basis": basis, "via": via, "text": text, "agent_to": agent, "thread": thread,
                        "ts": ts, "of": ev["seq"], **({"asker": asker} if asker else {}),
                        **({"thread_auto": True} if auto else {}),
+                       # the sealing keeps it while it takes the session's words, not only while it is the session's
+                       **({"thread_named": True} if named else {}),
                        # the core chose the thread (the session named none; `--thread` on its request is only kept)
                        **({"thread_chose": True} if auto and not all((bus["requests"].get(k) or {}).get("named")
                                                                       for k in answers or [basis]) else {}),
@@ -2401,14 +2401,9 @@ def _out(st, ev, data):
             if th.get("source") not in (None, whose(o)):
                 th.setdefault("handed", {})[th["source"]] = {"by": whose(o), "ts": ts}
             th["source"] = whose(o)
-    if whose(o) is not None and not o.get("decline"):
-        # a session's request: the answers that follow are to the latest one, and go to the source — its chain, if
-        # the request is the source's; another session's request, or one not on the owner's word, leaves none. The
-        # liaison's own words (a clarification in the thread) change nothing; a thread with no source has no chain
-        for k in THREAD_KEYS:
-            th.pop(k, None)
-        if whose(o) == th["source"]:
-            th.update({k: o[k] for k in THREAD_KEYS if o.get(k)})
+        else:   # another session's words in a thread a session leads: the leader is told (busthreads.led_reply)
+            busthreads.joined(st, ev, th, o, thread)
+    busthreads.set_chain(st, th, o)
     # a decline notice answers only the declined item, which has its outcome already; a thread the core chose by itself
     # for a session's words answers nothing the liaison still has to decide in it
     if not o.get("decline") and not o.get("thread_auto"):
@@ -3088,7 +3083,7 @@ def message_refusal(st, data, name, now=0):
                 return why
         t = data.get("bus_thread")
         if t is not None:
-            return thread_refusal(b, t, to, data.get("sender"), now)
+            return thread_refusal(b, t, to, data.get("sender"), now, led=busthreads.led_reply(st))
     return None
 
 
