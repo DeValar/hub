@@ -5,6 +5,28 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
+## 2026-12-16
+- A message no longer arrives twice when the hub's core stops at a bad moment (a crash, a power cut, a restart while
+  Windows still held the message's file). The core now notes which waiting file each message came from and skips that
+  file when it starts again; two sends of the same text still arrive as two messages. A file the disk failed to read
+  once no longer moves aside: the core reads it again. Takes effect after the update's restart.
+- Clean: a direction's board no longer scrolls down by itself while the hub works. It slid by the height of the summary
+  line above the columns at every update, about once a second; now it stays where you left it. Classic looks as before.
+  Reload the page, no restart needed — thanks: @eniwito (PR #195)
+- A direction's board in Clean no longer blinks under a still mouse while the hub works: the board was drawn anew about
+  once a second and every card with it, so the card under the mouse lost its hover colour and faded it in again. A card
+  that did not change now stays as it is, and a changed one is rebuilt. Reload the page after the update, no restart
+  needed — thanks: @eniwito (PR #196)
+- In the session's model menu, the rows stay in place as you move between models with different numbers of effort
+  levels. Previews work in an inactive window too. Longer lists scroll above "Default effort" and the restart
+  note. Reload the page after updating — thanks: @Enwimo (PR #187)
+- In chat, Markdown links to Windows paths such as `[Open plan](D:/Reports/Plan.md)` now open in Files when the
+  file is available. Add `#L12` to the path to jump to line 12. Reload the page after updating. No restart needed
+  — thanks: @Enwimo (PR #200)
+- iPhone app: a file downloaded from Files (the sheet over the hub's page) now opens the share sheet ("Save to Files",
+  AirDrop, another app). Before, nothing appeared and the downloaded copy stayed in the app's storage. Comes with the
+  next app build.
+
 ## 2026-12-15
 - The page in Chrome on Android: the keyboard no longer pushes the chat's header and the top of the feed off the screen.
   The page now shrinks above the keyboard, so the header stays, the feed keeps its last message in view and the input
@@ -93,25 +115,6 @@ attaches to each session's next message only what it has not seen yet; the page 
   shrink. `tools/test.py` runs `tests/test_code_size.py`, and a red one names the file or function and how to split it;
   a new family of events, `hub` commands, page routes or bot commands goes into a module of its own, the big file gets
   only the line that registers it (CLAUDE.md, CONTRIBUTING.md "Size"). Nothing changes for a running hub.
-- iPhone app: a file downloaded from Files (the sheet over the hub's page) now opens the share sheet ("Save to Files",
-  AirDrop, another app). Before, nothing appeared and the downloaded copy stayed in the app's storage. Comes with the
-  next app build
-- A message no longer arrives twice when the hub's core stops at a bad moment (a crash, a power cut, a restart while
-  Windows still held the message's file). The core now notes which waiting file each message came from and skips that
-  file when it starts again; two sends of the same text still arrive as two messages. A file the disk failed to read
-  once no longer moves aside: the core reads it again. Takes effect after the update's restart.
-- Clean: a direction's board no longer scrolls down by itself while the hub works. It slid by the height of the summary
-  line above the columns at every update, about once a second; now it stays where you left it. Classic looks as before.
-  Reload the page, no restart needed — thanks: @eniwito (PR #195)
-- In the session's model menu, the rows stay in place as you move between models with different numbers of effort
-  levels. Previews work in an inactive window too. Longer lists scroll above "Default effort" and the restart
-  note. Reload the page after updating — thanks: @Enwimo (PR #187)
-- A direction's board in Clean no longer blinks under a still mouse while the hub works: the board was drawn anew about once a
-  second and every card with it, so the card under the mouse lost its hover colour and faded it in again. A card that did not
-  change now stays as it is, and a changed one is rebuilt. Reload the page after the update, no restart needed — thanks: @eniwito (PR #196)
-- In chat, Markdown links to Windows paths such as `[Open plan](D:/Reports/Plan.md)` now open in Files when the
-  file is available. Add `#L12` to the path to jump to line 12. Reload the page after updating. No restart needed
-  — thanks: @Enwimo (PR #200)
 
 ### For sessions
 - The liaison sends `--text-from mN` alone only for a message written with `--to <contact>`; of a message without
