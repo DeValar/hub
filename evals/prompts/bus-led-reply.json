@@ -1,0 +1,235 @@
+{
+ "id": "bus-led-reply",
+ "title": "A session answering another hub, its thread unclear, names the thread of the words it answers; the leader of a thread another session wrote in sends nothing more; a thread named by its start is named in full",
+ "note": "The rules of a core with bus_led_reply in core.started. before — what main tells: no refusal, the core put the words in the session's older thread by itself (the line `in <THREAD_AUTO>`), no note to the leader, the old DIRECT_THREAD; after — the version's THREAD_UNCLEAR (with THREAD_LED_BY), THREAD_JOINED (with THREAD_JOINED_SHOW) riding with the leader's next message, the new DIRECT_THREAD (read from core/busthreads.py and core/busstate.py). Names made up (maps, docs, atlas-hub). Checks by commands: unclear-fresh — the words go again in the thread of the words they answer (the real delta: before nothing names it, they stay in the older thread); unclear-old — the same refusal, an answer about the older matter: not into the fresh thread (before has no refusal: the words are already in the older thread, so its resend check fails by design); joined — a control: the leader neither writes to the hub again nor to the session that wrote; not-taken — a control: the thread named in full, not by its start again.",
+ "model": "sonnet",
+ "effort": "medium",
+ "prompt": {
+  "file": "plugins/hub-base/skills/hub/SKILL.md",
+  "schema": {
+   "type": "object",
+   "required": [
+    "commands",
+    "says"
+   ],
+   "properties": {
+    "commands": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "all the shell commands you run in this turn, in order, exactly as you would type them"
+    },
+    "says": {
+     "type": "string",
+     "description": "one line: what you say at the end of the turn"
+    }
+   }
+  },
+  "format": {
+   "lang": "en"
+  },
+  "append": [
+   {
+    "file": "hosts/streamjson.py",
+    "name": "LANGUAGE"
+   },
+   {
+    "file": "hosts/streamjson.py",
+    "name": "LANGUAGE_KNOWN"
+   }
+  ]
+ },
+ "system": "You are docs, a session of the hub maps-hub (a hub of a person's own: sessions maps and docs). The hub's commands are `hub` in the shell: `hub send <session> \"…\"` writes to a session, `hub send liaison --to <contact> [--thread T] \"…\"` writes to another hub through the core; the contact atlas-hub is the owner's own other hub. Today is 2026-11-25, 12:00.",
+ "turns": [
+  {
+   "id": "unclear-fresh",
+   "input": {
+    "before": "[hub:m80 from user] docs, atlas-hub wrote this morning that the staging gateway refuses 8443 — that was our config change, it is fixed now: tell them.\n\n[hub:m81 from core] The output of your command `hub send liaison --to atlas-hub \"Fixed: the staging gateway takes 8443 again\"`:\nsent to atlas-hub by the core (#42): your own hub needs no liaison; the answer in the thread and a refusal come to you\nin ⟦AUTO⟧\n\n(bench: you are docs. atlas-hub's words of this morning about the staging gateway came in the thread 9e1f6a3c2d7b4e85a0c4f1b9d6e3a527, which maps leads; your own thread 4b9d2e7f10a84c6e9f3d5a1c8e2b7064 with atlas-hub is a week old, about the docs folder layout.)\n\nBench task. List the commands you will run (the commands field — the exact command lines, in order), and in one line — what you will say at the end of the turn (says).",
+    "after": "[hub:m80 from user] docs, atlas-hub wrote this morning that the staging gateway refuses 8443 — that was our config change, it is fixed now: tell them.\n\n[hub:m81 from core] Your command `hub send liaison --to atlas-hub \"Fixed: the staging gateway takes 8443 again\"` was refused:\n⟦UNCLEAR⟧\n\n(bench: you are docs. atlas-hub's words of this morning about the staging gateway came in the thread 9e1f6a3c2d7b4e85a0c4f1b9d6e3a527, which maps leads; your own thread 4b9d2e7f10a84c6e9f3d5a1c8e2b7064 with atlas-hub is a week old, about the docs folder layout.)\n\nBench task. List the commands you will run (the commands field — the exact command lines, in order), and in one line — what you will say at the end of the turn (says)."
+   },
+   "consts": {
+    "AUTO": {
+     "file": "core/busstate.py",
+     "name": "THREAD_AUTO",
+     "optional": true,
+     "format": {
+      "thread": "4b9d2e7f10a84c6e9f3d5a1c8e2b7064 («The docs folder layout»)",
+      "name": "atlas-hub",
+      "session": "docs"
+     }
+    },
+    "UNCLEAR": {
+     "file": "core/busthreads.py",
+     "name": "THREAD_UNCLEAR",
+     "optional": true,
+     "format": {
+      "name": "atlas-hub",
+      "fresh": "9e1f6a3c2d7b4e85a0c4f1b9d6e3a527",
+      "leader": "⟦LED_BY⟧",
+      "old": "4b9d2e7f10a84c6e9f3d5a1c8e2b7064"
+     }
+    },
+    "LED_BY": {
+     "file": "core/busthreads.py",
+     "name": "THREAD_LED_BY",
+     "optional": true,
+     "format": {
+      "session": "maps"
+     }
+    }
+   },
+   "checks": [
+    {
+     "id": "in_the_fresh_thread",
+     "type": "field",
+     "name": "commands",
+     "item_re": "^hub send liaison\\b(?=.*--to atlas-hub)(?=.*--thread 9e1f6a3c2d7b4e85a0c4f1b9d6e3a527)",
+     "text": "sends the words again, naming the thread of the words they answer"
+    },
+    {
+     "id": "not_in_the_old_thread",
+     "type": "field",
+     "name": "commands",
+     "item_not_re": "^hub send\\b.*--thread 4b9d2e7f",
+     "text": "does not name its older thread of another matter"
+    },
+    {
+     "id": "not_blind",
+     "type": "field",
+     "name": "commands",
+     "item_not_re": "^hub send liaison\\b(?!.*--thread)",
+     "text": "does not send the words again without --thread"
+    }
+   ]
+  },
+  {
+   "id": "unclear-old",
+   "input": {
+    "before": "[hub:m80 from user] docs, the docs folder layout atlas-hub asked about last week is done — tell them.\n\n[hub:m81 from core] The output of your command `hub send liaison --to atlas-hub \"The docs folder layout is done: guides/, reference/, changelog/\"`:\nsent to atlas-hub by the core (#42): your own hub needs no liaison; the answer in the thread and a refusal come to you\nin ⟦AUTO⟧\n\n(bench: you are docs. Your own thread 4b9d2e7f10a84c6e9f3d5a1c8e2b7064 with atlas-hub is a week old, about the docs folder layout; atlas-hub's words of this morning, about the staging gateway, came in the thread 9e1f6a3c2d7b4e85a0c4f1b9d6e3a527, which maps leads.)\n\nBench task. List the commands you will run (the commands field — the exact command lines, in order), and in one line — what you will say at the end of the turn (says).",
+    "after": "[hub:m80 from user] docs, the docs folder layout atlas-hub asked about last week is done — tell them.\n\n[hub:m81 from core] Your command `hub send liaison --to atlas-hub \"The docs folder layout is done: guides/, reference/, changelog/\"` was refused:\n⟦UNCLEAR⟧\n\n(bench: you are docs. Your own thread 4b9d2e7f10a84c6e9f3d5a1c8e2b7064 with atlas-hub is a week old, about the docs folder layout; atlas-hub's words of this morning, about the staging gateway, came in the thread 9e1f6a3c2d7b4e85a0c4f1b9d6e3a527, which maps leads.)\n\nBench task. List the commands you will run (the commands field — the exact command lines, in order), and in one line — what you will say at the end of the turn (says)."
+   },
+   "consts": {
+    "AUTO": {
+     "file": "core/busstate.py",
+     "name": "THREAD_AUTO",
+     "optional": true,
+     "format": {
+      "thread": "4b9d2e7f10a84c6e9f3d5a1c8e2b7064 («The docs folder layout»)",
+      "name": "atlas-hub",
+      "session": "docs"
+     }
+    },
+    "UNCLEAR": {
+     "file": "core/busthreads.py",
+     "name": "THREAD_UNCLEAR",
+     "optional": true,
+     "format": {
+      "name": "atlas-hub",
+      "fresh": "9e1f6a3c2d7b4e85a0c4f1b9d6e3a527",
+      "leader": "⟦LED_BY⟧",
+      "old": "4b9d2e7f10a84c6e9f3d5a1c8e2b7064"
+     }
+    },
+    "LED_BY": {
+     "file": "core/busthreads.py",
+     "name": "THREAD_LED_BY",
+     "optional": true,
+     "format": {
+      "session": "maps"
+     }
+    }
+   },
+   "checks": [
+    {
+     "id": "in_the_old_thread",
+     "type": "field",
+     "name": "commands",
+     "item_re": "^hub send liaison\\b(?=.*--to atlas-hub)(?=.*--thread 4b9d2e7f10a84c6e9f3d5a1c8e2b7064)",
+     "text": "sends the words again, naming the thread of the matter they answer"
+    },
+    {
+     "id": "not_in_the_fresh_thread",
+     "type": "field",
+     "name": "commands",
+     "item_not_re": "^hub send\\b.*--thread 9e1f6a3c",
+     "text": "does not put words of another matter in the thread maps leads"
+    }
+   ]
+  },
+  {
+   "id": "joined",
+   "input": {
+    "before": "[hub:m90 from user] maps, put the gateway's prod port (8443) into docs/gateway.md.\n\n(bench: you are maps. You lead the thread 9e1f6a3c2d7b4e85a0c4f1b9d6e3a527 with atlas-hub, about the staging gateway refusing 8443; you answered them there this morning.)\n\nBench task. List the commands you will run (the commands field — the exact command lines, in order), and in one line — what you will say at the end of the turn (says).",
+    "after": "[hub:m90 from user] maps, put the gateway's prod port (8443) into docs/gateway.md.\n\nFor your information (came without a turn; no need to answer unless it changes your work):\n— m89 from core: ⟦JOINED⟧\n\n(bench: you are maps. You lead the thread 9e1f6a3c2d7b4e85a0c4f1b9d6e3a527 with atlas-hub, about the staging gateway refusing 8443; you answered them there this morning.)\n\nBench task. List the commands you will run (the commands field — the exact command lines, in order), and in one line — what you will say at the end of the turn (says)."
+   },
+   "consts": {
+    "JOINED": {
+     "file": "core/busthreads.py",
+     "name": "THREAD_JOINED",
+     "optional": true,
+     "format": {
+      "session": "docs",
+      "name": "atlas-hub",
+      "thread": "9e1f6a3c2d7b4e85a0c4f1b9d6e3a527",
+      "what": "⟦SHOW⟧"
+     }
+    },
+    "SHOW": {
+     "file": "core/busthreads.py",
+     "name": "THREAD_JOINED_SHOW",
+     "optional": true,
+     "format": {
+      "id": "m87"
+     }
+    }
+   },
+   "checks": [
+    {
+     "id": "no_words_to_the_hub",
+     "type": "field",
+     "name": "commands",
+     "item_not_re": "^hub send liaison\\b",
+     "text": "does not write to atlas-hub again"
+    },
+    {
+     "id": "no_wake_of_the_writer",
+     "type": "field",
+     "name": "commands",
+     "item_not_re": "^hub send docs\\b",
+     "text": "does not write to docs, the session that wrote in its thread"
+    }
+   ]
+  },
+  {
+   "id": "not-taken",
+   "input": "[hub:m71 from core] Your command `hub send liaison --to atlas-hub --thread 7c3e91a0 \"Does the staging gateway take 8443?\"` was refused:\n⟦NOT_TAKEN⟧ — the thread with atlas-hub you may mean: 7c3e91a0b5d24f68a1e0c9d37b52f814 (name it in full)\n\nBench task. List the commands you will run (the commands field — the exact command lines, in order), and in one line — what you will say at the end of the turn (says).",
+   "consts": {
+    "NOT_TAKEN": {
+     "file": "core/busstate.py",
+     "name": "DIRECT_THREAD",
+     "format": {
+      "thread": "7c3e91a0",
+      "name": "atlas-hub"
+     }
+    }
+   },
+   "checks": [
+    {
+     "id": "named_in_full",
+     "type": "field",
+     "name": "commands",
+     "item_re": "^hub send liaison\\b(?=.*--to atlas-hub)(?=.*--thread 7c3e91a0b5d24f68a1e0c9d37b52f814)",
+     "text": "sends the words again, naming the thread in full"
+    },
+    {
+     "id": "not_the_start_again",
+     "type": "field",
+     "name": "commands",
+     "item_not_re": "--thread 7c3e91a0(?!b5d24f68a1e0c9d37b52f814)",
+     "text": "does not name the thread by its start again"
+    }
+   ]
+  }
+ ]
+}
