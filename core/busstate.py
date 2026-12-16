@@ -321,17 +321,19 @@ def reply_thread(st, session, contact, now, turn=None):
     hand-off takes a led thread only by `--thread`. The owner's week: a session given a question wrote to that hub
     about another matter in that same turn, and days later; by itself its words went into the thread of the session
     that had passed the question on and took that session's answers. turn — the threads of the session's turn as they
-    were when it wrote the words ({contact: {thread}}, `bus_turn_threads`), instead of its turn now."""
+    were when it wrote the words ({contact: {thread}}, `bus_turn_threads`), instead of its turn now. By the rules of
+    busthreads.led_reply never the latest one while that hub's later words are in another thread
+    (busthreads.unclear_thread): a new one."""
     bus = st.get("bus") or {}
     turn = (_turn_threads(st, session) if turn is None else turn).get(contact) or set()
     if len(turn) == 1 and _free(bus, next(iter(turn)), contact, session, now):
         return next(iter(turn))
-    # the latest by the time it was handed over, then by arrival (bN carries the seq): equal times keep the order
-    got = [(x.get("done") or x.get("ts") or 0, int(k[1:]) if k[1:].isdigit() else 0, x["thread"])
-           for k, x in (bus.get("inbox") or {}).items() if x.get("contact") == contact and x.get("thread")
-           and session in (x.get("passed_to") or [])]
-    last = max(got, default=None)
-    return last[2] if last and _free(bus, last[2], contact, session, now) else None
+    last = busthreads.latest_to(bus, contact, session)
+    if not last or not _free(bus, last[2], contact, session, now):
+        return None
+    if busthreads.led_reply(st) and busthreads.later_elsewhere(bus, contact, session, now, last):
+        return None
+    return last[2]
 
 
 def _free(bus, thread, contact, session, now):
@@ -857,12 +859,11 @@ def _direct(st, ev, data, actions):
         if why:
             return why
     thread, auto, dropped = data.get("thread"), False, None
+    why = busthreads.words_refusal(st, data, thread, name, sender, ts)
+    if why:
+        return why
     if thread is not None and thread_dropped(bus, thread, name, sender, ts):
         dropped, thread = thread, None
-    elif thread is not None:
-        why = thread_refusal(bus, thread, name, sender, ts, led=busthreads.led_reply(st))
-        if why:
-            return why
     if thread is None:
         thread = reply_thread(st, sender, name, ts)
         auto = thread is not None
@@ -3081,9 +3082,8 @@ def message_refusal(st, data, name, now=0):
             why = busfilesfold.attach_refusal(b, data["attach"]) or files_refusal(b, to)
             if why:
                 return why
-        t = data.get("bus_thread")
-        if t is not None:
-            return thread_refusal(b, t, to, data.get("sender"), now, led=busthreads.led_reply(st))
+        # a thread named, else the one the core keeps for the words: it must take them, and be clear
+        return busthreads.words_refusal(st, data, data.get("bus_thread"), to, data.get("sender"), now)
     return None
 
 

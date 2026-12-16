@@ -2299,7 +2299,8 @@ def _core_facts(st, ev, kind, data, actions, ctx):
         # the same — by the core that wrote it: owner_layout, the session list's groups are the owner's
         # (core/layout.set_layout); bus_verbatim, the liaison's words of a message without --to
         # (core/busstate._send_request) — an earlier core sent such a message whole by --text-from, and its journal folds
-        # so; bus_led_reply, a session's words in a bus thread another session leads (core/busthreads.led_reply)
+        # so; bus_led_reply, a session's words in a bus thread another session leads, and no older thread chosen by
+        # itself while the contact's later words are in another (core/busthreads.led_reply)
         for mark in ("owner_layout", "bus_verbatim", "bus_led_reply"):
             if data.get(mark):
                 st[mark] = True

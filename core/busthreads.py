@@ -1,11 +1,20 @@
 """The rules of a core that says so in core.started (`bus_led_reply`) for the threads of the hub bus: a session's words
 go in a thread another session leads when it names it — that one stays the leader, keeps the contact's answers and is
-told who wrote in its thread. The gates every thread keeps (whose it is, alive, with room) are core/busstate.py's
-(`_thread_why`, auto_thread_ok); this module only widens them for a core of these rules. An earlier core's journal, and
-one of a core rolled back to, folds by its rules (led_reply is false there).
+told who wrote in its thread; and the core does not choose a session's older thread by itself while the contact's
+later words came in another: it refuses and names both (unclear_thread). The gates every thread keeps (whose it is,
+alive, with room) are core/busstate.py's (`_thread_why`, auto_thread_ok); this module only widens them for a core of
+these rules. An earlier core's journal, and one of a core rolled back to, folds by its rules (led_reply is false
+there).
 """
+from core import forms
 from core.coretext import T
 
+THREAD_UNCLEAR = T("core.busstate.thread_unclear",
+                   "thread_unclear: {name}'s latest words came in the thread {fresh} ({leader}), not in {old}, the "
+                   "latest thread their words came to you in — the core does not guess which one you answer: name it, "
+                   "hub send liaison --to {name} --thread {fresh} \"…\" (your words go there) or --thread {old}")
+THREAD_LED_BY = T("core.busstate.thread_led_by", "{session} leads it, and its answers keep going to {session}")
+THREAD_NOBODY = T("core.busstate.thread_nobody", "nobody leads it yet")
 THREAD_JOINED = T("core.busstate.thread_joined",
                   "{session} wrote to {name} in your thread {thread} ({what}); you still lead it — {name}'s answers in "
                   "it come to you.")
@@ -14,8 +23,9 @@ THREAD_JOINED_SHOW = T("core.busstate.thread_joined_show", "its words: hub show 
 
 def led_reply(st):
     """The rules of a core that says so in core.started (bus_led_reply): a session's words go in a thread another
-    session leads when it names it (that one stays the leader and is told). An earlier core's journal, and one of a
-    core rolled back to, folds by its rules: such a thread refused."""
+    session leads when it names it (that one stays the leader and is told), and the core does not choose an older
+    thread by itself while the contact's later words are in another (unclear_thread). An earlier core's journal, and
+    one of a core rolled back to, folds by its rules: such a thread refused, the older one taken."""
     return bool(st.get("bus_led_reply"))
 
 
@@ -36,6 +46,80 @@ def seal_thread_ok(st, o, now):
     if busstate.auto_thread_ok(bus, o.get("thread"), o["contact"], session, now):
         return True
     return bool(o.get("thread_named")) and named_thread_ok(st, o.get("thread"), o["contact"], session, now)
+
+
+def _arrived(k, x):
+    """(arrival time, seq) of an incoming item (bN carries the seq): equal times keep the order."""
+    return x.get("ts") or 0, int(k[1:]) if k[1:].isdigit() else 0
+
+
+def latest_to(bus, contact, session):
+    """(handed over, seq, thread, arrived) of the latest words of that hub passed to the session, by the time they were
+    handed over, then by arrival; None — none."""
+    got = [(x.get("done") or x.get("ts") or 0, _arrived(k, x)[1], x["thread"], _arrived(k, x))
+           for k, x in (bus.get("inbox") or {}).items() if x.get("contact") == contact and x.get("thread")
+           and session in (x.get("passed_to") or [])]
+    return max(got, default=None)
+
+
+def later_elsewhere(bus, contact, session, now, last):
+    """The thread of that hub's words that came after the latest ones passed to the session (`last`, latest_to), in
+    another thread the session could name (alive, with room, not the owner's own); None — none."""
+    from core import busstate
+    later = [(_arrived(k, x), x["thread"]) for k, x in (bus.get("inbox") or {}).items()
+             if x.get("contact") == contact and x.get("thread") not in (None, last[2]) and _arrived(k, x) > last[3]
+             and busstate._thread_why(bus, x["thread"], contact, session, now) != "closed"]
+    return max(later)[1] if later else None
+
+
+def unclear_thread(st, session, contact, now):
+    """Which thread a session's words to that hub answer is unclear (the rules of led_reply): its turn is not on that
+    hub's words of one thread it may take, and the latest thread their words came to it in is not the one of their
+    later words — those came in another live thread (another session leads it, or nobody yet). -> (that thread, the
+    latest one passed to the session), None — the core's choice (busstate.reply_thread) is clear. The owner's week: the
+    answer of one session went in its own thread of another matter, days old, while the words it answered had come in
+    the thread another session led."""
+    from core import busstate
+    bus = st.get("bus") or {}
+    if not led_reply(st) or not session:
+        return None
+    turn = busstate._turn_threads(st, session).get(contact) or set()
+    if len(turn) == 1 and busstate._free(bus, next(iter(turn)), contact, session, now):
+        return None
+    last = latest_to(bus, contact, session)
+    if not last or not busstate._free(bus, last[2], contact, session, now):
+        return None   # a new thread, as before — not an older one
+    fresh = later_elsewhere(bus, contact, session, now, last)
+    return (fresh, last[2]) if fresh else None
+
+
+def unclear_refusal(st, session, contact, now):
+    """The refusal of a session's words without `--thread` when the thread is unclear (unclear_thread): it names the
+    thread of that hub's later words, who leads it, and how to name a thread; None — the core chooses."""
+    got = unclear_thread(st, session, contact, now)
+    if not got:
+        return None
+    fresh, old = got
+    leader = ((st.get("bus") or {}).get("threads") or {}).get(fresh, {}).get("source")
+    who = THREAD_LED_BY.format(session=leader) if leader else THREAD_NOBODY
+    return forms.Why(THREAD_UNCLEAR.format(name=contact, fresh=fresh, leader=who, old=old), "thread_unclear")
+
+
+def words_refusal(st, data, thread, contact, sender, now):
+    """The refusal of a session's words to that hub (`hub send liaison --to`, straight or through the liaison) for the
+    thread they would go in: a thread it names — busstate.thread_refusal, by the rules of led_reply a thread another
+    session leads takes them; no thread named, or one that gives way to the core's choice (busstate.thread_dropped) —
+    the one the core keeps for the words must be clear (unclear_refusal): for a session's words written in its turn,
+    not a schedule script's on its behalf (no turn to answer from — a new thread, not a refusal). None — they go."""
+    from core import busstate, liaison
+    bus = st.get("bus") or {}
+    if thread is not None:
+        why = busstate.thread_refusal(bus, thread, contact, sender, now, led=led_reply(st))
+        if why or not busstate.thread_dropped(bus, thread, contact, sender, now):
+            return why
+    if data.get("channel") == "session" and sender != liaison.NAME and not data.get("schedule_job"):
+        return unclear_refusal(st, sender, contact, now)
+    return None
 
 
 def kept(st, keys, contact, session, now):

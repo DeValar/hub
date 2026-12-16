@@ -1,8 +1,11 @@
-"""A session answers another hub in a thread another session leads. The case: a contact's fresh words came in a thread
-one session leads (qa); another session (ops) answers them. Named (`hub send liaison --to <contact> --thread <id>`, or
-straight `--thread`), its words go in that thread: qa stays its leader, the contact's answers in it still come to qa,
-and qa is told who wrote in its thread and what. These are the rules of a core that says so in core.started
-(bus_led_reply): an earlier core's journal folds by its own — a named thread another session leads refused."""
+"""A session answers another hub in a thread another session leads, and the core never puts its words in an older
+thread of another matter by itself. The case: a contact's fresh words came in a thread one session leads (qa); another
+session (ops), that had an older thread with that contact about something else, answers them. Named (`hub send liaison
+--to <contact> --thread <id>`, or straight `--thread`), its words go in that thread: qa stays its leader, the contact's
+answers in it still come to qa, and qa is told who wrote in its thread and what. Not named, the core no longer takes
+ops's older thread while the contact's later words are in another live thread: it refuses, naming that thread, its
+leader and how to name a thread. These are the rules of a core that says so in core.started (bus_led_reply): an earlier
+core's journal folds by its own — a named thread another session leads refused, the older thread taken."""
 import tests  # noqa: F401 — do not see the machine's settings
 import types
 import unittest
@@ -84,6 +87,12 @@ class Stand:
 
     def notes_to(self, session):
         return [m for m in self.st["messages"].values() if m.get("session") == session and forms.is_core(m)]
+
+    def turn_on(self, session, item):
+        """The session's turn is on the contact's words of inbox item `item`."""
+        msg = reducer.new_message(self.st, f"m{self.seq}h", session, "words of another hub", self.now(),
+                                  channel="hubbus", hubbus={"inbox": item})
+        self.assertIsNone(self.ev("turn.started", session, src="hook", marker=msg["id"]))
 
 
 class AThreadAnotherSessionLeads(Stand, unittest.TestCase):
@@ -173,9 +182,70 @@ class AThreadAnotherSessionLeads(Stand, unittest.TestCase):
         self.assertIn("thread_closed", why)
 
 
+class WithoutAThread(Stand, unittest.TestCase):
+    def test_the_core_does_not_take_the_older_thread_while_the_fresh_words_are_in_another(self):
+        for why in (self.to_liaison("Thanks for the review")[1], self.direct("Thanks for the review")[1]):
+            self.assertEqual(forms.code_of(why), "thread_unclear", why)
+            for part in (NEW, "qa", OLD, f"--thread {NEW}", f"--thread {OLD}"):
+                self.assertIn(part, str(why))
+            self.assertNotIn("without --thread", str(why))
+        self.assertEqual(self.bus["requests"], {})
+        self.assertEqual(self.bus["out"], {})
+
+    def test_a_schedule_script_sends_straight_in_a_new_thread(self):
+        # a script on the session's behalf has no turn to answer from: its words go out, in a new thread — as the
+        # liaison's send of a schedule script's words
+        o, why = self.direct("The nightly report is ready", schedule_job="j1")
+        self.assertIsNone(why)
+        self.assertIsNone(o["thread"])
+        self.assertEqual(forms.code_of(self.direct("The nightly report is ready")[1]), "thread_unclear")
+
+    def test_a_fresh_thread_nobody_leads_yet_is_named_so(self):
+        self.bus["threads"][NEW]["source"] = None
+        _, why = self.to_liaison("Thanks for the review")
+        self.assertEqual(forms.code_of(why), "thread_unclear", why)
+        self.assertIn("nobody leads it yet", str(why))
+
+    def test_a_turn_on_the_contacts_words_decides(self):
+        self.turn_on("ops", "b1")
+        mid, why = self.to_liaison("on the old matter")
+        self.assertIsNone(why)
+        self.assertEqual(self.bus["requests"][mid].get("thread"), OLD)
+        o, why = self.direct("on the old matter, straight")
+        self.assertIsNone(why)
+        self.assertEqual(o["thread"], OLD)
+
+    def test_with_no_later_words_elsewhere_the_older_thread_is_taken(self):
+        del self.bus["inbox"]["b2"]
+        mid, why = self.to_liaison("on the old matter")
+        self.assertIsNone(why)
+        self.assertEqual(self.bus["requests"][mid].get("thread"), OLD)
+
+    def test_later_words_in_a_closed_thread_change_nothing(self):
+        self.bus["threads"][NEW]["n"] = busstate.THREAD_MAX
+        mid, why = self.to_liaison("on the old matter")
+        self.assertIsNone(why)
+        self.assertEqual(self.bus["requests"][mid].get("thread"), OLD)
+
+    def test_the_leader_of_the_fresh_thread_answers_in_it_by_itself(self):
+        mid, why = self.to_liaison("more on the review", sender="qa")
+        self.assertIsNone(why)
+        self.assertEqual(self.bus["requests"][mid].get("thread"), NEW)
+
+    def test_the_liaisons_send_never_falls_back_to_the_older_thread(self):
+        # words written without --to: the liaison sends them later by --text-from --text, the core chooses the thread
+        self.assertIsNone(self.ev("message.received", None, to=liaison.NAME, text="Tell maps-hub: thanks", **S,
+                                  sender="ops"))
+        m = f"m{self.seq}"
+        self.ev("turn.started", liaison.NAME, src="hook", marker=m)
+        self.assertIsNone(self.ev("bus.send_requested", None, contact=CONTACT, text_from=m, text="thanks", **L))
+        o = self.bus["out"][f"o{self.seq}"]
+        self.assertNotEqual(o["thread"], OLD)
+
+
 class AnEarlierCoresJournal(Stand, unittest.TestCase):
     """A journal folds by the rules of the core that wrote it: an earlier core refused a named thread another session
-    leads; a core rolled back to an earlier one folds by the earlier rules again."""
+    leads and took the older thread by itself; a core rolled back to an earlier one folds by the earlier rules again."""
     MARK = {"bus_verbatim": 1}
 
     def test_an_earlier_core_refused_the_thread_another_session_leads(self):
@@ -184,6 +254,11 @@ class AnEarlierCoresJournal(Stand, unittest.TestCase):
         o, why = self.direct("words", thread=NEW)
         self.assertIsNone(o)
         self.assertIn("thread_closed", why)
+
+    def test_an_earlier_core_took_the_older_thread(self):
+        mid, why = self.to_liaison("Thanks for the review")
+        self.assertIsNone(why)
+        self.assertEqual(self.bus["requests"][mid].get("thread"), OLD)
 
     def test_an_earlier_core_tells_the_leader_nothing(self):
         # its liaison could name the thread itself (`hub bus send --thread`): the words went, qa heard nothing
@@ -235,6 +310,17 @@ class TwoHubs(unittest.TestCase):
         answer(b, self.nb, self.wire, thread, "Got it")
         self.assertEqual(a.bus["inbox"][item_of(a, "Got it")]["passed_to"], ["api"])   # still to the leader
         self.assertTrue(delivered(a, "api", "Got it"))
+
+    def test_without_a_thread_the_older_one_of_another_matter_is_not_taken(self):
+        a, b = self.a, self.b
+        old = ask(a, self.wire, "ops", "An old matter")["thread"]
+        answer(b, self.nb, self.wire, old, "old answer")
+        fresh = ask(a, self.wire, "api", "Which port does the gateway take?")["thread"]
+        answer(b, self.nb, self.wire, fresh, "8080, and thanks for the review")
+        _, why = a.say("ops", "The duplicate goes in the same branch", bus_to="bee", bus_to_via="local")
+        self.assertTrue(str(why).startswith("thread_unclear"), why)   # the stand keeps the refusal as text
+        self.assertIn(fresh, str(why))
+        self.assertIn("api", str(why))
 
 
 if __name__ == "__main__":
