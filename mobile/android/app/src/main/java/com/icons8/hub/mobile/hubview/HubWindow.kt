@@ -577,6 +577,17 @@ class HubWindow(
             return true
         }
 
+        // the page reloaded itself in a window already shown (another version of the hub, a plugin, the sign-in): the one that
+        // was on the screen is gone, its last picture would stay and scroll with nobody to draw what comes — the loading
+        // screen over it, as at the open, until the new one has drawn. Told when the new document came, not at a tap that
+        // turns into a download; never for a change of the address inside the page
+        override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+            if (!hub.direct && loading.stage == LoadingView.Stage.READY && origin(url) == origin(hub.web)) {
+                Log.i(TAG, "the page reloads itself")
+                loading.loading()
+            }
+        }
+
         // the page is there when its own document finished with its styles in (not a page the proxy answered with an
         // error, not a blank one): the loading screen goes
         // the hub as last seen (appcache.js) is drawn by the page's own script, long before its load event — which waits

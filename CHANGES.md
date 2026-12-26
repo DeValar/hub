@@ -92,6 +92,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   and works on; a line at the top says "The hub was updated. Tap to refresh the page". It also refreshes by itself when
   you leave it for another hub or the list of hubs. Text, files and recordings not sent yet hold it, as before. The app
   itself needs no update; a browser works as before. Nothing to do on update
+- The phone app opens faster after iOS put it to sleep, with the app's next build. A hub's window was loaded twice, the
+  second time several seconds after the first; now once, and the chat as last seen is there at once. The hub's data comes
+  to an iPhone packed, about five times smaller (Android had it). When a page reloads itself, the app covers it with its
+  loading screen until the new one is drawn, on iPhone and Android. Nothing to do on the hub; the app comes from its store
 
 ### For sessions
 - `hub critic` opens to the critic only the draft, the `--evidence` files and one folder. A file it needs beside them —

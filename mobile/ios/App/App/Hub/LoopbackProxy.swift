@@ -85,6 +85,8 @@ final class LoopbackProxy {
     private(set) var resend: OutboxSend?
     /// The kept files this window has asked for already: only the first ask is answered from the phone.
     private var firstAsk = Set<String>()
+    /// The hub wants the sign-in (answerFromHub): this window's pages are the hub's own from then on.
+    private var hubOnly = false
     /// The hub's stream kept on the phone for the page (spec d3626933 §2.2), and its connection to the hub — made anew
     /// after a background (suspend ends it, resume makes the next).
     let keptStream: KeptStream?
@@ -753,6 +755,15 @@ final class LoopbackProxy {
         lock.lock()
         defer { lock.unlock() }
         firstAsk.formUnion(PageStore.names)
+        hubOnly = true
+    }
+
+    /// The page is brought back after iOS took its process: its document and strings come from the phone at once again, as
+    /// at the open (the hub asked beside), so the chat as last seen is there before the hub answers, and without it.
+    func answerFromPhone() {
+        lock.lock()
+        defer { lock.unlock() }
+        if !hubOnly { firstAsk = [] }
     }
 
     /// A file answered from the phone asked of the hub beside: unchanged (304) — kept; another (200) — kept for the next

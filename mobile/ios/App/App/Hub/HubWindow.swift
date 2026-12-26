@@ -384,6 +384,8 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     var onRetry: ((String) -> Void)?
     /// The page's process ended while the window was hidden: the plugin ends the window (it is not brought back unseen).
     var onGone: ((String) -> Void)?
+    /// The page is about to be brought back into this window (PageRestore): its document may come from the phone again.
+    var onBringBack: ((String) -> Void)?
     /// The phone's hubs for the strip's list: given again each time the shell shows the window — a hub added meanwhile may
     /// bring the strip back (the page's last answer decides it again).
     var hubs: [Hub.Entry] {
@@ -590,6 +592,10 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     /// change, nothing reloaded.
     func go(_ to: String) {
         guard LinkPolicy.matches(to, #"^s/[A-Za-z0-9._-]{1,80}(/q\d{1,9})?$"#) else { return }
+        if loading.stage != .ready, let u = URL(string: "\(hub.web)/#/\(to)") {   // its page on its way: it comes there
+            restore.lastPage = u
+            return load(u.absoluteString)
+        }
         web.evaluateJavaScript("location.hash = " + Self.quote("#/" + to))
     }
 
@@ -919,7 +925,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     /// How long the page's kept screen is looked for before its load (then the load decides).
     static let keptFor: TimeInterval = 15
 
-    private func keptShown(since: Date) {
+    func keptShown(since: Date) {
         guard loading.stage == .loading, Date().timeIntervalSince(since) < Self.keptFor else { return }
         web.evaluateJavaScript(Self.keptProbe) { [weak self] v, _ in
             guard let self, self.loading.stage == .loading else { return }

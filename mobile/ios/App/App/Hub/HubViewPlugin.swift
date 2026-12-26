@@ -250,9 +250,13 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
              proxy: nil, client: nil, sig: sig)
     }
 
-    /// A live window of this hub opened the same way: on the screen at once. -> false when there is none.
+    /// A live window of this hub opened the same way: on the screen at once. -> false when there is none. One whose page is
+    /// on its way (OpenAgain) is that window too: iOS takes the shell's web process together with the page's, the page is
+    /// being brought back when the shell, started anew, opens its last hub — a second window over it loaded all of it twice.
     private func again(_ call: CAPPluginCall, id: String, sig: String) -> Bool {
-        guard let e = live[id], e.sig == sig, e.ready, let host = bridge?.viewController else { return false }
+        guard let e = live[id], e.sig == sig, let host = bridge?.viewController,
+              OpenAgain.same(ready: e.ready, coming: [.loading, .state].contains(e.window.loading.stage),
+                             asked: e.pending != nil, refused: e.told) else { return false }
         bringUp(e, in: host, hubs: hubsOf(call))
         if let to = call.getString("to") { e.window.go(to) }
         Pushes.clearHub(id)
@@ -592,6 +596,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         w.onClosed = { [weak self] id, why in self?.closed(id, why) }
         w.onRetry = { [weak self] id in self?.live[id]?.retry?() }
         w.onGone = { [weak self] id in self?.gone(id) }
+        w.onBringBack = { [weak self] id in self?.live[id]?.proxy?.answerFromPhone() }
         live[hub.id] = e
         bringUp(e, in: host, hubs: nil)
         guard let then else {
