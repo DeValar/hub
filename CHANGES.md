@@ -92,6 +92,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   and works on; a line at the top says "The hub was updated. Tap to refresh the page". It also refreshes by itself when
   you leave it for another hub or the list of hubs. Text, files and recordings not sent yet hold it, as before. The app
   itself needs no update; a browser works as before. Nothing to do on update
+- On an iPhone the page no longer freezes on the grey outline of the session list. After an update of the hub or a long time
+  away, on a slow connection, it could stop there for good while the letters of its headings were loading: nothing answered
+  until the app was closed and opened again. The app itself needs no update. Reload the page, no restart needed
 - Voice control: a question about another subject right after a session was opened ("open the last session", then "how is the
   search going") is answered about that subject. It was answered about the session just opened, as if you had said "how is
   it going". "It", "what next" and "have the tests passed" are still about the session last spoken of. A subject of two

@@ -36,6 +36,7 @@ import { mountRest } from "./rest.js";
 import { mountEdge } from "./edge.js";
 import { mountTabs } from "./tabs.js";
 import { mountThemeColor } from "./themecolor.js";
+import { fontWait } from "./fontwait.js";
 import { AGO, PAUSE, byRecent, detailOf, liveLine, pauseTitle, pausedByLimit, pausedPill, pausedPrev, sessionIndex } from "./rows.js";
 import { WORDS as USAGE_WORDS, emailSteps, usageModel } from "./usage.js";
 import { countsDown, pctNum, pctText } from "../js/limitpct.js";
@@ -1444,8 +1445,8 @@ export default function register(hub, core = {}) {
   const NAME_MIN = 7;
   let fitWatch = null;
   // the name's serif and the line's font may come after a fit: the widths change with no change of the row's, so a fit made
-  // while fonts load is made again once they are in (a promise, not a listener of its own: the page has its "loadingdone")
-  let fitFonts = false;
+  // while fonts load is made again once they are in
+  const fitFonts = fontWait(() => topFit());
   // the row's and the line's width at the last fit: a change that fit already took is not fitted again — not by the size observer, and
   // not by the chips' words (splitTabs calls on every redraw of a badge, whether or not a width moved). The observer alone is not
   // enough: it tells a size only when it differs from the one it told last, and a fit made while the chips had no badges yet leaves
@@ -1539,10 +1540,7 @@ export default function register(hub, core = {}) {
     }
     probe.remove();
     fitKey = widthsKey();
-    if (!fitFonts && document.fonts?.status === "loading" && document.fonts.ready) {
-      fitFonts = true;
-      document.fonts.ready.then(() => { fitFonts = false; topFit(); });
-    }
+    fitFonts();
   };
   fitHook.run = () => { if (fitWatch && widthsKey() !== fitKey) topFit(); };
   hub.addSlot("sidebar.footer", {
