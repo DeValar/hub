@@ -5476,6 +5476,7 @@
  "web.api.state_ok": "जुड़ा हुआ",
  "web.api.state_wait": "जुड़ रहा है",
  "web.api.updated": "हब अपडेट हो गया। जब आप भेजेंगे या फ़ील्ड साफ़ करेंगे, तब पेज फिर से लोड होगा",
+ "web.api.updated_app": "हब अपडेट हो गया। पेज फिर से लोड करने के लिए टैप करें",
  "web.attachments.file_name": "फ़ाइल",
  "web.attachments.folder": "{name}: यह फ़ोल्डर है, पेज इसे नहीं भेज सकता। इसे ज़िप करें या संदेश में इसका पाथ लिखें",
  "web.attachments.image_name": "छवि.png",

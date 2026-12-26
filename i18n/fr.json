@@ -5496,6 +5496,7 @@
  "web.api.state_ok": "connecté",
  "web.api.state_wait": "connexion en cours",
  "web.api.updated": "Le hub a été mis à jour. La page se rechargera quand vous enverrez ou viderez le champ",
+ "web.api.updated_app": "Le hub a été mis à jour. Touchez pour recharger la page",
  "web.attachments.file_name": "fichier",
  "web.attachments.folder": "{name} : c'est un dossier, la page ne peut pas l'envoyer. Compressez-le ou indiquez son chemin dans le message",
  "web.attachments.image_name": "image.png",

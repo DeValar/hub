@@ -6153,6 +6153,7 @@
  "web.api.state_ok": "на связи",
  "web.api.state_wait": "подключаюсь",
  "web.api.updated": "Хаб обновился. Страница обновится, когда вы отправите или очистите поле",
+ "web.api.updated_app": "Хаб обновился. Нажмите, чтобы обновить страницу",
  "web.attachments.file_name": "файл",
  "web.attachments.folder": "{name}: это папка, со страницы её не прислать. Сожмите её в zip или напишите путь к ней в сообщении",
  "web.attachments.image_name": "картинка.png",

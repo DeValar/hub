@@ -5476,6 +5476,7 @@
  "web.api.state_ok": "verbunden",
  "web.api.state_wait": "verbindet",
  "web.api.updated": "Der Hub wurde aktualisiert. Die Seite lädt neu, wenn Sie senden oder das Feld leeren",
+ "web.api.updated_app": "Der Hub wurde aktualisiert. Tippen Sie, um die Seite neu zu laden",
  "web.attachments.file_name": "Datei",
  "web.attachments.folder": "{name}: Das ist ein Ordner, die Seite kann ihn nicht senden. Packen Sie ihn als ZIP oder schreiben Sie seinen Pfad in die Nachricht",
  "web.attachments.image_name": "Bild.png",

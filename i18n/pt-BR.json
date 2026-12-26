@@ -5483,6 +5483,7 @@
  "web.api.state_ok": "conectado",
  "web.api.state_wait": "conectando",
  "web.api.updated": "O hub foi atualizado. A página será recarregada quando você enviar ou limpar o campo",
+ "web.api.updated_app": "O hub foi atualizado. Toque para recarregar a página",
  "web.attachments.file_name": "arquivo",
  "web.attachments.folder": "{name}: é uma pasta, a página não consegue enviá-la. Compacte em zip ou escreva o caminho na mensagem",
  "web.attachments.image_name": "imagem.png",
