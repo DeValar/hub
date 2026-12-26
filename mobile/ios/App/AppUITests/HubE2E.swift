@@ -555,6 +555,32 @@ final class HubE2E: XCTestCase {
         back()
     }
 
+    /// iOS takes the process of the shell itself, the list of hubs: before its first page came (the app left right after its
+    /// start), then with the list there. Of a page that never came Capacitor's reload() reloads nothing: a black screen
+    /// until the app was closed.
+    func test4oTheShellsProcessTaken() throws {
+        defer { app.launchEnvironment["HUB_E2E_KILL_SHELL"] = nil }
+        app.launchEnvironment["HUB_E2E_KILL_SHELL"] = "start"
+        launch()   // the list, or the paired hub's window that the shell opens by itself
+        app.launchEnvironment["HUB_E2E_KILL_SHELL"] = "leaving"
+        launch()
+        openHub()
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 60), "the page drawn")
+        back()
+        XCTAssertTrue(hubRow.waitForExistence(timeout: 15), "the list of hubs")
+        XCUIDevice.shared.press(.home)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCTAssertTrue(springboard.wait(for: .runningForeground, timeout: 10), "the home screen")
+        Thread.sleep(forTimeInterval: 5)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "the app in front again")
+        let probe = app.descendants(matching: .any)["hub-url"]
+        let t0 = Date()
+        while Date().timeIntervalSince(t0) < 30, !probe.exists, !hubRow.exists { Thread.sleep(forTimeInterval: 0.25) }
+        XCTAssertTrue(probe.exists || hubRow.exists, "the list, or the hub it opened, came again by itself")
+        shot("shell-taken")
+    }
+
     /// The app killed in the background (spec d3626933 §1: a cold start at the hub's root — the chat and the reading
     /// place gone, the draft kept where it was not seen): the app's own store of the page's data brings back the chat
     /// that was open, the place in it and so the draft in its field.
