@@ -59,6 +59,12 @@ function cover() {
 }
 const drawn = () => new Promise((ok) => { setTimeout(ok, 300); requestAnimationFrame(() => requestAnimationFrame(ok)); });
 
+export async function reloadCovered(reload) {
+  cover();
+  await drawn();
+  reload();
+}
+
 // Called on every snapshot while the page is behind. offer(text, press) — api.js's: the line in the banner when nothing
 // else is said there; with a draft, files, a recording or a send on its way it says what the page waits for
 export function reloadLater(offer, held, reload) {
@@ -66,11 +72,9 @@ export function reloadLater(offer, held, reload) {
   due = { held, reload };
   if (first) arm();
   const say = () => offer(t(held() ? "web.api.updated_held" : "web.api.updated_app"), press);
-  const press = async () => {
+  const press = () => {
     if (held()) return say();
-    cover();
-    await drawn();
-    reload();
+    reloadCovered(reload);
   };
   say();
 }

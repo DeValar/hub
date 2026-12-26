@@ -108,6 +108,16 @@ class QuietReload(PageInChrome):
         self.assertEqual(got[-2]["eval"], ["navigate", "ok"], "reloaded instead of the chat")
         self.assertEqual(got[-1]["eval"], "The hub was updated. Tap to refresh the page")
 
+    def test_a_start_made_of_two_versions_reloads_once_under_the_plate(self):
+        # the app's cache lost some files of the earlier document: they came from the hub of today
+        walk = web_server.pagecache.walk
+        plate = "addEventListener('pagehide', () => { const p = document.querySelector('.reload-cover'); if (p) sessionStorage.setItem('plate', p.textContent); });"
+        with mock.patch.object(web_server.pagecache, "walk", lambda d, fresh=None: ("0" * 12, {}) if fresh else walk(d, fresh)):
+            got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": APP + plate}, {"until": f"{NAV} === 'reload'", "ms": 15000}, DRAWN,
+                            {"sleep": 2500}, {"eval": f"[{NAV}, sessionStorage.getItem('plate'), performance.timeOrigin < Date.now() - 2000]"}, {"eval": BANNER})
+            self.assertTrue(got[1]["until"], "left as it is, half old and half new")
+            self.assertEqual(got[4]["eval"], ["reload", "Loading…", True], "once")
+
     def test_other_words_are_read_first_and_the_line_comes_back(self):
         self.open()
         self.update()

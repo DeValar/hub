@@ -1731,13 +1731,14 @@ class PageInChrome(test_web.WebTest):
         self.assertIsNone(gone, "the earlier page's entry is gone")
         self.assertLess(kept, cap)
 
-    def test_a_page_the_app_started_from_an_earlier_document_reloads_once(self):
+    def test_a_page_the_app_started_from_two_versions_reloads_once(self):
         # the app answers the hub's document from its store at once (an earlier copy) and asks the hub beside: a page whose
-        # files are behind the snapshot's page_v reloads itself — once, not in a loop when the new document is the same;
+        # files are behind the snapshot's page_v, and some of them (lost from the app's cache) came from the hub of today,
+        # reloads itself — once, not in a loop when the new document is the same (whole, it stays: test_web_quiet_reload);
         # a browser's page is never such a copy and is left alone
         from modules.web import server as web_server
         walk = web_server.pagecache.walk
-        with mock.patch.object(web_server.pagecache, "walk", lambda d, fresh=None: ("0" * 12, {}) if fresh == 5 else walk(d, fresh)):
+        with mock.patch.object(web_server.pagecache, "walk", lambda d, fresh=None: ("0" * 12, {}) if fresh else walk(d, fresh)):
             url = f"http://127.0.0.1:{self.port}/"
             nav = "performance.getEntriesByType('navigation')[0].type"
             got = self.page({"go": "about:blank"}, {"go": url}, {"until": "document.querySelector('#conn .dot')?.dataset.s === 'ok'", "ms": 15000},

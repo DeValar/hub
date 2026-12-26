@@ -14,7 +14,7 @@ import { on as appCache, live as cacheGone, saveSoon, fromKeeper } from "./appca
 import { keeping, streamUrl, learnLean, followKept } from "./appkept.js";
 import { markState } from "./appstate.js";
 import { on as appData, kept as keptByApp } from "./appdata.js";
-import { inApp, noReload, reloadLater } from "./quietreload.js";
+import { inApp, noReload, reloadCovered, reloadLater } from "./quietreload.js";
 
 // the phone app with its own outbox (AgentsHubData/1): a request with a client_id says it in a header too, so the app's
 // proxy may keep the words until the hub answers (spec d3626933 §2.4); elsewhere nothing more is sent
@@ -591,7 +591,8 @@ function reloadNow() {
 // what a reload would cut off or lose: a recording (voice, data-hub-hold — pageHolds), a send on its way, what is not saved
 const holding = () => unsaved() || pageHolds().length > 0 || awaiting > 0;
 // In the phone app the page is not reloaded under the reader (quietreload.js), nor at its start: the chat it is about to
-// draw would wait for all the new files (13 s instead of 5 on a slow way)
+// draw would wait for all the new files (13 s instead of 5 on a slow way). One start is not left as it is: the document is
+// an earlier copy and some of its files, lost from the app's cache, came from the hub of today (pagecache.py marks them)
 function reloadIfUpdated() {
   const v = S.snap.version;
   if (!v) return false;
@@ -601,7 +602,9 @@ function reloadIfUpdated() {
     return false;
   }
   if (inApp) {
+    const start = !loaded && !behindBy;
     if (behindBy !== v) { behindBy = v; dispatchEvent(new Event("hub-updated")); }   // what a reload would have cleared (updates.js)
+    if (start && globalThis.hubMixedFiles && behindFiles() && !holding()) { reloadCovered(reloadNow); return true; }
     reloadLater(offer, holding, reloadNow);
     return false;
   }
