@@ -72,6 +72,22 @@ class CleanInCore(unittest.TestCase):
         main = self.h.req("GET", "/static/js/main.js")[1].decode()
         self.assertIn('from "../clean/clean.js"', main)
 
+    def test_every_icon_of_the_theme_has_its_light_and_dark_file(self):
+        """The dark look takes the same names from clean/id/ as the light one from clean/i/ (js/themes.js): a name with no file
+        there is an empty button, as the eye of a secret's field was."""
+        import re
+        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "modules", "web", "static")
+        with open(os.path.join(static, "js", "themes.js"), encoding="utf-8") as f:
+            listed = re.search(r"const CLEAN_ICONS = \[(.*?)\];", f.read(), re.S).group(1)
+        names = re.findall(r'"([a-z0-9-]+)"', re.sub(r"//[^\n]*", "", listed))
+        with open(os.path.join(static, "clean", "faces.js"), encoding="utf-8") as f:
+            glyphs = re.findall(r'"([a-z0-9-]+)\.svg"', re.search(r"const GLYPHS = \{(.*?)\};", f.read(), re.S).group(1))
+        self.assertIn("visible", names)
+        self.assertIn("clock", glyphs)
+        missing = [f"clean/{folder}/{name}.svg" for folder in ("i", "id") for name in names + glyphs
+                   if not os.path.isfile(os.path.join(static, "clean", folder, f"{name}.svg"))]
+        self.assertEqual(missing, [])
+
     def test_clean_keeps_its_licence_and_the_fonts_theirs(self):
         root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "modules", "web", "static", "clean")
         with open(os.path.join(root, "LICENSE"), encoding="utf-8") as f:
