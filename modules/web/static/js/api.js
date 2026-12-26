@@ -14,7 +14,7 @@ import { on as appCache, live as cacheGone, saveSoon, fromKeeper } from "./appca
 import { keeping, streamUrl, learnLean, followKept } from "./appkept.js";
 import { markState } from "./appstate.js";
 import { on as appData, kept as keptByApp } from "./appdata.js";
-import { inApp, reloadLater } from "./quietreload.js";
+import { inApp, noReload, reloadLater } from "./quietreload.js";
 
 // the phone app with its own outbox (AgentsHubData/1): a request with a client_id says it in a header too, so the app's
 // proxy may keep the words until the hub answers (spec d3626933 §2.4); elsewhere nothing more is sent
@@ -68,11 +68,12 @@ export const calmGone = (text) => { if ($("banner").textContent === text) banner
 // press — what a press on it does
 function offer(text, press) {
   const b = $("banner");
+  if (capturing()) return;   // the recorder speaks there (the microphone's question)
   if (b.classList.contains("on") && (!b.dataset.offer || b.textContent === text)) return;
   banner(text, true);
   bannerStays = false;
   b.dataset.offer = "1";
-  if (press) asButton(b, press);
+  asButton(b, press);
 }
 function asButton(b, press) {
   b.setAttribute("tabindex", "0");
@@ -595,7 +596,11 @@ const holding = () => unsaved() || pageHolds().length > 0 || awaiting > 0;
 function reloadIfUpdated(drawn) {
   const v = S.snap.version;
   if (!v) return false;
-  if ((!loaded || v === loaded) && !behindFiles()) { loaded = v; return false; }
+  if ((!loaded || v === loaded) && !behindFiles()) {
+    loaded = v;
+    if (behindBy) { behindBy = null; noReload(); if ($("banner").dataset.offer) banner(""); }   // rolled back
+    return false;
+  }
   if (inApp && drawn) {
     if (behindBy !== v) { behindBy = v; dispatchEvent(new Event("hub-updated")); }   // what a reload would have cleared (updates.js)
     reloadLater(offer, holding, reloadNow);

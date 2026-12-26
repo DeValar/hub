@@ -5427,6 +5427,7 @@
  "web.api.state_wait": "连接中",
  "web.api.updated": "Hub 已更新。您发送或清空输入框时，页面将重新加载",
  "web.api.updated_app": "Hub 已更新。轻点即可重新加载页面",
+ "web.api.updated_held": "Hub 已更新。请先发送或清空输入框，再重新加载页面",
  "web.attachments.file_name": "文件",
  "web.attachments.folder": "{name}：这是文件夹，页面无法发送。请压缩，或在消息中写出其路径",
  "web.attachments.image_name": "图片.png",

@@ -5510,6 +5510,7 @@
  "web.api.state_wait": "conectando",
  "web.api.updated": "El hub se actualizó. La página se recargará cuando envíe algo o borre el campo",
  "web.api.updated_app": "El hub se actualizó. Toque para recargar la página",
+ "web.api.updated_held": "El hub se actualizó. Envíe o borre el campo y luego recargue la página",
  "web.attachments.file_name": "archivo",
  "web.attachments.folder": "{name}: es una carpeta, la página no puede enviarla. Comprímela o escribe su ruta en el mensaje",
  "web.attachments.image_name": "imagen.png",

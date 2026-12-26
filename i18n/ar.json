@@ -5677,6 +5677,7 @@
  "web.api.state_wait": "جارٍ الاتصال",
  "web.api.updated": "تم تحديث المركز. سيُعاد تحميل الصفحة عند الإرسال أو مسح الحقل",
  "web.api.updated_app": "تم تحديث المركز. اضغط لإعادة تحميل الصفحة",
+ "web.api.updated_held": "تم تحديث المركز. أرسل أو امسح الحقل، ثم أعد تحميل الصفحة",
  "web.attachments.file_name": "ملف",
  "web.attachments.folder": "{name}: هذا مجلد، ولا تستطيع الصفحة إرساله. اضغطه في ملف zip أو اكتب مساره في الرسالة",
  "web.attachments.image_name": "صورة.png",

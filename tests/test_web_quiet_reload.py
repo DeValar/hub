@@ -116,14 +116,23 @@ class QuietReload(PageInChrome):
         self.said("and more")
         self.assertTrue(self.page({"until": f"({BANNER}).startsWith('The hub was updated. Tap')", "ms": 8000})[0]["until"])
 
+    def test_the_hub_back_at_the_pages_version_takes_the_line_away(self):
+        self.open()
+        self.update("hub")
+        self.assertTrue(self.page({"until": f"!!({BANNER})", "ms": 8000})[0]["until"])
+        self.behind.clear()
+        self.said("rolled back")
+        got = self.page({"until": f"!({BANNER})", "ms": 8000}, {"eval": HIDE % "true"}, {"sleep": 6500}, {"eval": NAV})
+        self.assertEqual([got[0]["until"], got[3]["eval"]], [True, "navigate"])
+
     def test_an_open_file_chooser_over_the_app_holds_it(self):
         self.open()
         self.update()
         got = self.page({"until": f"!!({BANNER})", "ms": 8000}, {"eval": "(document.getElementById('file-input').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })), 1)"},
-                        {"eval": HIDE % "true"}, {"sleep": 6500}, {"eval": NAV}, {"eval": HIDE % "false"}, {"eval": HIDE % "true"},
+                        {"eval": HIDE % "true"}, {"sleep": 6500}, {"eval": NAV}, {"eval": "(document.getElementById('file-input').dispatchEvent(new Event('cancel', { bubbles: true })), 1)"},
                         {"until": f"{NAV} === 'reload'", "ms": 9000})
         self.assertEqual(got[4]["eval"], "navigate")
-        self.assertTrue(got[7]["until"], "closed: the next time nobody looks")
+        self.assertTrue(got[6]["until"], "closed")
 
     def test_what_is_not_sent_yet_holds_it(self):
         self.open({"eval": "(() => { const m = document.querySelector('#msg'); m.focus(); return document.execCommand('insertText', false, 'half a thought'); })()"})
@@ -134,7 +143,7 @@ class QuietReload(PageInChrome):
                         {"eval": "(() => { const m = document.querySelector('#msg'); m.focus(); m.select(); return document.execCommand('delete'); })()"},
                         {"until": f"{NAV} === 'reload'", "ms": 14000})
         self.assertEqual([got[2]["eval"], got[5]["eval"], got[6]["eval"]],
-                         ["The hub was updated. The page will reload when you send or clear the field", "navigate", "half a thought"])
+                         ["The hub was updated. Send or clear the field, then refresh the page", "navigate", "half a thought"])
         self.assertTrue(got[8]["until"])
 
     def test_a_press_on_the_banner_reloads_under_a_plate_with_nothing_to_scroll(self):

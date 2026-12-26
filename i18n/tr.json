@@ -5477,6 +5477,7 @@
  "web.api.state_wait": "bağlanıyor",
  "web.api.updated": "Hub güncellendi. Mesaj gönderdiğinizde ya da alanı temizlediğinizde sayfa yeniden yüklenecek",
  "web.api.updated_app": "Hub güncellendi. Sayfayı yenilemek için dokunun",
+ "web.api.updated_held": "Hub güncellendi. Gönderin ya da alanı temizleyin, sonra sayfayı yenileyin",
  "web.attachments.file_name": "dosya",
  "web.attachments.folder": "{name}: bu bir klasör, sayfa gönderemez. Sıkıştırın ya da yolunu mesaja yazın",
  "web.attachments.image_name": "görsel.png",

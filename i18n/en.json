@@ -6026,6 +6026,7 @@
  "web.api.state_wait": "connecting",
  "web.api.updated": "The hub was updated. The page will reload when you send or clear the field",
  "web.api.updated_app": "The hub was updated. Tap to refresh the page",
+ "web.api.updated_held": "The hub was updated. Send or clear the field, then refresh the page",
  "web.attachments.file_name": "file",
  "web.attachments.folder": "{name}: this is a folder, the page can't send it. Zip it or write its path in the message",
  "web.attachments.image_name": "image.png",
