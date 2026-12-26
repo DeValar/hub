@@ -55,14 +55,18 @@ function cover() {
   n.textContent = t("web.main.loading");
   document.body.append(n);
   document.documentElement.classList.add("reloading");
-  setTimeout(() => { n.remove(); document.documentElement.classList.remove("reloading"); }, COVER_MS);
+  const off = () => { n.remove(); document.documentElement.classList.remove("reloading"); };
+  setTimeout(off, COVER_MS);
+  return off;
 }
 const drawn = () => new Promise((ok) => { setTimeout(ok, 300); requestAnimationFrame(() => requestAnimationFrame(ok)); });
 
-export async function reloadCovered(reload) {
-  cover();
+export async function reloadCovered(held, reload) {
+  const off = cover();
   await drawn();
-  reload();
+  // a message left just as the plate went up waits for its answer; the app was put away on the way
+  if (held() || document.hidden) off();
+  else reload();
 }
 
 // Called on every snapshot while the page is behind. offer(text, press) — api.js's: the line in the banner when nothing
@@ -74,7 +78,7 @@ export function reloadLater(offer, held, reload) {
   const say = () => offer(t(held() ? "web.api.updated_held" : "web.api.updated_app"), press);
   const press = () => {
     if (held()) return say();
-    reloadCovered(reload);
+    reloadCovered(held, reload);
   };
   say();
 }

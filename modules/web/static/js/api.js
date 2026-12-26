@@ -604,8 +604,8 @@ function reloadIfUpdated() {
   if (inApp) {
     const start = !loaded && !behindBy;
     if (behindBy !== v) { behindBy = v; dispatchEvent(new Event("hub-updated")); }   // what a reload would have cleared (updates.js)
-    if (start && globalThis.hubMixedFiles && behindFiles() && !holding()) { reloadCovered(reloadNow); return true; }
     reloadLater(offer, holding, reloadNow);
+    if (start && globalThis.hubMixedFiles && behindFiles() && !document.hidden && !holding()) reloadCovered(holding, reloadNow);
     return false;
   }
   if (holding()) { banner(t("web.api.updated"), true); return false; }

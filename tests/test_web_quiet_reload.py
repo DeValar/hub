@@ -117,6 +117,12 @@ class QuietReload(PageInChrome):
                             {"sleep": 2500}, {"eval": f"[{NAV}, sessionStorage.getItem('plate'), performance.timeOrigin < Date.now() - 2000]"}, {"eval": BANNER})
             self.assertTrue(got[1]["until"], "left as it is, half old and half new")
             self.assertEqual(got[4]["eval"], ["reload", "Loading…", True], "once")
+            # a message left just as the plate went up: the page stays for its answer, the plate is gone
+            send = ("sessionStorage.clear(); addEventListener('hub-updated', () => { window.__sending = 1; window.requestAnimationFrame = () => 0;"
+                    " import('/static/js/api.js').then((a) => a.awaitingReceipt(1)); });")
+            got = self.page({"go": "about:blank"}, {"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": APP + send}, {"until": "window.__sending", "ms": 15000}, {"sleep": 1500},
+                            {"eval": f"[{NAV}, document.querySelectorAll('.reload-cover').length, {BANNER}]"})
+            self.assertEqual([got[2]["until"], got[4]["eval"]], [True, ["navigate", 0, "The hub was updated. Tap to refresh the page"]])
 
     def test_other_words_are_read_first_and_the_line_comes_back(self):
         self.open()
