@@ -68,7 +68,9 @@ final class PageRestore {
     func committed(_ webView: WKWebView, _ navigation: WKNavigation!) {
         lost.remove(ObjectIdentifier(webView))   // a page is there
         guard let window, webView === window.web else { return }
-        if !reachable { caught = true }   // its document came after the listeners closed: its files will not
+        // its document came after the listeners closed: its files will not. The hub's page only: a picture or a video of the
+        // hub's has no files to miss, and no state to wait for on the return
+        if !reachable, LinkPolicy.isPage(webView.url?.absoluteString) { caught = true }
         // the page brought back: its document came, its files are given their own time now
         if backWatching, window.loading.stage == .loading {
             backGen += 1
