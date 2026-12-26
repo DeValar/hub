@@ -528,6 +528,33 @@ final class HubE2E: XCTestCase {
         back()
     }
 
+    /// The page reloads itself just as the person leaves the app (HUB_E2E_RELOAD_LEAVING): its document came, its files are
+    /// still on their way (the stand's hold-files) when the proxy's listeners close. Back in front it was a black window
+    /// for good; it must be loaded again by itself.
+    func test4nAPageCaughtReloadingComesAgain() throws {
+        let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
+        app.launchEnvironment["HUB_E2E_RELOAD_LEAVING"] = "1"
+        defer {
+            app.launchEnvironment["HUB_E2E_RELOAD_LEAVING"] = nil
+            try? FileManager.default.removeItem(atPath: "\(dir)/hold-files")
+        }
+        launch()
+        openHub()
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 60), "the page drawn")
+        Thread.sleep(forTimeInterval: 3)
+        try "".write(toFile: "\(dir)/hold-files", atomically: true, encoding: .utf8)
+        XCUIDevice.shared.press(.home)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCTAssertTrue(springboard.wait(for: .runningForeground, timeout: 10), "the home screen")
+        Thread.sleep(forTimeInterval: 5)   // the listeners are closed 1.5 s after the app left
+        try? FileManager.default.removeItem(atPath: "\(dir)/hold-files")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "the app in front again")
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 30), "the page came again by itself")
+        shot("caught-reloading")
+        back()
+    }
+
     /// The app killed in the background (spec d3626933 §1: a cold start at the hub's root — the chat and the reading
     /// place gone, the draft kept where it was not seen): the app's own store of the page's data brings back the chat
     /// that was open, the place in it and so the draft in its field.

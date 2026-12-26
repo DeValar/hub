@@ -598,14 +598,15 @@ class HubWindow(
         }
 
         /** The new document under the screen: gone as soon as the page says its state, not at its load, which waits for every
-         *  picture; in STATE_FOR — why not (counted in looks: a frozen app looks at nothing). On the app's own queue: a hidden
+         *  picture, and not at a page with no mark of its state ("old": its load looks at its styles too); in STATE_FOR — why
+         *  not (counted in looks: a frozen app looks at nothing). On the app's own queue: a hidden
          *  window's view runs nothing it was given. */
         private fun live(view: WebView, cover: Int, looks: Int = 0) {
             if (destroyed || cover != covers || loading.stage != LoadingView.Stage.LOADING) return
             if (looks * 150L > STATE_FOR) return loading.failed("state")
             main.postDelayed({ live(view, cover, looks + 1) }, 150)
             view.evaluateJavascript("document.readyState === 'loading' ? 'parsing' : $STATE_PROBE") { v ->
-                if (cover == covers && loading.stage == LoadingView.Stage.LOADING && (v?.trim('"') ?: "") in LIVE_STATES) loading.ready()
+                if (cover == covers && loading.stage == LoadingView.Stage.LOADING && (v?.trim('"') ?: "").let { it != "old" && it in LIVE_STATES }) loading.ready()
             }
         }
 
@@ -668,9 +669,11 @@ class HubWindow(
             }
         }
 
-        /** The loading screen stays until the page shows the hub's state, not only its files; in STATE_FOR — why not. */
-        private fun waitForState(view: WebView, since: Long) {
+        /** The loading screen stays until the page shows the hub's state, not only its files; in STATE_FOR — why not. The
+         *  wait is counted look by look, a second at most for each: a frozen app's time is not the page's. */
+        private fun waitForState(view: WebView, since: Long, waited: Long = 0) {
             if (loading.stage != LoadingView.Stage.STATE) return
+            val looked = SystemClock.elapsedRealtime()
             view.evaluateJavascript("[$STATE_PROBE, $DRAWN_PROBE].join(',')") { v ->
                 if (loading.stage != LoadingView.Stage.STATE) return@evaluateJavascript
                 val a = (v?.trim('"') ?: "").split(',')
@@ -682,12 +685,13 @@ class HubWindow(
                         Log.i(TAG, "state ($s) in $took ms")
                         loading.ready()
                     }
-                    took > STATE_FOR -> {
+                    waited > STATE_FOR -> {
                         Log.w(TAG, "state not in ${STATE_FOR / 1000} s ($s)")
                         loading.failed("state")
                     }
                     // looked at often until the first screen is drawn (the ground is over it), then as before
-                    else -> view.postDelayed({ waitForState(view, since) }, if (loading.covering) 50L else 250L)
+                    else -> view.postDelayed({ waitForState(view, since, waited + minOf(1000L, SystemClock.elapsedRealtime() - looked)) },
+                        if (loading.covering) 50L else 250L)
                 }
             }
         }

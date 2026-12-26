@@ -127,6 +127,8 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
                 self.shown?.proxy?.takeListenersForTest()
                 return
             }
+            // e2e: the page reloads itself just as the person leaves (another version of the hub), its files on their way
+            if ProcessInfo.processInfo.environment["HUB_E2E_RELOAD_LEAVING"] == "1" { self.shown?.window.web.reload() }
             #endif
             for e in self.live.values { self.background(e) }
             #if DEBUG

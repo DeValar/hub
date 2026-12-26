@@ -480,9 +480,11 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
         + " return !!k && k.getClientRects().length > 0 && getComputedStyle(k).opacity === '1'; })()"
 
     /// The window's ground stays until the page has drawn its first screen (then the page's skeleton shows), the watch
-    /// until the page shows the hub's state, not only its files; in stateFor — why not.
-    private func waitForState(since: Date) {
+    /// until the page shows the hub's state, not only its files; in stateFor — why not. The wait is counted look by
+    /// look, a second at most for each: the app's time in the background is not the page's.
+    private func waitForState(since: Date, waited: TimeInterval = 0) {
         guard loading.stage == .state else { return }
+        let looked = Date()
         web.evaluateJavaScript("[" + Self.stateProbe + ", " + Self.drawnProbe + "]") { [weak self] v, _ in
             guard let self, self.loading.stage == .state else { return }
             let a = v as? [Any] ?? []
@@ -506,13 +508,15 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
                         + " document.body.append(a); return 1; })()")
                 }
                 #endif
-            } else if Date().timeIntervalSince(since) > Self.stateFor {
+            } else if waited > Self.stateFor {
                 NSLog("HubWindow state not in %d s (%@)", Int(Self.stateFor), s)
                 self.loading.failed("state")
             } else {
                 // looked at often until the first screen is drawn (the ground is over it), then as before
                 let next: TimeInterval = self.loading.covering ? 0.05 : 0.25
-                DispatchQueue.main.asyncAfter(deadline: .now() + next) { [weak self] in self?.waitForState(since: since) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + next) { [weak self] in
+                    self?.waitForState(since: since, waited: waited + min(1, Date().timeIntervalSince(looked)))
+                }
             }
         }
     }

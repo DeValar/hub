@@ -19,6 +19,8 @@ final class PageRestore {
     /// The proxy's listeners are up: false from the background until the plugin has them again. A hub by address has none to lose.
     private(set) var reachable = true
     private var lost = Set<ObjectIdentifier>()
+    /// The hub's page was on its way when the listeners closed: some of its files were refused (unreachable, revive).
+    private var caught = false
 
     /// The hub's page as last seen in this window, with its #route (a plugin's view, a chat).
     var lastPage: URL?
@@ -27,7 +29,10 @@ final class PageRestore {
     func forget(_ w: WKWebView) { lost.remove(ObjectIdentifier(w)) }
 
     /// Nothing is brought back into a window whose proxy is gone.
-    func forgetAll() { lost.removeAll() }
+    func forgetAll() {
+        lost.removeAll()
+        caught = false
+    }
 
     func processEnded(_ webView: WKWebView) {
         guard let window else { return }
@@ -61,8 +66,9 @@ final class PageRestore {
     }
 
     func committed(_ webView: WKWebView, _ navigation: WKNavigation!) {
-        if reachable { lost.remove(ObjectIdentifier(webView)) }   // a page is there (one that came after the listeners closed has no files)
+        lost.remove(ObjectIdentifier(webView))   // a page is there
         guard let window, webView === window.web else { return }
+        if !reachable { caught = true }   // its document came after the listeners closed: its files will not
         // the page brought back: its document came, its files are given their own time now
         if backWatching, window.loading.stage == .loading {
             backGen += 1
@@ -82,12 +88,13 @@ final class PageRestore {
     }
 
     /// The new document under the screen: gone as soon as the page says its state, not at its load, which waits for every
-    /// picture. Before the document is parsed there is nothing to ask ("old" then only means its #conn is not there yet).
+    /// picture. Before the document is parsed there is nothing to ask; a page with no mark of its state ("old") is left to
+    /// its load, which looks at its styles too: a server's bare error page has no mark either.
     private func live(gen: Int) {
         guard gen == backGen, let window, window.loading.stage == .loading, let web = window.web else { return }
         web.evaluateJavaScript("document.readyState === 'loading' ? 'parsing' : " + HubWindow.stateProbe) { [weak self] v, _ in
             guard let self, gen == self.backGen, window.loading.stage == .loading else { return }
-            if ["ok", "old", "cached", "signin"].contains(v as? String ?? "") {
+            if ["ok", "cached", "signin"].contains(v as? String ?? "") {
                 window.pageShown()
             } else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.live(gen: gen) }
@@ -156,7 +163,8 @@ final class PageRestore {
         // a white window for seconds), and the page where it was — a reload alone opened the hub's start, its view lost
         if w === window.web { window.onBringBack?(window.hub.id) }
         if w === window.web, let page = lastPage {
-            if window.loading.stage == .ready { cover(window) }
+            // on its way too: its watch and its time start anew, those of the load before it end
+            if [.loading, .state, .ready].contains(window.loading.stage) { cover(window) }
             w.load(URLRequest(url: page))
         } else if w.url != nil {
             w.reload()
@@ -166,19 +174,23 @@ final class PageRestore {
     }
 
     /// The app left the front, its proxy closed its listeners (the plugin tells): a page that dies now waits. One caught on
-    /// its way — reloading itself as the person left, or still at its first load — has lost what it was asking for: found
-    /// on the return it was a black window for good; it is brought back as one whose process ended.
+    /// its way — reloading itself as the person left, or still at its first load — may have lost what it was asking for:
+    /// found on the return it was a black window for good. Whether it did is seen on the return (revive).
     func unreachable() {
         guard let window, !window.hub.direct else { return }
         reachable = false
-        if let web = window.web, [.loading, .state].contains(window.loading.stage) { lost.insert(ObjectIdentifier(web)) }
+        caught = Self.onItsWay(window)
     }
 
+    private static func onItsWay(_ window: HubWindow) -> Bool { [.loading, .state].contains(window.loading.stage) }
+
     /// The app is back in front and the proxy listens again: a page that was lost meanwhile (its process ended, its
-    /// load refused) is brought back now.
+    /// load refused, caught on its way and still not there) is brought back now.
     func revive() {
         reachable = true
         guard let window else { return }
+        if caught, Self.onItsWay(window), let web = window.web { lost.insert(ObjectIdentifier(web)) }
+        caught = false
         for w in [window.web, window.filesWeb].compactMap({ $0 }) where lost.contains(ObjectIdentifier(w)) { bringBack(w) }
     }
 }

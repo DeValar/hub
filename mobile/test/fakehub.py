@@ -423,6 +423,10 @@ def held(d, line, web, stream):
     if web and re.match(rb"^GET /(\?\S*)? HTTP", line):
         while os.path.exists(hold):
             time.sleep(0.25)
+    # <dir>/hold-files: the same for the page's scripts and styles (a page caught between its document and its files)
+    files = os.path.join(d, "hold-files")
+    while web and line.startswith(b"GET /static/") and os.path.exists(files):
+        time.sleep(0.25)
     return True
 
 

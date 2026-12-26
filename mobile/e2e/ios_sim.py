@@ -785,6 +785,8 @@ class Run:
         self.ui("test4jAReloadWithNoStateSaysSo")
         # and a page brought back whose document the hub does not answer (fakehub's hold-page mark)
         self.ui("test4kAPageBroughtBackWithNoDocumentSaysSo")
+        # a page that reloaded itself as the person left: its files refused, it is loaded again on the return
+        self.ui("test4nAPageCaughtReloadingComesAgain")
         # killed in the background (spec d3626933 §1): the chat, the place in it and the draft come back
         self.ui("test4lKilledInTheBackgroundComesBack")
         # sent with no hub and killed (spec d3626933 §2.6): the app sends the words itself once the hub answers
