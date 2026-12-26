@@ -71,11 +71,26 @@ final class PageRestore {
         // the page reloaded itself: the one that was on the screen is gone, its last picture stays with nobody to draw what
         // a finger scrolls to (a dark empty chat for seconds) — the loading screen over it, as at the open, until the new
         // one has drawn. Not before its document came: until then the page on the screen lives (a tap that turned into a
-        // download never takes it away)
+        // download never takes it away); not over a picture or a video of the hub's, opened in the window
         if window.loading.stage == .ready, navigation === againNav {
             againGen += 1
+            guard LinkPolicy.isPage(webView.url?.absoluteString) else { return }
             cover(window)
-            window.keptShown(since: Date())
+            live(gen: backGen)
+        }
+    }
+
+    /// The new document under the screen: gone as soon as the page says its state, not at its load, which waits for every
+    /// picture. Before the document is parsed there is nothing to ask ("old" then only means its #conn is not there yet).
+    private func live(gen: Int) {
+        guard gen == backGen, let window, window.loading.stage == .loading, let web = window.web else { return }
+        web.evaluateJavaScript("document.readyState === 'loading' ? 'parsing' : " + HubWindow.stateProbe) { [weak self] v, _ in
+            guard let self, gen == self.backGen, window.loading.stage == .loading else { return }
+            if ["ok", "old", "cached", "signin"].contains(v as? String ?? "") {
+                window.pageShown()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.live(gen: gen) }
+            }
         }
     }
 

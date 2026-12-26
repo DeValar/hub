@@ -55,7 +55,17 @@
     ["javascript:alert(1)", "deny"],
     ["file:///tmp/x", "deny"]
   ],
-  "hubs_link": [
+  "page": [
+  ["http://127.0.0.1:8787", true],
+  ["http://127.0.0.1:8787/", true],
+  ["http://127.0.0.1:8787/#/s/maps/q12", true],
+  ["http://127.0.0.1:8787/?a=1#/settings", true],
+  ["http://127.0.0.1:8787/signin", true],
+  ["http://127.0.0.1:8787/api/file?path=%2Fhome%2Fx%2Fmap.png", false],
+  ["http://127.0.0.1:8787/signin/x", false],
+  ["about:blank", false]
+ ],
+ "hubs_link": [
     ["hub-app:hubs", true],
     ["hub-app:hubs?x=1", false],
     ["hub-app:hubs/", false],

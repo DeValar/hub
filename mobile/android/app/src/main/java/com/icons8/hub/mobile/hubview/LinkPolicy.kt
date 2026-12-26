@@ -84,6 +84,9 @@ object LinkPolicy {
      * carries no data. An earlier app refuses the address as any other scheme.
      */
     const val HUBS_LINK = "hub-app:hubs"
+    /** The hub's page or its sign-in form, not another document of its origin (a picture, a video, a file shown in the window). */
+    fun isPage(url: String?): Boolean = parse(url)?.rawPath?.let { it in setOf("", "/", "/signin") } ?: false
+
     fun isHubsLink(url: String?): Boolean = url == HUBS_LINK
 
     /** window.open from the page: "hub" (loads in this window), "trampoline", "external", "deny". */

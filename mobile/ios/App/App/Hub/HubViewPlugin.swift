@@ -53,6 +53,8 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
         weak var plugin: HubViewPlugin?
         var id: String { window.hub.id }
         var ready: Bool { window.loading.stage == .ready }
+        /// its page is on its way: the first load, or a new one under the loading screen
+        var coming: Bool { [.loading, .state].contains(window.loading.stage) }
 
         init(window: HubWindow, proxy: LoopbackProxy?, client: HubClient?, sig: String, plugin: HubViewPlugin) {
             self.window = window
@@ -255,7 +257,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
     /// being brought back when the shell, started anew, opens its last hub — a second window over it loaded all of it twice.
     private func again(_ call: CAPPluginCall, id: String, sig: String) -> Bool {
         guard let e = live[id], e.sig == sig, let host = bridge?.viewController,
-              OpenAgain.same(ready: e.ready, coming: [.loading, .state].contains(e.window.loading.stage),
+              OpenAgain.same(ready: e.ready, coming: e.coming,
                              asked: e.pending != nil, refused: e.told) else { return false }
         bringUp(e, in: host, hubs: hubsOf(call))
         if let to = call.getString("to") { e.window.go(to) }
@@ -701,7 +703,8 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
     private func closed(_ id: String, _ why: String) {
         if let e = live[id] {
             if shown === e { shown = nil }
-            if !e.ready || !HubWindow.keeps || !(Self.keep.contains(why) || why.hasPrefix("switch:")) { end(e, why) }
+            // (a page that was there and is being loaded anew: the window lives on, the page comes under its screen)
+            if !(e.ready || e.coming && e.window.loading.seen) || !HubWindow.keeps || !(Self.keep.contains(why) || why.hasPrefix("switch:")) { end(e, why) }
         }
         if !quiet { notifyListeners("closed", data: ["id": id, "why": why]) }
     }
