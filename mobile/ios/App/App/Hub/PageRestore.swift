@@ -61,12 +61,13 @@ final class PageRestore {
     }
 
     func committed(_ webView: WKWebView, _ navigation: WKNavigation!) {
-        lost.remove(ObjectIdentifier(webView))   // a page is there
+        if reachable { lost.remove(ObjectIdentifier(webView)) }   // a page is there (one that came after the listeners closed has no files)
         guard let window, webView === window.web else { return }
         // the page brought back: its document came, its files are given their own time now
         if backWatching, window.loading.stage == .loading {
             backGen += 1
             backWatch(gen: backGen)
+            live(gen: backGen)
         }
         // the page reloaded itself: the one that was on the screen is gone, its last picture stays with nobody to draw what
         // a finger scrolls to (a dark empty chat for seconds) — the loading screen over it, as at the open, until the new
@@ -164,8 +165,14 @@ final class PageRestore {
         }
     }
 
-    /// The app left the front, its proxy closed its listeners (the plugin tells): a page that dies now waits.
-    func unreachable() { if window?.hub.direct == false { reachable = false } }
+    /// The app left the front, its proxy closed its listeners (the plugin tells): a page that dies now waits. One caught on
+    /// its way — reloading itself as the person left, or still at its first load — has lost what it was asking for: found
+    /// on the return it was a black window for good; it is brought back as one whose process ended.
+    func unreachable() {
+        guard let window, !window.hub.direct else { return }
+        reachable = false
+        if let web = window.web, [.loading, .state].contains(window.loading.stage) { lost.insert(ObjectIdentifier(web)) }
+    }
 
     /// The app is back in front and the proxy listens again: a page that was lost meanwhile (its process ended, its
     /// load refused) is brought back now.
