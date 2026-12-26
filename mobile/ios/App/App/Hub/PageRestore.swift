@@ -48,6 +48,7 @@ final class PageRestore {
     /// A page whose load was refused outright (the loopback port was not listening): it will not come by itself.
     func loadFailed(_ webView: WKWebView, _ navigation: WKNavigation!, _ error: Error) {
         guard let window else { return }
+        if navigation === ours { ours = nil }
         let e = error as NSError
         // the watched new document will not come by itself, and that is no failure: replaced by another (which has a
         // watch of its own), or turned into a download — the page on the screen stays as it is
@@ -68,6 +69,7 @@ final class PageRestore {
     func committed(_ webView: WKWebView, _ navigation: WKNavigation!) {
         lost.remove(ObjectIdentifier(webView))   // a page is there
         guard let window, webView === window.web else { return }
+        if navigation === ours { ours = nil }
         // its document came after the listeners closed: its files will not. The hub's page only: a picture or a video of the
         // hub's has no files to miss, and no state to wait for on the return
         if !reachable, LinkPolicy.isPage(webView.url?.absoluteString) { caught = true }
@@ -124,7 +126,6 @@ final class PageRestore {
         guard let window, webView === window.web, window.loading.stage == .ready, !window.hub.direct,
               LinkPolicy.origin(webView.url?.absoluteString) == LinkPolicy.origin(window.hub.web) else { return }
         againNav = navigation
-        deadOnce = false
         againGen += 1
         documentWatch(gen: againGen)
     }
@@ -144,19 +145,35 @@ final class PageRestore {
     // ---- a page that came without its scripts: they are modules and run only all together, so one file lost on the way
     // (the app left the front meanwhile, a connection broke) leaves the page's bare outline for good, its load done
 
-    /// true — the document is loaded and none of its scripts ran: its state is still the empty one of before the first
-    /// paint, and html[data-snap], which the first of them puts on, is not there. (An earlier hub's page has no state mark.)
-    static let deadProbe = "document.documentElement.getAttribute('data-hub-state') === ''"
-        + " && !document.documentElement.hasAttribute('data-snap')"
+    /// Put on at the document's start: a module of the page's own whose file, or a file it imports, did not come. (Not told
+    /// by the page's marks: with every script there it may still wait for its strings, and asks for them again by itself.)
+    static let deadMark = "addEventListener('error', (e) => { const s = e.target;"
+        + " if (s && s.tagName === 'SCRIPT' && s.type === 'module') window.__hubScriptLost = true; }, true);"
+    static let deadProbe = "window.__hubScriptLost === true"
     private var deadOnce = false
+    private var ours: WKNavigation?   // the load this class started last, until its document came
 
-    /// Loaded once more, under the same loading screen; -> false: it was already, the window waits and says "Try again".
-    func loadedDead() -> Bool {
-        guard !deadOnce, let window, let web = window.web, let page = lastPage ?? web.url else { return false }
+    /// The page is there, or asked for by the person ("Try again"): the next lost script has its own second load.
+    func afresh() {
+        deadOnce = false
+        ours = nil
+    }
+
+    /// Whose end the window was told: nil — of a page that a load of ours is already replacing.
+    func finished(_ navigation: WKNavigation!) -> Int? { ours == nil || navigation === ours ? backGen : nil }
+
+    /// Loaded once more, under the same loading screen, or on the return when the app is in the background; `seen` —
+    /// finished() of the page asked about. -> false: nothing to do, or it was already: the window waits, "Try again" last.
+    func loadedDead(_ seen: Int?) -> Bool {
+        guard !deadOnce, seen == backGen, ours == nil, let window, let web = window.web, let page = lastPage ?? web.url else { return false }
         deadOnce = true
-        NSLog("HubWindow the page's scripts did not come: loaded once more")
+        NSLog("HubWindow the page's scripts did not come: loaded once more (reachable %d)", reachable ? 1 : 0)
+        guard reachable || window.hub.direct else {   // its port may be another app's now
+            lost.insert(ObjectIdentifier(web))
+            return true
+        }
         cover(window)
-        web.load(URLRequest(url: page))
+        ours = web.load(URLRequest(url: page))
         return true
     }
 
@@ -187,7 +204,8 @@ final class PageRestore {
         if w === window.web, let page = lastPage {
             // on its way too: its watch and its time start anew, those of the load before it end
             if [.loading, .state, .ready].contains(window.loading.stage) { cover(window) }
-            w.load(URLRequest(url: page))
+            deadOnce = false
+            ours = w.load(URLRequest(url: page))
         } else if w.url != nil {
             w.reload()
         } else if w === window.web {   // a web view that lost its process before its first page has nothing to reload
@@ -209,7 +227,6 @@ final class PageRestore {
     /// frozen: its styles or scripts may be missing all the same, so it comes anew too.
     func revive() {
         reachable = true
-        deadOnce = false
         guard let window else { return }
         if caught, [.loading, .state, .ready].contains(window.loading.stage), let web = window.web { lost.insert(ObjectIdentifier(web)) }
         caught = false

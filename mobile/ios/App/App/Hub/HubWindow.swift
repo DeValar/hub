@@ -426,13 +426,14 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
                 + "(document.querySelector('meta[name=viewport]') || {}).content || '', "
                 + "document.documentElement.classList.contains('app-switch'), "
                 + "(document.querySelector('meta[name=hub-app-switcher]') || {}).content || '', " + PageRestore.deadProbe + "])"
+            let seen = restore.finished(navigation)
             webView.evaluateJavaScript(js) { [weak self] v, _ in
                 guard let self, let s = v as? String, let a = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [Any],
                       a.count == 5, (a[0] as? Int ?? 0) > 0 else { return }
                 self.edges(!Self.onMac && (a[1] as? String ?? "").contains("viewport-fit=cover"))
                 self.strip(pageHasHubs: a[2] as? Bool == true, pageSwitches: Self.pageMenus && (a[3] as? String) == "page")
                 guard self.loading.stage == .loading else { return }
-                if a[4] as? Bool == true, self.restore.loadedDead() { return }   // on its way once more
+                if a[4] as? Bool == true, self.restore.loadedDead(seen) { return }   // on its way once more
                 self.loading.waitingState()
                 self.waitForState(since: Date())
             }
@@ -496,6 +497,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
             if s == "ok" || s == "old" || s == "cached" || s == "signin" {
                 NSLog("HubTiming state %d ms", Int(Date().timeIntervalSince(since) * 1000))
                 self.loading.ready()
+                self.restore.afresh()
                 self.refreshEdge()
                 #if DEBUG
                 // e2e (HUB_E2E_FILES_LINK): a link into Files as the page makes them (target=_blank), big and on top —
@@ -544,6 +546,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
                 source: "Object.defineProperty(window,'__hubAppColor',{value:\(Self.quote(color.hex)),writable:false});",
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+        c.addUserScript(WKUserScript(source: PageRestore.deadMark, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         c.addUserScript(WKUserScript(source: Fold.write(fold, guardTop: true), injectionTime: .atDocumentStart,
                                      forMainFrameOnly: true, in: Self.foldWorld))
     }
@@ -569,6 +572,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     /// The page: loaded (again after "Try again").
     func start() {
         loading.loading()
+        restore.afresh()
         guard let secret = hub.launchSecret else {
             load(hub.start)
             return
@@ -610,6 +614,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     /// The page is there: its screen goes.
     func pageShown() {
         loading.ready()
+        restore.afresh()
         refreshEdge()
     }
 
