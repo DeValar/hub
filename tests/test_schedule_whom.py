@@ -87,6 +87,24 @@ class Whom(unittest.TestCase):
         _, (applied,) = self.hub("schedule", "apply", "--session", "hub", jobs)
         self.assertEqual(applied["data"]["scope"], {"session": "hub-core"})
 
+    def test_a_set_names_the_sessions_of_its_jobs_the_same_way(self):
+        jobs = os.path.join(self.state, "jobs.json")
+        def applied(what, *scope):
+            with open(jobs, "w", encoding="utf-8") as f:
+                json.dump(what, f)
+            r, put = self.hub("schedule", "apply", *scope, jobs)
+            self.assertEqual((r.returncode, len(put)), (0, 1), r.stdout + r.stderr)
+            return put[0]["data"]
+        job = {"every": "1h", "prompt": "look"}
+        got = applied([{"id": "a", "session": "hub", **job}, {"id": "b", "session": "tiles", **job},
+                       {"id": "c", "session": "mpas", **job}, {"id": "d", "every": "1h", "command": "true"}])
+        self.assertEqual([j.get("session") for j in got["jobs"]], ["hub-core", "tiles", "mpas", None])
+        self.assertEqual((got["jobs"][1], got["scope"]), ({"id": "b", "session": "tiles", **job}, {}))
+        self.j.append("schedule.applied", None, {**got, **OWN})
+        self.assertEqual(self.st()["schedule"]["a"]["session"], "hub-core")
+        self.assertEqual(applied({"jobs": None})["jobs"], None)   # the core says what is wrong with it
+        self.assertEqual(applied([None, {"id": "e", "session": 7}])["jobs"], [None, {"id": "e", "session": 7}])
+
     def test_a_name_nobody_has_is_refused_at_once(self):
         self.refused(self.add("mpas"), "mpas")
         got = self.add("maps-old")
