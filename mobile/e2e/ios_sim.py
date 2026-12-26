@@ -787,6 +787,8 @@ class Run:
         self.ui("test4kAPageBroughtBackWithNoDocumentSaysSo")
         # a page that reloaded itself as the person left: its files refused, it is loaded again on the return
         self.ui("test4nAPageCaughtReloadingComesAgain")
+        # one of the page's scripts lost on the way: the page is loaded once more
+        self.ui("test4pAScriptLostOnTheWay")
         # the shell's own process taken, before its first page and with the list there
         self.ui("test4oTheShellsProcessTaken")
         # killed in the background (spec d3626933 §1): the chat, the place in it and the draft come back

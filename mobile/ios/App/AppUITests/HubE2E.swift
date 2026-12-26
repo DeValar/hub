@@ -555,6 +555,30 @@ final class HubE2E: XCTestCase {
         back()
     }
 
+    /// One of the page's scripts is lost on the way (the stand's cut-script): the page's modules run only all together, so
+    /// its load ended with a bare outline that nothing drew over. It is loaded once more by itself.
+    func test4pAScriptLostOnTheWay() throws {
+        let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
+        app.launchEnvironment["HUB_E2E_RELOAD_LEAVING"] = "1"
+        defer {
+            app.launchEnvironment["HUB_E2E_RELOAD_LEAVING"] = nil
+            try? FileManager.default.removeItem(atPath: "\(dir)/cut-script")
+        }
+        launch()
+        openHub()
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 60), "the page drawn")
+        Thread.sleep(forTimeInterval: 3)
+        try "".write(toFile: "\(dir)/cut-script", atomically: true, encoding: .utf8)
+        XCUIDevice.shared.press(.home)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCTAssertTrue(springboard.wait(for: .runningForeground, timeout: 10), "the home screen")
+        app.activate()   // back at once: the listeners stay open, only the script is missing
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "the app in front again")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: "\(dir)/cut-script"), "a script was cut")
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 30), "the page came again by itself")
+        back()
+    }
+
     /// iOS takes the process of the shell itself, the list of hubs: before its first page came (the app left right after its
     /// start), then with the list there. Of a page that never came Capacitor's reload() reloads nothing: a black screen
     /// until the app was closed.

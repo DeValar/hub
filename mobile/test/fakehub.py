@@ -423,10 +423,21 @@ def held(d, line, web, stream):
     if web and re.match(rb"^GET /(\?\S*)? HTTP", line):
         while os.path.exists(hold):
             time.sleep(0.25)
-    # <dir>/hold-files: the same for the page's scripts and styles (a page caught between its document and its files)
+    return not web or held_file(d, line)
+
+
+def held_file(d, line):
+    """The same for the page's own files."""
+    # <dir>/hold-files: scripts and styles wait while the mark is there (a page caught between its document and its files)
     files = os.path.join(d, "hold-files")
-    while web and line.startswith(b"GET /static/") and os.path.exists(files):
+    while line.startswith(b"GET /static/") and os.path.exists(files):
         time.sleep(0.25)
+    # <dir>/cut-script: the next script is cut with no answer, once (a file lost on the way)
+    cut = os.path.join(d, "cut-script")
+    if re.match(rb"^GET /static/\S+\.js ", line) and os.path.exists(cut):
+        os.remove(cut)
+        log_request(d, line.decode(errors="replace") + " dropped", "-")
+        return False
     return True
 
 

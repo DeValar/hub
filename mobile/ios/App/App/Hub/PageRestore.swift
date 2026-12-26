@@ -124,6 +124,7 @@ final class PageRestore {
         guard let window, webView === window.web, window.loading.stage == .ready, !window.hub.direct,
               LinkPolicy.origin(webView.url?.absoluteString) == LinkPolicy.origin(window.hub.web) else { return }
         againNav = navigation
+        deadOnce = false
         againGen += 1
         documentWatch(gen: againGen)
     }
@@ -138,6 +139,25 @@ final class PageRestore {
             return window.loading.failed("state")
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.documentWatch(gen: gen, looks: looks + 1) }
+    }
+
+    // ---- a page that came without its scripts: they are modules and run only all together, so one file lost on the way
+    // (the app left the front meanwhile, a connection broke) leaves the page's bare outline for good, its load done
+
+    /// true — the document is loaded and none of its scripts ran: its state is still the empty one of before the first
+    /// paint, and html[data-snap], which the first of them puts on, is not there. (An earlier hub's page has no state mark.)
+    static let deadProbe = "document.documentElement.getAttribute('data-hub-state') === ''"
+        + " && !document.documentElement.hasAttribute('data-snap')"
+    private var deadOnce = false
+
+    /// Loaded once more, under the same loading screen; -> false: it was already, the window waits and says "Try again".
+    func loadedDead() -> Bool {
+        guard !deadOnce, let window, let web = window.web, let page = lastPage ?? web.url else { return false }
+        deadOnce = true
+        NSLog("HubWindow the page's scripts did not come: loaded once more")
+        cover(window)
+        web.load(URLRequest(url: page))
+        return true
     }
 
     private var backGen = 0
@@ -189,6 +209,7 @@ final class PageRestore {
     /// frozen: its styles or scripts may be missing all the same, so it comes anew too.
     func revive() {
         reachable = true
+        deadOnce = false
         guard let window else { return }
         if caught, [.loading, .state, .ready].contains(window.loading.stage), let web = window.web { lost.insert(ObjectIdentifier(web)) }
         caught = false

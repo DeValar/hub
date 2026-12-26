@@ -425,13 +425,14 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
             let js = "JSON.stringify([document.styleSheets.length, "
                 + "(document.querySelector('meta[name=viewport]') || {}).content || '', "
                 + "document.documentElement.classList.contains('app-switch'), "
-                + "(document.querySelector('meta[name=hub-app-switcher]') || {}).content || ''])"
+                + "(document.querySelector('meta[name=hub-app-switcher]') || {}).content || '', " + PageRestore.deadProbe + "])"
             webView.evaluateJavaScript(js) { [weak self] v, _ in
                 guard let self, let s = v as? String, let a = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [Any],
-                      a.count == 4, (a[0] as? Int ?? 0) > 0 else { return }
+                      a.count == 5, (a[0] as? Int ?? 0) > 0 else { return }
                 self.edges(!Self.onMac && (a[1] as? String ?? "").contains("viewport-fit=cover"))
                 self.strip(pageHasHubs: a[2] as? Bool == true, pageSwitches: Self.pageMenus && (a[3] as? String) == "page")
                 guard self.loading.stage == .loading else { return }
+                if a[4] as? Bool == true, self.restore.loadedDead() { return }   // on its way once more
                 self.loading.waitingState()
                 self.waitForState(since: Date())
             }
