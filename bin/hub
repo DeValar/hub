@@ -1521,7 +1521,7 @@ def schedule_cmd(rest):
             sys.exit(i18n.t("cli.schedule.apply_not_json", error=e))
         if isinstance(jobs, dict):
             jobs = jobs.get("jobs")
-        put("schedule.applied", None, {"jobs": jobs, "scope": {"session": identity.known(current(), a.session)} if a.session else {}})
+        put("schedule.applied", None, identity.job_set(current(), jobs, a.session))
     else:
         sys.exit(misuse())
 

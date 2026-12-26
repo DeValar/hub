@@ -156,6 +156,14 @@ class OfASession(Base):
         self.assertEqual(env["HUB_NESTED_FLAGS"], "")
         self.assertEqual(norm(env["HUB_REAL_CLAUDE"]), norm(self.hubs))
 
+    def test_a_deleted_session_has_the_wrapper_alone(self):
+        self.tools("roads")
+        self.start()   # its files and the tools of its record stay
+        st = self.st(state="removed", tools=["roads"])
+        for env in (self.run_env(st), self.clock(st).env({"id": "j", "command": "x", "command_by": {"session": "maps"}})):
+            self.assertEqual((env["HUB_NESTED_FLAGS"], env["HUB_SESSION"]), ("", "maps"))
+            self.assertEqual(norm(env["HUB_REAL_CLAUDE"]), norm(self.hubs))
+
     def test_a_version_that_is_gone_gives_the_hubs(self):
         old = self.put(ownclaude.path(self.state, "2.1.390"), "old")
         self.start(claude=old)

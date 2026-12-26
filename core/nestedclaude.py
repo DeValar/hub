@@ -88,9 +88,10 @@ def _of_session(env, state_dir, st, name, sess, hubs):
 
 def _set_now(state_dir, name, sess):
     """The file with the arguments of the set the session's next start would have (hosts/streamjson.session_command); ""
-    — the wrapper's isolation alone: a session the core does not know, settings or a disk that fail. The tools come from
-    the settings, as hubd takes them: the catalog of the core state has no keys of the servers."""
-    if not sess:
+    — the wrapper's isolation alone: a session the core does not know, a deleted one (its record keeps the tools, but
+    there is no next start), settings or a disk that fail. The tools come from the settings, as hubd takes them: the
+    catalog of the core state has no keys of the servers."""
+    if not sess or sess.get("state") == "removed":
         return ""
     try:
         cfg = catalog.config_or_last(state_dir)

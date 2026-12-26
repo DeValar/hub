@@ -83,3 +83,13 @@ def known(state, to):
     """The session a `--session` of the schedule's commands means; one on record, a removed one too, is itself, and a name
     nobody has stays as written (an old job may bear it)."""
     return to if to in state["sessions"] else address(state, to) or to
+
+
+def job_set(state, jobs, scope=None):
+    """The fact of `hub schedule apply`: the set as it is written, the sessions of its jobs and of its scope read as `list`
+    reads them (known). What is not a list of jobs, or not a name, goes on to the core as it is: it says what is wrong."""
+    def named(job):
+        to = job.get("session") if isinstance(job, dict) else None
+        return {**job, "session": known(state, to.strip())} if isinstance(to, str) and to.strip() else job
+    return {"jobs": [named(j) for j in jobs] if isinstance(jobs, list) else jobs,
+            "scope": {"session": known(state, scope)} if scope else {}}
