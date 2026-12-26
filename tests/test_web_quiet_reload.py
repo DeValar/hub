@@ -1,7 +1,7 @@
 """The phone app's page behind the hub (an update of the page's files or of the hub's version) is not reloaded while the
 person sees it: the app's window keeps the last picture of a page that reloads and lets the finger scroll it into a dark
 void. It reloads when nobody looks (hidden for a while, the hub answering), or on a press on the banner, under a still
-plate; a page that has drawn nothing yet, and a browser's tab, reload at once as before."""
+plate; a start on an earlier copy draws the hub first. A browser's tab reloads at once as before."""
 import unittest
 from unittest import mock
 
@@ -101,6 +101,12 @@ class QuietReload(PageInChrome):
         got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": APP + seen}, {"until": "window.__kept", "ms": 8000}, DRAWN, {"sleep": 2000}, {"eval": NAV}, {"eval": BANNER})
         self.assertTrue(got[1]["until"])
         self.assertEqual([got[4]["eval"], got[5]["eval"]], ["navigate", "The hub was updated. Tap to refresh the page"])
+
+    def test_a_start_on_an_earlier_document_with_nothing_kept_draws_the_hub_first(self):
+        self.behind["page"] = "0" * 12
+        got = self.open({"sleep": 1500}, {"eval": f"[{NAV}, document.documentElement.dataset.hubState]"}, {"eval": BANNER})
+        self.assertEqual(got[-2]["eval"], ["navigate", "ok"], "reloaded instead of the chat")
+        self.assertEqual(got[-1]["eval"], "The hub was updated. Tap to refresh the page")
 
     def test_other_words_are_read_first_and_the_line_comes_back(self):
         self.open()

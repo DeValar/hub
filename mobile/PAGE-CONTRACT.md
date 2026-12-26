@@ -37,10 +37,10 @@ A value the app does not know lifts its screen as `ok` does: phones keep their b
 
 ### When the page reloads itself
 
-A page behind the hub (another version of its files or of the hub) that has drawn nothing yet reloads at once, under the
-app's loading screen. One the person sees does not (`modules/web/static/js/quietreload.js`): a window keeps the last
-picture of a reloading page and scrolls it with nobody to draw what comes. It waits until it is hidden and the hub
-answers, or for a press on its banner; then a still plate covers the page before it goes.
+A page behind the hub (another version of its files or of the hub) does not reload while the person sees it
+(`modules/web/static/js/quietreload.js`): a window keeps the last picture of a reloading page and scrolls it with nobody to
+draw what comes. Nor at its start: it draws the hub first, the new files take seconds on a slow way. It waits until it is
+hidden and the hub answers, or for a press on its banner; then a still plate covers the page before it goes.
 
 ### For earlier builds of the app and earlier hubs
 

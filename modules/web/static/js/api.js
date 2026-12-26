@@ -325,7 +325,6 @@ function stream(fresh = false) {
   const quiet = setTimeout(() => me.onerror(), window.__hubStreamFirstMs || OPEN_MS * Math.min(3, 1 + (wait.fails || 0)));
   const take = () => {
     behind = false;
-    const drawn = S.fromCache || document.documentElement.dataset.snap === "1";   // a hub is on the screen: this one or the kept one
     // the snapshot's records outlive it: a delivered message the snapshot no longer carries keeps its last record
     if (S.snap.messages !== seenMsgs) { seenMsgs = S.snap.messages; keepMsgs(seenMsgs); }
     // the keeper's stream opens on the phone, with or without the hub: the hub is reached at its first live frame
@@ -336,7 +335,7 @@ function stream(fresh = false) {
     shareTextScale();   // "Files" learns the text size once the snapshot names its port
     applyUnread();
     adopt(S.snap);  // the stream has no feeds — only the ones the page already knows (timeline.js)
-    if (reloadIfUpdated(drawn)) return;
+    if (reloadIfUpdated()) return;
     saveSoon();
     // the first one at once (the marks below say it is drawn), the next ones once per frame; neither breaks the text selection (state.js)
     // and so is one that settles which session is open (an empty address when the hub appears, a renamed one): its feed is asked for below
@@ -591,9 +590,9 @@ function reloadNow() {
 }
 // what a reload would cut off or lose: a recording (voice, data-hub-hold — pageHolds), a send on its way, what is not saved
 const holding = () => unsaved() || pageHolds().length > 0 || awaiting > 0;
-// drawn — the hub was on the screen before this snapshot. In the phone app such a page is not reloaded under the reader
-// (quietreload.js); one that has drawn nothing yet reloads at once, still under the app's loading screen
-function reloadIfUpdated(drawn) {
+// In the phone app the page is not reloaded under the reader (quietreload.js), nor at its start: the chat it is about to
+// draw would wait for all the new files (13 s instead of 5 on a slow way)
+function reloadIfUpdated() {
   const v = S.snap.version;
   if (!v) return false;
   if ((!loaded || v === loaded) && !behindFiles()) {
@@ -601,7 +600,7 @@ function reloadIfUpdated(drawn) {
     if (behindBy) { behindBy = null; noReload(); if ($("banner").dataset.offer) banner(""); }   // rolled back
     return false;
   }
-  if (inApp && drawn) {
+  if (inApp) {
     if (behindBy !== v) { behindBy = v; dispatchEvent(new Event("hub-updated")); }   // what a reload would have cleared (updates.js)
     reloadLater(offer, holding, reloadNow);
     return false;
