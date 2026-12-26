@@ -2,14 +2,7 @@
 
 Newest first. Every hub shows this list: the "Updates" page and the message after an update take their items from here.
 An item from someone else's PR ends with thanks: "— thanks: @login".
-The "
-- In the phone app a chat no longer goes dark under your finger after the hub was updated. The page used to reload itself
-  while you were reading, and for several seconds the app could draw nothing new as you scrolled. Now it stays as it is
-  and works on; a line at the top says "The hub was updated. Tap to refresh the page". It also refreshes by itself when
-  you leave it for another hub or the list of hubs, and at the app's next start. Text, files and recordings not sent yet
-  hold it, as before. The app itself needs no update; a browser works as before. Nothing to do on update
-
-### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
+The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
 ## 2026-12-26
@@ -94,6 +87,11 @@ attaches to each session's next message only what it has not seen yet; the page 
   changes. Needs `hub restart`
 - `hub schedule add --session hub` means the hub's session whatever it is called, as in `hub send hub`; `retarget`, `list`
   and `apply` read the word the same way. In `add` and `retarget` a name no session has is refused at once; before, the job was accepted and paused when it was due
+- In the phone app a chat no longer goes dark under your finger after the hub was updated. The page used to reload itself
+  while you were reading, and for several seconds the app could draw nothing new as you scrolled. Now it stays as it is
+  and works on; a line at the top says "The hub was updated. Tap to refresh the page". It also refreshes by itself when
+  you leave it for another hub or the list of hubs. Text, files and recordings not sent yet hold it, as before. The app
+  itself needs no update; a browser works as before. Nothing to do on update
 
 ### For sessions
 - `hub critic` opens to the critic only the draft, the `--evidence` files and one folder. A file it needs beside them —

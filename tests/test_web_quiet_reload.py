@@ -92,12 +92,50 @@ class QuietReload(PageInChrome):
                         {"eval": "(window.fetch = () => Promise.reject(new TypeError('no way')), 1)"}, {"eval": HIDE % "true"}, {"sleep": 6500}, {"eval": NAV})
         self.assertEqual([got[5]["eval"], got[11]["eval"], got[17]["eval"]], ["navigate"] * 3)
 
+    def test_a_start_on_the_kept_first_screen_stays_too(self):
+        # the update came while the app was closed: its start draws the hub as last seen, from an earlier document
+        self.open({"sleep": 2500}, {"go": "about:blank"})
+        self.behind["page"] = "0" * 12
+        seen = ("new MutationObserver(() => { if (document.documentElement.classList.contains('from-cache')) window.__kept = true; })"
+                ".observe(document, { attributes: true, subtree: true, attributeFilter: ['class'] });")
+        got = self.page({"go": f"http://127.0.0.1:{self.port}/#/s/a", "init": APP + seen}, {"until": "window.__kept", "ms": 8000}, DRAWN, {"sleep": 2000}, {"eval": NAV}, {"eval": BANNER})
+        self.assertTrue(got[1]["until"])
+        self.assertEqual([got[4]["eval"], got[5]["eval"]], ["navigate", "The hub was updated. Tap to refresh the page"])
+
+    def test_other_words_are_read_first_and_the_line_comes_back(self):
+        self.open()
+        self.update()
+        said = "import('/static/js/api.js').then((a) => { %s; }), 1"
+        got = self.page({"until": f"!!({BANNER})", "ms": 8000}, {"eval": said % "window.__ok = a.say('from a plugin')"}, {"sleep": 300}, {"eval": f"[window.__ok, {BANNER}]"},
+                        {"eval": said % "a.banner('the core refused')"}, {"sleep": 200})
+        self.assertEqual(got[3]["eval"], [True, "from a plugin"])
+        self.said("more news")
+        got = self.page({"until": "document.body.innerText.includes('more news')", "ms": 8000}, {"sleep": 800}, {"eval": BANNER},
+                        {"eval": "(document.querySelector('main > .banner').click(), 1)"})
+        self.assertEqual(got[2]["eval"], "the core refused")
+        self.said("and more")
+        self.assertTrue(self.page({"until": f"({BANNER}).startsWith('The hub was updated. Tap')", "ms": 8000})[0]["until"])
+
+    def test_an_open_file_chooser_over_the_app_holds_it(self):
+        self.open()
+        self.update()
+        got = self.page({"until": f"!!({BANNER})", "ms": 8000}, {"eval": "(document.getElementById('file-input').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })), 1)"},
+                        {"eval": HIDE % "true"}, {"sleep": 6500}, {"eval": NAV}, {"eval": HIDE % "false"}, {"eval": HIDE % "true"},
+                        {"until": f"{NAV} === 'reload'", "ms": 9000})
+        self.assertEqual(got[4]["eval"], "navigate")
+        self.assertTrue(got[7]["until"], "closed: the next time nobody looks")
+
     def test_what_is_not_sent_yet_holds_it(self):
         self.open({"eval": "(() => { const m = document.querySelector('#msg'); m.focus(); return document.execCommand('insertText', false, 'half a thought'); })()"})
         self.update()
         got = self.page({"until": "document.body.innerText.includes('written after the update')", "ms": 8000}, {"sleep": 600}, {"eval": BANNER},
-                        {"eval": HIDE % "true"}, {"sleep": 6500}, {"eval": NAV}, {"eval": HIDE % "false"}, {"eval": "document.querySelector('#msg').value"})
-        self.assertEqual([got[2]["eval"], got[5]["eval"], got[7]["eval"]], ["", "navigate", "half a thought"])
+                        {"eval": HIDE % "true"}, {"sleep": 6500}, {"eval": NAV}, {"eval": "document.querySelector('#msg').value"},
+                        # sent (the field is empty) while the page is still hidden: looked at again
+                        {"eval": "(() => { const m = document.querySelector('#msg'); m.focus(); m.select(); return document.execCommand('delete'); })()"},
+                        {"until": f"{NAV} === 'reload'", "ms": 14000})
+        self.assertEqual([got[2]["eval"], got[5]["eval"], got[6]["eval"]],
+                         ["The hub was updated. The page will reload when you send or clear the field", "navigate", "half a thought"])
+        self.assertTrue(got[8]["until"])
 
     def test_a_press_on_the_banner_reloads_under_a_plate_with_nothing_to_scroll(self):
         self.open({"eval": "(window.__plate = null, addEventListener('pagehide', () => {"

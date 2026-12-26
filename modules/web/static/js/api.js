@@ -41,6 +41,7 @@ export function banner(text, stay = false) {
   b.onclick = bannerGone;
   bannerStays = !!text && stay;
   b.onkeydown = null;
+  delete b.dataset.offer;
   delete b.dataset.conn;   // the connection status (setConn) counts itself down and is named "Retry"; any other text is not
   b.removeAttribute("tabindex");
   b.removeAttribute("title");
@@ -62,6 +63,24 @@ export function calm(text) {
 }
 export const calmGone = (text) => { if ($("banner").textContent === text) bannerGone(); };
 
+// the line of a page behind the hub (quietreload.js), for as long as it is behind: only over an empty banner or over
+// itself — an error said meanwhile is read first, and it gives way to any other words (say, calm, the connection);
+// press — what a press on it does
+function offer(text, press) {
+  const b = $("banner");
+  if (b.classList.contains("on") && (!b.dataset.offer || b.textContent === text)) return;
+  banner(text, true);
+  bannerStays = false;
+  b.dataset.offer = "1";
+  if (press) asButton(b, press);
+}
+function asButton(b, press) {
+  b.setAttribute("tabindex", "0");
+  b.setAttribute("role", "button");
+  b.onclick = press;
+  b.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); press(); } };
+}
+
 // the hub's words from a plugin (hub.banner, Plugin API 1.30): a single line, at most 300 characters, text only — it
 // fades after 10 s, a click closes it; a banner held by the page itself ("no connection", "updated") is not covered;
 // returns false also when the banner is not visible (narrow screen, session list)
@@ -77,11 +96,8 @@ export function say(text) {
 // the same status on a phone in the session list: a press tries right now, without changing the stream's usual retry
 function connectNow(b) {
   if (!b) return;
-  b.setAttribute("tabindex", "0");
-  b.setAttribute("role", "button");
+  asButton(b, () => connect());
   b.setAttribute("title", t("web.main.feed_retry"));
-  b.onclick = () => connect();
-  b.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); connect(); } };
 }
 
 // a snapshot arrives on every hub event: when the connection is back, clear only our own status, not someone else's error.
@@ -543,6 +559,7 @@ addEventListener("pagehide", () => {
 // The hub was updated (a new version of the page or extensions) — reload the tab; typed text is not lost: while
 // there is anything in a field, only a banner is shown (pages update automatically).
 let loaded = null;
+let behindBy = null;   // the version the app's page was told of and stayed (reloadIfUpdated)
 // what a reload would lose: text in a textarea, text the owner typed into any other field (a card's field, a plugin's
 // input: marked by an input event, so a value set without one does not count) and files attached to a message and not
 // sent yet (the text of the message box is kept in localStorage, the files are not); what holds changes that are no text
@@ -579,7 +596,11 @@ function reloadIfUpdated(drawn) {
   const v = S.snap.version;
   if (!v) return false;
   if ((!loaded || v === loaded) && !behindFiles()) { loaded = v; return false; }
-  if (inApp && drawn) { reloadLater(banner, holding, reloadNow); return false; }
+  if (inApp && drawn) {
+    if (behindBy !== v) { behindBy = v; dispatchEvent(new Event("hub-updated")); }   // what a reload would have cleared (updates.js)
+    reloadLater(offer, holding, reloadNow);
+    return false;
+  }
   if (holding()) { banner(t("web.api.updated"), true); return false; }
   return reloadNow();
 }
