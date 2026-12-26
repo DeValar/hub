@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 PREFIX = "/static/v/"
 FOREVER = "private, max-age=31536000, immutable"
+MIXED = b"\n;globalThis.hubMixedFiles = true;\n"
 FRESH = 2.0   # seconds a walk is reused by file requests; the page itself always walks anew
 DOTS = re.compile(r"^(/(?:ext|mod)/)(?:\.%2F)+")
 VERSIONED = re.compile(r"/(?:static|vendor)/v/([0-9a-f]{12})/([^?#]+)")
@@ -159,3 +160,13 @@ def cache_for(folder, ver, rel, data):
     if cur == ver:
         forget(folder)   # the walk named this version, but the file is already another: walk anew next time
     return "no-cache", sha
+
+
+def marked(rel, data, cache, sha):
+    """(bytes, sum) to send for a file under a version: a script that is not that version's says so to the page. The phone
+    app starts an earlier copy of the document, and what its cache has lost comes from here, from the files of today: such
+    a page is made of two versions, and js/api.js loads it anew at once. The sum is another too: a 304 never makes marked
+    bytes good for ever once the hub is back at that version."""
+    if cache == FOREVER or not rel.endswith(".js"):
+        return data, sha
+    return data + MIXED, hashlib.sha1(sha.encode() + MIXED).hexdigest()

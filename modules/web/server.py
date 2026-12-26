@@ -3363,6 +3363,7 @@ class Web:
                 except ValueError:   # Windows: another drive — not that version's file, revalidated
                     rel = ""
                 cache, sha = pagecache.cache_for(folder, ver, rel, data)
+                data, sha = pagecache.marked(rel, data, cache, sha)
                 tag = f'W/"{sha[:20]}"'   # weak: the same tag for the gzip and the plain body
                 if tag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
                     self.send_response(304)
