@@ -162,10 +162,13 @@ final class PageRestore {
     /// Whose end the window was told: nil — of a page that a load of ours is already replacing.
     func finished(_ navigation: WKNavigation!) -> Int? { ours == nil || navigation === ours ? backGen : nil }
 
-    /// Loaded once more, under the same loading screen, or on the return when the app is in the background; `seen` —
-    /// finished() of the page asked about. -> false: nothing to do, or it was already: the window waits, "Try again" last.
-    func loadedDead(_ seen: Int?) -> Bool {
-        guard !deadOnce, seen == backGen, ours == nil, let window, let web = window.web, let page = lastPage ?? web.url else { return false }
+    /// The page whose end was `seen` is still the window's: no newer load began since.
+    func current(_ seen: Int?) -> Bool { seen == backGen && ours == nil }
+
+    /// Loaded once more, under the same loading screen, or on the return when the app is in the background. -> false: it
+    /// was already: the window waits, "Try again" last.
+    func loadedDead() -> Bool {
+        guard !deadOnce, let window, let web = window.web, let page = lastPage ?? web.url else { return false }
         deadOnce = true
         NSLog("HubWindow the page's scripts did not come: loaded once more (reachable %d)", reachable ? 1 : 0)
         guard reachable || window.hub.direct else {   // its port may be another app's now

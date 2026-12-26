@@ -432,8 +432,8 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
                       a.count == 5, (a[0] as? Int ?? 0) > 0 else { return }
                 self.edges(!Self.onMac && (a[1] as? String ?? "").contains("viewport-fit=cover"))
                 self.strip(pageHasHubs: a[2] as? Bool == true, pageSwitches: Self.pageMenus && (a[3] as? String) == "page")
-                guard self.loading.stage == .loading else { return }
-                if a[4] as? Bool == true, self.restore.loadedDead(seen) { return }   // on its way once more
+                guard self.loading.stage == .loading, self.restore.current(seen) else { return }   // else a page already replaced
+                if a[4] as? Bool == true, self.restore.loadedDead() { return }   // on its way once more
                 self.loading.waitingState()
                 self.waitForState(since: Date())
             }
@@ -951,6 +951,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
             if v as? Bool == true {
                 NSLog("HubTiming kept screen %d ms", Int(Date().timeIntervalSince(since) * 1000))
                 self.loading.ready()
+                self.restore.afresh()
                 self.refreshEdge()
             } else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.keptShown(since: since) }
