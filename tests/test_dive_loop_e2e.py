@@ -152,6 +152,19 @@ class Loop(D.Dive):
                         *calls(["sessions", {"words": "tiles", "then": "open"}], ["open", {"id": "c12", "asked": "open"}], ["open", {"id": "maps", "asked": "open"}]), {"eval": "[told.at(-2)[1], location.hash]"})
         self.assertEqual(got[-1]["eval"], ["That is a control, not a place: it is not pressed for this phrase.", "#/s/maps"])
 
+    def test_a_word_of_two_letters_is_looked_for_too_and_only_as_a_whole_word(self):
+        self.ev("session.gist", "billing", text="The ES index is slow", channel="session", owner=False, sender="billing")   # "design" and "tiles" have these letters inside
+        self.ev("session.gist", "design", text=f"a{chr(0x8BA1) + chr(0x8D39) * 2}", channel="session", owner=False, sender="design")   # a writing without spaces
+        got = self.page(*self.start(), {"until": "D.hub.snapshot().sessions.filter((s) => s.gist).length === 3", "ms": 5000}, js("phrase('how is the QX of ours going')"),
+                        *calls(*(["sessions", {"words": w, "then": "answer"}] for w in ("QX", "ES", chr(0x8D39) * 2, "tiles"))),
+                        {"eval": "told.slice(-4).map((x) => x[1].split('\\n').map((l) => l.split(' ')[0]).slice(-1)[0] + x[1].split('\\n').length)"})
+        self.assertEqual(got[-1]["eval"], ["No1", "billing2", "design2", "maps2"])
+
+    def test_after_an_answer_without_a_name_what_next_is_about_the_session_it_was_read_from(self):
+        got = self.page(*self.start(), js("phrase('how is the cutting of ours going')"), *calls(["session", {"id": "maps", "then": "answer"}]), js("answer('The south is next.')"), {"sleep": 200},
+                        js("phrase('and then what comes of it')"), {"until": "asked.length === 2", "ms": 3000}, {"eval": "sees.focus"})
+        self.assertEqual(got[-1]["eval"], "maps")
+
     def test_a_noise_with_no_words_leaves_nothing_hanging(self):
         got = self.page(*self.start(), js("phrase('make the page dark please')"), js("calls(['open', { id: 'set-theme' }])"), js("(D.hear.speech(true), D.hear.speech(false))"), {"sleep": 3600},
                         {"eval": "[D.runner.state().mode, D.runner.busy()]"})
