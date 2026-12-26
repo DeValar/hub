@@ -92,6 +92,10 @@ attaches to each session's next message only what it has not seen yet; the page 
   and works on; a line at the top says "The hub was updated. Tap to refresh the page". It also refreshes by itself when
   you leave it for another hub or the list of hubs. Text, files and recordings not sent yet hold it, as before. The app
   itself needs no update; a browser works as before. Nothing to do on update
+- Voice control: a question about another subject right after a session was opened ("open the last session", then "how is the
+  search going") is answered about that subject. It was answered about the session just opened, as if you had said "how is
+  it going". "It", "what next" and "why has it stopped" are still about the session last spoken of. Voice control is an
+  experimental feature, off by default. Needs `hub restart web`
 
 ### For sessions
 - `hub critic` opens to the critic only the draft, the `--evidence` files and one folder. A file it needs beside them —
