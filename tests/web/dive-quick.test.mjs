@@ -38,8 +38,9 @@ test("the nearest name when nothing was clear: one far ahead is it, talk names n
   assert.equal(quick.near("open Jivu", items).includes("jira"), true);
   assert.equal(quick.near("open Jivu", items).some((x) => x.endsWith("-dev")), false);
   // the words of the question itself sound like a name: they name nobody, the words after them do
-  const near = quick.near("how is the jirra going", [...items, { id: "how-is", names: ["how is"] }]);
-  assert.deepEqual([near.includes("jira"), near.includes("how-is")], [true, false]);
+  const near = quick.near("how is the jirra going", [...items, { id: "howis", names: ["howis"] }]);
+  assert.deepEqual([near.includes("jira"), near.includes("howis")], [true, false]);
+  assert.equal(quick.near("what did status say", [...items, { id: "status", names: ["status"] }]).includes("status"), true);   // called exactly that
   assert.deepEqual(quick.read("open dive", { places: items }).ids, ["dive-look", "dive-core"]);
   // of two about as near, the one the person works with
   assert.equal(createSounds(t).rank("report", [{ id: "a", names: ["old-reports"], idle: true }, { id: "b", names: ["new-reports"] }])[0].id, "b");

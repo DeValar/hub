@@ -598,7 +598,7 @@ export function createDive(hub, { ears = createEars, parts = [attachSend], chang
     if (kind === "answer" || line) show(a, line ? "" : text); else draw();
   }
   function answer(a, text) {
-    const about = names(text);
+    const said = names(text), about = said.length || !a.read ? said : [a.read];   // it names none: the one it was read from
     if (about.length) focus = about[0];   // of several the first is what the answer is about
     before = [...before, { text: a.text, about }].slice(-3);
     question = null;

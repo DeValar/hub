@@ -202,8 +202,9 @@ export function createQuick(t, sounds) {
       const said = plain(text).split(" ").slice(0, 8), out = new Set();
       for (let i = 0; i < said.length; i++) for (const n of [1, 2]) {
         const part = said.slice(i, i + n);
-        // the words of a question sound like names too, and stand in every other question: "how is" names nobody
-        if (part.length === n && !part.every((w) => asking.has(w)) && part.join("").length > 3) { const [first] = sounds.rank(part.join(" "), items); if (first?.score >= 0.6) out.add(first.id); }
+        // the words of a question sound like names too, and stand in every other question: "how is" names nobody, unless a
+        // session is called exactly that
+        if (part.length === n && (!part.every((w) => asking.has(w)) || items.some((x) => x.names.some((name) => plain(name) === part.join(" ")))) && part.join("").length > 3) { const [first] = sounds.rank(part.join(" "), items); if (first?.score >= 0.6) out.add(first.id); }
       }
       return [...new Set([...this.guess(text, items, 4), ...out])].slice(0, 5);
     },
