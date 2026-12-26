@@ -152,6 +152,11 @@ class Loop(D.Dive):
                         *calls(["sessions", {"words": "tiles", "then": "open"}], ["open", {"id": "c12", "asked": "open"}], ["open", {"id": "maps", "asked": "open"}]), {"eval": "[told.at(-2)[1], location.hash]"})
         self.assertEqual(got[-1]["eval"], ["That is a control, not a place: it is not pressed for this phrase.", "#/s/maps"])
 
+    def test_a_word_of_two_letters_is_looked_for_too_and_does_not_find_every_session(self):
+        got = self.page(*self.start(), js("phrase('how is the QX of ours going')"), *calls(["sessions", {"words": "QX", "then": "answer"}], ["sessions", {"words": "tiles", "then": "answer"}]),
+                        {"eval": "told.slice(-2).map((x) => x[1].split(' ')[0])"})
+        self.assertEqual(got[-1]["eval"], ["No", "1"])
+
     def test_a_noise_with_no_words_leaves_nothing_hanging(self):
         got = self.page(*self.start(), js("phrase('make the page dark please')"), js("calls(['open', { id: 'set-theme' }])"), js("(D.hear.speech(true), D.hear.speech(false))"), {"sleep": 3600},
                         {"eval": "[D.runner.state().mode, D.runner.busy()]"})

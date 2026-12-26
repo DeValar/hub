@@ -91,7 +91,9 @@ const tasksOf = (id) => (S.snap?.delegations || []).filter((d) => d.session === 
 const task = (d) => `${d.state}, ${ago(d.since)}: ${cut(d.words || d.context, 200)}`;
 
 // a word of the request is there by its beginning: the endings differ, the same word in another language comes from the model too
-const stems = (words) => plain(words || "").split(" ").filter((w) => w.length > 2).map((w) => w.slice(0, Math.max(4, w.length - 2)));
+// Short words ("CI") only when there are no longer ones: with none left every session would be found
+const long = (all) => { const got = all.filter((w) => w.length > 2); return got.length ? got : all; };
+const stems = (words) => long(plain(words || "").split(" ").filter(Boolean)).map((w) => w.slice(0, Math.max(4, w.length - 2)));
 // when it last did something: an executor may have said nothing to anybody
 const lately = (s) => Math.max(s.gist?.ts || 0, s.out_head_ts || 0, s.away?.ts || 0, ["working", "waiting"].includes(s.status) ? s.since || 0 : 0) || s.since || 0;   // going to sleep is nothing done
 function sessions({ words, state, minutes }) {
@@ -125,8 +127,7 @@ const hub = (args) => HUB[args.what]?.(args).join("\n") || "Nothing.";
 
 async function search({ id, words }) {
   if (!live().some((s) => s.name === id)) return "There is no session with this id.";
-  // short words ("CI", most words of Chinese) only when there are no longer ones
-  const all = (words || "").split(/\s+/).filter(Boolean), long = all.filter((w) => w.length > 2), own = (long.length ? long : all).slice(0, 3), hits = new Map(), end = performance.now() + WAIT;
+  const own = long((words || "").split(/\s+/).filter(Boolean)).slice(0, 3), hits = new Map(), end = performance.now() + WAIT;
   if (!own.length) return "Give the words to look for.";
   // the past comes in portions, the newest first: gone on with until there is enough, all is searched or the time is over
   const one = async (w, tab) => { try { return await portions(w, tab); } catch { return false; } };   // what was found by then stays
