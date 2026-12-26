@@ -95,8 +95,9 @@ attaches to each session's next message only what it has not seen yet; the page 
 - Voice control: a question about another subject right after a session was opened ("open the last session", then "how is the
   search going") is answered about that subject. It was answered about the session just opened, as if you had said "how is
   it going". "It", "what next" and "have the tests passed" are still about the session last spoken of. A subject of two
-  letters ("CI") is looked for too: every session used to come back for it. Voice control is an experimental feature, off
-  by default. Needs `hub restart web`
+  letters ("CI") is looked for too: every session used to come back for it. Somebody's wish retold nearby ("she wants us to
+  stop billing") is less often taken for a request. Voice control is an experimental feature, off by default. Needs
+  `hub restart web`
 
 ### For sessions
 - `hub critic` opens to the critic only the draft, the `--evidence` files and one folder. A file it needs beside them —
