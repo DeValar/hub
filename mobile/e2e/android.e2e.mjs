@@ -746,6 +746,31 @@ test("a stream opened, its first snapshot late: no screen over the skeleton unti
   await until("back in the list", () => cdp("localhost", "document.querySelector('h1')?.textContent"));
 });
 
+// the page reloads itself in a window already shown (an earlier hub's after an update, the sign-in, a plugin): the last
+// picture of the page before it stays and scrolls with nobody to draw what comes. The loading screen is over it from the
+// new document until the new page shows something of its own
+test("the page reloaded itself: the loading screen over it until the new one has drawn", { skip, timeout: 120000 }, async () => {
+  try { await nothingKept(async () => {
+    await cdp("localhost", "[...document.querySelectorAll('.hub')].find(b => b.textContent === 'Stand hub').click()");
+    const port = await until("the window", async () => (await windowPage()).split(":")[2]?.replace(/\D.*$/, ""));
+    const snap = () => cdp(`127.0.0.1:${port}`, "[document.documentElement.dataset.snap, window.__was === 1]");
+    await until("the list drawn", () => snap().then(([s]) => s === "1"), 30000);
+    await until("no loading screen", () => !loadingUp());
+    fs.writeFileSync(path.join(tmp, "late-snapshot"), "10");
+    await cdp(`127.0.0.1:${port}`, "(window.__was = 1, localStorage.removeItem('hub.first_screen.v2'), setTimeout(() => location.reload(), 0), 1)");
+    await until("the new document", () => snap().then(([s, was]) => !was && s !== "1"));
+    assert.ok(loadingUp(), "the loading screen over the page that is on its way");
+    await sleep(2000);   // it goes to the new page's own skeleton, never to an empty page
+    assert.ok(loadingUp() || await cdp(`127.0.0.1:${port}`, "document.querySelector('#sk-list')?.offsetHeight > 0"), "the screen or the skeleton");
+    await until("the list drawn again", () => snap().then(([s]) => s === "1"), 30000);
+    await until("the loading screen gone", () => !loadingUp());
+  }); } finally {
+    fs.rmSync(path.join(tmp, "late-snapshot"), { force: true });
+  }
+  adb("shell", "input", "keyevent", "KEYCODE_BACK");
+  await until("back in the list", () => cdp("localhost", "document.querySelector('h1')?.textContent"));
+});
+
 // the owner (08.12): from Files there was no way back — a link of the page took the window to Files' own address,
 // the hub's page gone. Now Files opens over the page in a layer of its own: its arrow or the system's back returns to
 // the page as it was (not loaded again: a mark set on it before is still there)
