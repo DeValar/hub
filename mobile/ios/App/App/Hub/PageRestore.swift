@@ -179,17 +179,16 @@ final class PageRestore {
     func unreachable() {
         guard let window, !window.hub.direct else { return }
         reachable = false
-        caught = Self.onItsWay(window)
+        caught = [.loading, .state].contains(window.loading.stage)
     }
 
-    private static func onItsWay(_ window: HubWindow) -> Bool { [.loading, .state].contains(window.loading.stage) }
-
     /// The app is back in front and the proxy listens again: a page that was lost meanwhile (its process ended, its
-    /// load refused, caught on its way and still not there) is brought back now.
+    /// load refused, caught on its way) is brought back now. One caught may have drawn the kept hub before the app was
+    /// frozen: its styles or scripts may be missing all the same, so it comes anew too.
     func revive() {
         reachable = true
         guard let window else { return }
-        if caught, Self.onItsWay(window), let web = window.web { lost.insert(ObjectIdentifier(web)) }
+        if caught, [.loading, .state, .ready].contains(window.loading.stage), let web = window.web { lost.insert(ObjectIdentifier(web)) }
         caught = false
         for w in [window.web, window.filesWeb].compactMap({ $0 }) where lost.contains(ObjectIdentifier(w)) { bringBack(w) }
     }
