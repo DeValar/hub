@@ -614,7 +614,7 @@
   "hosts/worktree.py::restore": [18, 28],
   "hosts/worktree.py::unfinished": [33, 39],
   "hosts/worktree.py::wanted": [22, 30],
-  "mobile/e2e/ios_sim.py::Run.steps": [37, 119],
+  "mobile/e2e/ios_sim.py::Run.steps": [26, 93],
   "mobile/e2e/mac_shell.py::main": [31, 138],
   "mobile/test/fakehub.py::one": [50, 77],
   "mobile/test/fakehub.py::perf": [19, 48],

@@ -24,6 +24,8 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import macroom  # noqa: E402
 MOBILE = os.path.dirname(HERE)
 CORE = os.path.dirname(MOBILE)
 ROUTE = "abcdefghijklmnopqrstuvwxyz"
@@ -52,7 +54,7 @@ class Run:
         self.only, self.ui_timeout = only, ui_timeout   # a run of the first steps only (the rest stop it)
         self.repeats = 1
         self.variants = [""]   # the page as it is; "cv" — with content-visibility on the feed's rows (perf.js)
-        self.tmp = tempfile.mkdtemp(prefix="hub-ios-e2e-")
+        self.tmp = tempfile.mkdtemp(prefix=macroom.NAME)
         self.procs, self.results, self.udid = {}, [], None
 
     def sh(self, cmd, timeout=600, check=False, env=None, cwd=None):
@@ -66,6 +68,7 @@ class Run:
         logf = open(os.path.join(self.tmp, f"{name}.log"), "w")
         self.procs[name] = subprocess.Popen(args, cwd=CORE, env={**os.environ, **(env or {})}, stdout=logf,
                                             stderr=subprocess.STDOUT)
+        macroom.remember(self.tmp, self.procs[name].pid, args)
 
     def stop(self, name):
         p = self.procs.pop(name, None)
@@ -99,6 +102,9 @@ class Run:
             open(os.path.join(self.tmp, "fakehub.log")).readline())["k"])
 
     def stand(self):
+        self.leftovers()
+        macroom.leftovers(self.log, mine=self.tmp)
+        macroom.enough(self.log)
         self.web, self.files, self.hub_port = free_port(), free_port(), free_port()
         self.token = base64.urlsafe_b64encode(secrets.token_bytes(16)).decode().rstrip("=")
         self.token2 = base64.urlsafe_b64encode(secrets.token_bytes(16)).decode().rstrip("=")   # pairing again
@@ -188,8 +194,7 @@ class Run:
         return gone
 
     def simulator(self):
-        self.leftovers()
-        device =(f"com.apple.CoreSimulator.SimDeviceType.{self.device}", DEVICE[1]) if self.device else DEVICE
+        device = (f"com.apple.CoreSimulator.SimDeviceType.{self.device}", DEVICE[1]) if self.device else DEVICE
         r = self.sh(["xcrun", "simctl", "create", f"hub-e2e-{int(time.time())}", *device], check=True)
         self.udid = r.stdout.strip().splitlines()[-1]
         self.sh(["xcrun", "simctl", "boot", self.udid], check=True)
@@ -200,18 +205,21 @@ class Run:
     def ui(self, test):
         if self.only and test not in self.only:
             raise StopIteration(test)
-        t0 = time.time()
+        t0, ran = time.time(), os.path.join(self.tmp, "ran")   # its logs and results: tens of megabytes a step, kept by nobody
         try:
             # one device for all the steps (a parallel run would clone it: the pairing, the pushes elsewhere)
             r = self.sh(["xcodebuild", "test-without-building", "-xctestrun", self.xctestrun, "-destination",
-                         f"id={self.udid}", "-parallel-testing-enabled", "NO", f"-only-testing:AppUITests/HubE2E/{test}"],
+                         f"id={self.udid}", "-parallel-testing-enabled", "NO", f"-only-testing:AppUITests/HubE2E/{test}",
+                         "-derivedDataPath", ran],
                         env={**self.links(), "TEST_RUNNER_HUB_E2E_DIR": self.tmp,
                              **getattr(self, "env_extra", {})}, timeout=self.ui_timeout)
         except subprocess.TimeoutExpired:
             self.check(f"ui {test}", False, f"no answer in {self.ui_timeout} s")
             self.leave(test)   # what the app said and showed meanwhile: a step that hangs says nothing else
             raise
-        self.log(f"ui {test}: {round(time.time() - t0)} s")
+        finally:
+            shutil.rmtree(ran, ignore_errors=True)
+        self.log(f"ui {test}: {round(time.time() - t0)} s, {macroom.say(macroom.free())}")
         ok = r.returncode == 0 and "** TEST EXECUTE SUCCEEDED **" in r.stdout
         failures = [l.strip() for l in (r.stdout + r.stderr).splitlines()
                     if "HubE2E.swift:" in l or "XCTAssert" in l or "error:" in l][:12]
