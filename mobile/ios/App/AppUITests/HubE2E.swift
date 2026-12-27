@@ -617,7 +617,7 @@ final class HubE2E: XCTestCase {
         app.activate()   // back at once: the listeners stay open, only the script is missing
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "the app in front again")
         for _ in 0..<60 where FileManager.default.fileExists(atPath: "\(dir)/cut-script") { Thread.sleep(forTimeInterval: 0.25) }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: "\(dir)/cut-script"), "a script was lost")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: "\(dir)/cut-script"), "a script was lost and the page asked again")
         XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 30), "the page came again by itself")
         back()
     }

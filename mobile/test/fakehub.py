@@ -435,15 +435,32 @@ def held_file(conn, d, line):
         open(os.path.join(d, "held-files"), "w").close()
     while line.startswith(b"GET /static/") and os.path.exists(files):
         time.sleep(0.25)
-    # <dir>/cut-script: the next script is answered 502, once, as a relay answers when the way broke (a file lost on the
-    # way; one cut with no answer the phone's proxy asks for again by itself)
-    cut = os.path.join(d, "cut-script")
-    if re.match(rb"^GET /static/\S+\.js ", line) and os.path.exists(cut):
-        os.remove(cut)
+    if cut_script(d, line):
         log_request(d, line.decode(errors="replace") + " lost", "502")
         conn.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         return False
     return True
+
+
+def cut_script(d, line):
+    """<dir>/cut-script: the next script is lost on the way for this load of the page, answered 502 as a relay answers when
+    the way broke (one cut with no answer the phone's proxy asks for again by itself): every ask of it, the page's preload
+    and its import alike. The document asked again ends it, and the mark goes."""
+    cut = os.path.join(d, "cut-script")
+    if not os.path.exists(cut):
+        return False
+    with open(cut) as f:
+        which = f.read()
+    if which and re.match(rb"^GET /(\?\S*)? HTTP", line):
+        os.remove(cut)
+        return False
+    if not re.match(rb"^GET /static/\S+\.js ", line):
+        return False
+    path = line.split()[1].decode()
+    if not which:
+        with open(cut, "w") as f:
+            f.write(path)
+    return which in ("", path)
 
 
 def whole(conn, up, line, d, fixed, keepable=True):
