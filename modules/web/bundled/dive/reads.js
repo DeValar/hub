@@ -95,9 +95,10 @@ const task = (d) => `${d.state}, ${ago(d.since)}: ${cut(d.words || d.context, 20
 const long = (all) => { const got = all.filter((w) => w.length > 2); return got.length ? got : all; };
 const stems = (words) => long(plain(words || "").split(" ").filter(Boolean)).map((w) => w.slice(0, Math.max(4, w.length - 2)));
 // a word in a session's name is worth more than one in its texts. A short one counts only as a whole word ("CI" is not in
-// "pricing"), and in a writing without spaces, or with endings joined to words of two letters (Korean), — wherever it stands
-const found = (w, name, all) => (/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/u.test(w) ? (name.includes(w) ? 3 : all.includes(w) ? 1 : 0)
-  : w.length < 3 ? (` ${name} `.includes(` ${w} `) ? 3 : all.includes(` ${w} `) ? 1 : 0) : name.includes(w) ? 3 : all.includes(` ${w}`) ? 1 : 0);
+// "pricing"), and in a writing without spaces — wherever it stands; in Korean a word has two letters and its
+// endings are joined to it: found by its beginning, as the long ones are
+const found = (w, name, all) => (/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u.test(w) ? (name.includes(w) ? 3 : all.includes(w) ? 1 : 0)
+  : w.length < (/\p{sc=Hangul}/u.test(w) ? 2 : 3) ? (` ${name} `.includes(` ${w} `) ? 3 : all.includes(` ${w} `) ? 1 : 0) : name.includes(w) ? 3 : all.includes(` ${w}`) ? 1 : 0);
 // when it last did something: an executor may have said nothing to anybody
 const lately = (s) => Math.max(s.gist?.ts || 0, s.out_head_ts || 0, s.away?.ts || 0, ["working", "waiting"].includes(s.status) ? s.since || 0 : 0) || s.since || 0;   // going to sleep is nothing done
 function sessions({ words, state, minutes }) {
