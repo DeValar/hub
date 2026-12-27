@@ -532,7 +532,7 @@ final class HubE2E: XCTestCase {
     /// still on their way (the stand's hold-files) when the proxy's listeners close. Back in front it was a black window
     /// for good; it must be loaded again by itself.
     func test4nAPageCaughtReloadingComesAgain() throws {
-        let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
+        let dir = try XCTUnwrap(env["HUB_E2E_DIR"]), held = "\(dir)/held-files"
         app.launchEnvironment["HUB_E2E_RELOAD_LEAVING"] = "1"
         defer {
             app.launchEnvironment["HUB_E2E_RELOAD_LEAVING"] = nil
@@ -540,16 +540,21 @@ final class HubE2E: XCTestCase {
         }
         launch()
         openHub()
-        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 60), "the page drawn")
-        Thread.sleep(forTimeInterval: 3)
-        try "".write(toFile: "\(dir)/hold-files", atomically: true, encoding: .utf8)
-        XCUIDevice.shared.press(.home)
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        XCTAssertTrue(springboard.wait(for: .runningForeground, timeout: 10), "the home screen")
-        Thread.sleep(forTimeInterval: 5)   // the listeners are closed 1.5 s after the app left
-        try? FileManager.default.removeItem(atPath: "\(dir)/hold-files")
-        app.activate()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "the app in front again")
+        try? FileManager.default.removeItem(atPath: held)
+        // on a slow machine the listeners close before the new document asked for its files: not the case yet, once more
+        for _ in 0..<4 where !FileManager.default.fileExists(atPath: held) {
+            XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 60), "the page drawn")
+            Thread.sleep(forTimeInterval: 3)
+            try "".write(toFile: "\(dir)/hold-files", atomically: true, encoding: .utf8)
+            XCUIDevice.shared.press(.home)
+            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            XCTAssertTrue(springboard.wait(for: .runningForeground, timeout: 10), "the home screen")
+            Thread.sleep(forTimeInterval: 5)   // the listeners are closed 1.5 s after the app left
+            try? FileManager.default.removeItem(atPath: "\(dir)/hold-files")
+            app.activate()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "the app in front again")
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: held), "the page's files were on their way as the app left")
         XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 30), "the page came again by itself")
         shot("caught-reloading")
         back()
@@ -574,7 +579,8 @@ final class HubE2E: XCTestCase {
         XCTAssertTrue(springboard.wait(for: .runningForeground, timeout: 10), "the home screen")
         app.activate()   // back at once: the listeners stay open, only the script is missing
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "the app in front again")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: "\(dir)/cut-script"), "a script was cut")
+        for _ in 0..<60 where FileManager.default.fileExists(atPath: "\(dir)/cut-script") { Thread.sleep(forTimeInterval: 0.25) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: "\(dir)/cut-script"), "a script was lost")
         XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 30), "the page came again by itself")
         back()
     }

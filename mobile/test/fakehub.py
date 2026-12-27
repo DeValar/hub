@@ -373,7 +373,7 @@ def one(conn, head, rest, port, ports, pairing, d, fixed, direct):
             break
         rest += part
     stream = port == ports["web"] and lines[0].startswith(b"GET /api/stream")
-    if not held(d, lines[0], port == ports["web"], stream):
+    if not held(conn, d, lines[0], port == ports["web"], stream):
         return False
     up = socket.create_connection(("127.0.0.1", port))
     try:
@@ -403,7 +403,7 @@ def one(conn, head, rest, port, ports, pairing, d, fixed, direct):
         up.close()
 
 
-def held(d, line, web, stream):
+def held(conn, d, line, web, stream):
     """What the stand's marks in DIR do to a request before it goes to the page server: it waits, or (False) it is cut."""
     # <dir>/drop-sends: a message to the hub is cut with no answer while the mark is there (no way to the hub for the
     # owner's words; the page itself still comes) — the phone app's outbox keeps them
@@ -423,20 +423,25 @@ def held(d, line, web, stream):
     if web and re.match(rb"^GET /(\?\S*)? HTTP", line):
         while os.path.exists(hold):
             time.sleep(0.25)
-    return not web or held_file(d, line)
+    return not web or held_file(conn, d, line)
 
 
-def held_file(d, line):
+def held_file(conn, d, line):
     """The same for the page's own files."""
-    # <dir>/hold-files: scripts and styles wait while the mark is there (a page caught between its document and its files)
+    # <dir>/hold-files: scripts and styles wait while the mark is there (a page caught between its document and its files);
+    # <dir>/held-files says that one does
     files = os.path.join(d, "hold-files")
+    if line.startswith(b"GET /static/") and os.path.exists(files):
+        open(os.path.join(d, "held-files"), "w").close()
     while line.startswith(b"GET /static/") and os.path.exists(files):
         time.sleep(0.25)
-    # <dir>/cut-script: the next script is cut with no answer, once (a file lost on the way)
+    # <dir>/cut-script: the next script is answered 502, once, as a relay answers when the way broke (a file lost on the
+    # way; one cut with no answer the phone's proxy asks for again by itself)
     cut = os.path.join(d, "cut-script")
     if re.match(rb"^GET /static/\S+\.js ", line) and os.path.exists(cut):
         os.remove(cut)
-        log_request(d, line.decode(errors="replace") + " dropped", "-")
+        log_request(d, line.decode(errors="replace") + " lost", "502")
+        conn.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         return False
     return True
 

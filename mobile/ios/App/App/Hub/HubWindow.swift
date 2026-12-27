@@ -572,7 +572,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     /// The page: loaded (again after "Try again").
     func start() {
         loading.loading()
-        restore.afresh()
+        restore.startOver()
         guard let secret = hub.launchSecret else {
             load(hub.start)
             return
@@ -850,6 +850,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
             host?.setNeedsStatusBarAppearanceUpdate()
         }
         if Self.pageMenus { web?.configuration.userContentController.removeScriptMessageHandler(forName: "hubSwitch", contentWorld: .page) }
+        restore.forgetAll()
         web?.stopLoading()
         web?.navigationDelegate = nil
         web?.uiDelegate = nil
@@ -945,9 +946,9 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     static let keptFor: TimeInterval = 15
 
     private func keptShown(since: Date) {
-        guard loading.stage == .loading, Date().timeIntervalSince(since) < Self.keptFor else { return }
+        guard loading.stage == .loading, !restore.emptying, Date().timeIntervalSince(since) < Self.keptFor else { return }
         web.evaluateJavaScript(Self.keptProbe) { [weak self] v, _ in
-            guard let self, self.loading.stage == .loading else { return }
+            guard let self, self.loading.stage == .loading, !self.restore.emptying else { return }
             if v as? Bool == true {
                 NSLog("HubTiming kept screen %d ms", Int(Date().timeIntervalSince(since) * 1000))
                 self.loading.ready()

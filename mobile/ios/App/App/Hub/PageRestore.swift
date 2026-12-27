@@ -32,6 +32,7 @@ final class PageRestore {
     func forgetAll() {
         lost.removeAll()
         caught = false
+        startOver()
     }
 
     func processEnded(_ webView: WKWebView) {
@@ -70,6 +71,10 @@ final class PageRestore {
         lost.remove(ObjectIdentifier(webView))   // a page is there
         guard let window, webView === window.web else { return }
         if navigation === ours { ours = nil }
+        if emptying {   // the page a load of ours replaces in a moment: it takes no screen away and gets none
+            if navigation === againNav { againGen += 1 }
+            return
+        }
         // its document came after the listeners closed: its files will not. The hub's page only: a picture or a video of the
         // hub's has no files to miss, and no state to wait for on the return
         if !reachable, LinkPolicy.isPage(webView.url?.absoluteString) { caught = true }
@@ -153,17 +158,24 @@ final class PageRestore {
     private var deadOnce = false
     private var ours: WKNavigation?   // the load this class started last, until its document came
 
-    /// The page is there, or asked for by the person ("Try again"): the next lost script has its own second load.
+    /// The page is there: the next lost script has its own second load.
     func afresh() {
         deadOnce = false
         ours = nil
     }
 
+    /// The window loads the page itself, at the open or by "Try again": a load of ours a moment away gives way to it.
+    func startOver() {
+        anewGen += 1
+        emptying = false
+        afresh()
+    }
+
     /// Whose end the window was told: nil — of a page that a load of ours is already replacing.
-    func finished(_ navigation: WKNavigation!) -> Int? { ours == nil || navigation === ours ? backGen : nil }
+    func finished(_ navigation: WKNavigation!) -> Int? { !emptying && (ours == nil || navigation === ours) ? backGen : nil }
 
     /// The page whose end was `seen` is still the window's: no newer load began since.
-    func current(_ seen: Int?) -> Bool { seen == backGen && ours == nil }
+    func current(_ seen: Int?) -> Bool { seen == backGen && ours == nil && !emptying }
 
     /// Loaded once more, under the same loading screen, or on the return when the app is in the background. -> false: it
     /// was already: the window waits, "Try again" last.
@@ -176,9 +188,30 @@ final class PageRestore {
             return true
         }
         cover(window)
-        ours = web.load(URLRequest(url: page))
+        anew(web, page)
         return true
     }
+
+    /// The hub's page loaded by this class: WebKit's memory of files first of all empty. The files a page was still asking
+    /// for as it went stay there as asked for, and the next document gets their failure for its own: without its scripts
+    /// again, a load right after it too (seen on the simulator: the very files that were on their way, every time).
+    private func anew(_ web: WKWebView, _ page: URL) {
+        anewGen += 1
+        let gen = anewGen
+        emptying = true
+        web.stopLoading()   // nothing of the page that goes comes in between
+        web.configuration.websiteDataStore.removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast) { [weak self, weak web] in
+            guard let self, let web, gen == self.anewGen else { return }   // the window went, or a newer load goes instead
+            self.emptying = false
+            guard self.reachable || self.window?.hub.direct == true else {   // the app left meanwhile: on the return
+                self.lost.insert(ObjectIdentifier(web))
+                return
+            }
+            self.ours = web.load(URLRequest(url: self.lastPage ?? page))   // where it went meanwhile, if it did
+        }
+    }
+    private var anewGen = 0
+    private(set) var emptying = false   // a load of ours is a moment away: whatever ends now is of the page it replaces
 
     private var backGen = 0
     private var backWatching = false
@@ -208,7 +241,7 @@ final class PageRestore {
             // on its way too: its watch and its time start anew, those of the load before it end
             if [.loading, .state, .ready].contains(window.loading.stage) { cover(window) }
             deadOnce = false
-            ours = w.load(URLRequest(url: page))
+            anew(w, page)
         } else if w.url != nil {
             w.reload()
         } else if w === window.web {   // a web view that lost its process before its first page has nothing to reload
