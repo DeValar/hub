@@ -95,7 +95,7 @@ class Number(Case):
         self.executor()
         word = self.owner_word()
         self.another(word)
-        mine = self.another(word, done=True)
+        mine = self.another(word)
         docs = self.another(word, raiser="docs", done=True)
         self.takes(mine, "--about", word, "again")
         self.setUp()
@@ -105,6 +105,13 @@ class Number(Case):
         docs = self.another(word, raiser="docs", done=True)
         self.takes(hubs, "--about", word, "again", me="hub")
         self.assertNotEqual(hubs, docs)
+
+    def test_an_open_task_of_the_message_before_a_later_closed_one(self):
+        self.executor()
+        word = self.owner_word()
+        opened = self.another(word)
+        self.another(word, done=True)
+        self.takes(opened, "--about", word, "again")
 
     def test_the_hub_and_the_owner_name_anyones_task(self):
         for me in ("hub", None):
@@ -118,6 +125,7 @@ class Number(Case):
 
     def test_without_the_text_as_with_a_task_number(self):
         task = self.executor()
+        self.close(task["id"])
         self.ev("session.stop_requested", "maps-ci", **OWNER)
         r, got = self.wake("--about", task["message"], me=None)
         self.assertEqual((r.returncode, [e["type"] for e in got]), (0, ["session.wake_requested"]), r.stderr)
@@ -127,6 +135,7 @@ class Number(Case):
 class Refused(Case):
     def test_a_word_or_nothing_is_not_the_text(self):
         task = self.executor()
+        self.close(task["id"])
         for args in (["--about", "again", "please"], ["--about"], ["--about", "x9", "again"], ["--about", "--file", "-"],
                      ["--about", "m99999", "again"]):
             for me in ("notes", "hub", None):
@@ -140,6 +149,22 @@ class Refused(Case):
         self.assertIn(f"<{own['id']}>", why)
         self.assertNotIn(theirs, why)
         self.assertIn("no task from you", self.refuses("--about", own["message"], "again", me="api-x"))
+
+    def test_the_hub_is_not_offered_a_handed_in_task_of_another_raiser(self):
+        # the core would run the wake without the task: the result reaches neither its raiser nor the hub
+        task = self.executor()
+        for me in ("hub", None):
+            self.assertNotIn(task["id"], self.refuses("--about", task["message"], "again", me=me))
+        self.close(task["id"])
+        self.takes(task["id"], "--about", task["message"], "again", me="hub")
+
+    def test_a_removed_executor_is_named_not_its_raiser(self):
+        task = self.executor()
+        self.st["sessions"]["maps-ci"]["state"] = "removed"
+        from core import taskabout
+        with self.assertRaises(SystemExit) as why:
+            taskabout.wake_ref(lambda: self.st, "maps-ci", [task["message"], "again"], "notes")
+        self.assertIn("maps-ci is removed", str(why.exception))
 
     def test_a_dropped_spec_is_not_offered(self):
         task = self.executor()

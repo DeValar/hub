@@ -1,5 +1,6 @@
 """Resolve a session's --about before accepting its letter and keep the reply on that task."""
 import re
+import sys
 
 from core import executors, i18n, machines
 from core.coretext import T
@@ -84,10 +85,12 @@ def _wakeable(st, name, me):
 
 
 def _returns(st, d):
-    """The owner or the hub can wake for this task of another raiser: a closed one only while that raiser is there."""
+    """The owner or the hub can wake for this task of another raiser: an open one, or a closed one while that raiser is
+    there. Not one handed in and not closed: the core ties such a turn to the task only for its raiser
+    (delegations._followup), the result would reach nobody."""
     from core import reducer
     raiser = st["sessions"].get(d.get("for_session") or "") or {}
-    return d["state"] in (*OPEN, "replied", "stopped", "spec") or reducer._reopens(d) and raiser.get("state") not in GONE
+    return d["state"] in OPEN or reducer._reopens(d) and raiser.get("state") not in GONE
 
 
 def wake_ref(state, to, words, me):
@@ -95,20 +98,25 @@ def wake_ref(state, to, words, me):
     message number named, or None). dN goes as it is, the core checks it. The core's wake knows only dN, so mN is
     looked up here; anything else ends the command: left in the text, it woke the session without the task, and the
     turn's result reached nobody. state: a function, the journal is read only when it is needed."""
-    from core import identity
     ref = words[0] if words else ""
     if re.fullmatch(r"d\d+", ref):
         return ref, words[1:], None
     st = state()
-    name = identity.resolve(st, to)
-    if not name:
-        raise SystemExit(identity.unknown(st, to))
+    name = _woken(st, to)
     own, others = _wakeable(st, name, me)
     named = [d for d in own if _matches(d, ref)] or [d for d in others if _matches(d, ref)]
     if not named:
         raise SystemExit(_no_such(st, name, me, ref[:40], own or others))
-    did = named[-1]["id"]
+    # an open or handed-in one first, as for hub send (_find): a closed one goes back to work only when it is meant
+    did = ([d for d in named if d["state"] != "done"] or named)[-1]["id"]
     return did, words[1:], i18n.t("cli.session.wake_about_found", name=name, ref=ref, task=did)
+
+
+def _woken(st, to):
+    from core import identity
+    if (st["sessions"].get(to) or {}).get("state") == "removed":   # resolve would give whoever raised it
+        raise SystemExit(i18n.t("cli.send.to_removed", name=to))
+    return identity.resolve(st, to) or sys.exit(identity.unknown(st, to))
 
 
 def _no_such(st, name, me, ref, tasks):

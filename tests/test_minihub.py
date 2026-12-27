@@ -2084,7 +2084,7 @@ class Review3Cli(Delegating):
     def test_about_without_a_task_id_is_refused(self):
         sub = self.asleep()
         for args in (["--about", "finish", "tests"], ["--about"]):
-            r, got = self.hub_cli("session", "wake", "notes-ci", *args)
+            r, got = self.hub_cli("session", "wake", "notes-ci", *args, me="notes")
             self.assertNotEqual(r.returncode, 0)
             self.assertEqual(got, [])
             self.assertIn(f"--about <{sub}>", r.stderr)
