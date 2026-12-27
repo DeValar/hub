@@ -15,10 +15,12 @@ export function tree(adb) {
  * every test after it would wait for an app that is not on the screen — the app starts anew at its list, so that one red
  * stays one. A step inside a test is left alone: the test itself is still going.
  */
-export const anewAfterRed = ({ skip, adb, relaunch, until, windowPage, backToList }) => async (t) => {
+export const anewAfterRed = ({ skip, adb, sleep, relaunch, until, windowPage, backToList }) => async (t) => {
   if (skip || t.passed || t.fullName !== t.name) return;
   try {
     adb("shell", "cmd", "statusbar", "collapse");
+    adb("shell", "input", "keyevent", "KEYCODE_HOME");
+    await sleep(6000);   // what the shell has just saved (the hub paired a moment ago) reaches the disk before it is stopped
     await relaunch();
     await until("the only hub's window", windowPage, 15000).catch(() => "");   // it opens by itself
     await backToList();

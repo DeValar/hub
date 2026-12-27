@@ -184,7 +184,7 @@ after(() => {
   if (SERIAL && hubPort) { try { adb("reverse", "--remove", `tcp:${hubPort}`); } catch { /* gone */ } }
 });
 
-afterEach((t) => phone.anewAfterRed({ skip, adb, relaunch, until, windowPage, backToList })(t));
+afterEach((t) => phone.anewAfterRed({ skip, adb, sleep, relaunch, until, windowPage, backToList })(t));
 
 test("pairing by a link asks first, then pairs over the pinned channel", { skip, timeout: 120000 }, async () => {
   // the audit (08.12): a pairing link of the app's own scheme from outside is not taken — any app may claim a scheme

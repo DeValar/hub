@@ -15,12 +15,13 @@ test("a screen's dump written before uiautomator was killed is taken; one not wr
 
 test("the app starts anew after a red test alone: not after a green one, not for a step inside a test", async () => {
   const did = [];
-  const after = (skip) => anewAfterRed({ skip, adb: () => did.push("shade"), relaunch: async () => did.push("start"),
+  const after = (skip) => anewAfterRed({ skip, adb: (...a) => did.push(a.at(-1)),
+    sleep: async (ms) => did.push(ms >= 5000 ? "saved" : "too soon"), relaunch: async () => did.push("start"),
     until: async (_, fn) => fn(), windowPage: async () => "", backToList: async () => did.push("list") });
   await after(false)({ name: "a", fullName: "a", passed: true });
   await after(false)({ name: "step", fullName: "a > step", passed: false });
   await after("no emulator")({ name: "a", fullName: "a", passed: false });
   assert.deepEqual(did, []);
   await after(false)({ name: "a", fullName: "a", passed: false });
-  assert.deepEqual(did, ["shade", "start", "list"]);
+  assert.deepEqual(did, ["collapse", "KEYCODE_HOME", "saved", "start", "list"]);
 });

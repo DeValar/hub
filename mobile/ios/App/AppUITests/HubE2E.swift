@@ -806,8 +806,8 @@ final class HubE2E: XCTestCase {
         noBar("the hello on its way")
         XCTAssertTrue(plates.exists, "the skeleton while the hello is on its way")
         shot("loading-\(theme)-1-connecting")
-        // the page's stream held a while (a big hub's first state, megabytes through the channel): its files come and
-        // its skeleton stands, no screen over it, then the list comes
+        // the page's stream held a while (a big hub's first state, megabytes through the channel): the stand's page opens on
+        // a chat, which has no skeleton of its own, so the window's plates stay until that state (HubWindow.drawnProbe)
         try "10".write(toFile: "\(dir)/slow-stream", atomically: true, encoding: .utf8)
         try mark("release")
         Thread.sleep(forTimeInterval: 3)
