@@ -68,7 +68,7 @@ class TheMacsDisk(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(platforms.current.rmtree, self.tmp)
         for p in (mock.patch.object(tempfile, "tempdir", self.tmp),
-                  mock.patch.object(macroom.os, "kill", lambda pid, sig: self.killed.append((pid, sig)))):
+                  mock.patch.object(macroom, "_running", dict)):
             p.start()
             self.addCleanup(p.stop)
 
@@ -88,18 +88,32 @@ class TheMacsDisk(unittest.TestCase):
                 else:
                     self.assertRaisesRegex(RuntimeError, "not started", macroom.enough, self.log)
 
-    def test_the_folder_and_the_servers_of_a_run_cut_short_go_and_nothing_else(self):
-        cut, mine, other = self.folder("hub-ios-e2e-cut"), self.folder("hub-ios-e2e-mine"), self.folder("maps-1")
+    def test_what_a_run_cut_short_left_goes_and_nothing_else(self):
+        cut, mine, other, kept = (self.folder(n) for n in ("hub-ios-e2e-cut", "hub-ios-e2e-mine", "maps-1", "hub-ios-e2e-kept"))
+        macroom.keep(kept)
         macroom.remember(cut, 101, ["/x/python3", "-m", "modules.web.server"])
         macroom.remember(cut, 102, ["/x/python3", "/x/fakehub.py", "--listen", "127.0.0.1:1"])   # its pid is another program's now
         macroom.remember(mine, 103, ["/x/python3", "-m", "modules.files.server"])
-        now = {101: "/y/Python -m modules.web.server", 102: "/usr/bin/vim notes", 103: "/y/Python -m modules.files.server"}
-        with mock.patch.object(macroom, "_command", now.get):
+        running = {101: "/y/Python -m modules.web.server", 102: "/usr/bin/vim notes", 103: "/y/Python -m modules.files.server",
+                   104: f"xcodebuild build-for-testing -derivedDataPath {os.path.join(cut, 'dd')}", os.getpid(): os.path.join(cut, "x")}
+        with mock.patch.object(macroom, "_running", lambda: dict(running)), \
+                mock.patch.object(macroom.os, "kill", lambda pid, sig: (self.killed.append((pid, sig)), running.pop(pid))):
             gone = macroom.leftovers(self.log, mine=mine)
-        self.assertEqual(self.killed, [(101, signal.SIGTERM)])
-        self.assertEqual([os.path.exists(d) for d in (cut, mine, other)], [False, True, True])
+        self.assertEqual(self.killed, [(101, signal.SIGTERM), (104, signal.SIGTERM)])
+        self.assertEqual([os.path.exists(d) for d in (cut, mine, other, kept)], [False, True, True, True])
         self.assertEqual(len(gone), 1)
         self.assertEqual(macroom.leftovers(self.log, mine=mine), [])
+
+    def test_a_server_that_went_by_itself_does_not_stop_the_new_run(self):
+        cut = self.folder("hub-ios-e2e-cut")
+        macroom.remember(cut, 101, ["/x/python3", "-m", "modules.web.server"])
+        seen = [{101: "/y/Python -m modules.web.server"}, {}]
+
+        def kill(pid, sig):
+            raise ProcessLookupError(pid)
+        with mock.patch.object(macroom, "_running", lambda: seen.pop(0) if seen else {}), mock.patch.object(macroom.os, "kill", kill):
+            macroom.leftovers(self.log)
+        self.assertFalse(os.path.exists(cut))
 
 
 if __name__ == "__main__":

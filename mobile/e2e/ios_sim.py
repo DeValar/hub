@@ -56,6 +56,7 @@ class Run:
         self.variants = [""]   # the page as it is; "cv" — with content-visibility on the feed's rows (perf.js)
         self.tmp = tempfile.mkdtemp(prefix=macroom.NAME)
         self.procs, self.results, self.udid = {}, [], None
+        macroom.remember_me(self.tmp)
 
     def sh(self, cmd, timeout=600, check=False, env=None, cwd=None):
         r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True, timeout=timeout,
@@ -102,9 +103,6 @@ class Run:
             open(os.path.join(self.tmp, "fakehub.log")).readline())["k"])
 
     def stand(self):
-        self.leftovers()
-        macroom.leftovers(self.log, mine=self.tmp)
-        macroom.enough(self.log)
         self.web, self.files, self.hub_port = free_port(), free_port(), free_port()
         self.token = base64.urlsafe_b64encode(secrets.token_bytes(16)).decode().rstrip("=")
         self.token2 = base64.urlsafe_b64encode(secrets.token_bytes(16)).decode().rstrip("=")   # pairing again
@@ -154,6 +152,9 @@ class Run:
     # ---- the simulator and the app
 
     def build(self):
+        self.leftovers()
+        macroom.leftovers(self.log, mine=self.tmp)
+        macroom.enough(self.log)
         dd = os.path.join(self.tmp, "dd")
         r = self.sh(f"xcodebuild build-for-testing -project App.xcodeproj -scheme AppUITests "
                     f"-destination 'generic/platform=iOS Simulator' -derivedDataPath {dd} "
@@ -829,7 +830,9 @@ class Run:
                 n for n in os.listdir(self.tmp) if n.startswith(("tree-", "shot-"))]:
             if os.path.exists(os.path.join(self.tmp, f)):
                 shutil.copy(os.path.join(self.tmp, f), self.out)
-        if not self.keep:
+        if self.keep:
+            macroom.keep(self.tmp)
+        else:
             shutil.rmtree(self.tmp, ignore_errors=True)
 
 
