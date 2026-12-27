@@ -26,6 +26,8 @@ final class LinkPolicyTests: XCTestCase {
         for c in t["window_open"] as! [[Any]] {
             XCTAssertEqual(LinkPolicy.windowOpen(c[0] as? String, hub), c[1] as! String, "\(c)")
         }
+        for c in t["page"] as! [[Any]] { XCTAssertEqual(LinkPolicy.isPage(c[0] as? String), c[1] as! Bool, "\(c)") }
+        XCTAssertFalse(LinkPolicy.isPage(nil))
         // the page's "Hubs": its own address only, and an app without it refuses the same address like any other scheme
         for c in t["hubs_link"] as! [[Any]] {
             XCTAssertEqual(LinkPolicy.isHubsLink(c[0] as? String), c[1] as! Bool, "\(c)")
@@ -54,6 +56,9 @@ final class ProxyRulesTests: XCTestCase {
         XCTAssertTrue(r.admitted(port: 40001, host: "127.0.0.1:40001", cookie: "x=1; hub_launch=\(secret)"))
         XCTAssertTrue(r.admitted(port: 40002, host: "127.0.0.1:40002", cookie: "hub_launch=\(secret)"))
         XCTAssertFalse(r.admitted(port: 40001, host: "127.0.0.1:40001", cookie: nil))
+        let now = String(repeating: "c", count: 64)   // a secret made since: the one of before opens nothing
+        XCTAssertTrue(r.admitted(port: 40001, host: "127.0.0.1:40001", cookie: "hub_launch=\(now)", secret: now))
+        XCTAssertFalse(r.admitted(port: 40001, host: "127.0.0.1:40001", cookie: "hub_launch=\(secret)", secret: now))
         XCTAssertFalse(r.admitted(port: 40001, host: "127.0.0.1:40001", cookie: "hub_launch=" + String(repeating: "b", count: 64)))
         XCTAssertFalse(r.admitted(port: 40001, host: "127.0.0.1:40001", cookie: "hub_launch="))
         XCTAssertFalse(r.admitted(port: 40001, host: "example.test", cookie: "hub_launch=\(secret)"))

@@ -226,12 +226,7 @@ class LoopbackProxy(
 
     /** The keeper's own GET of the hub's stream, with the page's headers, on the way the proxy takes now. */
     private fun openStream(): StreamKeeper.Hub {
-        val headers = Headers.Builder()
-        for ((k, v) in streamHeaders) {
-            if (k.equals("If-None-Match", true) || k.equals("If-Modified-Since", true) || k.equals("Accept-Encoding", true)) continue
-            headers.addUnsafeNonAscii(k, v)
-        }
-        val request = OkRequest.Builder().url(hubWeb + KEEPER_TARGET).headers(headers.build()).get()
+        val request = OkRequest.Builder().url(hubWeb + KEEPER_TARGET).headers(keeperHeaders(streamHeaders)).get()
             .tag(Silence::class.java, Silence(streamSilence)).build()
         val r = paths?.execute(false, request) ?: client.newCall(request).execute()
         val revoked = try { Answer.revoked(r.code, r.header("Content-Type")) { r.peekBody(4096).string() } }
@@ -479,3 +474,12 @@ class LoopbackProxy(
         }
     }
 }
+
+/** The page's headers on the keeper's own stream. Without its Accept-Encoding: OkHttp then asks for gzip itself and unpacks
+ *  the stream as it comes, frame by frame (KeeperStreamTest). */
+internal fun keeperHeaders(page: List<Pair<String, String>>): Headers = Headers.Builder().apply {
+    for ((k, v) in page) {
+        if (k.equals("If-None-Match", true) || k.equals("If-Modified-Since", true) || k.equals("Accept-Encoding", true)) continue
+        addUnsafeNonAscii(k, v)
+    }
+}.build()

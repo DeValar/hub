@@ -14,7 +14,7 @@ SHOTS = os.environ.get("HUB_TEST_SHOTS")
 UP = [{"until": "document.querySelectorAll('#list li[data-s]').length > 1", "ms": 8000},
       {"until": "!!document.querySelector('.live-nav')", "ms": 8000},   # the plugin is up, its item in the ☰ menu
       {"eval": """import('/ext/dive/main.js').then((m) => { window.asked = []; window.told = []; window.gone = [];
-        window.D = m.createDive(m.dive.hub, { ears: () => ({ start: async () => '', hear() {}, stop() {}, ask: async (no, text) => { asked.push([no, text]); return window.unheard || {}; }, tell: (id, text, ok) => told.push([id, text, ok]), drop: (no) => gone.push(no) }) });
+        window.D = m.createDive(m.dive.hub, { ears: () => ({ start: async () => '', hear() {}, stop() {}, ask: async (no, text, ctx) => { window.sees = ctx; asked.push([no, text]); return window.unheard || {}; }, tell: (id, text, ok) => told.push([id, text, ok]), drop: (no) => gone.push(no) }) });
         window.phrase = (text) => { D.hear.speech(true); D.hear.live(text); D.hear.speech(false); D.hear.final(text); };
         window.plan = async (...steps) => { const no = asked.at(-1)[0], last = { ignore: '-', clarify: '?' };
           for (const [tool, id, from] of steps) { if (last[tool]) return D.hear.answer({ no, text: last[tool] }); await D.hear.call({ no, id: 'x', tool, args: { to: 'hub', id, from } }); }

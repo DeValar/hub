@@ -47,6 +47,16 @@ class LinkPolicyTest {
     }
 
     @Test
+    fun thePageAndItsSignInAreCoveredWhenTheyReloadAPictureIsNot() {
+        val cases = table.getJSONArray("page")
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONArray(i)
+            assertEquals(c.toString(), c.getBoolean(1), LinkPolicy.isPage(c.getString(0)))
+        }
+        assertEquals(false, LinkPolicy.isPage(null))
+    }
+
+    @Test
     fun theHubsLinkIsTheCardsOwnAddressOnlyAndAnEarlierAppRefusesItLikeAnyScheme() {
         val cases = table.getJSONArray("hubs_link")
         for (i in 0 until cases.length()) {

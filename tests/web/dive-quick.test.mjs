@@ -8,10 +8,10 @@ import { createSounds } from "../../modules/web/bundled/dive/sounds.js";
 const book = (lang) => JSON.parse(readFileSync(new URL(`../../i18n/${lang}.json`, import.meta.url)));
 const make = (lang) => { const all = book(lang), t = (k) => all[k] ?? k; return createQuick(t, createSounds(t)); };
 // other languages' texts lie with the build that has the ears
-const cases = {}, talk = {}, names = {}, controls = {};
+const cases = {}, talk = {}, retold = {}, names = {}, controls = {};
 for (const at of ["../data/dive-phrases.json", "../../embed/icons8/tests/dive-phrases.json"].map((x) => new URL(x, import.meta.url)).filter(existsSync)) {
   const got = JSON.parse(readFileSync(at));
-  Object.assign(cases, got.cases); Object.assign(talk, got.talk); Object.assign(names, got.names); Object.assign(controls, got.controls);
+  Object.assign(cases, got.cases); Object.assign(talk, got.talk); Object.assign(retold, got.retold); Object.assign(names, got.names); Object.assign(controls, got.controls);
 }
 const world = (lang) => { const b = book(lang), s = b["web.dive.to_settings"], plugins = b["web.settings.tab.plugins"];
   return { places: [...names[lang].map((n) => ({ id: n, names: [n], session: true })), { id: "to-settings", names: [s] }, { id: "to-schedule", names: [b["web.dive.to_schedule"]] }, { id: "set-plugins", names: [plugins, `${s} ${plugins}`] }], controls: controls[lang] }; };
@@ -37,6 +37,10 @@ test("the nearest name when nothing was clear: one far ahead is it, talk names n
   // "dev" is a part of three names and nobody's own
   assert.equal(quick.near("open Jivu", items).includes("jira"), true);
   assert.equal(quick.near("open Jivu", items).some((x) => x.endsWith("-dev")), false);
+  // the words of the question itself sound like a name: they name nobody, the words after them do
+  const near = quick.near("how is the jirra going", [...items, { id: "howis", names: ["howis"] }]);
+  assert.deepEqual([near.includes("jira"), near.includes("howis")], [true, false]);
+  assert.equal(quick.near("what did status say", [...items, { id: "status", names: ["status"] }]).includes("status"), true);   // called exactly that
   assert.deepEqual(quick.read("open dive", { places: items }).ids, ["dive-look", "dive-core"]);
   // of two about as near, the one the person works with
   assert.equal(createSounds(t).rank("report", [{ id: "a", names: ["old-reports"], idle: true }, { id: "b", names: ["new-reports"] }])[0].id, "b");
@@ -72,6 +76,7 @@ test("only somebody's words retold are taken for a talk nearby by the page itsel
   const quick = make("en"), ru = make("ru");
   for (const text of ["He said: \"Open the settings\"", "Then she asked to open billing", "I was told open maps", "I heard him say open maps yesterday"]) assert.equal(quick.retold(text), true, text);
   for (const text of ["What is mum doing?", "What did she say?", "Why?", "Open maps", "Ask billing what he said about the refunds", "Open the one where he said it is done", "Mum, I will call you back", "I said open maps", "Hey hub, she asked to open billing"]) assert.equal(quick.retold(text), false, text);
+  for (const [lang, texts] of Object.entries(retold)) for (const text of texts) assert.equal(make(lang).retold(text), true, text);
   // said once more with "I said" before it, a request is the same request
   assert.deepEqual(["I said open maps", "Open maps", "Go back I said"].map((x) => told(quick.read(x, world("en")))), ["open maps", "open maps", "back"]);
   const again = book("ru")["web.dive.say_repeat"].split("|");

@@ -35,6 +35,18 @@ The app reads it with one probe, the same text in both windows (`mobile/test/sta
 A value the app does not know lifts its screen as `ok` does: phones keep their builds, so a new value can only mean
 "the page is there"; waiting is `""` and `off` only.
 
+### When the page reloads itself
+
+A page behind the hub (another version of its files or of the hub) does not reload while the person sees it
+(`modules/web/static/js/quietreload.js`): a window keeps the last picture of a reloading page and scrolls it with nobody to
+draw what comes. Nor at its start: it draws the hub first, the new files take seconds on a slow way. Only a page whose
+cache lost some of its files, so that they came from the hub of today, loads itself anew at once, once per version, and
+one whose plugin was switched off or removed: its code goes only with the page. Any other
+waits until it is hidden and the hub answers, or for a press on its banner; then a still plate covers the page before it
+goes.
+A page that reloads itself anyway (an earlier hub's, the sign-in, a plugin) gets the app's loading screen over it from the
+moment its new document came until it says its state, as at the open; earlier builds left its last picture.
+
 ### For earlier builds of the app and earlier hubs
 
 Before `data-hub-state` the app read the page's marks: the sign-in form (`form[action="/signin"]`), the connection mark

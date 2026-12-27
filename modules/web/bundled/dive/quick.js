@@ -71,6 +71,7 @@ export function createQuick(t, sounds) {
     return what.length && !without(left, extra.sort((a, b) => b.length - a.length)) ? what : null;
   }
   const asks = `${EN_ASK}|${t("web.dive.say_ask")}`.split("|").filter((x) => x.includes("*")).map((x) => x.split("*").map(plain)).sort((a, b) => b.join("").length - a.join("").length);
+  const asking = new Set(asks.flat().join(" ").split(" "));   // the words questions are made of
   // the session a plain question is about; its words are all known and its name is near enough
   // people nearby ask each other the same: a session asleep for days counts only by its whole name
   const awake = (text, items) => items.filter((x) => x.session && (!x.idle || x.names.some((n) => ` ${text} `.includes(` ${plain(n)} `))));
@@ -179,7 +180,7 @@ export function createQuick(t, sounds) {
       const p = polite(plain(text), words.hey), has = (list) => list.some((w) => ` ${p} `.includes(` ${w} `));
       const who = words.one.some((w) => p.startsWith(w + " "));   // "which session mended the relay": the name itself is asked for
       if (!has(words.what) || head(p, words.reply) || has(words.tell) || has(words.open) || has(words.find) || has(words.press)) return "";
-      const asking = new Set(asks.flat().join(" ").split(" ")), all = p.split(" ").filter((w) => !asking.has(w)), out = new Map(), near = awake(p, items);
+      const all = p.split(" ").filter((w) => !asking.has(w)), out = new Map(), near = awake(p, items);
       for (let i = 0; i < all.length; i++) for (const n of [1, 2, 3]) {
         const part = all.slice(i, i + n);
         if (part.length < n || part.join("").length < 4 || part.some((w) => words.what.includes(w))) continue;
@@ -201,7 +202,9 @@ export function createQuick(t, sounds) {
       const said = plain(text).split(" ").slice(0, 8), out = new Set();
       for (let i = 0; i < said.length; i++) for (const n of [1, 2]) {
         const part = said.slice(i, i + n);
-        if (part.length === n && part.join("").length > 3) { const [first] = sounds.rank(part.join(" "), items); if (first?.score >= 0.6) out.add(first.id); }
+        // the words of a question sound like names too, and stand in every other question: "how is" names nobody, unless a
+        // session is called exactly that
+        if (part.length === n && (!part.every((w) => asking.has(w)) || items.some((x) => x.names.some((name) => plain(name) === part.join(" ")))) && part.join("").length > 3) { const [first] = sounds.rank(part.join(" "), items); if (first?.score >= 0.6) out.add(first.id); }
       }
       return [...new Set([...this.guess(text, items, 4), ...out])].slice(0, 5);
     },

@@ -118,7 +118,7 @@ class HubViewPlugin : Plugin() {
     /** A live window of this hub opened the same way: on the screen at once. -> false when there is none. */
     private fun again(call: PluginCall, id: String, sig: String): Boolean {
         val e = live[id] ?: return false
-        if (e.sig != sig || !e.ready) return false
+        if (e.sig != sig || !(e.ready || e.window.reloading)) return false
         bringUp(e, call)
         call.getString("to")?.let { e.window.go(it) }
         com.icons8.hub.mobile.push.Pushes(activity).clearHub(id)
@@ -638,7 +638,7 @@ class HubViewPlugin : Plugin() {
         val e = live[id]
         if (e != null) {
             if (shown === e) shown = null
-            if (!e.ready || keepsNothing() || why !in KEEP && !why.startsWith("switch:")) end(e, why)
+            if (!(e.ready || e.window.reloading) || keepsNothing() || why !in KEEP && !why.startsWith("switch:")) end(e, why)
         }
         if (!quiet) notifyListeners("closed", JSObject().put("id", id).put("why", why))
     }

@@ -523,17 +523,20 @@ final class HubClient {
     func stream(_ target: String, headers: [Header], silence: TimeInterval) throws -> StreamKeeper.Hub {
         let u = try connect(files: false)
         do {
-            try u.write(head(method: "GET", target: target, files: false, headers: headers, bodyLength: nil))
+            try u.write(head(method: "GET", target: target, files: false, headers: headers + [GzipBody.ask], bodyLength: nil))
             u.readFor = silence
             let r = Reader(u)
             let h = try Http.readResponse(r)
             keep(h, files: false, target: target)
             let body = try BodyReader(r, head: h, method: "GET")
+            let next = try GzipBody.reader(encoding: h.header("Content-Encoding")) { try body.next() }
             var revoked = false
             if h.status == 403, h.header("Content-Type")?.hasPrefix("application/json") == true {
-                revoked = ProxyAnswer.revoked((try? body.all(limit: 4096)) ?? Data())
+                var said = Data()
+                while said.count <= 4096, let d = try? next() { said += d }
+                revoked = ProxyAnswer.revoked(said)
             }
-            return StreamKeeper.Hub(status: h.status, next: { try body.next() }, revoked: revoked, close: { u.close() })
+            return StreamKeeper.Hub(status: h.status, next: next, revoked: revoked, close: { u.close() })
         } catch let e as BadRequest {
             u.close()
             throw ChannelFailure(reason: "channel", detail: e.description)

@@ -91,12 +91,19 @@ const tasksOf = (id) => (S.snap?.delegations || []).filter((d) => d.session === 
 const task = (d) => `${d.state}, ${ago(d.since)}: ${cut(d.words || d.context, 200)}`;
 
 // a word of the request is there by its beginning: the endings differ, the same word in another language comes from the model too
-const stems = (words) => plain(words || "").split(" ").filter((w) => w.length > 2).map((w) => w.slice(0, Math.max(4, w.length - 2)));
+// Short words ("CI") only when there are no longer ones: with none left every session would be found
+const long = (all) => { const got = all.filter((w) => w.length > 2); return got.length ? got : all; };
+const stems = (words) => long(plain(words || "").split(" ").filter(Boolean)).map((w) => w.slice(0, Math.max(4, w.length - 2)));
+// a word in a session's name is worth more than one in its texts. A short one counts only as a whole word ("CI" is not in
+// "pricing"), and in a writing without spaces — wherever it stands; in Korean a word has two letters and its
+// endings are joined to it: found by its beginning, as the long ones are
+const found = (w, name, all) => (/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u.test(w) ? (name.includes(w) ? 3 : all.includes(w) ? 1 : 0)
+  : w.length < (/\p{sc=Hangul}/u.test(w) ? 2 : 3) ? (` ${name} `.includes(` ${w} `) ? 3 : all.includes(` ${w} `) ? 1 : 0) : name.includes(w) ? 3 : all.includes(` ${w}`) ? 1 : 0);
 // when it last did something: an executor may have said nothing to anybody
 const lately = (s) => Math.max(s.gist?.ts || 0, s.out_head_ts || 0, s.away?.ts || 0, ["working", "waiting"].includes(s.status) ? s.since || 0 : 0) || s.since || 0;   // going to sleep is nothing done
 function sessions({ words, state, minutes }) {
   const own = stems(words), since = minutes > 0 ? Date.now() / 1000 - minutes * 60 : 0, spoke = (s) => s.gist?.ts || s.out_head_ts || 0;
-  const score = (s) => { const name = plain(s.name), all = ` ${plain([s.name, s.about, gist(s), s.away?.text, s.recap?.text].join(" "))}`; return own.reduce((n, w) => n + (name.includes(w) ? 3 : all.includes(` ${w}`) ? 1 : 0), 0); };
+  const score = (s) => { const name = plain(s.name), all = ` ${plain([s.name, s.about, gist(s), s.away?.text, s.recap?.text].join(" "))} `; return own.reduce((n, w) => n + found(w, name, all), 0); };
   const all = live().filter((s) => (!state || s.status === state || (state === "waiting" && ofWaiting(s))) && (!since || spoke(s) >= since || s.status === "working"))
     .map((s) => [score(s), s]).filter(([n]) => !own.length || n).sort(([a, x], [b, y]) => b - a || lately(y) - lately(x));
   if (!all.length) return "No such sessions.";
@@ -125,8 +132,7 @@ const hub = (args) => HUB[args.what]?.(args).join("\n") || "Nothing.";
 
 async function search({ id, words }) {
   if (!live().some((s) => s.name === id)) return "There is no session with this id.";
-  // short words ("CI", most words of Chinese) only when there are no longer ones
-  const all = (words || "").split(/\s+/).filter(Boolean), long = all.filter((w) => w.length > 2), own = (long.length ? long : all).slice(0, 3), hits = new Map(), end = performance.now() + WAIT;
+  const own = long((words || "").split(/\s+/).filter(Boolean)).slice(0, 3), hits = new Map(), end = performance.now() + WAIT;
   if (!own.length) return "Give the words to look for.";
   // the past comes in portions, the newest first: gone on with until there is enough, all is searched or the time is over
   const one = async (w, tab) => { try { return await portions(w, tab); } catch { return false; } };   // what was found by then stays

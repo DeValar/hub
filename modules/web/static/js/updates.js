@@ -278,6 +278,7 @@ const saysRestart = (c, waiting, testing) => !waiting && !testing && !!c?.ask_re
   && ["applied", "restarting", "shell-ready"].includes(c?.result);
 const checkWaiting = (c) => !!asked && !(c && c.ts * 1000 >= asked);
 let sentRestart = 0;   // when "Restart" of an installed release was pressed: the line says so until the page reloads
+addEventListener("hub-updated", () => { sentRestart = sentToHub = 0; });   // or until the hub came back updated under a page that stays (the phone app, quietreload.js)
 // "Ask the hub to update Claude Code" and "Return" were pressed on this check (onCheck): the line says so and the button
 // waits for a newer check (or the outcome the update process writes)
 let sentClaude = null, sentBack = null;

@@ -1,9 +1,19 @@
 import Capacitor
 import UIKit
+import WebKit
 
 /// The shell's bridge with the app's own plugins: the hub's window (HubView) and pairing (HubPair). They live in the
 /// app target, so they are registered here rather than found as packages.
 final class HubBridgeController: CAPBridgeViewController {
+    override func webView(with frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
+        let w = ShellWebView(frame: frame, configuration: configuration)
+        w.start = { [weak self] in self?.loadWebView() }
+        #if DEBUG
+        w.endForTest()
+        #endif
+        return w
+    }
+
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(HubViewPlugin())
         bridge?.registerPluginInstance(PairPlugin())
@@ -49,6 +59,51 @@ final class HubBridgeController: CAPBridgeViewController {
         UIView.animate(withDuration: LoadingView.fade, delay: 0, options: [.curveEaseOut], animations: { c.alpha = 0 },
                        completion: { _ in c.removeFromSuperview() })
     }
+}
+
+/// The web view of the shell (the list of hubs). iOS takes its process from an app in the background as any other, and
+/// Capacitor answers with reload(): of a page that had not come yet (the app left right after its start, a slow phone)
+/// there is nothing to reload, WebKit does nothing at all, and the app stayed a black screen until it was closed.
+/// Such a page is loaded from its start.
+final class ShellWebView: WKWebView {
+    var start: (() -> Void)?
+
+    override func reload() -> WKNavigation? {
+        guard backForwardList.currentItem == nil, let start else { return super.reload() }
+        NSLog("HubShell its process ended before its first page: loaded anew")
+        start()
+        return nil
+    }
+
+    #if DEBUG
+    /// e2e (HUB_E2E_KILL_SHELL): "start" — the process ends before the first page came; "leaving" — two seconds after the
+    /// app left the front. By WebKit's own test door, once
+    func endForTest() {
+        let end = NSSelectorFromString("_killWebContentProcess"), id = NSSelectorFromString("_webProcessIdentifier")
+        guard let how = ProcessInfo.processInfo.environment["HUB_E2E_KILL_SHELL"], responds(to: end), responds(to: id) else { return }
+        if how == "leaving" {
+            var once: NSObjectProtocol?
+            once = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                once.map(NotificationCenter.default.removeObserver)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    _ = self?.perform(end)
+                    NSLog("HubE2E shell process ended by the test, its page there: %d", self?.backForwardList.currentItem == nil ? 0 : 1)
+                }
+            }
+            return
+        }
+        Timer.scheduledTimer(withTimeInterval: 0.002, repeats: true) { [weak self] t in
+            guard let self, self.backForwardList.currentItem == nil else {
+                NSLog("HubE2E shell page came before its process could be ended")
+                return t.invalidate()
+            }
+            guard (self.value(forKey: "_webProcessIdentifier") as? Int ?? 0) > 0 else { return }
+            t.invalidate()
+            _ = self.perform(end)
+            NSLog("HubE2E shell process ended by the test, its page there: 0")
+        }
+    }
+    #endif
 }
 
 /// A link of the app (icons8-hub://…) handed to the shell the way the system hands it: the App plugin's appUrlOpen.

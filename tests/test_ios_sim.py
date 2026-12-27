@@ -2,14 +2,19 @@
 the simulator itself runs only on a Mac with Xcode (the Mac bridge)."""
 import json
 import os
+import signal
 import subprocess
 import sys
+import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 import platforms
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mobile", "e2e"))
 import ios_sim  # noqa: E402
+import macroom  # noqa: E402
 
 
 class Leftovers(unittest.TestCase):
@@ -53,6 +58,74 @@ class Leftovers(unittest.TestCase):
         r, calls = self.run_with({})
         r.sh = lambda cmd, **k: subprocess.CompletedProcess(cmd, 1, "", "xcrun: error")
         self.assertEqual(r.leftovers(), [])
+
+
+class TheMacsDisk(unittest.TestCase):
+    """Somebody works on that Mac: a run does not start on a full disk and takes away what one cut short left there."""
+
+    def setUp(self):
+        self.said, self.killed = [], []
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(platforms.current.rmtree, self.tmp)
+        for p in (mock.patch.object(tempfile, "tempdir", self.tmp),
+                  mock.patch.object(macroom, "_running", dict)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def log(self, *a):
+        self.said.append(" ".join(map(str, a)))
+
+    def folder(self, name):
+        d = os.path.join(self.tmp, name)
+        os.makedirs(os.path.join(d, "dd"))
+        return d
+
+    def test_not_started_with_less_free_than_a_run_needs(self):
+        for free, starts in ((macroom.LEAST - 1, False), (macroom.LEAST, True)):
+            with mock.patch.object(macroom.shutil, "disk_usage", lambda p, n=free: SimpleNamespace(free=n)):
+                if starts:
+                    macroom.enough(self.log)
+                else:
+                    self.assertRaisesRegex(RuntimeError, "not started", macroom.enough, self.log)
+
+    def test_what_a_run_cut_short_left_goes_and_nothing_else(self):
+        cut, mine, other, kept = (self.folder(n) for n in ("hub-ios-e2e-cut", "hub-ios-e2e-mine", "maps-1", "hub-ios-e2e-kept"))
+        macroom.keep(kept)
+        macroom.remember(cut, 101, ["/x/python3", "-m", "modules.web.server"])
+        macroom.remember(cut, 102, ["/x/python3", "/x/fakehub.py", "--listen", "127.0.0.1:1"])   # its pid is another program's now
+        macroom.remember(mine, 103, ["/x/python3", "-m", "modules.files.server"])
+        running = {101: "/y/Python -m modules.web.server", 102: "/usr/bin/vim notes", 103: "/y/Python -m modules.files.server",
+                   104: f"xcodebuild build-for-testing -derivedDataPath {os.path.join(cut, 'dd')}", os.getpid(): os.path.join(cut, "x")}
+        with mock.patch.object(macroom, "_running", lambda: dict(running)), \
+                mock.patch.object(macroom.os, "kill", lambda pid, sig: (self.killed.append((pid, sig)), running.pop(pid))):
+            gone = macroom.leftovers(self.log, mine=mine)
+        self.assertEqual(self.killed, [(101, signal.SIGTERM), (104, signal.SIGTERM)])
+        self.assertEqual([os.path.exists(d) for d in (cut, mine, other, kept)], [False, True, True, True])
+        self.assertEqual(len(gone), 1)
+        self.assertEqual(macroom.leftovers(self.log, mine=mine), [])
+
+    def test_a_server_that_went_by_itself_does_not_stop_the_new_run(self):
+        cut = self.folder("hub-ios-e2e-cut")
+        macroom.remember(cut, 101, ["/x/python3", "-m", "modules.web.server"])
+        seen = [{101: "/y/Python -m modules.web.server"}, {}]
+
+        def kill(pid, sig):
+            raise ProcessLookupError(pid)
+        with mock.patch.object(macroom, "_running", lambda: seen.pop(0) if seen else {}), mock.patch.object(macroom.os, "kill", kill):
+            macroom.leftovers(self.log)
+        self.assertFalse(os.path.exists(cut))
+
+    def test_a_folder_still_in_use_stays(self):
+        cut = self.folder("hub-ios-e2e-cut")
+        macroom.remember(cut, 101, ["/x/python3", "-m", "modules.web.server"])
+        clock = iter(range(0, 1000, 5))
+        for running in ({101: "/y/Python -m modules.web.server"}, None):   # it does not end when asked; ps did not answer
+            with self.subTest(running=running), mock.patch.object(macroom, "_running", lambda r=running: r), \
+                    mock.patch.object(macroom.os, "kill", lambda pid, sig: None), \
+                    mock.patch.object(macroom.time, "time", lambda: next(clock)), mock.patch.object(macroom.time, "sleep", lambda s: None):
+                self.assertEqual(macroom.leftovers(self.log), [])
+            self.assertTrue(os.path.exists(cut))
+        self.assertEqual(sum("still in use" in s for s in self.said), 2)
 
 
 if __name__ == "__main__":

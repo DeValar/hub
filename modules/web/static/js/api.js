@@ -14,6 +14,7 @@ import { on as appCache, live as cacheGone, saveSoon, fromKeeper } from "./appca
 import { keeping, streamUrl, learnLean, followKept } from "./appkept.js";
 import { markState } from "./appstate.js";
 import { on as appData, kept as keptByApp } from "./appdata.js";
+import { inApp, noReload, reloadCovered, reloadLater } from "./quietreload.js";
 
 // the phone app with its own outbox (AgentsHubData/1): a request with a client_id says it in a header too, so the app's
 // proxy may keep the words until the hub answers (spec d3626933 §2.4); elsewhere nothing more is sent
@@ -40,6 +41,7 @@ export function banner(text, stay = false) {
   b.onclick = bannerGone;
   bannerStays = !!text && stay;
   b.onkeydown = null;
+  delete b.dataset.offer;
   delete b.dataset.conn;   // the connection status (setConn) counts itself down and is named "Retry"; any other text is not
   b.removeAttribute("tabindex");
   b.removeAttribute("title");
@@ -61,6 +63,25 @@ export function calm(text) {
 }
 export const calmGone = (text) => { if ($("banner").textContent === text) bannerGone(); };
 
+// the line of a page behind the hub (quietreload.js), for as long as it is behind: only over an empty banner or over
+// itself — an error said meanwhile is read first, and it gives way to any other words (say, calm, the connection);
+// press — what a press on it does
+function offer(text, press) {
+  const b = $("banner");
+  if (capturing()) return;   // the recorder speaks there (the microphone's question)
+  if (b.classList.contains("on") && (!b.dataset.offer || b.textContent === text)) return;
+  banner(text, true);
+  bannerStays = false;
+  b.dataset.offer = "1";
+  asButton(b, press);
+}
+function asButton(b, press) {
+  b.setAttribute("tabindex", "0");
+  b.setAttribute("role", "button");
+  b.onclick = press;
+  b.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); press(); } };
+}
+
 // the hub's words from a plugin (hub.banner, Plugin API 1.30): a single line, at most 300 characters, text only — it
 // fades after 10 s, a click closes it; a banner held by the page itself ("no connection", "updated") is not covered;
 // returns false also when the banner is not visible (narrow screen, session list)
@@ -76,11 +97,8 @@ export function say(text) {
 // the same status on a phone in the session list: a press tries right now, without changing the stream's usual retry
 function connectNow(b) {
   if (!b) return;
-  b.setAttribute("tabindex", "0");
-  b.setAttribute("role", "button");
+  asButton(b, () => connect());
   b.setAttribute("title", t("web.main.feed_retry"));
-  b.onclick = () => connect();
-  b.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); connect(); } };
 }
 
 // a snapshot arrives on every hub event: when the connection is back, clear only our own status, not someone else's error.
@@ -273,7 +291,7 @@ export function reroute() {
   next = stream();
   nextTimer = setTimeout(dropNext, NEXT_MS);
 }
-if (/\bAgentsHub\/[0-9.]+ \((iOS|Android)\)/.test(navigator.userAgent)) window.__hubReroute = reroute;
+if (inApp) window.__hubReroute = reroute;
 
 // A page server that has just started sends what its reader has before the journal is read (tens of seconds on a big
 // hub): an empty hub, seq 0, no sessions. Taken, it took the open chat off every page that reconnected after a restart
@@ -541,6 +559,7 @@ addEventListener("pagehide", () => {
 // The hub was updated (a new version of the page or extensions) — reload the tab; typed text is not lost: while
 // there is anything in a field, only a banner is shown (pages update automatically).
 let loaded = null;
+let behindBy = null;   // the version the app's page was told of and stayed (reloadIfUpdated)
 // what a reload would lose: text in a textarea, text the owner typed into any other field (a card's field, a plugin's
 // input: marked by an input event, so a value set without one does not count) and files attached to a message and not
 // sent yet (the text of the message box is kept in localStorage, the files are not); what holds changes that are no text
@@ -558,24 +577,46 @@ function unsaved() {
 // In the phone app the page may be an earlier copy of the document (the app's store answers it at once and asks the hub
 // beside): its files behind the snapshot's page_v — the same as a new version. Once per version (sessionStorage): a
 // document that is still the old one after the reload is not reloaded in a loop
+const RELOADED = "hub.reloaded_for";
 function behindFiles() {
   const v = S.snap.page_v;
   if (!appCache || !v || !PAGE_V || v === PAGE_V) return false;
-  try {
-    if (sessionStorage.getItem("hub.reloaded_for") === v) return false;
-    sessionStorage.setItem("hub.reloaded_for", v);
-  } catch { return false; }
-  return true;
+  try { return sessionStorage.getItem(RELOADED) !== v; } catch { return false; }
 }
-function reloadIfUpdated() {
-  const v = S.snap.version;
-  if (!v) return false;
-  const old = behindFiles();
-  if (!loaded && !old) { loaded = v; return false; }
-  if (v === loaded && !old) return false;
-  // and while the tab holds a recording (voice, data-hub-hold — pageHolds): a reload would cut it off
-  const typing = unsaved() || pageHolds().length > 0 || awaiting > 0;
-  if (typing) { banner(t("web.api.updated"), true); return false; }
+function reloadNow() {
+  if (behindFiles()) try { sessionStorage.setItem(RELOADED, S.snap.page_v); } catch { return false; }
   location.reload();
   return true;
+}
+// what a reload would cut off or lose: a recording (voice, data-hub-hold — pageHolds), a send on its way, what is not saved
+const holding = () => unsaved() || pageHolds().length > 0 || awaiting > 0;
+// In the phone app the page is not reloaded under the reader (quietreload.js), nor at its start: the chat it is about to
+// draw would wait for all the new files (13 s instead of 5 on a slow way). One start is not left as it is: the document is
+// an earlier copy and some of its files, lost from the app's cache, came from the hub of today (pagecache.py marks them)
+// And a plugin switched off or removed must stop, a microphone it holds too: only a reload takes its code off the page.
+// The core's own modules (with a base) are not counted: a hub that has just started may name them a moment later
+const running = new Set();
+function pluginGone() {
+  if (!S.snap.extensions) return false;
+  const now = new Set(S.snap.extensions.filter((e) => !e.base).map((e) => e.name));
+  for (const n of now) running.add(n);
+  return [...running].some((n) => !now.has(n));
+}
+function reloadIfUpdated() {
+  const v = S.snap.version, gone = inApp && pluginGone();
+  if (!v) return false;
+  if ((!loaded || v === loaded) && !behindFiles()) {
+    loaded = v;
+    if (behindBy) { behindBy = null; noReload(); if ($("banner").dataset.offer) banner(""); }   // rolled back
+    return false;
+  }
+  if (inApp) {
+    const start = !loaded && !behindBy;
+    if (behindBy !== v) { behindBy = v; dispatchEvent(new Event("hub-updated")); }   // what a reload would have cleared (updates.js)
+    reloadLater(offer, holding, reloadNow);
+    if ((gone || (start && globalThis.hubMixedFiles && behindFiles())) && !document.hidden && !holding()) reloadCovered(holding, reloadNow);
+    return false;
+  }
+  if (holding()) { banner(t("web.api.updated"), true); return false; }
+  return reloadNow();
 }

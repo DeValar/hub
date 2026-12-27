@@ -26,3 +26,10 @@ export function shown(dump, pkg, cls) {
   }
   return false;
 }
+
+/** Where to tap a text of a uiautomator dump: the middle of its bounds, as the words of `input tap`. */
+export function middleOf(xml, text) {
+  const m = new RegExp(`text="${text}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`).exec(xml);
+  if (!m) throw new Error(`"${text}" is not on the screen`);
+  return [String((+m[1] + +m[3]) >> 1), String((+m[2] + +m[4]) >> 1)];
+}

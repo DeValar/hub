@@ -5426,6 +5426,8 @@
  "web.api.state_ok": "연결됨",
  "web.api.state_wait": "연결 중",
  "web.api.updated": "허브가 업데이트되었습니다. 메시지를 보내거나 입력란을 비우면 페이지가 다시 로드됩니다",
+ "web.api.updated_app": "허브가 업데이트되었습니다. 탭하면 페이지를 다시 로드합니다",
+ "web.api.updated_held": "허브가 업데이트되었습니다. 메시지를 보내거나 입력란을 비운 뒤 페이지를 다시 로드하세요",
  "web.attachments.file_name": "파일",
  "web.attachments.folder": "{name}: 폴더는 페이지에서 보낼 수 없습니다. 압축하거나 메시지에 경로를 적으세요",
  "web.attachments.image_name": "이미지.png",

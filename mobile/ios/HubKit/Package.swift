@@ -9,7 +9,7 @@ let package = Package(
     platforms: [.iOS(.v17), .macOS(.v14)],
     products: [.library(name: "HubKit", targets: ["HubKit"])],
     targets: [
-        .target(name: "HubKit"),
+        .target(name: "HubKit", linkerSettings: [.linkedLibrary("z")]),   // the system's zlib: the packed stream (GzipBody)
         .testTarget(name: "HubKitTests", dependencies: ["HubKit"]),
     ]
 )

@@ -28,7 +28,7 @@ export function createLoop({ reads, act, reply, end, busy = () => {}, clock = ()
       if (!THEN.includes(args.then)) return ["Say in `then` what the phrase asks for.", false];
       a.then = args.then;
     }
-    a.doing = { tool, id: args.id || "", what: args.what || "" }; if (tool === "session") a.read = args.id; busy(a);
+    a.doing = { tool, id: args.id || "", what: args.what || "" }; if (tool === "session") a.read = args.id; if (["session", "search"].includes(tool)) (a.sources ||= new Set()).add(args.id); busy(a);
     try { return [text(await reads[tool](args)), true]; } catch { return ["It could not be read now.", false]; }
   }
   async function touch(a, tool, args) {

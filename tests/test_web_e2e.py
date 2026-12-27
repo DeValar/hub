@@ -1731,13 +1731,14 @@ class PageInChrome(test_web.WebTest):
         self.assertIsNone(gone, "the earlier page's entry is gone")
         self.assertLess(kept, cap)
 
-    def test_a_page_the_app_started_from_an_earlier_document_reloads_once(self):
+    def test_a_page_the_app_started_from_two_versions_reloads_once(self):
         # the app answers the hub's document from its store at once (an earlier copy) and asks the hub beside: a page whose
-        # files are behind the snapshot's page_v reloads itself — once, not in a loop when the new document is the same;
+        # files are behind the snapshot's page_v, and some of them (lost from the app's cache) came from the hub of today,
+        # reloads itself — once, not in a loop when the new document is the same (whole, it stays: test_web_quiet_reload);
         # a browser's page is never such a copy and is left alone
         from modules.web import server as web_server
         walk = web_server.pagecache.walk
-        with mock.patch.object(web_server.pagecache, "walk", lambda d, fresh=None: ("0" * 12, {}) if fresh == 5 else walk(d, fresh)):
+        with mock.patch.object(web_server.pagecache, "walk", lambda d, fresh=None: ("0" * 12, {}) if fresh else walk(d, fresh)):
             url = f"http://127.0.0.1:{self.port}/"
             nav = "performance.getEntriesByType('navigation')[0].type"
             got = self.page({"go": "about:blank"}, {"go": url}, {"until": "document.querySelector('#conn .dot')?.dataset.s === 'ok'", "ms": 15000},
@@ -35868,6 +35869,28 @@ class CleanTheme(PageInChrome):
                                   {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None,
                                    "init": self.AS_APP_SWITCH + self.APP_CHANNEL + color}, listed, {"sleep": 400},
                                   {"shot": os.path.join(shots, f"switch-{theme}-{scheme}-{tag}.png"), "clip": [0, 0, 390, 150]})
+
+    def test_a_font_that_comes_late_does_not_stop_the_apps_page(self):
+        # when a font starts to load in the turn another one ended, WebKit leaves document.fonts.ready fulfilled while the status
+        # says "loading". Clean fits the limits line again when a font is in (clean.js topFit): asked by that promise, the fits
+        # followed one another with no pause, and the page stood at the outline of the list for good. The stand: such `fonts`; so
+        # that the old page ends its run too, look number 5000 finds the font loaded
+        webkit = ("window.__looks = 0; window.__font = 'loading'; const done = Promise.resolve();"
+                  " Object.defineProperty(FontFaceSet.prototype, 'ready', { get: () => done });"
+                  " Object.defineProperty(FontFaceSet.prototype, 'status', { get: () => ++window.__looks > 5000 ? 'loaded' : window.__font });")
+        fits = ("(() => { window.__fits = 0; new MutationObserver((l) => { window.__fits += l.filter((m) => m.addedNodes.length).length; })"
+                ".observe(document.getElementById('hub-switch'), { childList: true }); return 1; })()")
+        got = self.page({"size": [390, 741]}, {"touch": True}, {"go": "about:blank"},
+                        {"local": {"hub.theme": json.dumps({"id": "core:clean"})}},
+                        {"go": f"http://127.0.0.1:{self.port}/#/sessions", "look": None, "init": webkit + self.AS_APP_SWITCH + self.APP_CHANNEL},
+                        {"until": "document.querySelectorAll('#list .srow').length > 0 && !!document.getElementById('hub-switch')", "ms": 8000},
+                        {"sleep": 1000}, {"eval": "window.__looks"}, {"eval": fits}, {"eval": "window.__font = 'loaded', 1"},
+                        {"until": "window.__fits > 0", "ms": 3000}, {"eval": "window.__looks"})
+        self.assertTrue(got[5]["until"], got)
+        self.assertGreater(got[7]["eval"], 0, "the page asked whether a font loads")
+        self.assertLess(got[7]["eval"], 200, "the page asks at its ease, not in a loop")
+        self.assertTrue(got[10]["until"], "the font is in: the limits line is fitted once more")
+        self.assertLess(got[11]["eval"], 250, got)
 
     def test_in_the_phone_app_the_hub_switcher_heads_the_list_with_one_hub_too(self):
         # the owner (10.12): "Hub ▾" heads the list in an app with the channel whatever the number of hubs, one too (its

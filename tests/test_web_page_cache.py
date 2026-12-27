@@ -174,8 +174,14 @@ class PageCache(WebTest):
         code, body, h = self.get(f"/static/v/{other}/js/main.js")
         self.assertEqual(code, 200)
         self.assertEqual(h["cache-control"], "no-cache")
+        # a script says that it is another version's (the phone app's earlier copy of the page asks for what its cache lost)
         with open(os.path.join(server.STATIC, "js", "main.js"), "rb") as f:
-            self.assertEqual(body, f.read())
+            self.assertEqual(body, f.read() + server.pagecache.MIXED)
+        # its tag is its own: the marked bytes are not made good for ever by a 304 once the hub is at that version
+        self.assertNotEqual(h["etag"], self.get(f"/static/v/{ver}/js/main.js")[2]["etag"])
+        self.assertEqual(self.get(f"/static/v/{other}/js/main.js", {"If-None-Match": h["etag"]})[0], 304)
+        with open(os.path.join(server.STATIC, "css", "dock.css"), "rb") as f:
+            self.assertEqual(self.get(f"/static/v/{other}/css/dock.css")[1], f.read())
 
     def test_a_file_changed_after_the_page_was_served_is_not_cached_for_good(self):
         # an update lands between the page and its modules: the old version's address gets the new bytes, but only
@@ -188,7 +194,7 @@ class PageCache(WebTest):
             f.write(b"\n// changed\n")
         code, body, h = self.get(f"/static/v/{ver}/js/main.js")
         self.assertEqual(code, 200)
-        self.assertTrue(body.endswith(b"// changed\n"))
+        self.assertTrue(body.endswith(b"// changed\n" + server.pagecache.MIXED))
         self.assertEqual(h["cache-control"], "no-cache")
         # the next page points at the new version, and that one is cached for good
         new, _ = self.versioned()

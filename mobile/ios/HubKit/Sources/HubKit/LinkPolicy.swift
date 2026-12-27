@@ -81,6 +81,11 @@ public enum LinkPolicy {
     /// User-Agent): a main-frame link to this address, nothing after it. It closes the window like the edge swipe does and
     /// carries no data. An earlier app refuses the address as any other scheme.
     public static let hubsLink = "hub-app:hubs"
+    /// The hub's page or its sign-in form, not another document of its origin (a picture, a video, a file shown in the window).
+    public static func isPage(_ url: String?) -> Bool {
+        url.flatMap { URLComponents(string: $0) }.map { ["", "/", "/signin"].contains($0.path) } ?? false
+    }
+
     public static func isHubsLink(_ url: String?) -> Bool { url == hubsLink }
 
     /// window.open from the page: "hub" (loads in this window), "trampoline", "external", "deny".

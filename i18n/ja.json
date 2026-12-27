@@ -5426,6 +5426,8 @@
  "web.api.state_ok": "接続済み",
  "web.api.state_wait": "接続中",
  "web.api.updated": "ハブが更新されました。送信するか入力欄をクリアすると、ページが再読み込みされます",
+ "web.api.updated_app": "ハブが更新されました。タップするとページを再読み込みします",
+ "web.api.updated_held": "ハブが更新されました。送信するか入力欄をクリアしてから、ページを再読み込みしてください",
  "web.attachments.file_name": "ファイル",
  "web.attachments.folder": "{name}: フォルダーはページから送信できません。zip に圧縮するか、メッセージにパスを書いてください",
  "web.attachments.image_name": "画像.png",
