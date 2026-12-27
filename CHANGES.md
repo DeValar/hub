@@ -26,11 +26,11 @@ attaches to each session's next message only what it has not seen yet; the page 
   loading screen until the new one is drawn, on iPhone and Android. On an iPhone a page caught reloading as you left the
   app, or one that missed a file on the way, is loaded again by itself; it could stay a black or an endlessly loading
   screen. Nothing to do on the hub; the app comes from its store
-
-## 2026-12-26
 - Clean, dark: the eye that shows and hides what you type into a hidden field of a secret is drawn again. The button was
   there and worked, but it was empty: its two icons had no file for the dark look. The light look is as before. Reload
   the page, no restart needed — thanks: @visualpharm (PR #290)
+
+## 2026-12-26
 - The session list on a hub with hundreds of sessions is put together with less work: under whom an executor stands is
   worked out once per redraw, not again for every row and group. The list looks the same. Reload the page, no restart
   needed — thanks: @visualpharm (PR #278)
