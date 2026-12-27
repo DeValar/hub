@@ -196,11 +196,22 @@ final class HubE2E: XCTestCase {
 
     /// A tester on a slow network (11.12): back in the list and into the hub again went "Connecting…", "Loading the hub…"
     /// every time — the window was destroyed with its page. It lives on hidden now: back into it, the page is there at
-    /// once, no loading screen (the orchestrator counts the stand's hellos: one, the start's)
+    /// once, no loading screen. Every way in asks the hub one hello for the icon's number (Pushes.refresh); a window made
+    /// anew asks its own as well, so the stand's hellos tell the two apart
     func test3bBackIntoTheHubAgain() throws {
         let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
-        let hellos = { ((try? String(contentsOfFile: "\(dir)/requests.log", encoding: .utf8)) ?? "")
-            .components(separatedBy: "/api/app/hello").count }
+        let count = { ((try? String(contentsOfFile: "\(dir)/requests.log", encoding: .utf8)) ?? "")
+            .components(separatedBy: "/api/app/hello").count - 1 }
+        /// the hellos once no more come (3 s with none): they are asked beside the window, not before it
+        func hellos() -> Int {
+            var n = count(), since = Date()
+            let t0 = Date()
+            while Date().timeIntervalSince(since) < 3, Date().timeIntervalSince(t0) < 20 {
+                Thread.sleep(forTimeInterval: 0.25)
+                if count() != n { n = count(); since = Date() }
+            }
+            return n
+        }
         launch()
         openHub()
         XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 60), "the page drawn")
@@ -210,10 +221,12 @@ final class HubE2E: XCTestCase {
         openHub()
         XCTAssertTrue(hubShown(3), "the page at once, where it was left")
         print("HUBE2E back into the hub: \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
-        XCTAssertEqual(hellos(), before, "no hello: the window was there")
         let loading = NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "Loading the hub", "Connecting")
         XCTAssertFalse(app.descendants(matching: .any).matching(loading).firstMatch.exists, "no loading screen")
         shot("back-into-hub")
+        let asked = hellos() - before
+        print("HUBE2E back into the hub: hellos \(asked)")
+        XCTAssertEqual(asked, 1, "the icon's number only: the window was there")
         back()
     }
 

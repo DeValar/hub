@@ -546,7 +546,7 @@ class Run:
         drawn = any(n == "ui test3WindowPage" and ok for n, ok, _ in self.results)
         self.check("page: its style sheets came", len(css) >= 5 or drawn, f"{len(css)} css of {len(lines)}, drawn {drawn}")
 
-        # back into the hub (11.12): the window lived on hidden — no hello for the way back in (the test counts them)
+        # back into the hub (11.12): the window lived on hidden — no hello of its own on the way back in (the test counts them)
         self.ui("test3bBackIntoTheHubAgain")
 
         self.sh(["xcrun", "simctl", "terminate", self.udid, BUNDLE])
