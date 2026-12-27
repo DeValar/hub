@@ -115,6 +115,18 @@ class TheMacsDisk(unittest.TestCase):
             macroom.leftovers(self.log)
         self.assertFalse(os.path.exists(cut))
 
+    def test_a_folder_still_in_use_stays(self):
+        cut = self.folder("hub-ios-e2e-cut")
+        macroom.remember(cut, 101, ["/x/python3", "-m", "modules.web.server"])
+        clock = iter(range(0, 1000, 5))
+        for running in ({101: "/y/Python -m modules.web.server"}, None):   # it does not end when asked; ps did not answer
+            with self.subTest(running=running), mock.patch.object(macroom, "_running", lambda r=running: r), \
+                    mock.patch.object(macroom.os, "kill", lambda pid, sig: None), \
+                    mock.patch.object(macroom.time, "time", lambda: next(clock)), mock.patch.object(macroom.time, "sleep", lambda s: None):
+                self.assertEqual(macroom.leftovers(self.log), [])
+            self.assertTrue(os.path.exists(cut))
+        self.assertEqual(sum("still in use" in s for s in self.said), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
