@@ -223,7 +223,7 @@ class Run:
         self.log(f"ui {test}: {round(time.time() - t0)} s, {macroom.say(macroom.free())}")
         ok = r.returncode == 0 and "** TEST EXECUTE SUCCEEDED **" in r.stdout
         failures = [l.strip() for l in (r.stdout + r.stderr).splitlines()
-                    if "HubE2E.swift:" in l or "XCTAssert" in l or "error:" in l][:12]
+                    if "E2E.swift:" in l or "XCTAssert" in l or "error:" in l][:12]
         self.check(f"ui {test}", ok, " | ".join(failures)[:1500] or (r.stdout + r.stderr)[-1500:])
         for l in r.stdout.splitlines():   # a test's own measures ("HUBE2E …")
             if l.startswith("HUBE2E "):

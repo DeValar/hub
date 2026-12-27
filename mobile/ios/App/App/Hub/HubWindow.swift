@@ -434,15 +434,14 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
             let js = "JSON.stringify([document.styleSheets.length, "
                 + "(document.querySelector('meta[name=viewport]') || {}).content || '', "
                 + "document.documentElement.classList.contains('app-switch'), "
-                + "(document.querySelector('meta[name=hub-app-switcher]') || {}).content || '', " + PageRestore.deadProbe + "])"
+                + "(document.querySelector('meta[name=hub-app-switcher]') || {}).content || ''])"
             let seen = restore.finished(navigation)
             webView.evaluateJavaScript(js) { [weak self] v, _ in
                 guard let self, let s = v as? String, let a = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [Any],
-                      a.count == 5, (a[0] as? Int ?? 0) > 0 else { return }
+                      a.count == 4, (a[0] as? Int ?? 0) > 0 else { return }
                 self.edges(!Self.onMac && (a[1] as? String ?? "").contains("viewport-fit=cover"))
                 self.strip(pageHasHubs: a[2] as? Bool == true, pageSwitches: Self.pageMenus && (a[3] as? String) == "page")
                 guard self.loading.stage == .loading, self.restore.current(seen) else { return }   // else a page already replaced
-                if a[4] as? Bool == true, self.restore.loadedDead() { return }   // on its way once more
                 self.loading.waitingState()
                 self.waitForState(since: Date())
             }
@@ -496,10 +495,12 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     private func waitForState(since: Date, waited: TimeInterval = 0) {
         guard loading.stage == .state else { return }
         let looked = Date()
-        web.evaluateJavaScript("[" + Self.stateProbe + ", " + Self.drawnProbe + "]") { [weak self] v, _ in
+        web.evaluateJavaScript("[" + Self.stateProbe + ", " + Self.drawnProbe + ", " + PageRestore.deadProbe + "]") { [weak self] v, _ in
             guard let self, self.loading.stage == .state else { return }
             let a = v as? [Any] ?? []
             let s = a.first as? String ?? ""
+            // a script of the page's was lost: told only a moment after the page's end (didFinish), so looked for here
+            if a.count > 2, a[2] as? Bool == true, self.restore.loadedDead() { return }   // on its way once more
             if a.count > 1, a[1] as? Bool == true, self.loading.covering { self.loading.drawn() }   // once: the ground goes
             // "cached": the hub as last seen, drawn from the page's own store while its stream is on its way (appcache.js)
             // "signin": the hub's own sign-in form (its page's password) — shown, nothing to wait for

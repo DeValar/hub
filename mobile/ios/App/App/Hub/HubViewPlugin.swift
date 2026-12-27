@@ -385,6 +385,9 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
                 e.window.unreachable()   // a page that dies now waits for the listeners (HubWindow.revive)
                 #if DEBUG
                 if ProcessInfo.processInfo.environment["HUB_E2E_STEAL_PORTS"] == "1", self.shown === e { p.stealWebPortForTest() }
+                if let dir = ProcessInfo.processInfo.environment["HUB_E2E_PORTS_CLOSED"] {   // the test waits for this, not for a time
+                    FileManager.default.createFile(atPath: dir + "/ports-closed", contents: Data())
+                }
                 #endif
             }
             if task != .invalid {
