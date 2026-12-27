@@ -197,7 +197,8 @@ PROBE_PAGE = b"""<!doctype html><meta name="viewport" content="width=device-widt
 <title>probe</title><style>h1 { font: 20px sans-serif }</style><h1 id="s">probe running</h1>
 <script src="/__probe.js"></script>"""   # (a style: the app's window takes a page without one for not there yet)
 PROBE_JS = b"""(async () => {
-  const r = { bridge: [typeof window.Capacitor, typeof window.webkit?.messageHandlers, typeof window.androidBridge],
+  const r = { bridge: [typeof window.Capacitor, typeof window.webkit?.messageHandlers?.bridge, typeof window.androidBridge],
+    handlers: Object.getOwnPropertyNames(window.webkit?.messageHandlers || {}),
     secure: isSecureContext, files: String(window.__hubFilesOrigin), ua: navigator.userAgent,
     fold: document.documentElement.getAttribute("data-hub-fold") };
   r.stranger = await fetch(location.origin + "/", { credentials: "omit" }).then((x) => x.status, (e) => String(e));

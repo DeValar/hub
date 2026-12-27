@@ -472,14 +472,16 @@ class Run:
         self.check("secret card: no log or journal holds the value", not holders, str(holders)[:500])
 
     def window_probe(self):
-        """The hub's window as the page sees it: no bridge, a secure context, Files on the proxy's second port, the
-        launch secret, the microphone without the camera, the app's User-Agent mark."""
+        """The hub's window as the page sees it: no bridge (the shell's Capacitor and its "bridge" handler; the window's
+        own hubSwitch only opens the menu of hubs), a secure context, Files on the proxy's second port, the launch
+        secret, the microphone without the camera, the app's User-Agent mark."""
         probe_mark = os.path.join(self.tmp, "probe")
         open(probe_mark, "w").close()
         self.ui("test2WindowProbe")
         probe = json.loads(self.read("probe.json") or "{}")
         self.log("probe", json.dumps(probe))
         self.check("window: no bridge", probe.get("bridge") == ["undefined", "undefined", "undefined"], str(probe))
+        self.check("window: no handler but the menu of hubs", set(probe.get("handlers", ["?"])) <= {"hubSwitch"}, str(probe))
         self.check("window: a secure context", probe.get("secure") is True, str(probe))
         self.check("window: Files on the proxy's second port",
                    re.fullmatch(r"http://127\.0\.0\.1:\d+", probe.get("files", "")), str(probe))

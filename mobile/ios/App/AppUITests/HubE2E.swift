@@ -85,12 +85,16 @@ final class HubE2E: XCTestCase {
     }
 
     func back() {
-        // the left edge swipe: the window closes when the page has nowhere to go back to
+        // the left edge swipe: the window closes when the page has nowhere to go back to (the shell's list stays in the
+        // tree under an open window, so its title alone does not say the window is gone: the window's address does)
+        let probe = app.descendants(matching: .any)["hub-url"]
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
         for _ in 0..<5 {
             start.press(forDuration: 0.05, thenDragTo: end)
-            if text("Hubs", 3) { return }
+            let t0 = Date()
+            while probe.exists, Date().timeIntervalSince(t0) < 3 { Thread.sleep(forTimeInterval: 0.25) }
+            if !probe.exists, text("Hubs", 3) { return }
         }
         XCTFail("back in the list")
     }
@@ -678,18 +682,23 @@ final class HubE2E: XCTestCase {
         XCTAssertTrue(all.waitForExistence(timeout: 90), "the hub's page")
         all.tap()
         // the row's label: when, its avatar, its name, its last words ("9m 🤖 maps-01 The tiles are…")
-        let session = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@ OR label CONTAINS %@", " maps-01", " maps-01 ")).firstMatch
+        func row(_ s: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label ENDSWITH %@ OR label CONTAINS %@", " \(s)", " \(s) ")).firstMatch
+        }
+        let session = row("maps-01")
         // the stand's page may draw its setup banner (Claude Code on the Mac) a moment later, moving the button under
         // the tap: once more if the list did not come
         if !session.waitForExistence(timeout: 10), all.exists { all.tap() }
         XCTAssertTrue(session.waitForExistence(timeout: 30), "the list")
-        session.tap()
-        // the session's folder over its message box is a link into Files; the app's debug build puts one more on top
-        // (HUB_E2E_FILES_LINK, the same kind: target=_blank to Files' origin) that a tap surely reaches
-        let folder = app.links.matching(NSPredicate(format: "label == %@", "maps-01")).firstMatch
-        XCTAssertTrue(folder.waitForExistence(timeout: 30), "the session's folder, a link into Files")
+        // the app's debug build puts a link into Files over the page (HUB_E2E_FILES_LINK, as the page makes them:
+        // target=_blank to Files' origin) that a tap surely reaches; the session opened is one its plate does not cover
         let link = app.links["Open Files (e2e)"]
         XCTAssertTrue(link.waitForExistence(timeout: 10), "a link into Files")
+        let plate = link.frame.insetBy(dx: 0, dy: -30)
+        let open = try XCTUnwrap((1...9).map { "maps-0\($0)" }.first { row($0).isHittable && !row($0).frame.intersects(plate) },
+                                 "a session beside the link")
+        row(open).tap()
+        XCTAssertTrue(waitAddress("#/s/\(open)", 30), "the session: \(address())")
         link.tap()
         let bar = app.navigationBars["Files"]
         XCTAssertTrue(bar.waitForExistence(timeout: 20), "Files in a sheet over the page")
@@ -699,7 +708,7 @@ final class HubE2E: XCTestCase {
         let t0 = Date()
         while bar.exists, Date().timeIntervalSince(t0) < 10 { Thread.sleep(forTimeInterval: 0.25) }
         XCTAssertFalse(bar.exists, "the sheet closed")
-        XCTAssertTrue(folder.waitForExistence(timeout: 5), "the same session underneath")
+        XCTAssertTrue(waitAddress("#/s/\(open)", 5), "the same session underneath: \(address())")
         XCTAssertFalse(text("Getting the hub's sessions", 1), "the page as it was, not loaded again")
         shot("files-\(theme)-3-back")
         back()
