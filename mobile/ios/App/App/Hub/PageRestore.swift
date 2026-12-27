@@ -58,6 +58,10 @@ final class PageRestore {
             againGen += 1
         }
         if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled { return }   // a navigation replaced by another
+        if e.domain == "WebKitErrorDomain", e.code == 104 {   // turned down by the window's quiet (PageHush)
+            if window.loadHushed() { lost.insert(ObjectIdentifier(webView)) }
+            return
+        }
         guard e.domain == NSURLErrorDomain, [NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
                                              NSURLErrorTimedOut].contains(e.code) else { return }
         NSLog("HubWindow page not loaded: %d (reachable %d)", e.code, reachable ? 1 : 0)

@@ -585,38 +585,7 @@ class Run:
         bad = [l for l in after if not l.split(" ", 1)[0].startswith(("2", "3"))]
         self.check("background: the page reached the hub again after the tap", after and not bad,
                    f"{len(after)} after the push; " + "; ".join(bad[:5]))
-        # and when iOS took the listeners with no suspend() on the way out (a notice missed): back in front, the proxy
-        # listens on its ports again by itself
-        front = []
-
-        def on_front():
-            mark = os.path.join(self.tmp, "front-now")
-            for _ in range(600):
-                if os.path.exists(mark):
-                    front.append(len(self.read("requests.log").splitlines()))
-                    os.remove(mark)
-                    return
-                time.sleep(0.5)
-        th = threading.Thread(target=on_front, daemon=True)
-        th.start()
-        self.ui("test4dListenersTakenInTheBackground")
-        th.join(1)
-        after = [l for l in self.read("requests.log").splitlines()[front[0] if front else 0:] if l]
-        bad = [l for l in after if not l.split(" ", 1)[0].startswith(("2", "3"))]
-        self.check("listeners taken: the page reached the hub again", front and after and not bad,
-                   f"{len(after)} after the front; " + "; ".join(bad[:5]))
-        # the page's port held by another listener on the way back (the audit, 08.12): the window stops, the hub opens
-        # anew on new ports with a new secret, and nothing of the window reaches the port it lost
-        t0 = time.time()
-        self.ui("test4eAPortTakenMeanwhileOpensTheHubAnew")
-        lg = self.sh(["xcrun", "simctl", "spawn", self.udid, "log", "show", "--start",
-                      time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t0 - 5)), "--style", "compact",
-                      "--predicate", 'process == "App" AND (eventMessage BEGINSWITH "HubE2E" OR eventMessage BEGINSWITH "HubProxy")'],
-                     timeout=120).stdout
-        stolen = [l for l in lg.splitlines() if "stolen port got a connection" in l]
-        self.check("port taken: the window stopped and nothing reached the taken port",
-                   "HubProxy lost" in lg and "taken by another listener" in lg and not stolen,
-                   f"lost={'HubProxy lost' in lg} taken={'taken by another listener' in lg} to the taken port: {len(stolen)}{what_reached(stolen)}")
+        self.ports_in_background()
         self.stale_streams()
         self.web_process_taken()
         self.kept_connections()
@@ -637,6 +606,49 @@ class Run:
 
         mark("revoked")
         self.ui("test7Unpaired")
+
+    def after_front(self, test):
+        """One step of a page that is away and back -> what it asked the hub from the test's "front-now" mark on."""
+        front = []
+
+        def on_front():
+            mark = os.path.join(self.tmp, "front-now")
+            for _ in range(600):
+                if os.path.exists(mark):
+                    front.append(len(self.read("requests.log").splitlines()))
+                    os.remove(mark)
+                    return
+                time.sleep(0.5)
+        th = threading.Thread(target=on_front, daemon=True)
+        th.start()
+        self.ui(test)
+        th.join(1)
+        return [l for l in self.read("requests.log").splitlines()[front[0]:] if l] if front else []
+
+    def ports_in_background(self):
+        # when iOS took the listeners with no suspend() on the way out (a notice missed): back in front, the proxy
+        # listens on its ports again by itself
+        after = self.after_front("test4dListenersTakenInTheBackground")
+        bad = [l for l in after if not l.split(" ", 1)[0].startswith(("2", "3"))]
+        self.check("listeners taken: the page reached the hub again", after and not bad,
+                   f"{len(after)} after the front; " + "; ".join(bad[:5]))
+        # the page's port held by another listener on the way back (the audit, 08.12): the window stops, the hub opens
+        # anew on new ports with a new secret, and nothing of the window reaches the port it lost
+        t0 = time.time()
+        self.ui("test4eAPortTakenMeanwhileOpensTheHubAnew")
+        lg = self.sh(["xcrun", "simctl", "spawn", self.udid, "log", "show", "--start",
+                      time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t0 - 5)), "--style", "compact",
+                      "--predicate", 'process == "App" AND (eventMessage BEGINSWITH "HubE2E" OR eventMessage BEGINSWITH "HubProxy")'],
+                     timeout=120).stdout
+        stolen = [l for l in lg.splitlines() if "stolen port got a connection" in l]
+        self.check("port taken: the window stopped and nothing reached the taken port",
+                   "HubProxy lost" in lg and "taken by another listener" in lg and not stolen,
+                   f"lost={'HubProxy lost' in lg} taken={'taken by another listener' in lg} to the taken port: {len(stolen)}{what_reached(stolen)}")
+        # a page left quiet on the way back is no page: the window goes anew; and many leavings in a row lose nothing
+        for test, what in (("test4qAPageLeftQuietOpensAnew", "a page left quiet: the hub opened anew and its page asks"),
+                           ("test4rAwayAndBackInAHurry", "away and back in a hurry: the page asks its hub")):
+            asked = [l for l in self.after_front(test) if l.startswith("200 ") and "often=1" in l]
+            self.check(what, len(asked) > 10, f"{len(asked)} asked in 5 s")
 
     def signin_steps(self):
         """The sign-in alone (conf "signin"): paired, then a hub whose page has a password — what an earlier step's

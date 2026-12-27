@@ -80,8 +80,17 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     private var pageGround: UIColor?
     private var shellGround: UIColor = .black
 
+    /// The proxy's launch secret as the page's cookie has it (admit).
+    private var secret: String?
+    /// The pages quiet while the proxy's ports are closed.
+    private lazy var hush = PageHush(web.configuration.userContentController)
+    private var unasked = false
+    /// A page that may not ask although the ports listen: the window goes anew (the plugin).
+    var onMute: ((String) -> Void)?
+
     init(hub: Hub) {
         self.hub = hub
+        secret = hub.launchSecret
         hubs = hub.hubs
         origins = HubOrigins(web: hub.web, files: hub.files)
         super.init(nibName: nil, bundle: nil)
@@ -549,6 +558,13 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
         c.addUserScript(WKUserScript(source: PageRestore.deadMark, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         c.addUserScript(WKUserScript(source: Fold.write(fold, guardTop: true), injectionTime: .atDocumentStart,
                                      forMainFrameOnly: true, in: Self.foldWorld))
+        #if DEBUG
+        // e2e: a page that asks its hub ten times a second, whatever it does otherwise
+        if ProcessInfo.processInfo.environment["HUB_E2E_ASKS_OFTEN"] == "1" {
+            c.addUserScript(WKUserScript(source: "setInterval(() => fetch('/api/setup?full=0&often=1').catch(() => 0), 100);",
+                                         injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        #endif
     }
 
     /// The page's one channel to the window: a press of its own switcher (pageAsked). Held weakly: the controller of
@@ -573,20 +589,26 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     func start() {
         loading.loading()
         restore.startOver()
-        guard let secret = hub.launchSecret else {
+        guard let secret else {
             load(hub.start)
             return
         }
+        admit(secret) { [weak self] in
+            guard let self else { return }
+            self.load(self.hub.start)
+        }
+    }
+
+    /// The page's cookie takes the proxy's launch secret, then `then`.
+    func admit(_ secret: String, then: @escaping () -> Void) {
+        self.secret = secret
         // the proxy's launch secret, in this hub's own cookie store, for 127.0.0.1 (both its ports) — before the first
         // request
         var p: [HTTPCookiePropertyKey: Any] = [.domain: "127.0.0.1", .path: "/", .name: ProxyRules.cookie, .value: secret,
                                                HTTPCookiePropertyKey("HttpOnly"): "TRUE"]
         p[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteStrict
         guard let cookie = HTTPCookie(properties: p) else { return close("failed") }
-        web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [weak self] in
-            guard let self else { return }
-            self.load(self.hub.start)
-        }
+        web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie, completionHandler: then)
     }
 
     private var safeEdges: [NSLayoutConstraint] = []
@@ -821,6 +843,7 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     func shownAgain() {
         closedWhy = nil
         parent?.setNeedsStatusBarAppearanceUpdate()   // its icons for its ground (HubBridgeController.childForStatusBarStyle)
+        checkAsks()
     }
 
     /// The page's colour for the bars' places, or the window's own when it says none (or a translucent one).
@@ -960,11 +983,38 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
         }
     }
 
+    /// The app is leaving, its proxy's ports close next: the pages ask for nothing first, then `then`.
+    func quiet(then: @escaping () -> Void) { hush.hush([web, filesWeb].compactMap { $0 }, then: then) }
+    func quietNow() { hush.hushNow() }
+
     /// The app left the front, its proxy closed its listeners (the plugin tells): a page that dies now waits.
     func unreachable() { restore.unreachable() }
 
-    /// The app is back in front and the proxy listens again: a page lost meanwhile is brought back now.
-    func revive() { restore.revive() }
+    /// The app is back in front and the proxy listens again: the pages may ask, one lost meanwhile is brought back now, one
+    /// that lived through it shows that it asks again.
+    func revive() {
+        if hush.on { unasked = true }
+        hush.lift()
+        restore.revive()
+        checkAsks()
+    }
+
+    /// The page on the screen shows that it asks again; a hidden window's, when it is shown (iOS may keep it still till then).
+    private func checkAsks() {
+        guard unasked, view.window != nil else { return }
+        unasked = false
+        guard let web, !restore.emptying, loading.stage == .ready,
+              LinkPolicy.origin(web.url?.absoluteString) == LinkPolicy.origin(hub.web) else { return }
+        hush.check(web, still: { [weak self] in self.map { $0.loading.stage == .ready && !$0.restore.emptying } ?? false },
+                   refused: { [weak self] in self.map { $0.onMute?($0.hub.id) } })
+    }
+
+    /// A load the pages' quiet turned down: of a page still quiet it waits for the return, else the quiet did not go.
+    func loadHushed() -> Bool {
+        if hush.on { return true }
+        onMute?(hub.id)
+        return false
+    }
 
     /// A page address a window of a hub by address follows: any http or https one (a browser tab's way).
     static func isWebUrl(_ url: String?) -> Bool { url?.hasPrefix("http://") == true || url?.hasPrefix("https://") == true }

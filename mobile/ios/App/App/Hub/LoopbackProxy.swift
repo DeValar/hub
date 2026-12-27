@@ -50,7 +50,8 @@ final class LoopbackProxy {
 
     let client: HubClient
     weak var events: Events?
-    let secret: String
+    private var launch: String   // the launch secret now (renew)
+    var secret: String { lock.lock(); defer { lock.unlock() }; return launch }
     private var listeners: [Int32] = []
     private(set) var webPort = 0
     private(set) var filesPort = 0
@@ -109,17 +110,31 @@ final class LoopbackProxy {
                 return (head.status, answer)
             }, run: { work in DispatchQueue.global(qos: .utility).async(execute: work) })
         }
-        var b = [UInt8](repeating: 0, count: 32)
-        guard SecRandomCopyBytes(kSecRandomDefault, 32, &b) == errSecSuccess else { throw POSIXError(.EIO) }
-        secret = b.map { String(format: "%02x", $0) }.joined()
+        launch = try Self.newSecret()
         let (w, wp) = try Self.bind(wantWeb)
         let (f, fp) = try Self.bind(wantFiles)
         listeners = [w, f]
         webPort = wp
         filesPort = fp
         rules = ProxyRules(webPort: wp, filesPort: fp, hubWeb: client.channel.webBase, hubFiles: client.channel.filesBase,
-                           secret: secret)
+                           secret: launch)
         keeper = makeKeeper()
+    }
+
+    private static func newSecret() throws -> String {
+        var b = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, 32, &b) == errSecSuccess else { throw POSIXError(.EIO) }
+        return b.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The ports were closed for a while: a new launch secret before they listen again (the window's cookie takes it
+    /// first), the one of before opens nothing. nil — none could be made.
+    func renew() -> String? {
+        guard let s = try? Self.newSecret() else { return nil }
+        lock.lock()
+        launch = s
+        lock.unlock()
+        return s
     }
 
     /// The keeper's connection to the hub, over this window's channel.
@@ -429,7 +444,7 @@ final class LoopbackProxy {
         do {
             while isOpen {
                 guard let req = try Http.read(r) else { return }
-                guard rules.admitted(port: port, host: req.header("Host"), cookie: req.header("Cookie")) else {
+                guard rules.admitted(port: port, host: req.header("Host"), cookie: req.header("Cookie"), secret: secret) else {
                     try s.write(Http.simple(403, "Forbidden"))
                     return
                 }

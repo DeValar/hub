@@ -317,7 +317,8 @@ final class HubE2E: XCTestCase {
     /// port, a new secret; the stolen port gets nothing (the orchestrator reads the log for it).
     func test4eAPortTakenMeanwhileOpensTheHubAnew() throws {
         app.launchEnvironment["HUB_E2E_STEAL_PORTS"] = "1"
-        defer { app.launchEnvironment["HUB_E2E_STEAL_PORTS"] = nil }
+        app.launchEnvironment["HUB_E2E_ASKS_OFTEN"] = "1"
+        defer { ["HUB_E2E_STEAL_PORTS", "HUB_E2E_ASKS_OFTEN"].forEach { app.launchEnvironment[$0] = nil } }
         launch()
         openHub()
         let first = windowURL(30)
@@ -340,6 +341,42 @@ final class HubE2E: XCTestCase {
         XCTAssertNotEqual(port(now), port(first), "the hub opened anew on another port (\(first) -> \(now))")
         XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 60), "its page drawn again")
         Thread.sleep(forTimeInterval: 5)   // anything of the old page would have reached the stolen port by now
+        back()
+    }
+
+    /// The page is quiet while the app is away (PageHush). It did not get its voice back (HUB_E2E_HUSH_STAYS): the hub opens
+    /// all the same, in a window made anew — the orchestrator counts what its page asks from the "front-now" mark on.
+    func test4qAPageLeftQuietOpensAnew() throws {
+        app.launchEnvironment["HUB_E2E_HUSH_STAYS"] = "1"
+        defer { app.launchEnvironment["HUB_E2E_HUSH_STAYS"] = nil }
+        try awayAndBack([4], then: 20)
+    }
+
+    /// Away and back in a hurry, many times — before the page went quiet, just as it does, after its ports closed: it
+    /// asks its hub at the end as it did before.
+    func test4rAwayAndBackInAHurry() throws {
+        try awayAndBack([0, 0.5, 1, 1.3, 1.5, 1.7, 2, 0, 0, 3], then: 8)
+    }
+
+    private func awayAndBack(_ away: [TimeInterval], then wait: TimeInterval) throws {
+        app.launchEnvironment["HUB_E2E_ASKS_OFTEN"] = "1"
+        defer { app.launchEnvironment["HUB_E2E_ASKS_OFTEN"] = nil }
+        launch()
+        openHub()
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 60), "the page drawn")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for t in away {
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(springboard.wait(for: .runningForeground, timeout: 10), "the home screen")
+            Thread.sleep(forTimeInterval: t)
+            app.activate()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "the app in front again")
+        }
+        Thread.sleep(forTimeInterval: wait)
+        let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
+        try "".write(toFile: "\(dir)/front-now", atomically: true, encoding: .utf8)
+        XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 30), "the page on the screen")
+        Thread.sleep(forTimeInterval: 5)
         back()
     }
 

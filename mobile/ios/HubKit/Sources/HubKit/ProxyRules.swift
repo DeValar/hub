@@ -33,12 +33,13 @@ public struct ProxyRules {
     }
 
     /// The launch secret's cookie must be there and the Host must be this very port: else 403, the hub never asked.
-    public func admitted(port: Int, host: String?, cookie: String?) -> Bool {
+    /// `now`: the secret of the moment, when the proxy made a new one since (LoopbackProxy.renew).
+    public func admitted(port: Int, host: String?, cookie: String?, secret now: String? = nil) -> Bool {
         guard host == "127.0.0.1:\(port)", let cookie else { return false }
         let prefix = "\(Self.cookie)="
         guard let got = cookie.split(separator: ";").map({ $0.trimmingCharacters(in: .whitespaces) })
             .first(where: { $0.hasPrefix(prefix) })?.dropFirst(prefix.count) else { return false }
-        return Self.equal(Array(got.utf8), Array(secret.utf8))
+        return Self.equal(Array(got.utf8), Array((now ?? secret).utf8))
     }
 
     static func equal(_ a: [UInt8], _ b: [UInt8]) -> Bool {
