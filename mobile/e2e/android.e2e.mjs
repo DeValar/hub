@@ -14,7 +14,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import * as pixels from "./ink.mjs";
@@ -120,7 +120,11 @@ const note = () => cdp("localhost", "document.querySelector('.note')?.textConten
 // the question to pair is the system's own alert (@capacitor/dialog): read and answered through UI Automator; a build
 // without the plugin draws it in the page (.ask, #pair-yes), read through the page
 function uiDump() {
-  adb("shell", "uiautomator", "dump", "/sdcard/hub-ui.xml");
+  try {
+    adb("shell", "uiautomator", "dump", "/sdcard/hub-ui.xml");
+  } catch (e) {   // killed at its own exit on a busy machine (137), the dump written and said so: it is as good
+    if (!/dumped to: \/sdcard\/hub-ui\.xml/.test(e.stdout || "")) throw e;
+  }
   return adb("shell", "cat", "/sdcard/hub-ui.xml");
 }
 const node = (xml, id) => xml.match(new RegExp(`<node [^>]*?text="([^"]*)" resource-id="[^"]*:id/${id}"[^>]*?bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`));
@@ -184,6 +188,21 @@ before(async () => {
 after(() => {
   for (const p of procs) p.kill();
   if (SERIAL && hubPort) { try { adb("reverse", "--remove", `tcp:${hubPort}`); } catch { /* gone */ } }
+});
+
+// a test that stopped half-way leaves the phone where it was (the launcher, a window, the shade open), and every test after
+// it would wait for an app that is not on the screen: the app starts anew at its list, so that one red stays one
+afterEach(async (t) => {
+  if (skip || t.passed || t.fullName !== t.name) return;   // a step inside a test: the test itself is still going
+  try {
+    adb("shell", "cmd", "statusbar", "collapse");
+    await relaunch();
+    await until("the only hub's window", windowPage, 15000).catch(() => "");   // it opens by itself
+    await backToList();
+    console.log(`HUBE2E started anew after: ${t.name}`);
+  } catch (e) {
+    console.log(`HUBE2E not started anew after: ${t.name}: ${e.message}`);
+  }
 });
 
 test("pairing by a link asks first, then pairs over the pinned channel", { skip, timeout: 120000 }, async () => {
@@ -872,6 +891,9 @@ test("a push is shown in the hub's words, a replay is not, closed takes it away,
   // a clean start of the app first: after the many windows, kills and restarts of the tests before, the tap's window
   // sometimes stayed in a navigation that never ended (a long run only: none of those tests alone does it)
   await relaunch();
+  // the only hub's window opens by itself, and a hub's window takes that hub's banners away: a push sent before it came
+  // was lost with them on a slow machine
+  await until("the only hub's window", windowPage);
   adb("shell", "input", "keyevent", "KEYCODE_HOME");
   const h = seal("question", "q12", "Ship the tile cache to the CDN?");
   push(h);
@@ -919,10 +941,7 @@ test("a hub that wants a newer app still opens, and says so", { skip, timeout: 1
 });
 
 // the window's own screen (native, so read from the screen's tree, not the page's)
-function screen() {
-  adb("shell", "uiautomator", "dump", "/sdcard/hub-ui.xml");
-  return adb("shell", "cat", "/sdcard/hub-ui.xml");
-}
+const screen = uiDump;
 
 // the loading screen's words shown as text (its one label for a screen reader, content-desc, names the same the whole wait)
 const words = (xml) => /text="[^"]*(Getting the hub's sessions|Loading the hub|Connecting)/.test(xml);
@@ -1139,6 +1158,8 @@ function shot(name) {
 // (the local network not allowed) — the service again, and the list says where to allow it
 test("at home the page comes by the hub's direct port, and the list says so", { skip, timeout: 180000 }, async () => {
   const direct = () => fs.readFileSync(path.join(tmp, "requests.log"), "utf8").split("\n").filter((l) => / direct$/.test(l));
+  // the direct way goes by Wi-Fi alone, and an emulator started on a busy machine is on its mobile network at first
+  await until("the phone's Wi-Fi", () => /ni\{WIFI CONNECTED/.test(adb("shell", "dumpsys", "connectivity")), 60000);
   fs.rmSync(path.join(tmp, "no-direct"), { force: true });
   adb("shell", "pm", "grant", PKG, "android.permission.ACCESS_LOCAL_NETWORK");   // on a phone: the system's question
   const sh = (cmd) => adb("shell", "run-as", PKG, "sh", "-c", `'${cmd}'`);
