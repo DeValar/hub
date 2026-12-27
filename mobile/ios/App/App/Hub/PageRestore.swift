@@ -26,11 +26,15 @@ final class PageRestore {
     var lastPage: URL?
 
     /// A web view that has nothing to bring back any more (Files' sheet closed).
-    func forget(_ w: WKWebView) { lost.remove(ObjectIdentifier(w)) }
+    func forget(_ w: WKWebView) {
+        lost.remove(ObjectIdentifier(w))
+        onceMore.remove(ObjectIdentifier(w))
+    }
 
     /// Nothing is brought back into a window whose proxy is gone.
     func forgetAll() {
         lost.removeAll()
+        onceMore.removeAll()
         caught = false
         startOver()
     }
@@ -59,8 +63,7 @@ final class PageRestore {
         }
         if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled { return }   // a navigation replaced by another
         if e.domain == "WebKitErrorDomain", e.code == 104 {   // turned down by the window's quiet (PageHush)
-            if window.loadHushed() { lost.insert(ObjectIdentifier(webView)) }
-            return
+            return turnedDown(webView, e, window)
         }
         guard e.domain == NSURLErrorDomain, [NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
                                              NSURLErrorTimedOut].contains(e.code) else { return }
@@ -71,17 +74,33 @@ final class PageRestore {
         if webView.url == nil || !reachable { lost.insert(ObjectIdentifier(webView)) }
     }
 
+    /// Still quiet: it waits for the return. Back already: the word of it came late, the load goes once more; turned down
+    /// again, the quiet did not go, and the window goes anew.
+    private func turnedDown(_ webView: WKWebView, _ e: NSError, _ window: HubWindow) {
+        let id = ObjectIdentifier(webView)
+        if window.isQuiet { lost.insert(id); return }
+        guard onceMore.insert(id).inserted else {
+            window.onMute?(window.hub.id)
+            return
+        }
+        NSLog("HubWindow a load turned down before the return: once more")
+        if webView === window.web { return bringBack(webView) }
+        if let u = e.userInfo[NSURLErrorFailingURLErrorKey] as? URL { webView.load(URLRequest(url: u)) }
+    }
+    private var onceMore = Set<ObjectIdentifier>()
+
     func committed(_ webView: WKWebView, _ navigation: WKNavigation!) {
         lost.remove(ObjectIdentifier(webView))   // a page is there
+        onceMore.remove(ObjectIdentifier(webView))
         guard let window, webView === window.web else { return }
         if navigation === ours { ours = nil }
         if emptying {   // the page a load of ours replaces in a moment: it takes no screen away and gets none
             if navigation === againNav { againGen += 1 }
             return
         }
-        // its document came after the listeners closed: its files will not. The hub's page only: a picture or a video of the
+        // its document came after the pages went quiet or the listeners closed: its files will not. The hub's page only: a picture or a video of the
         // hub's has no files to miss, and no state to wait for on the return
-        if !reachable, LinkPolicy.isPage(webView.url?.absoluteString) { caught = true }
+        if quiet || !reachable, LinkPolicy.isPage(webView.url?.absoluteString) { caught = true }
         // the page brought back: its document came, its files are given their own time now
         if backWatching, window.loading.stage == .loading {
             backGen += 1
@@ -253,13 +272,24 @@ final class PageRestore {
         }
     }
 
+    /// The pages go quiet, the listeners still open: what a page on its way asks for from now on is refused already, the
+    /// person back before the listeners closed or not.
+    func quieted() {
+        guard let window, !window.hub.direct else { return }
+        quiet = true
+        caught = caught || onItsWay(window)
+    }
+    private var quiet = false
+
+    private func onItsWay(_ window: HubWindow) -> Bool { [.loading, .state].contains(window.loading.stage) }
+
     /// The app left the front, its proxy closed its listeners (the plugin tells): a page that dies now waits. One caught on
     /// its way — reloading itself as the person left, or still at its first load — may have lost what it was asking for:
     /// found on the return it was a black window for good. Whether it did is seen on the return (revive).
     func unreachable() {
         guard let window, !window.hub.direct else { return }
         reachable = false
-        caught = [.loading, .state].contains(window.loading.stage)
+        caught = caught || onItsWay(window)
     }
 
     /// The app is back in front and the proxy listens again: a page that was lost meanwhile (its process ended, its
@@ -267,6 +297,7 @@ final class PageRestore {
     /// frozen: its styles or scripts may be missing all the same, so it comes anew too.
     func revive() {
         reachable = true
+        quiet = false
         guard let window else { return }
         if caught, [.loading, .state, .ready].contains(window.loading.stage), let web = window.web { lost.insert(ObjectIdentifier(web)) }
         caught = false

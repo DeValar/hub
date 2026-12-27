@@ -984,8 +984,16 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     }
 
     /// The app is leaving, its proxy's ports close next: the pages ask for nothing first, then `then`.
-    func quiet(then: @escaping () -> Void) { hush.hush([web, filesWeb].compactMap { $0 }, then: then) }
-    func quietNow() { hush.hushNow() }
+    func quiet(then: @escaping () -> Void) {
+        restore.quieted()
+        hush.hush([web, filesWeb].compactMap { $0 }, then: then)
+    }
+    func quietNow() {
+        restore.quieted()
+        hush.hushNow()
+    }
+    /// The pages are kept quiet now: a load turned down waits for the return.
+    var isQuiet: Bool { hush.on }
 
     /// The app left the front, its proxy closed its listeners (the plugin tells): a page that dies now waits.
     func unreachable() { restore.unreachable() }
@@ -1000,20 +1008,15 @@ final class HubWindow: UIViewController, WKNavigationDelegate, WKUIDelegate,
     }
 
     /// The page on the screen shows that it asks again; a hidden window's, when it is shown (iOS may keep it still till then).
+    /// The hub's page only: a picture or a file of the hub's opened in the window runs no script and asks for nothing.
     private func checkAsks() {
         guard unasked, view.window != nil else { return }
         unasked = false
         guard let web, !restore.emptying, loading.stage == .ready,
-              LinkPolicy.origin(web.url?.absoluteString) == LinkPolicy.origin(hub.web) else { return }
+              LinkPolicy.origin(web.url?.absoluteString) == LinkPolicy.origin(hub.web),
+              LinkPolicy.isPage(web.url?.absoluteString) else { return }
         hush.check(web, still: { [weak self] in self.map { $0.loading.stage == .ready && !$0.restore.emptying } ?? false },
                    refused: { [weak self] in self.map { $0.onMute?($0.hub.id) } })
-    }
-
-    /// A load the pages' quiet turned down: of a page still quiet it waits for the return, else the quiet did not go.
-    func loadHushed() -> Bool {
-        if hush.on { return true }
-        onMute?(hub.id)
-        return false
     }
 
     /// A page address a window of a hub by address follows: any http or https one (a browser tab's way).

@@ -79,30 +79,33 @@ final class PageHush {
         if let rule = Self.rule { content.remove(rule) }
     }
 
-    /// Whether the page asks again: one request the proxy itself answers. `refused` when it could not in answerIn: a page left
-    /// quiet is dead to the person, the window goes anew. `still` — the page is the one that was asked (none is on its way).
+    /// Whether the page asks again: one request the proxy itself answers. `refused` when its requests are still turned down
+    /// after answerIn: a page left quiet is dead to the person, the window goes anew. A request turned down says so at once;
+    /// one that only waits (the page's others are before it, a hub far away) was let through. `still` — the page is the one
+    /// that was asked (none is on its way).
     func check(_ page: WKWebView, still: @escaping () -> Bool, refused: @escaping () -> Void) {
         gen += 1
         let mine = gen, t0 = Date()
         var over = false
         let ended = { [weak self] () -> Bool in over || self?.gen != mine || !still() }
         func ask() {
-            page.callAsyncJavaScript("try { await fetch(p, { method: 'POST', body: '{}', cache: 'no-store' }); return true; } catch { return false; }",
-                                     arguments: ["p": ProxyRules.report], in: nil, in: .defaultClient) { r in
+            page.callAsyncJavaScript("""
+                const asked = fetch(p, { method: 'POST', body: '{}', cache: 'no-store' }).then(() => true, () => false);
+                return await Promise.race([asked, new Promise((r) => setTimeout(r, 500, true))]);
+                """, arguments: ["p": ProxyRules.report], in: nil, in: .defaultClient) { r in
                 guard !ended() else { return }
                 if case let .success(v) = r, v as? Bool == true {
                     over = true
                     return NSLog("HubWindow the page asks again in %d ms", Int(Date().timeIntervalSince(t0) * 1000))
                 }
+                if Date().timeIntervalSince(t0) > Self.answerIn {
+                    over = true
+                    NSLog("HubWindow the page does not ask again: the window goes anew")
+                    return refused()
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { if !ended() { ask() } }
             }
         }
         ask()
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerIn) {
-            guard !ended() else { return }
-            over = true
-            NSLog("HubWindow the page does not ask again: the window goes anew")
-            refused()
-        }
     }
 }
