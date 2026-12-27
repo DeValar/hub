@@ -165,6 +165,21 @@ class Loop(D.Dive):
                         js("phrase('and then what comes of it')"), {"until": "asked.length === 2", "ms": 3000}, {"eval": "sees.focus"})
         self.assertEqual(got[-1]["eval"], "maps")
 
+    def test_a_session_that_is_not_there_or_one_of_several_read_is_not_the_one_last_spoken_of(self):
+        for read in ([["session", {"id": "search", "then": "answer"}]], [["session", {"id": "maps", "then": "answer"}], ["session", {"id": "billing", "then": "answer"}]]):
+            with self.subTest(read=len(read)):
+                got = self.page(*self.start(), js("phrase('how is the cutting of ours going')"), {"eval": "sees.focus"}, *calls(*read), js("answer('Nobody says it.')"), {"sleep": 200},
+                                js("phrase('and then what comes of it')"), {"until": "asked.length === 2", "ms": 3000}, {"eval": "sees.focus"})
+                was = [g["eval"] for g in got if "eval" in g and g["eval"] not in (1, True)]
+                self.assertEqual(was[-1], was[-2], got)
+
+    def test_a_korean_word_of_two_letters_is_found_with_its_ending(self):
+        word = chr(0xACB0) + chr(0xC81C)
+        self.ev("session.gist", "billing", text=f"{word}{chr(0xB97C)} ok", channel="session", owner=False, sender="billing")
+        got = self.page(*self.start(), {"until": "D.hub.snapshot().sessions.filter((s) => s.gist).length === 2", "ms": 5000}, js("phrase('how is the QX of ours going')"),
+                        *calls(["sessions", {"words": word, "then": "answer"}]), {"eval": "told.at(-1)[1]"})
+        self.assertIn("billing |", got[-1]["eval"])
+
     def test_a_noise_with_no_words_leaves_nothing_hanging(self):
         got = self.page(*self.start(), js("phrase('make the page dark please')"), js("calls(['open', { id: 'set-theme' }])"), js("(D.hear.speech(true), D.hear.speech(false))"), {"sleep": 3600},
                         {"eval": "[D.runner.state().mode, D.runner.busy()]"})

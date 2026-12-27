@@ -598,7 +598,8 @@ export function createDive(hub, { ears = createEars, parts = [attachSend], chang
     if (kind === "answer" || line) show(a, line ? "" : text); else draw();
   }
   function answer(a, text) {
-    const said = names(text), about = said.length || !a.read ? said : [a.read];   // it names none: the one it was read from
+    // it names none: the one it was read from, if that is one and there is such a session
+    const said = names(text), from = [...(a.sources || [])].filter((id) => S.snap?.sessions?.some((s) => s.name === id && s.state !== "removed")), about = said.length || from.length !== 1 ? said : from;
     if (about.length) focus = about[0];   // of several the first is what the answer is about
     before = [...before, { text: a.text, about }].slice(-3);
     question = null;
