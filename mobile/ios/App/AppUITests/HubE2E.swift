@@ -598,10 +598,11 @@ final class HubE2E: XCTestCase {
     }
 
     /// One of the page's scripts is lost on the way (the stand's cut-script): the page's modules run only all together, so
-    /// its load ended with a bare outline that nothing drew over. It is loaded once more by itself.
+    /// its load ended with a bare outline that nothing drew over. It is loaded once more by itself. Nothing is kept of its
+    /// files: a kept copy would stand in for the lost one.
     func test4pAScriptLostOnTheWay() throws {
         let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
-        app.launchEnvironment["HUB_E2E_RELOAD_LEAVING"] = "1"
+        app.launchEnvironment["HUB_E2E_RELOAD_LEAVING"] = "bare"
         defer {
             app.launchEnvironment["HUB_E2E_RELOAD_LEAVING"] = nil
             try? FileManager.default.removeItem(atPath: "\(dir)/cut-script")

@@ -132,7 +132,7 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             // e2e: the page reloads itself just as the person leaves (another version of the hub), its files on their way
-            if ProcessInfo.processInfo.environment["HUB_E2E_RELOAD_LEAVING"] == "1" { self.shown?.window.web.reloadFromOrigin() }   // past the cache: its files are asked of the hub
+            if let how = ProcessInfo.processInfo.environment["HUB_E2E_RELOAD_LEAVING"] { self.reloadForTest(kept: how == "1") }
             #endif
             for e in self.live.values { self.background(e) }
             #if DEBUG
@@ -172,6 +172,15 @@ public class HubViewPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     #if DEBUG
+    /// e2e (HUB_E2E_RELOAD_LEAVING): past the cache, its files are asked of the hub. "1" — a file that did not come is still
+    /// found among the kept ones; "bare" — none is kept, as with the files of another version
+    private func reloadForTest(kept: Bool) {
+        guard let web = shown?.window.web else { return }
+        if kept { _ = web.reloadFromOrigin(); return }
+        web.configuration.websiteDataStore.removeData(
+            ofTypes: [WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeDiskCache], modifiedSince: .distantPast) { _ = web.reloadFromOrigin() }
+    }
+
     /// e2e (HUB_E2E_KILL_PAGE = the stand's folder): iOS takes the page's process from an app it keeps in the background;
     /// here the app ends it itself two seconds after it left the front (the proxy's listeners are closed by then), with
     /// WebKit's own test door, and leaves the mark `web-killed` in the folder when it is done
