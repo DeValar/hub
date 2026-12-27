@@ -481,7 +481,8 @@ class Run:
         probe = json.loads(self.read("probe.json") or "{}")
         self.log("probe", json.dumps(probe))
         self.check("window: no bridge", probe.get("bridge") == ["undefined", "undefined", "undefined"], str(probe))
-        self.check("window: no handler but the menu of hubs", set(probe.get("handlers", ["?"])) <= {"hubSwitch"}, str(probe))
+        # WebKit does not list a page's handlers, only answers by name: this one there, the bridge's absence says something
+        self.check("window: the menu of hubs is asked for by its handler", probe.get("menu") == "object", str(probe))
         self.check("window: a secure context", probe.get("secure") is True, str(probe))
         self.check("window: Files on the proxy's second port",
                    re.fullmatch(r"http://127\.0\.0\.1:\d+", probe.get("files", "")), str(probe))
