@@ -18,7 +18,7 @@ export function createLink(hub, { again, clear, say, pending, connect }) {
   const t = (...a) => hub.t(...a);
   const looks = new Map();    // `${session}|${link}|${entry}` -> {pending, data, error}
   const opened = new Map();   // session -> the entry of a many-plugin repo whose look is open
-  const whole = new Set();    // `${session}|${entry}` whose whole rights list is open
+  const flipped = new Set();  // `${session}|${entry}|${code}` whose whole rights list the owner opened or closed
   const pressed = new Map();  // `${session}|${entry}` -> true while the press is in flight
   const due = new Map();      // session -> {link}: a typed link waits SETTLE before it is read
   let server = null;          // the page server takes the link points (null — not known yet)
@@ -88,18 +88,20 @@ export function createLink(hub, { again, clear, say, pending, connect }) {
     return b;
   }
 
-  // the open look of one plugin: what it may run (by kind, the whole list behind "all"), whose code it is, who else
+  // the open look of one plugin: what it may run (by kind, then the whole list:
+  // open before an install, closed for an update, which names what is new in full), whose code it is, who else
   // gets it, and the press
   function details(s, link, data, r) {
     const d = el("div", "tl-open");
     const k = `${s.name}|${r.name}`;
     if ((r.groups || []).length) {
       d.append(el("p", "tl-gh-head", t("web.tools.link_may_run")), list(r.groups.map(group)));
-      if ((r.runs || []).length > 1) {
-        const all = whole.has(k);
+      if ((r.runs || []).length) {
+        const shown = `${k}|${r.code}`;   // another repo's plugin of this name or new code starts afresh
+        const all = flipped.has(shown) === !!r.newer;
         if (all) d.append(list(r.runs));
         d.append(button(all ? t("web.tools.link_all_hide") : t("web.tools.link_all", { count: r.runs.length }), "tl-more",
-          () => { if (all) whole.delete(k); else whole.add(k); again(s.name); }));
+          () => { if (!flipped.delete(shown)) flipped.add(shown); again(s.name); }));
       }
       if (s.engine === "codex" && r.groups.some((g) => g.kind === "hook")) d.append(el("p", "tl-sub", t("web.tools.link_codex")));
     }

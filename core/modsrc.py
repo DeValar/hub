@@ -145,7 +145,7 @@ def _more(was, now, path=()):
         elif isinstance(a, dict) and isinstance(b, dict):
             out += _more(a, b, p)
         elif a != b:
-            show = lambda v: json.dumps(v, ensure_ascii=False)[:120]   # noqa: E731
+            show = lambda v: json.dumps(v, ensure_ascii=False)   # noqa: E731 — in full: the owner agrees by this line
             out.append(f"{where}: {show(b)}" if a is None else f"{where}: {show(a)} → {show(b)}")
     return out
 
@@ -176,7 +176,7 @@ def describe(f):
     if man.get("env"):
         parts.append(i18n.t("core.modsrc.d_env", list=", ".join(map(str, man["env"]))))
     if isinstance(man.get("run"), list):
-        parts.append(i18n.t("core.modsrc.d_run", list=" ".join(map(str, man["run"]))[:200]))
+        parts.append(i18n.t("core.modsrc.d_run", list=" ".join(map(str, man["run"]))))
     elif modules.processless(man):
         parts.append(i18n.t("core.modsrc.d_static"))
     if f.get("errors"):

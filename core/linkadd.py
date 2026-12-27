@@ -204,7 +204,8 @@ def _look(look, e):
     have = _installed(look["cfg"], look["name"], e["name"])
     # as the core's catalog has it (catalog._one_plugin): what runs, and the owner's risk words an update keeps
     risk = sorted(({"code"} if runs else set()) | set(catalog.set_risk(have) if have else []))
-    out = {"code": code, "rights": mpinstall.rights_hash(rights), "runs": [_full(r) for r in runs], "groups": groups(runs),
+    out = {"code": code, "rights": mpinstall.rights_hash(rights),
+           "runs": [_shown(r, whole=True) for r in runs], "groups": groups(runs),
            # the fingerprint in the language of hubd's catalog (its words of what runs), not the page server's: the
            # page follows the owner's language, hubd keeps the one it started with (core/daemon.load_catalog)
            "risk": risk, "fp": toolsuggest.shown_fp({"risk": risk, "runs": [_shown(r, look.get("lang"))
@@ -219,22 +220,13 @@ def _look(look, e):
         from core import plugrights
         approved = have.get("approved") if isinstance(have.get("approved"), list) else None
         out["newer"] = have.get("commit") != code
-        out["wider"] = [_full(w) for w in plugrights.wider(rights, approved)] if out["newer"] else []
+        out["wider"] = [_shown(w, whole=True) for w in plugrights.wider(rights, approved)] if out["newer"] else []
     return out
 
 
-def _shown(right, lang=None):
+def _shown(right, lang=None, whole=False):
     from core import plugrights
-    return plugrights.shown(right, lang)
-
-
-def _full(right):
-    """A right in words, the whole of it (plugrights.shown cuts a long command at 240)."""
-    from core import plugrights
-    kind, what = right[0], right[1]
-    if kind in ("hook", "mcp", "lsp", "monitor", "shell") and what:
-        return f"{plugrights.LABELS.get(kind, kind)}: {what}"
-    return plugrights.shown(right)
+    return plugrights.shown(right, lang, whole)
 
 
 def _agents(root):
@@ -283,7 +275,7 @@ def _hook(what):
     args = conf.get("args") if isinstance(conf.get("args"), list) else []
     cmd = " ".join([str(conf.get("command") or "")] + [os.path.basename(str(a)) for a in args[:1]]).strip()
     return {"events": [m["event"]], "tools": [t for t in (m["matcher"] or "").split("|") if TOOL.fullmatch(t)],
-            **({"commands": [cmd[:120]]} if cmd else {})}
+            **({"commands": [cmd if len(cmd) <= 120 else cmd[:120] + "…"]} if cmd else {})}
 
 
 def _script(what):

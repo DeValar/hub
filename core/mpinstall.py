@@ -58,9 +58,12 @@ class Error(RuntimeError):
 
 
 class NeedsConsent(Error):
+    """shown — each right in words and in full: the owner agrees to what he reads here."""
+
     def __init__(self, text, wider, shown=None):
         super().__init__(text)
-        self.wider, self.shown = wider, shown if shown is not None else [plugrights.shown(w) for w in wider]
+        self.wider = wider
+        self.shown = shown if shown is not None else [plugrights.shown(w, whole=True) for w in wider]
 
 
 class Changed(Error):
@@ -335,7 +338,7 @@ def install(state_dir, cfg_path, text, accept=False, despite_revoked=False, via=
     if preview:   # a preview does not refuse: the owner sees everything the code asks for, and the mismatch with the catalog too
         with store.busy():
             store.cleanup(catalog.read_settings(cfg_path), url)
-        return [plugrights.shown(r) for r in rights] + (
+        return [plugrights.shown(r, whole=True) for r in rights] + (
             [i18n.t("core.mpinstall.preview_lied", lied="; ".join(lied))] if lied else [])
     if lied:
         give_up(Error(i18n.t("core.mpinstall.err_lied", label=label, lied="; ".join(lied))))
@@ -475,7 +478,7 @@ def _skillset(state_dir, cfg_path, n, m, e, src, label, accept, official, via, e
     if preview:
         with store.busy():
             store.cleanup(catalog.read_settings(cfg_path), url)
-        return [plugrights.shown(r) for r in rights]
+        return [plugrights.shown(r, whole=True) for r in rights]
     tool = f"{e['name']}@{n}"
     mine = lambda x: isinstance(x, dict) and x.get("plugin") and x.get("market") == n and x.get("entry") == e["name"]  # noqa: E731
     cfg = catalog.read_settings(cfg_path)
@@ -576,14 +579,15 @@ def _module(state_dir, cfg_path, n, m, e, accept, official):
 
 def _consent_text(key, commit, wider, again):
     return i18n.t("cli.market.wider_consent", name=key, commit=commit[:12],
-                  rights="; ".join(plugrights.shown(w) for w in wider), again=again)
+                  rights="; ".join(plugrights.shown(w, whole=True) for w in wider), again=again)
 
 
 def _first_text(label, commit, wider):
     """The refusal of a first install: the plugin holds executable things (a hook, an MCP server, a program in bin/...), and
     on the first install they always ask the owner's consent, whatever the catalog says; the way out is named."""
     return i18n.t("cli.market.consent_first", label=label, commit=commit[:12],
-                  what="; ".join(plugrights.shown(w) for w in wider), button=i18n.t("web.plugins.install_with_rights"))
+                  what="; ".join(plugrights.shown(w, whole=True) for w in wider),
+                  button=i18n.t("web.plugins.install_with_rights"))
 
 
 def _find_installed(cfg, name):

@@ -63,17 +63,17 @@ class Error(Exception):
 
 class NeedsConsent(Error):
     """The new version asks for more than the owner allowed: `wider` is the new rights as pairs (core/plugrights.py), `shown` is
-    the same in words. Nothing was installed, the previous version keeps running."""
+    the same in words, in full. Nothing was installed, the previous version keeps running."""
 
     def __init__(self, text, wider):
         super().__init__(text)
-        self.wider, self.shown = wider, [plugrights.shown(w) for w in wider]
+        self.wider, self.shown = wider, [plugrights.shown(w, whole=True) for w in wider]
 
 
 def consent_text(key, commit, wider, again):
     """Refusal without consent: what the new version asks for and how to allow it (again is the whole command)."""
     return i18n.t("cli.market.wider_consent", name=key, commit=commit[:7],
-                  rights="; ".join(plugrights.shown(w) for w in wider), again=again)
+                  rights="; ".join(plugrights.shown(w, whole=True) for w in wider), again=again)
 
 
 @functools.lru_cache(maxsize=1)

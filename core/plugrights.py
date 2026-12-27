@@ -456,9 +456,10 @@ def wider(new, approved):
     return [p for p in new if approved is None or _same(tuple(p)) not in have]
 
 
-def shown(right, lang=None):
+def shown(right, lang=None, whole=False):
     """A right for the screen: "a process on the machine…: python3 main.py". lang — in that language, not this process's
-    (the page's look gives the fingerprint in the language of hubd's catalog: core/linkadd)."""
+    (the page's look gives the fingerprint in the language of hubd's catalog: core/linkadd). whole — nothing is cut:
+    where the owner agrees to the right."""
     from core import i18n
     kind, what = _same(tuple(right))
     if kind == "unknown" and what.endswith(UNREADABLE):
@@ -468,7 +469,7 @@ def shown(right, lang=None):
             what = " ".join(json.loads(what))
         except (ValueError, TypeError):
             pass
-    if kind in ("hook", "mcp", "lsp", "monitor", "shell") and len(what) > 240:
+    if not whole and kind in ("hook", "mcp", "lsp", "monitor", "shell") and len(what) > 240:
         what = what[:240] + "…"
     words = i18n.tr(lang, _LABEL_KEYS[kind]) if lang and kind in _LABEL_KEYS else LABELS.get(kind, kind)
     return words + (f": {what}" if what else "")

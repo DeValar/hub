@@ -64,6 +64,8 @@ function entry(link, data, r, many) {
     r.newer ? t("web.tools.link_newer", { old: (r.installed || "").slice(0, 7), new: (r.code || "").slice(0, 7) }) : ""];
   if (facts.some(Boolean)) box.append(el("p", "plugin-meta", facts.filter(Boolean).join(". ")));
   if ((r.groups || []).length) box.append(el("p", "plugin-meta", t("web.tools.link_may_run")), list(r.groups.map(group)));
+  // before a first install every right in full: the groups only count them (an update names what is new, in full, below)
+  if (!r.installed && (r.runs || []).length) box.append(list(r.runs));
   if (r.where) box.append(el("p", "plugin-meta", t("web.tools.link_where", { where: r.where })));
   if (r.newer && (r.wider || []).length) box.append(el("p", "plugin-warn", `⚠ ${t("web.tools.link_wider")}`), list(r.wider));
   if (r.newer && (r.holders || []).length) box.append(el("p", "plugin-meta", t("web.tools.link_update_too", { names: r.holders.join(", ") })));

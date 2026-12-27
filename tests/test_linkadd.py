@@ -236,13 +236,15 @@ class Press(Base):
         src = self.repo("alice/seo", SEO)
         got = self.peek("https://github.com/alice/seo")
         self.install("https://github.com/alice/seo", got["entries"][0], got["at"])
-        hooks = {"hooks": {**HOOKS["hooks"], "Stop": [{"hooks": [{"type": "command", "command": "node stop.js"}]}]}}
+        stop = "x" * 400 + "; node stop.js"                                     # longer than a right is cut elsewhere
+        hooks = {"hooks": {**HOOKS["hooks"], "Stop": [{"hooks": [{"type": "command", "command": stop}]}]}}
         src.commit({"hooks/hooks.json": hooks})
         st = {"sessions": {"maps": {"name": "maps", "state": "idle", "tools": ["seo@seo"], "requests": []}}}
         look = self.peek("https://github.com/alice/seo", st=st, session="tiles")
         row = look["entries"][0]
         self.assertEqual((row["newer"], row["holders"]), (True, ["maps"]))
-        self.assertTrue(any("Stop" in w for w in row["wider"]))
+        for lines in (row["wider"], row["runs"]):
+            self.assertTrue(any("Stop" in w and stop in w for w in lines))
         src.commit({"hooks/run.js": "2\n"})          # the author again: the shown one is no longer the head
         with self.assertRaises(mpinstall.Changed):
             self.install("https://github.com/alice/seo", row, look["at"])
@@ -322,6 +324,11 @@ class Review(Base):
         self.assertEqual(kinds["mcp"]["names"], ["github", "linear"])
         self.assertEqual((kinds["hook"]["count"], kinds["hook"].get("events"), kinds["hook"]["names"]),
                          (1, None, ["skills/x/SKILL.md"]))
+
+    def test_a_command_the_summary_cuts_is_marked(self):
+        for size, said in ((120, "x" * 120), (121, "x" * 120 + "…")):
+            (hook,) = linkadd.groups([["hook", 'seo: Stop {"command": "%s"}' % ("x" * size)]])
+            self.assertEqual(hook["commands"], [said])
 
     def test_any_failure_after_connecting_takes_the_catalog_off_unless_something_is_installed_from_it(self):
         self.repo("acme/kit", KIT)
