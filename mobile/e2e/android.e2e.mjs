@@ -17,6 +17,7 @@ import path from "node:path";
 import { after, afterEach, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import * as phone from "./phone.mjs";
 import * as pixels from "./ink.mjs";
 import * as views from "./views.mjs";
 import * as grab from "./grabs.mjs";
@@ -119,23 +120,16 @@ function view(link) {
 const note = () => cdp("localhost", "document.querySelector('.note')?.textContent");
 // the question to pair is the system's own alert (@capacitor/dialog): read and answered through UI Automator; a build
 // without the plugin draws it in the page (.ask, #pair-yes), read through the page
-function uiDump() {
-  try {
-    adb("shell", "uiautomator", "dump", "/sdcard/hub-ui.xml");
-  } catch (e) {   // killed at its own exit on a busy machine (137), the dump written and said so: it is as good
-    if (!/dumped to: \/sdcard\/hub-ui\.xml/.test(e.stdout || "")) throw e;
-  }
-  return adb("shell", "cat", "/sdcard/hub-ui.xml");
-}
+const screen = () => phone.tree(adb);
 const node = (xml, id) => xml.match(new RegExp(`<node [^>]*?text="([^"]*)" resource-id="[^"]*:id/${id}"[^>]*?bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`));
 async function asked() {
   const drawn = await cdp("localhost", "document.querySelector('.ask')?.textContent");
   if (drawn) return drawn;
-  return node(uiDump(), "alertTitle")?.[1]?.replace(/&quot;/g, '"').replace(/&amp;/g, "&") || undefined;
+  return node(screen(), "alertTitle")?.[1]?.replace(/&quot;/g, '"').replace(/&amp;/g, "&") || undefined;
 }
 async function sayYes() {
   if (await cdp("localhost", "!!document.getElementById('pair-yes')")) return cdp("localhost", "document.getElementById('pair-yes').click()");
-  const b = node(uiDump(), "button1");   // the alert's positive button
+  const b = node(screen(), "button1");   // the alert's positive button
   assert.ok(b, "the system's question has its yes");
   adb("shell", "input", "tap", String((+b[2] + +b[4]) >> 1), String((+b[3] + +b[5]) >> 1));
 }
@@ -190,20 +184,7 @@ after(() => {
   if (SERIAL && hubPort) { try { adb("reverse", "--remove", `tcp:${hubPort}`); } catch { /* gone */ } }
 });
 
-// a test that stopped half-way leaves the phone where it was (the launcher, a window, the shade open), and every test after
-// it would wait for an app that is not on the screen: the app starts anew at its list, so that one red stays one
-afterEach(async (t) => {
-  if (skip || t.passed || t.fullName !== t.name) return;   // a step inside a test: the test itself is still going
-  try {
-    adb("shell", "cmd", "statusbar", "collapse");
-    await relaunch();
-    await until("the only hub's window", windowPage, 15000).catch(() => "");   // it opens by itself
-    await backToList();
-    console.log(`HUBE2E started anew after: ${t.name}`);
-  } catch (e) {
-    console.log(`HUBE2E not started anew after: ${t.name}: ${e.message}`);
-  }
-});
+afterEach((t) => phone.anewAfterRed({ skip, adb, relaunch, until, windowPage, backToList })(t));
 
 test("pairing by a link asks first, then pairs over the pinned channel", { skip, timeout: 120000 }, async () => {
   // the audit (08.12): a pairing link of the app's own scheme from outside is not taken — any app may claim a scheme
@@ -267,7 +248,7 @@ test("hubs wear the colours the phone gave them: the list, the page's switcher, 
     assert.equal(dot, list.find((r) => r[0] === "Stand hub")[1]);
     await shots("hubs-head");
     await cdp(win, "document.getElementById('hub-switch').click()", 15000, true);   // the page asks the app for its menu of hubs
-    const names = await until("the menu", () => { const x = uiDump(); return ["Stand hub", "Home lab", "Docs hub", "Add a hub"].every((n) => x.includes(`text="${n}"`)) && x; });
+    const names = await until("the menu", () => { const x = screen(); return ["Stand hub", "Home lab", "Docs hub", "Add a hub"].every((n) => x.includes(`text="${n}"`)) && x; });
     assert.ok(names);
     await shots("hubs-menu");
     adb("shell", "input", "keyevent", "KEYCODE_BACK");   // the menu
@@ -939,9 +920,6 @@ test("a hub that wants a newer app still opens, and says so", { skip, timeout: 1
     fs.rmSync(path.join(tmp, "mobile_min"));
   }
 });
-
-// the window's own screen (native, so read from the screen's tree, not the page's)
-const screen = uiDump;
 
 // the loading screen's words shown as text (its one label for a screen reader, content-desc, names the same the whole wait)
 const words = (xml) => /text="[^"]*(Getting the hub's sessions|Loading the hub|Connecting)/.test(xml);
