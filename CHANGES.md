@@ -31,6 +31,9 @@ attaches to each session's next message only what it has not seen yet; the page 
   nobody. `--about` with no number or with a wrong one is refused at once, with the numbers that fit. And
   `hub send maps --about d12` for a closed task, while the session is in a turn, no longer offers a wake that is refused
   too: it says to wake it after the turn. The second part works after `hub restart`
+- Clean, dark: the eye that shows and hides what you type into a hidden field of a secret is drawn again. The button was
+  there and worked, but it was empty: its two icons had no file for the dark look. The light look is as before. Reload
+  the page, no restart needed — thanks: @visualpharm (PR #290)
 
 ### For sessions
 - `hub session wake <name> --about` takes `mN` (the message that carried the task, or the owner's message it is for) as

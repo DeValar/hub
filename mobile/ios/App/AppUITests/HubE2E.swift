@@ -50,6 +50,9 @@ final class HubE2E: XCTestCase {
         XCTFail("neither the shell's list nor a hub's window — app state \(app.state.rawValue), system alerts \(alerts), texts \(words)")
     }
 
+    /// The next launch opens its hub from the network, with nothing the phone kept of its page.
+    func anew() { app.launchEnvironment["HUB_E2E_NOTHING_KEPT"] = "1" }
+
     func text(_ part: String, _ timeout: TimeInterval = 30) -> Bool {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
             .waitForExistence(timeout: timeout)
@@ -82,12 +85,16 @@ final class HubE2E: XCTestCase {
     }
 
     func back() {
-        // the left edge swipe: the window closes when the page has nowhere to go back to
+        // the left edge swipe: the window closes when the page has nowhere to go back to (the shell's list stays in the
+        // tree under an open window, so its title alone does not say the window is gone: the window's address does)
+        let probe = app.descendants(matching: .any)["hub-url"]
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
         for _ in 0..<5 {
             start.press(forDuration: 0.05, thenDragTo: end)
-            if text("Hubs", 3) { return }
+            let t0 = Date()
+            while probe.exists, Date().timeIntervalSince(t0) < 3 { Thread.sleep(forTimeInterval: 0.25) }
+            if !probe.exists, text("Hubs", 3) { return }
         }
         XCTFail("back in the list")
     }
@@ -168,6 +175,7 @@ final class HubE2E: XCTestCase {
     }
 
     func test2WindowProbe() {
+        anew()   // the stand's page comes from the stand, not the hub's own that the phone keeps
         launch()
         // one hub paired: the app starts in it, the list is one step back
         XCTAssertTrue(windowURL(30).hasPrefix("http://127.0.0.1:"), "the only hub opened by itself at the start")
@@ -188,11 +196,22 @@ final class HubE2E: XCTestCase {
 
     /// A tester on a slow network (11.12): back in the list and into the hub again went "Connecting…", "Loading the hub…"
     /// every time — the window was destroyed with its page. It lives on hidden now: back into it, the page is there at
-    /// once, no loading screen (the orchestrator counts the stand's hellos: one, the start's)
+    /// once, no loading screen. Every way in asks the hub one hello for the icon's number (Pushes.refresh); a window made
+    /// anew asks its own as well, so the stand's hellos tell the two apart
     func test3bBackIntoTheHubAgain() throws {
         let dir = try XCTUnwrap(env["HUB_E2E_DIR"])
-        let hellos = { ((try? String(contentsOfFile: "\(dir)/requests.log", encoding: .utf8)) ?? "")
-            .components(separatedBy: "/api/app/hello").count }
+        let count = { ((try? String(contentsOfFile: "\(dir)/requests.log", encoding: .utf8)) ?? "")
+            .components(separatedBy: "/api/app/hello").count - 1 }
+        /// the hellos once no more come (3 s with none): they are asked beside the window, not before it
+        func hellos() -> Int {
+            var n = count(), since = Date()
+            let t0 = Date()
+            while Date().timeIntervalSince(since) < 3, Date().timeIntervalSince(t0) < 20 {
+                Thread.sleep(forTimeInterval: 0.25)
+                if count() != n { n = count(); since = Date() }
+            }
+            return n
+        }
         launch()
         openHub()
         XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 60), "the page drawn")
@@ -202,10 +221,12 @@ final class HubE2E: XCTestCase {
         openHub()
         XCTAssertTrue(hubShown(3), "the page at once, where it was left")
         print("HUBE2E back into the hub: \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
-        XCTAssertEqual(hellos(), before, "no hello: the window was there")
         let loading = NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "Loading the hub", "Connecting")
         XCTAssertFalse(app.descendants(matching: .any).matching(loading).firstMatch.exists, "no loading screen")
         shot("back-into-hub")
+        let asked = hellos() - before
+        print("HUBE2E back into the hub: hellos \(asked)")
+        XCTAssertEqual(asked, 1, "the icon's number only: the window was there")
         back()
     }
 
@@ -673,19 +694,24 @@ final class HubE2E: XCTestCase {
         let all = app.buttons["All sessions"]
         XCTAssertTrue(all.waitForExistence(timeout: 90), "the hub's page")
         all.tap()
-        // the row's label carries its avatar ("🤖 maps-01"); the session's own feed is not a hit (opened first: the hub's)
-        let session = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", " maps-01")).firstMatch
+        // the row's label: when, its avatar, its name, its last words ("9m 🤖 maps-01 The tiles are…")
+        func row(_ s: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label ENDSWITH %@ OR label CONTAINS %@", " \(s)", " \(s) ")).firstMatch
+        }
+        let session = row("maps-01")
         // the stand's page may draw its setup banner (Claude Code on the Mac) a moment later, moving the button under
         // the tap: once more if the list did not come
         if !session.waitForExistence(timeout: 10), all.exists { all.tap() }
         XCTAssertTrue(session.waitForExistence(timeout: 30), "the list")
-        session.tap()
-        // the session's folder over its message box is a link into Files; the app's debug build puts one more on top
-        // (HUB_E2E_FILES_LINK, the same kind: target=_blank to Files' origin) that a tap surely reaches
-        let folder = app.links.matching(NSPredicate(format: "label == %@", "maps-01")).firstMatch
-        XCTAssertTrue(folder.waitForExistence(timeout: 30), "the session's folder, a link into Files")
+        // the app's debug build puts a link into Files over the page (HUB_E2E_FILES_LINK, as the page makes them:
+        // target=_blank to Files' origin) that a tap surely reaches; the session opened is one its plate does not cover
         let link = app.links["Open Files (e2e)"]
         XCTAssertTrue(link.waitForExistence(timeout: 10), "a link into Files")
+        let plate = link.frame.insetBy(dx: 0, dy: -30)
+        let open = try XCTUnwrap((1...9).map { "maps-0\($0)" }.first { row($0).isHittable && !row($0).frame.intersects(plate) },
+                                 "a session beside the link")
+        row(open).tap()
+        XCTAssertTrue(waitAddress("#/s/\(open)", 30), "the session: \(address())")
         link.tap()
         let bar = app.navigationBars["Files"]
         XCTAssertTrue(bar.waitForExistence(timeout: 20), "Files in a sheet over the page")
@@ -695,7 +721,7 @@ final class HubE2E: XCTestCase {
         let t0 = Date()
         while bar.exists, Date().timeIntervalSince(t0) < 10 { Thread.sleep(forTimeInterval: 0.25) }
         XCTAssertFalse(bar.exists, "the sheet closed")
-        XCTAssertTrue(folder.waitForExistence(timeout: 5), "the same session underneath")
+        XCTAssertTrue(waitAddress("#/s/\(open)", 5), "the same session underneath: \(address())")
         XCTAssertFalse(text("Getting the hub's sessions", 1), "the page as it was, not loaded again")
         shot("files-\(theme)-3-back")
         back()
@@ -753,7 +779,9 @@ final class HubE2E: XCTestCase {
         let hubWeb = app.webViews.allElementsBoundByIndex.last { $0.buttons["All sessions"].exists }
         let web = try XCTUnwrap(hubWeb, "the hub's web view").frame, screen = app.frame
         if env["HUB_E2E_EDGES"] != "0" {
-            XCTAssertEqual(web.minY, screen.minY, "the page from the screen's top")
+            // under the status bar (20 to 62 pt on the iPhones there are), with no strip of the hub's name (44 pt) between
+            XCTAssertGreaterThanOrEqual(web.minY, screen.minY + 20, "the page below the status bar")
+            XCTAssertLessThanOrEqual(web.minY, screen.minY + 62, "right below it, no strip over the page")
             XCTAssertEqual(web.maxY, screen.maxY, "to its bottom")
         } else {
             XCTAssertGreaterThan(web.minY, screen.minY, "an earlier page: under the status bar")
@@ -776,33 +804,30 @@ final class HubE2E: XCTestCase {
         let theme = env["HUB_E2E_THEME"] ?? "light"
         func mark(_ m: String) throws { try "".write(toFile: "\(dir)/\(m)", atomically: true, encoding: .utf8) }
         func unmark(_ m: String) { try? FileManager.default.removeItem(atPath: "\(dir)/\(m)") }
-        let steps = NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@",
-                                "Connecting", "Loading the hub", "Getting the hub's sessions")
-        // the words that come over the plates after a few seconds are not read as their own: the plates carry one label
-        func noSteps(_ what: String) {
-            XCTAssertFalse(app.staticTexts.matching(steps).firstMatch.exists, what)
-            XCTAssertFalse(app.progressIndicators.firstMatch.exists, "\(what): no bar, no spinner")
-        }
+        func noBar(_ what: String) { XCTAssertFalse(app.progressIndicators.firstMatch.exists, "\(what): no bar, no spinner") }
         // the window as before anything was kept: its hello first; left, it ends (opened again: anew)
-        app.launchEnvironment["HUB_E2E_NOTHING_KEPT"] = "1"
+        anew()
         launch()
         openHub()
         let plates = app.otherElements["hub-skeleton"]   // the window's own skeleton (a debug build names it)
         XCTAssertTrue(plates.waitForExistence(timeout: 5), "the skeleton at once, not an empty window")
         XCTAssertTrue(plates.label.contains("Loading the hub"), "one label for VoiceOver, the hub and that it loads: \(plates.label)")
-        Thread.sleep(forTimeInterval: 2)
-        noSteps("the hello on its way")
+        // a long wait (3 s) says over the plates what it waits for, with the way to the list
+        XCTAssertTrue(app.buttons["Back to hubs"].waitForExistence(timeout: 8), "a long wait: Back to hubs")
+        XCTAssertTrue(text("Connecting", 2), "the long wait's words")
+        XCTAssertFalse(app.buttons["Try again"].exists, "still waiting, nothing failed")
+        noBar("the hello on its way")
         XCTAssertTrue(plates.exists, "the skeleton while the hello is on its way")
         shot("loading-\(theme)-1-connecting")
-        // the page's stream held a while (a big hub's first state, megabytes through the channel): its files come and
-        // its skeleton stands, no screen over it, then the list comes
+        // the page's stream held a while (a big hub's first state, megabytes through the channel): the stand's page opens on
+        // a chat, which has no skeleton of its own, so the window's plates stay until that state (HubWindow.drawnProbe)
         try "10".write(toFile: "\(dir)/slow-stream", atomically: true, encoding: .utf8)
         try mark("release")
         Thread.sleep(forTimeInterval: 3)
-        noSteps("the page on its way")
+        noBar("the page on its way")
         shot("loading-\(theme)-2-loading")
         Thread.sleep(forTimeInterval: 3)
-        noSteps("the hub's state on its way")
+        noBar("the hub's state on its way")
         shot("loading-\(theme)-3-state")
         unmark("slow-stream")
         XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 90), "the page")
@@ -880,6 +905,7 @@ final class HubE2E: XCTestCase {
 
     /// The page measured in the window (perf.js, added by the stand): the person only opens the hub and waits.
     func test45Perf() {
+        anew()   // the document with the measuring script comes from the stand
         launch()
         openHub()
         XCTAssertTrue(text("perf done", 240), "the page's measurements ran")

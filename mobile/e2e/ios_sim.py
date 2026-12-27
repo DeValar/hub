@@ -472,14 +472,17 @@ class Run:
         self.check("secret card: no log or journal holds the value", not holders, str(holders)[:500])
 
     def window_probe(self):
-        """The hub's window as the page sees it: no bridge, a secure context, Files on the proxy's second port, the
-        launch secret, the microphone without the camera, the app's User-Agent mark."""
+        """The hub's window as the page sees it: no bridge (the shell's Capacitor and its "bridge" handler; the window's
+        own hubSwitch only opens the menu of hubs), a secure context, Files on the proxy's second port, the launch
+        secret, the microphone without the camera, the app's User-Agent mark."""
         probe_mark = os.path.join(self.tmp, "probe")
         open(probe_mark, "w").close()
         self.ui("test2WindowProbe")
         probe = json.loads(self.read("probe.json") or "{}")
         self.log("probe", json.dumps(probe))
         self.check("window: no bridge", probe.get("bridge") == ["undefined", "undefined", "undefined"], str(probe))
+        # WebKit does not list a page's handlers, only answers by name: this one there, the bridge's absence says something
+        self.check("window: the menu of hubs is asked for by its handler", probe.get("menu") == "object", str(probe))
         self.check("window: a secure context", probe.get("secure") is True, str(probe))
         self.check("window: Files on the proxy's second port",
                    re.fullmatch(r"http://127\.0\.0\.1:\d+", probe.get("files", "")), str(probe))
@@ -543,7 +546,7 @@ class Run:
         drawn = any(n == "ui test3WindowPage" and ok for n, ok, _ in self.results)
         self.check("page: its style sheets came", len(css) >= 5 or drawn, f"{len(css)} css of {len(lines)}, drawn {drawn}")
 
-        # back into the hub (11.12): the window lived on hidden — no hello for the way back in (the test counts them)
+        # back into the hub (11.12): the window lived on hidden — no hello of its own on the way back in (the test counts them)
         self.ui("test3bBackIntoTheHubAgain")
 
         self.sh(["xcrun", "simctl", "terminate", self.udid, BUNDLE])
