@@ -50,6 +50,9 @@ final class HubE2E: XCTestCase {
         XCTFail("neither the shell's list nor a hub's window — app state \(app.state.rawValue), system alerts \(alerts), texts \(words)")
     }
 
+    /// The next launch opens its hub from the network, with nothing the phone kept of its page.
+    func anew() { app.launchEnvironment["HUB_E2E_NOTHING_KEPT"] = "1" }
+
     func text(_ part: String, _ timeout: TimeInterval = 30) -> Bool {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
             .waitForExistence(timeout: timeout)
@@ -168,6 +171,7 @@ final class HubE2E: XCTestCase {
     }
 
     func test2WindowProbe() {
+        anew()   // the stand's page comes from the stand, not the hub's own that the phone keeps
         launch()
         // one hub paired: the app starts in it, the list is one step back
         XCTAssertTrue(windowURL(30).hasPrefix("http://127.0.0.1:"), "the only hub opened by itself at the start")
@@ -673,8 +677,8 @@ final class HubE2E: XCTestCase {
         let all = app.buttons["All sessions"]
         XCTAssertTrue(all.waitForExistence(timeout: 90), "the hub's page")
         all.tap()
-        // the row's label carries its avatar ("🤖 maps-01"); the session's own feed is not a hit (opened first: the hub's)
-        let session = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", " maps-01")).firstMatch
+        // the row's label: when, its avatar, its name, its last words ("9m 🤖 maps-01 The tiles are…")
+        let session = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@ OR label CONTAINS %@", " maps-01", " maps-01 ")).firstMatch
         // the stand's page may draw its setup banner (Claude Code on the Mac) a moment later, moving the button under
         // the tap: once more if the list did not come
         if !session.waitForExistence(timeout: 10), all.exists { all.tap() }
@@ -753,7 +757,9 @@ final class HubE2E: XCTestCase {
         let hubWeb = app.webViews.allElementsBoundByIndex.last { $0.buttons["All sessions"].exists }
         let web = try XCTUnwrap(hubWeb, "the hub's web view").frame, screen = app.frame
         if env["HUB_E2E_EDGES"] != "0" {
-            XCTAssertEqual(web.minY, screen.minY, "the page from the screen's top")
+            // under the status bar (20 to 62 pt on the iPhones there are), with no strip of the hub's name (44 pt) between
+            XCTAssertGreaterThanOrEqual(web.minY, screen.minY + 20, "the page below the status bar")
+            XCTAssertLessThanOrEqual(web.minY, screen.minY + 62, "right below it, no strip over the page")
             XCTAssertEqual(web.maxY, screen.maxY, "to its bottom")
         } else {
             XCTAssertGreaterThan(web.minY, screen.minY, "an earlier page: under the status bar")
@@ -776,22 +782,19 @@ final class HubE2E: XCTestCase {
         let theme = env["HUB_E2E_THEME"] ?? "light"
         func mark(_ m: String) throws { try "".write(toFile: "\(dir)/\(m)", atomically: true, encoding: .utf8) }
         func unmark(_ m: String) { try? FileManager.default.removeItem(atPath: "\(dir)/\(m)") }
-        let steps = NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@",
-                                "Connecting", "Loading the hub", "Getting the hub's sessions")
-        // the words that come over the plates after a few seconds are not read as their own: the plates carry one label
-        func noSteps(_ what: String) {
-            XCTAssertFalse(app.staticTexts.matching(steps).firstMatch.exists, what)
-            XCTAssertFalse(app.progressIndicators.firstMatch.exists, "\(what): no bar, no spinner")
-        }
+        func noBar(_ what: String) { XCTAssertFalse(app.progressIndicators.firstMatch.exists, "\(what): no bar, no spinner") }
         // the window as before anything was kept: its hello first; left, it ends (opened again: anew)
-        app.launchEnvironment["HUB_E2E_NOTHING_KEPT"] = "1"
+        anew()
         launch()
         openHub()
         let plates = app.otherElements["hub-skeleton"]   // the window's own skeleton (a debug build names it)
         XCTAssertTrue(plates.waitForExistence(timeout: 5), "the skeleton at once, not an empty window")
         XCTAssertTrue(plates.label.contains("Loading the hub"), "one label for VoiceOver, the hub and that it loads: \(plates.label)")
-        Thread.sleep(forTimeInterval: 2)
-        noSteps("the hello on its way")
+        // a long wait (3 s) says over the plates what it waits for, with the way to the list
+        XCTAssertTrue(app.buttons["Back to hubs"].waitForExistence(timeout: 8), "a long wait: Back to hubs")
+        XCTAssertTrue(text("Connecting", 2), "the long wait's words")
+        XCTAssertFalse(app.buttons["Try again"].exists, "still waiting, nothing failed")
+        noBar("the hello on its way")
         XCTAssertTrue(plates.exists, "the skeleton while the hello is on its way")
         shot("loading-\(theme)-1-connecting")
         // the page's stream held a while (a big hub's first state, megabytes through the channel): its files come and
@@ -799,10 +802,10 @@ final class HubE2E: XCTestCase {
         try "10".write(toFile: "\(dir)/slow-stream", atomically: true, encoding: .utf8)
         try mark("release")
         Thread.sleep(forTimeInterval: 3)
-        noSteps("the page on its way")
+        noBar("the page on its way")
         shot("loading-\(theme)-2-loading")
         Thread.sleep(forTimeInterval: 3)
-        noSteps("the hub's state on its way")
+        noBar("the hub's state on its way")
         shot("loading-\(theme)-3-state")
         unmark("slow-stream")
         XCTAssertTrue(app.buttons["All sessions"].waitForExistence(timeout: 90), "the page")
@@ -880,6 +883,7 @@ final class HubE2E: XCTestCase {
 
     /// The page measured in the window (perf.js, added by the stand): the person only opens the hub and waits.
     func test45Perf() {
+        anew()   // the document with the measuring script comes from the stand
         launch()
         openHub()
         XCTAssertTrue(text("perf done", 240), "the page's measurements ran")
