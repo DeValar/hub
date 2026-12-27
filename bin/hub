@@ -2228,10 +2228,10 @@ def main(argv):
         for name in rest[1:]:   # abort the current turn of any session, like Stop on the page; the session stays
             put("session.interrupt_requested", name, {})
     elif cmd == "session" and rest[:1] == ["wake"] and len(rest) >= 2:
-        args, about = rest[2:], None
-        if args[:1] == ["--about"] and re.fullmatch(r"d\d+", args[1] if len(args) > 1 else ""):
-            # rework of task dN (a mini-hub wakes its executor only this way, with text); if not dN, plain words, as before
-            about, args = args[1], args[2:]
+        args, about, note = rest[2:], None, None
+        if args[:1] == ["--about"]:   # rework of a task (a mini-hub wakes its executor only this way, with text)
+            from core import taskabout
+            about, args, note = taskabout.wake_ref(current, rest[1], args[1:], ME)   # not dN or its mN: refused here
             if not args:
                 about = None   # without text: an ordinary wake-up, as before
                 st = current()
@@ -2242,14 +2242,14 @@ def main(argv):
                     sys.exit(i18n.t("cli.session.wake_needs_text", name=rest[1]))   # the core refuses without text
         if args[:1] == ["--file"] or args == ["-"]:   # the text from a file or stdin, as for hub send (13.11: sessions
             args = text_words(args)                   # gave a wake --file and got a refusal)
-        taken = None
         if args and not about and ME:   # a mini-hub reworks only its own task: the one it gave this executor, if one
-            about = taken = own_rework(current(), rest[1])
+            about = own_rework(current(), rest[1])
+            note = about and i18n.t("cli.session.wake_about_taken", name=rest[1], task=about)
         if args:   # with a job: wake and hand the task at once (an executor that handed in: owner, hub or its mini-hub)
             seq = put("message.received", None, {"to": rest[1], "text": " ".join(args), "wake": True,
                                                  **({"about": about} if about else {})})
-            if taken and seq not in REJECTED:   # also when only spooled: the task is named either way
-                print(i18n.t("cli.session.wake_about_taken", name=rest[1], task=taken))
+            if note and seq not in REJECTED:   # also when only spooled: the task is named either way
+                print(note)
             queued_note(rest[1], seq)
         else:
             put("session.wake_requested", rest[1])

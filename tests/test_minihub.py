@@ -2075,18 +2075,19 @@ class Review3Restart(Core):
 
 
 class Review3Cli(Delegating):
-    """`hub session wake`: --about only with dN (otherwise the words are text, as before); the "text needed" hint only
+    """`hub session wake`: --about only with a task (tests/test_wake_about.py: anything else is refused, not text); the "text needed" hint only
     for the mini-hub that raised this executor, everyone else gets the core's ordinary refusal."""
 
     hub_cli = Review2Cli.hub_cli
     asleep = Review2Cli.asleep
 
-    def test_about_without_a_task_id_is_text_as_before(self):
-        for args, text in ((["--about", "finish", "tests"], "--about finish tests"), (["--about"], "--about")):
-            r, got = self.hub_cli("session", "wake", "x", *args)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            (e,) = got
-            self.assertEqual((e["type"], e["data"]["text"], e["data"].get("about")), ("message.received", text, None))
+    def test_about_without_a_task_id_is_refused(self):
+        sub = self.asleep()
+        for args in (["--about", "finish", "tests"], ["--about"]):
+            r, got = self.hub_cli("session", "wake", "notes-ci", *args)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertEqual(got, [])
+            self.assertIn(f"--about <{sub}>", r.stderr)
 
     def test_the_hint_only_for_the_minihub_that_raised_it(self):
         sub = self.asleep()

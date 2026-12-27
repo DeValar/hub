@@ -121,11 +121,11 @@ hub session interrupt <name…>
 @ owner, hub, raiser
 $ hub session interrupt maps
 
-hub session wake <name> [--about dN] ["<what to do>" | --file PATH | -]
+hub session wake <name> [--about dN|mN] ["<what to do>" | --file PATH | -]
 : wake an asleep session; an executor that handed in — for rework (--about dN)
   With a text — wake it and give it work at once. Messages do not wake an executor that handed in — only this command.
   A mini-hub wakes its executor only for rework of its task, with a text: without --about — the one task it gave it.
---about dN  rework of task dN (right after the name; a mini-hub with several tasks of this executor names one)
+--about dN|mN  rework of that task (right after the name; a mini-hub with several tasks of this executor names one)
 --file PATH  the text from a file; `-` alone — from stdin (<<'EOF'), as for hub send
 @ owner, hub, raiser
 $ hub session wake maps-1 --about d12 "fix the review comments: …"

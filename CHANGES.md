@@ -26,6 +26,17 @@ attaches to each session's next message only what it has not seen yet; the page 
   loading screen until the new one is drawn, on iPhone and Android. On an iPhone a page caught reloading as you left the
   app, or one that missed a file on the way, is loaded again by itself; it could stay a black or an endlessly loading
   screen. Nothing to do on the hub; the app comes from its store
+- `hub session wake maps --about m123 "…"` takes the task that message carried, and says which one it took. Before, only
+  `d12` was understood: with a message number the words went to the session without the task, and the result could reach
+  nobody. `--about` with no number or with a wrong one is refused at once, with the numbers that fit. And
+  `hub send maps --about d12` for a closed task, while the session is in a turn, no longer offers a wake that is refused
+  too: it says to wake it after the turn. The second part works after `hub restart`
+
+### For sessions
+- `hub session wake <name> --about` takes `mN` (the message that carried the task, or the owner's message it is for) as
+  well as `dN`. Anything else after `--about` is refused, not sent as text. An executor in a turn that is not on its
+  closed task: wait until it is free (`hub show <name>`), then `hub session wake <name> --about dN "…"` — the result
+  comes to you. A plain `hub send` to it is read, but its result may not reach you.
 
 ## 2026-12-26
 - The session list on a hub with hundreds of sessions is put together with less work: under whom an executor stands is

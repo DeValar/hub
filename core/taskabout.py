@@ -1,10 +1,19 @@
 """Resolve a session's --about before accepting its letter and keep the reply on that task."""
-from core import executors
+import re
+
+from core import executors, i18n, machines
 from core.coretext import T
 from core.tools import Rejected
 
 SEND_ABOUT = T("core.reducer.send_about",
                "That number does not match a task you can continue with {name}. Try hub send {name} --about <{ids}> \"<text>\"")
+
+WAKE_BUSY = T("core.reducer.wake_busy",
+              "{name} is in a turn or waits at a form now, and that task is closed: it goes back to work only once {name} "
+              "is free (hub show {name}). After that: hub session wake {name} --about <{ids}> \"<what>\" — its result "
+              "comes to you. A plain hub send {name} is read, but its result may not reach you")
+GONE = ("removed", "closed", "failed")
+OPEN = ("working", "waiting-owner")
 
 
 def started(st, version):
@@ -46,16 +55,70 @@ def _find(st, name, about, sender):
 
 def _refuse(st, name, sender, about):
     from core import delegations, reducer
+    # the tasks a wake is offered for are closed ones, and in a turn the core refuses to reopen one (reducer._received):
+    # say when the wake works, or the two refusals send the raiser round in a circle
+    free = st["sessions"][name]["state"] in ("idle", "starting", *machines.SLEEP)
+    offer = reducer.WAKE_REWORK if free else WAKE_BUSY
     rework = reducer.reworkable(st, name, sender)
     for did in reversed(rework):   # the latest if several closed tasks share one owner's message
         if _matches(st["delegations"][did], about):
-            raise Rejected(reducer.WAKE_REWORK.format(name=name, ids=did))
+            raise Rejected(offer.format(name=name, ids=did))
     mine = sorted((d for d in st["delegations"].values() if d["state"] != "done" and _mine(d, name, sender)),
                   key=delegations.born)
     if mine:
         raise Rejected(SEND_ABOUT.format(name=name, ids="|".join(d["id"] for d in mine[-3:])))
-    raise Rejected(reducer.WAKE_REWORK.format(name=name, ids="|".join(rework[-3:])) if rework
+    raise Rejected(offer.format(name=name, ids="|".join(rework[-3:])) if rework
                    else reducer.WAKE_NO_TASK.format(name=name))
+
+
+def _wakeable(st, name, me):
+    """The tasks of session name that a wake by me (a session; None — the owner) can name with --about, as the core takes
+    them (_wake_task): (my own, anyone else's), the latest last; the others only for the owner and the hub."""
+    from core import delegations, reducer
+    mine = set(reducer.reworkable(st, name, me))
+    tasks = sorted((d for d in st["delegations"].values() if d["session"] == name), key=delegations.born)
+    own = [d for d in tasks if d["id"] in mine or d["state"] in OPEN and _mine(d, name, me)]
+    if me and (st["sessions"].get(me) or {}).get("kind") != "hub":
+        return own, []
+    return own, [d for d in tasks if d not in own and _returns(st, d)]
+
+
+def _returns(st, d):
+    """The owner or the hub can wake for this task of another raiser: a closed one only while that raiser is there."""
+    from core import reducer
+    raiser = st["sessions"].get(d.get("for_session") or "") or {}
+    return d["state"] in (*OPEN, "replied", "stopped", "spec") or reducer._reopens(d) and raiser.get("state") not in GONE
+
+
+def wake_ref(state, to, words, me):
+    """`hub session wake <to> --about <words>`: (the task, the words after its number, the line that says which task a
+    message number named, or None). dN goes as it is, the core checks it. The core's wake knows only dN, so mN is
+    looked up here; anything else ends the command: left in the text, it woke the session without the task, and the
+    turn's result reached nobody. state: a function, the journal is read only when it is needed."""
+    from core import identity
+    ref = words[0] if words else ""
+    if re.fullmatch(r"d\d+", ref):
+        return ref, words[1:], None
+    st = state()
+    name = identity.resolve(st, to)
+    if not name:
+        raise SystemExit(identity.unknown(st, to))
+    own, others = _wakeable(st, name, me)
+    named = [d for d in own if _matches(d, ref)] or [d for d in others if _matches(d, ref)]
+    if not named:
+        raise SystemExit(_no_such(st, name, me, ref[:40], own or others))
+    did = named[-1]["id"]
+    return did, words[1:], i18n.t("cli.session.wake_about_found", name=name, ref=ref, task=did)
+
+
+def _no_such(st, name, me, ref, tasks):
+    """--about of a wake names no task: what to run instead."""
+    from core import coretext, reducer
+    if tasks:
+        return i18n.t("cli.session.wake_about_which", name=name, ref=ref, ids="|".join(d["id"] for d in tasks[-3:]))
+    if me and st["sessions"][name].get("role") == "executor":
+        return coretext.human(reducer.WAKE_NO_TASK.format(name=name))
+    return i18n.t("cli.session.wake_about_none", name=name, ref=ref)
 
 
 def _address(st, task, name):
