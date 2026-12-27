@@ -78,6 +78,7 @@ final class PageRestore {
     /// again, the quiet did not go, and the window goes anew.
     private func turnedDown(_ webView: WKWebView, _ e: NSError, _ window: HubWindow) {
         let id = ObjectIdentifier(webView)
+        if webView === window.web { againGen += 1 }   // the document watched for (started) will not come
         if window.isQuiet { lost.insert(id); return }
         guard onceMore.insert(id).inserted else {
             window.onMute?(window.hub.id)
@@ -277,6 +278,7 @@ final class PageRestore {
     func quieted() {
         guard let window, !window.hub.direct else { return }
         quiet = true
+        onceMore.removeAll()
         caught = caught || onItsWay(window)
     }
     private var quiet = false
