@@ -593,8 +593,17 @@ const holding = () => unsaved() || pageHolds().length > 0 || awaiting > 0;
 // In the phone app the page is not reloaded under the reader (quietreload.js), nor at its start: the chat it is about to
 // draw would wait for all the new files (13 s instead of 5 on a slow way). One start is not left as it is: the document is
 // an earlier copy and some of its files, lost from the app's cache, came from the hub of today (pagecache.py marks them)
+// And a plugin switched off or removed must stop, a microphone it holds too: only a reload takes its code off the page.
+// The core's own modules (with a base) are not counted: a hub that has just started may name them a moment later
+const running = new Set();
+function pluginGone() {
+  if (!S.snap.extensions) return false;
+  const now = new Set(S.snap.extensions.filter((e) => !e.base).map((e) => e.name));
+  for (const n of now) running.add(n);
+  return [...running].some((n) => !now.has(n));
+}
 function reloadIfUpdated() {
-  const v = S.snap.version;
+  const v = S.snap.version, gone = inApp && pluginGone();
   if (!v) return false;
   if ((!loaded || v === loaded) && !behindFiles()) {
     loaded = v;
@@ -605,7 +614,7 @@ function reloadIfUpdated() {
     const start = !loaded && !behindBy;
     if (behindBy !== v) { behindBy = v; dispatchEvent(new Event("hub-updated")); }   // what a reload would have cleared (updates.js)
     reloadLater(offer, holding, reloadNow);
-    if (start && globalThis.hubMixedFiles && behindFiles() && !document.hidden && !holding()) reloadCovered(holding, reloadNow);
+    if ((gone || (start && globalThis.hubMixedFiles && behindFiles())) && !document.hidden && !holding()) reloadCovered(holding, reloadNow);
     return false;
   }
   if (holding()) { banner(t("web.api.updated"), true); return false; }

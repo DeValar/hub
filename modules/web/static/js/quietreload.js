@@ -29,8 +29,8 @@ async function whenHidden(since) {
   if (!picking && !due.held()) {
     // no answer: the app closed its way to the hub (it went to the background), or no hub — nothing to load from
     const there = await fetch("/api/signin", { cache: "no-store", signal: AbortSignal.timeout(LATE_MS) }).then((r) => r.ok, () => false);
-    if (late()) return;
-    if (!there) pause = Math.min(pause * 2, PAUSE_MOST);
+    if (!due || !document.hidden) return;   // seen again meanwhile. A slow answer is no freeze: asked again later
+    if (!there || late()) pause = Math.min(pause * 2, PAUSE_MOST);
     else if (!due.held()) return due.reload();
   }
   arm();
@@ -62,6 +62,7 @@ function cover() {
 const drawn = () => new Promise((ok) => { setTimeout(ok, 300); requestAnimationFrame(() => requestAnimationFrame(ok)); });
 
 export async function reloadCovered(held, reload) {
+  if (document.querySelector(".reload-cover")) return;   // on its way already
   const off = cover();
   await drawn();
   // a message left just as the plate went up waits for its answer; the app was put away on the way

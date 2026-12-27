@@ -5,6 +5,28 @@ An item from someone else's PR ends with thanks: "— thanks: @login".
 The "### For sessions" subsection under a date is what changed for the sessions themselves (commands, rules): the core
 attaches to each session's next message only what it has not seen yet; the page does not show it.
 
+## 2026-12-27
+- In the phone app a chat no longer goes dark under your finger after the hub was updated. The page used to reload itself
+  while you were reading, and for several seconds the app could draw nothing new as you scrolled. Now it stays as it is
+  and works on; a line at the top says "The hub was updated. Tap to refresh the page". It also refreshes by itself when
+  you leave it for another hub or the list of hubs, and at once when a plugin is switched off. Text, files and recordings
+  not sent yet hold it, as before. The app itself needs no update; a browser works as before. Nothing to do on update
+- On an iPhone the page no longer freezes on the grey outline of the session list. After an update of the hub or a long time
+  away, on a slow connection, it could stop there for good while the letters of its headings were loading: nothing answered
+  until the app was closed and opened again. The app itself needs no update. Reload the page, no restart needed
+- Voice control: a question about another subject right after a session was opened ("open the last session", then "how is the
+  search going") is answered about that subject. It was answered about the session just opened, as if you had said "how is
+  it going". "It", "what next" and "have the tests passed" are still about the session last spoken of. A subject of two
+  letters ("CI") is looked for too: every session used to come back for it. Somebody's wish retold nearby ("she wants us to
+  stop billing") is less often taken for a request. Voice control is an experimental feature, off by default. Needs
+  `hub restart web`
+- The phone app opens faster after iOS put it to sleep, with the app's next build. A hub's window was loaded twice, the
+  second time several seconds after the first; now once, and the chat as last seen is there at once. The hub's data comes
+  to an iPhone packed, about five times smaller (Android had it). When a page reloads itself, the app covers it with its
+  loading screen until the new one is drawn, on iPhone and Android. On an iPhone a page caught reloading as you left the
+  app, or one that missed a file on the way, is loaded again by itself; it could stay a black or an endlessly loading
+  screen. Nothing to do on the hub; the app comes from its store
+
 ## 2026-12-26
 - The session list on a hub with hundreds of sessions is put together with less work: under whom an executor stands is
   worked out once per redraw, not again for every row and group. The list looks the same. Reload the page, no restart
@@ -87,25 +109,6 @@ attaches to each session's next message only what it has not seen yet; the page 
   changes. Needs `hub restart`
 - `hub schedule add --session hub` means the hub's session whatever it is called, as in `hub send hub`; `retarget`, `list`
   and `apply` read the word the same way. In `add` and `retarget` a name no session has is refused at once; before, the job was accepted and paused when it was due
-- In the phone app a chat no longer goes dark under your finger after the hub was updated. The page used to reload itself
-  while you were reading, and for several seconds the app could draw nothing new as you scrolled. Now it stays as it is
-  and works on; a line at the top says "The hub was updated. Tap to refresh the page". It also refreshes by itself when
-  you leave it for another hub or the list of hubs. Text, files and recordings not sent yet hold it, as before. The app
-  itself needs no update; a browser works as before. Nothing to do on update
-- On an iPhone the page no longer freezes on the grey outline of the session list. After an update of the hub or a long time
-  away, on a slow connection, it could stop there for good while the letters of its headings were loading: nothing answered
-  until the app was closed and opened again. The app itself needs no update. Reload the page, no restart needed
-- Voice control: a question about another subject right after a session was opened ("open the last session", then "how is the
-  search going") is answered about that subject. It was answered about the session just opened, as if you had said "how is
-  it going". "It", "what next" and "have the tests passed" are still about the session last spoken of. A subject of two
-  letters ("CI") is looked for too: every session used to come back for it. Somebody's wish retold nearby ("she wants us to
-  stop billing") is less often taken for a request. Voice control is an experimental feature, off by default. Needs
-  `hub restart web`
-- The phone app opens faster after iOS put it to sleep, with the app's next build. A hub's window was loaded twice, the
-  second time several seconds after the first; now once, and the chat as last seen is there at once. The hub's data comes
-  to an iPhone packed, about five times smaller (Android had it). When a page reloads itself, the app covers it with its
-  loading screen until the new one is drawn, on iPhone and Android; on an iPhone a page caught reloading as you left
-  the app is loaded again when you are back, before it could stay a black screen. Nothing to do on the hub; the app comes from its store
 
 ### For sessions
 - `hub critic` opens to the critic only the draft, the `--evidence` files and one folder. A file it needs beside them —

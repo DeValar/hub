@@ -2,6 +2,8 @@
 person sees it: the app's window keeps the last picture of a page that reloads and lets the finger scroll it into a dark
 void. It reloads when nobody looks (hidden for a while, the hub answering), or on a press on the banner, under a still
 plate; a start on an earlier copy draws the hub first. A browser's tab reloads at once as before."""
+import os
+import tempfile
 import unittest
 from unittest import mock
 
@@ -91,6 +93,31 @@ class QuietReload(PageInChrome):
                         {"eval": "(Date.now = window.__now, 1)"}, {"eval": HIDE % "false"},
                         {"eval": "(window.fetch = () => Promise.reject(new TypeError('no way')), 1)"}, {"eval": HIDE % "true"}, {"sleep": 6500}, {"eval": NAV})
         self.assertEqual([got[5]["eval"], got[11]["eval"], got[17]["eval"]], ["navigate"] * 3)
+
+    def test_a_hub_slow_to_answer_is_asked_again_while_the_page_is_hidden(self):
+        self.open()
+        self.update()
+        slow = ("(() => { const f = window.fetch; window.__asked = 0; window.fetch = (u, o) => (!String(u).includes('/api/signin') || ++window.__asked > 1 ? f(u, o)"
+                " : new Promise((_, no) => o.signal.addEventListener('abort', () => setTimeout(no, 100, o.signal.reason)))); return 1; })()")
+        got = self.page({"until": f"!!({BANNER})", "ms": 8000}, {"eval": slow}, {"eval": HIDE % "true"}, {"until": f"{NAV} === 'reload'", "ms": 25000})
+        self.assertTrue(got[3]["until"], "given up after one slow answer")
+
+    def test_a_plugin_switched_off_leaves_the_page_at_once_unless_something_is_not_sent(self):
+        listed = web_server.Web.extensions
+        on = {"yes": True}
+        extra = {"name": "ears", "main": "main.js", "css": [], "dir": self.enterContext(tempfile.TemporaryDirectory())}
+        with open(os.path.join(extra["dir"], "main.js"), "w") as f:
+            f.write("export default () => {};")
+        self.enterContext(mock.patch.object(web_server.Web, "extensions", lambda w: [*listed(w), *([extra] if on["yes"] else [])]))
+        typed = "(() => { const m = document.querySelector('#msg'); m.focus(); return document.execCommand('%s', false, 'half a thought'); })()"
+        self.open({"eval": typed % "insertText"})
+        on["yes"] = False
+        self.update("hub")
+        got = self.page({"until": f"!!({BANNER})", "ms": 8000}, {"sleep": 1500}, {"eval": NAV},
+                        {"eval": "(() => { const m = document.querySelector('#msg'); m.focus(); m.select(); return document.execCommand('delete'); })()"})
+        self.assertEqual(got[2]["eval"], "navigate", "the text is not lost")
+        self.said("one more")
+        self.assertTrue(self.page({"until": f"{NAV} === 'reload'", "ms": 9000})[0]["until"], "the plugin's code goes on")
 
     def test_a_start_on_the_kept_first_screen_stays_too(self):
         # the update came while the app was closed: its start draws the hub as last seen, from an earlier document
