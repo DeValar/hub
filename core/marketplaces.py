@@ -2,8 +2,9 @@
 
 A catalog (core/marketplace.py — the format and the bare clone) is connected by the owner: `add <owner/repo | git
 address | folder>`. In hub.json — `marketplaces` {name: {source, ref?, commit, updated, official?, error?, pending?,
-tried?}}: commit is the last read commit of the catalog, the list and search use it; if an update failed — `error`
-and the previous commit keeps working; if never downloaded — `pending` with the reason. The hub connects the official
+tried?, told?}}: commit is the last read commit of the catalog, the list and search use it; if an update failed — `error`
+and the previous commit keeps working; if never downloaded — `pending` with the reason; told — the updates the owner was
+told of (core/marketnews.py). The hub connects the official
 catalog itself (`update --auto` from hub-up, when it is neither in `marketplaces` nor in `marketplaces_removed`); if
 the owner removed it, it does not come back by itself. Catalogs refresh themselves every REFRESH (this is only the
 list of entries: the owner installs). Mutating commands need the owner's word (bin/hub); list and search — anyone.
@@ -16,7 +17,7 @@ import sys
 import time
 
 import platforms
-from core import catalog, codestore, embed, i18n, lock, marketplace
+from core import catalog, codestore, embed, i18n, lock, marketnews, marketplace
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # the official catalog source, the catalog file at the root of its main: the open core's own catalog repository; a
@@ -759,24 +760,36 @@ def _unattended(rec, what, name, source, ref, e, src):
 
 def _auto_install(state_dir, cfg_path, name, e, what, key, rec, commit, restart, events):
     """The owner's "Update" (mpinstall.install, without consent) of a newer entry at the catalog commit just read, over
-    the installed record rec as the pass read it -> (lines, offer): offer — the "can be updated" line stays for the
-    owner's word. A version that asks for new rights or is older than the installed one (mpinstall.Held "older") is
-    not installed and offered; a record gone or changed meanwhile (Held "changed") — nothing, the next pass reads it
-    anew; any failure — its reason and the offer, and the pass goes on with the next entry."""
+    the installed record rec as the pass read it -> (lines, why): why it is left to the owner's word, None — it is not.
+    A version that asks for new rights ("rights") or is older than the installed one (mpinstall.Held "older") is not
+    installed and offered; a record gone or changed meanwhile (Held "changed") — nothing, the next pass reads it anew;
+    any failure ("failed") — its reason and the offer, and the pass goes on with the next entry."""
     from core import mpinstall
     label = f"{e['name']}@{name}"
     try:
         said = mpinstall.install(state_dir, cfg_path, label, via="auto", events=events, restart=restart, at=commit,
                                  was=(what, key, rec))
     except mpinstall.NeedsConsent:
-        return [], True
+        return [], "rights"
     except mpinstall.Held as held:
-        return [], held.why != "changed"
+        return [], None if held.why == "changed" else held.why
     except Exception as err:   # one entry's failure does not stop the pass: it is in the log, the rest is updated
         return [i18n.t("core.marketplaces.auto_update_failed", entry=e["name"], catalog=name, what=_what(what),
-                       name=key, error=err)], True
+                       name=key, error=err)], "failed"
     return [i18n.t("core.marketplaces.auto_updated", entry=e["name"], catalog=name, what=_what(what), name=key)] + \
-        ["  " + x for x in said], False
+        ["  " + x for x in said], None
+
+
+def _by_itself(state_dir, cfg_path, name, source, ref, commit, row, rec, news, restart, events):
+    """The hub's own pass over a newer entry (row — of installed()): installs it (_auto_install) or leaves it to the
+    owner, in news for the notice (core/marketnews.py) -> (lines, whether the "can be updated" line stays)."""
+    e, what, key, _ = row
+    src, said, why = marketplace.source_of(source, commit, e), [], ""
+    if _unattended(rec, what, name, source, ref, e, src):
+        said, why = _auto_install(state_dir, cfg_path, name, e, what, key, rec, commit, restart, events)
+    if why not in (None, "failed"):
+        news.append((name, source, commit, row, src, why))
+    return said, why is not None
 
 
 def _stale(m, now, period=REFRESH):
@@ -786,11 +799,11 @@ def _stale(m, now, period=REFRESH):
     return bool(m.get("source")) and (now - last >= period or last > now + period)
 
 
-def _refresh(state_dir, cfg_path, n, m, now, ref=None, restart=None, notify=None, events=None, unattended=False):
+def _refresh(state_dir, cfg_path, n, m, now, ref=None, restart=None, notify=None, events=None, news=None):
     """One catalog (m is a _clean record) -> (lines, ok): a fresh commit in hub.json and what of the installed can be
     updated. If the download failed — `error` (or `pending` if there was no commit yet) and `tried`. ref — new from the
-    owner: written only together with the commit downloaded by it, a failure does not record it. unattended — the
-    hub's own pass (update): with `marketplaces_auto_update` it installs what asks for no new rights (_auto_install)."""
+    owner: written only together with the commit downloaded by it, a failure does not record it. news — a list: the
+    hub's own pass (update): with `marketplaces_auto_update` it installs what asks for no new rights (_by_itself)."""
     if not m.get("source"):
         return [i18n.t("core.marketplaces.refresh_no_source", name=n)], False
     official = bool(m.get("official")) and is_official(m["source"])
@@ -818,7 +831,7 @@ def _refresh(state_dir, cfg_path, n, m, now, ref=None, restart=None, notify=None
     if official:   # a revocation by the official one disables what was installed from the entry; a third-party one — a warning
         from core import mpinstall
         lines += ["  " + x for x in mpinstall.revoke(cfg_path, n, rows, restart=restart, notify=notify, events=events)]
-    cats, unattended, tried = None, unattended and auto_update_of(cfg), {}   # tried: entry -> offered to the owner
+    cats, unattended, tried = None, news is not None and auto_update_of(cfg), {}   # tried: entry -> offered to the owner
     for e, what, key, have in rows:
         rec = _installation(cfg, what, key)
         if e.get("revoked") and not official:
@@ -831,12 +844,9 @@ def _refresh(state_dir, cfg_path, n, m, now, ref=None, restart=None, notify=None
                     continue
             if unattended:   # a plugin with a page and skills is two rows of one install: decided once, by either row
                 if e["name"] not in tried:
-                    tried[e["name"]] = True
-                    if _unattended(rec, what, n, m["source"], ref or m.get("ref"), e,
-                                   marketplace.source_of(m["source"], got["commit"], e)):
-                        said, tried[e["name"]] = _auto_install(state_dir, cfg_path, n, e, what, key, rec,
-                                                               got["commit"], restart, events)
-                        lines += ["  " + x for x in said]
+                    said, tried[e["name"]] = _by_itself(state_dir, cfg_path, n, m["source"], ref or m.get("ref"),
+                                                        got["commit"], (e, what, key, have), rec, news, restart, events)
+                    lines += ["  " + x for x in said]
                 if not tried[e["name"]]:   # installed by itself, or left as it is (removed or changed meanwhile)
                     continue
             lines.append("  " + i18n.t("core.marketplaces.can_update", entry=e["name"], catalog=n, what=_what(what),
@@ -849,19 +859,24 @@ def update(state_dir, cfg_path, name=None, now=None, auto=False, unattended=Fals
     can be updated. auto (hub-up) — the official one at first start and only those that are due (REFRESH); a second such
     process, while the first runs (hub-up restarted in the middle), exits at once. unattended — the pass is hub-up's
     own process, not a session's command (bin/hub: no HUB_SESSION): with `marketplaces_auto_update` it installs what
-    asks for no new rights."""
+    asks for no new rights and tells the owner of the rest once (core/marketnews.py), also when the pass breaks midway."""
     now = time.time() if now is None else now
     if not auto:
-        return _update(state_dir, cfg_path, name, now, auto, False, hooks)
+        return _update(state_dir, cfg_path, name, now, auto, None, hooks)
     os.makedirs(marketplace.store_root(state_dir), exist_ok=True)
     held = lock.acquire(os.path.join(marketplace.store_root(state_dir), AUTO_LOCK))
     if held is None:
         return [i18n.t("core.marketplaces.update_running")], True
+    news = [] if unattended else None
     with held:
-        return _update(state_dir, cfg_path, name, now, auto, unattended, hooks)
+        try:
+            lines, ok = _update(state_dir, cfg_path, name, now, auto, news, hooks)
+        finally:
+            said = marketnews.tell(state_dir, cfg_path, news, hooks.get("notify")) if news else []
+        return lines + said, ok
 
 
-def _update(state_dir, cfg_path, name, now, auto, unattended, hooks):
+def _update(state_dir, cfg_path, name, now, auto, news, hooks):
     lines, ok = (_retire(state_dir, cfg_path, now, **hooks), True) if auto else ([], True)
     if auto:
         more, ok = adopt(state_dir, cfg_path, now, **hooks)
@@ -873,7 +888,7 @@ def _update(state_dir, cfg_path, name, now, auto, unattended, hooks):
     names = [name] if name is not None else sorted(mps)
     for n in [x for x in names if _stale(mps[x], now, period) or lost(state_dir, x, mps[x], now, period)] \
             if auto else names:
-        more, good = _refresh(state_dir, cfg_path, n, mps[n], now, unattended=unattended, **hooks)
+        more, good = _refresh(state_dir, cfg_path, n, mps[n], now, news=news, **hooks)
         lines += more
         ok = ok and good
     lines += ["  " + x for x in _follow(state_dir, cfg_path, **hooks)]

@@ -1844,7 +1844,9 @@ earlier commit), a revoked entry, a core module and an install from before catal
 "Update"; a plugin removed or changed while the pass runs is left as it is. It installs by itself only from the same
 catalog the plugin was installed from — its source and ref (`hub marketplace add <source> --ref` that moves the catalog
 to another commit leaves the plugin to the owner); one installed before this version, or one the core moved between
-the two official catalogs, waits for one "Update" by the owner.
+the two official catalogs, waits for one "Update" by the owner. The updates that pass leaves to the owner it names in a
+notice in the hub's chat (and Telegram), each version once: both versions, why it waits and where to update it. A
+revoked entry and an install that failed are not among them.
 An entry:
 
 ```json
